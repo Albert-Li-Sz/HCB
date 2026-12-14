@@ -1,4 +1,4 @@
-// Hydro Contest Better manual: theme switch, sidebar scrollspy, "on this page" outline,
+// HCB manual: theme switch, sidebar scrollspy, "on this page" outline,
 // heading anchors, copy buttons for code blocks and the mobile sidebar drawer.
 (() => {
   const root = document.documentElement;

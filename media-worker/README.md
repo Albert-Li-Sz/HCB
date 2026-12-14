@@ -1,6 +1,8 @@
-# Hydro 反应视频媒体机
+# HCB 反应视频媒体机
 
-在 Hydro 比赛侧边栏打开 **反应视频与渲染 → 媒体机**，为这台机器创建连接，复制完整连接码。每个节点使用自己的连接码，管理员可以单独轮换或撤销。本目录适用于 v1.4.3 的插件与媒体机。升级后继续使用现有连接码。下面的命令都在负责合成视频的电脑上执行。
+媒体机按需部署，负责在评测结束后合成 Reaction。HCB Relay 负责转发和存储录像。只使用监考或实时导播时，无需部署媒体机。
+
+在 Hydro 比赛侧边栏打开 **反应视频与渲染 → 媒体机**，为这台机器创建连接，复制完整连接码。每个节点使用自己的连接码，管理员可以单独轮换或撤销。HCB v0.2.1 的插件为 2.2.1，配套媒体机镜像沿用 1.4.3。升级后继续使用现有连接码。下面的命令都在负责合成视频的电脑上执行。
 
 ## 配置连接
 
@@ -15,16 +17,43 @@ HYDRO_MEDIA_CONNECTION=hydro-reactions:在这里粘贴完整连接码
 Linux amd64 和 arm64 可以使用同一版本标签。在含 `.env` 的目录运行：
 
 ```sh
-curl -fL https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.compose.yaml -o compose.yaml
+curl -fL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/media-worker.compose.yaml -o compose.yaml
 docker compose pull
 docker compose up -d
 ```
 
-回到比赛管理页刷新「媒体机心跳」即可确认上线。Compose 配置、实际录制和故障排查见[媒体机教程](https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.html)。
+回到比赛管理页刷新「媒体机心跳」即可确认上线。[录制与回放](https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/usage.md#录制与反应视频) · [Compose 配置](https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/media-worker.compose.yaml)
+
+## 离线部署
+
+在联网的 Linux 电脑上选择目标架构。以下示例为 AMD64，ARM64 请在两处将 `arch=amd64` 改为 `arch=arm64`。
+
+```bash
+arch=amd64
+image=ghcr.io/albert-li-sz/reactions-generator-hydro:1.4.3
+docker pull --platform "linux/$arch" "$image" &&
+  docker save -o "hcb-media-$arch.tar" "$image" &&
+  sha256sum "hcb-media-$arch.tar" > "hcb-media-$arch.tar.sha256"
+```
+
+将镜像、校验文件和 `compose.yaml` 一起复制到比赛网络。在媒体机上配置 `.env` 后执行以下命令。
+
+```bash
+arch=amd64
+sha256sum -c "hcb-media-$arch.tar.sha256" &&
+  docker load -i "hcb-media-$arch.tar" &&
+  docker compose up -d --pull never
+```
 
 ## 从源码构建或本机运行
 
-下载媒体机 v1.4.3 源码包，解压后进入含 Dockerfile 的目录。在本目录保存上述 `.env`，运行 `docker compose up -d --build`。[媒体机源码包](https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/download/v1.4.3/reactions-generator-hydro-1.4.3.tar.gz)
+在 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/tree/v0.2.1/media-worker) 的仓库根目录运行下列命令。打包脚本需要 Git、Python 3.12 和网络，用于拉取指定版本的上游源码。准备好 `.env` 后在解压目录运行 `docker compose up -d --build`。
+
+```bash
+python3 media-worker/package.py hcb-media-source.tar.gz
+tar -xzf hcb-media-source.tar.gz
+cd reactions-generator-hydro
+```
 
 本机运行需要 Python 3.12、Poetry 及系统 FFmpeg/FFprobe。运行 `poetry install` 后在同一目录执行 `poetry run main all --hydro-upload`。Apple 芯片可使用 `poetry run main all --hydro-upload --hardware apple`。已有 Pillow、requests 和 FFmpeg 的环境可以运行 `python3 reactions_generator/hydro_worker.py all --hydro-upload`。NVIDIA 编码为 `--hardware nvidia`，Intel QSV 为 `--hardware qsv`。Linux VAAPI 可用 `--hardware vaapi` 并为容器映射 /dev/dri。NVIDIA Container Toolkit 可用 `--gpus all`；`--hardware nvidia_full` 使用 CUDA 叠加画面。
 
@@ -34,7 +63,7 @@ docker compose up -d
 
 两台独立机器分别使用 `--total-workers 2 --worker-id 0` 和 `--total-workers 2 --worker-id 1`。省略分区号时在同一台机器上执行所有分区。每 15 秒更新心跳。输出按比赛、提交、版式和任务代次隔离，上传中断可复用已编码文件并按单任务指数退避，常驻模式在上传完成后自动清理本地成片以防占满磁盘。渲染失败后在管理页选择重新渲染；本地保留该代的 `.err` 记录，服务端确认后写入 `.err.sent`。断网期间未上报成功的错误会在重新领到该代任务后重试上报。默认使用 CPU；赛场启用硬件编码前可用上游的 `main benchmark` 测量机器性能。
 
-源程序基于 icpc/reactions-generator 的 5d42acb846870b032605d161cf26f26ca556e77e，原有命令、字体和音效随发布附件提供。附件中的 LICENSE 对应上游 pyproject.toml 声明的 MIT 许可，素材出处见 example/README.md 和 fonts 目录。项目新增的 Hydro 适配遵循插件根目录的 MIT 许可（附件中随附 `LICENSE-Hydro-MIT.txt` 与 `NOTICE`），中文字体授权见 reactions_generator/fonts/Noto-Sans-SC-OFL.txt。
+源程序基于 icpc/reactions-generator 的 5d42acb846870b032605d161cf26f26ca556e77e，原有命令、字体和音效随打包脚本生成的源码包提供。包中的 LICENSE 对应上游 pyproject.toml 声明的 MIT 许可，素材出处见 example/README.md 和 fonts 目录。项目新增的 Hydro 适配遵循插件根目录的 MIT 许可（附件中随附 `LICENSE-Hydro-MIT.txt` 与 `NOTICE`），中文字体授权见 reactions_generator/fonts/Noto-Sans-SC-OFL.txt。
 
 ## 成片版式
 

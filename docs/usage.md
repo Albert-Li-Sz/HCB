@@ -1,10 +1,14 @@
-# Hydro XCPCIO 增强榜
+# HCB · Hydro 插件使用手册
 
-基于 `@hydrooj/scoreboard-xcpcio` 的独立增强插件，使用 XCPCIO 0.98.0 前端，适用于 Hydro ACM 比赛。可与原插件同时安装，通过单独的 `xcpcio-plus` 视图使用。
+[HCB 首页](../README.md) · [办赛手册](README.md) · [桌面端](../desktop/README.md) · [中转服务](relay.md)
+
+HCB 插件 2.2.1 将管理页面和服务端一起安装到 Hydro。工作人员可用浏览器管理 ACM 比赛，也可授权 HCB Desktop 处理现场事务。榜单使用 XCPCIO 0.98.0，可与 Hydro 原有插件并存，通过 `xcpcio-plus` 视图访问。
+
+## 网页榜单
 
 **办赛入口**　[奖牌与名次](#规则) · [机位登记与密码条](#座位与-ip) · [选手命令行](#选手命令行-submit) · [OBS 画面管理](#直播) · [三种滚榜样式](#resolver-滚榜)
 
-- 赛务工作台沿用「比赛配置与工作台」的 Hydro 表格。查看提交、编辑设置和下载文件都有独立按钮。桌面在侧栏选择分类，手机在页面顶部选择。ICPC Live 导播台、XCPCIO 观众榜和 Resolver 播放器沿用各自的原生界面。
+- 赛务工作台沿用「比赛配置与工作台」的 Hydro 表格。查看提交、编辑设置和下载文件都有独立按钮。电脑浏览器在侧栏选择分类，手机在页面顶部选择。ICPC Live 导播台、XCPCIO 观众榜和 Resolver 播放器沿用各自的原生界面。
 - 榜单显示金、银、铜牌标记，开启一血奖后用浅绿色高亮符合资格的最早通过。
 - 不显示选手头像；选手名在上、学校在下合并为一列，打星选手在学校后显示 ★；每行先显示学校 Logo（桌面上与行同高），随后是选手和学校，未填写学校显示 ICPC 标志。Logo 随插件打包，运行时不访问外部站点。
 - 选手名对所有观众显示 Hydro 域内的“显示名”（未设置时显示用户名）。
@@ -110,7 +114,7 @@ Schema 测试固定使用官方 2026-01 分支文件；上游 schema 对 runs �
 
 需要 Node.js 22 或以上版本及 Hydro 5.x。使用运行 Hydro 的系统用户操作；命令中的 `$HOME` 对应这个用户。安装包包含供 Hydro 直接加载的源码和完整预构建资源。
 
-v1.2.0 取消了颁奖幻灯片和诚信复核，包括幻灯片播放与 PowerPoint 导出、诚信任务与证据包下载。滚榜主持端仍可打印颁奖台本，「成绩快照与导出」可下载获奖名单。
+颁奖可以在桌面端控制，也可在网页滚榜主持端打印台本。在「成绩快照与导出」下载获奖名单。
 
 ### 升级前备份证书数据
 
@@ -118,14 +122,15 @@ v1.2.0 取消了颁奖幻灯片和诚信复核，包括幻灯片播放与 PowerP
 
 ### 手动安装
 
-已有安装请按下节「脚本安装与升级」在新目录解压 v2.0.0，运行新包中的 `install.sh upgrade`。重启后刷新比赛页面和滚榜主持端。本版沿用媒体机 v1.4.3 和原有连接码。[媒体机部署步骤](https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.html#operate)
+已有安装请按[脚本安装与升级](#脚本安装与升级)操作。重启后刷新比赛页面和滚榜主持端。已有媒体机可沿用原连接码。
 
-从 v2.0.0 发布页下载 `hydro-scoreboard-xcpcio-plus-2.0.0.tgz` 和同名 `.sha256` 文件，放入同一个目录。首次安装按以下步骤校验、解压、注册 addon 并重启服务。[v2.0.0 发布页](https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/tag/v2.0.0)
+从 [HCB v0.2.1 发布页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1) 下载 `hydro-scoreboard-xcpcio-plus-2.2.1.tgz` 和同名 `.sha256` 文件，放入同一个目录。校验失败时停止安装。手动安装仅适用于首次部署。
 
 ```bash
-sha256sum -c hydro-scoreboard-xcpcio-plus-2.0.0.tgz.sha256
+set -e
+sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256
 mkdir -p "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus"
-tar -xzf hydro-scoreboard-xcpcio-plus-2.0.0.tgz \
+tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz \
   -C "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus" --strip-components=1
 hydrooj addon add "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus"
 pm2 restart hydrooj
@@ -135,15 +140,15 @@ pm2 restart hydrooj
 
 ### 脚本安装与升级
 
-在新的临时目录中校验并解压安装包。
+在 [HCB 发布页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1) 下载插件 2.2.1 和同名校验文件，在新目录中校验并解压安装包。
 
 ```bash
-sha256sum -c hydro-scoreboard-xcpcio-plus-2.0.0.tgz.sha256
-mkdir -p xcpcio-v2.0.0
-tar -xzf hydro-scoreboard-xcpcio-plus-2.0.0.tgz -C xcpcio-v2.0.0
+sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256 &&
+mkdir -p hcb-2.2.1 &&
+tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz -C hcb-2.2.1
 ```
 
-首次安装运行 `bash xcpcio-v2.0.0/package/install.sh install`。升级已有安装运行 `bash xcpcio-v2.0.0/package/install.sh upgrade`。
+首次安装运行 `bash hcb-2.2.1/package/install.sh install`。升级已有安装运行 `bash hcb-2.2.1/package/install.sh upgrade`。
 
 脚本先检查完整资源并准备新目录，再备份旧目录和 addon 列表、注册新路径，最后重启 Hydro。旧版通过 `yarn global add` 安装时，脚本会将包名注册迁移到目录注册；也会解除同名插件旧目录的注册。原来由包管理器安装的文件仍由该包管理器管理。
 
@@ -234,9 +239,9 @@ profileFields:
 
 新建 ACM 比赛默认使用训练赛，旧比赛保留原有功能。到「比赛类型与功能」选择训练赛、线上赛、线下赛或域内预设，根据需要逐项调整，再点击「应用到本场比赛」。打印、气球总开关一起切换，保留详细设置。录制与公开直播仍需另行授权。
 
-域比赛管理员可以维护同域共享预设。预设仅保存类型和功能开关，套用后独立保存。后续修改预设不影响已办比赛。赛制、分榜、奖项和名单在各场比赛独立设置。详见 [v2.1 操作示例](releases/v2.1.0.md)。
+域比赛管理员可以维护同域共享预设。预设仅保存类型和功能开关，套用后独立保存。后续修改预设不影响已办比赛。赛制、分榜、奖项和名单在各场比赛独立设置。详见 [比赛配置示例](contest.md)。
 
-从 ACM 比赛侧边栏进入「比赛配置与工作台」。桌面端在右侧菜单切换分类，手机端在页面顶部切换。每个分类都有可收藏的网址，例如 `/contest/<比赛ID>/control#recording`。比赛负责人可以改本场配置，系统管理员还可进入全站设备与座位管理。
+从 ACM 比赛侧边栏进入「比赛配置与工作台」。电脑浏览器在右侧菜单切换分类，手机端在页面顶部切换。每个分类都有可收藏的网址，例如 `/contest/<比赛ID>/control#recording`。比赛负责人可以改本场配置，系统管理员还可进入全站设备与座位管理。
 
 「赛事总览」默认展示当前阶段的常用操作和检查项，也可以切换阶段，提前核对下一步准备工作。按检查项右侧的链接处理问题，再刷新检查结果。未启用的可选服务会单独标明。
 
@@ -349,7 +354,7 @@ profileFields:
 
 - 下载全场最新成绩时，从「比赛配置与工作台 → 成绩与颁奖」点击「下载 CDP 滚榜包（ZIP）」，也可从滚榜配置页点击「下载全场 CDP（ZIP）」。两处都按点击时的全场数据导出。
 - 要导出某个分榜或历史快照，请在「成绩快照与导出 → 成绩与比较」选择成绩来源和分榜，点击「应用」，再从表格下方下载。CSV 和 CDP 使用同一份成绩。选择当前成绩时，下载链接有效期为 30 分钟，过期后需重新加载。要长期保留这一版成绩，请先拍快照，再选用该快照导出。
-- 全场 CDP 保留正式、非正式参赛组和全部手动分榜。单独导出分榜时，保留两个参赛资格组、所选手动分榜和导出队伍加入的其他手动分榜。可在 `groups.json` 查看分组，在 `teams.json` 的 `group_ids` 核对每队所属的多个组。历史快照使用拍摄时的分榜名称和成员名单。 全场包的 `awards.json` 与 `event-feed.ndjson` 同时汇总主榜和各分榜奖项，各分榜奖项附榜名。单独导出时只列所选榜的奖项。
+- 全场 CDP 保留正式、非正式参赛组和全部手动分榜。单独导出分榜时，保留两个参赛资格组、所选手动分榜和导出队伍加入的其他手动分榜。可在 `groups.json` 查看分组，在 `teams.json` 的 `group_ids` 核对每队所属的多个组。历史快照使用拍摄时的分榜名称和成员名单。全场包的 `awards.json` 与 `event-feed.ndjson` 同时汇总主榜和各分榜奖项，各分榜奖项附榜名。单独导出时只列所选榜的奖项。
 - 解压后在 [ICPC Resolver](https://tools.icpc.global/docs/Resolver.pdf) 打开根目录的 `event-feed.ndjson`。包内包含比赛、题目、队伍、提交、判定及奖项数据，不含选手代码和登录凭据。旧快照缺少题名或语言时使用题号或「未记录」。回放中的判定时间使用提交时间。外部播放器的同分排序和奖项展示可能与本场自定义规则有差异，颁奖前请对照成绩页核实。
 
 ### 裁判操作
@@ -526,7 +531,7 @@ pnpm preview
 ![在投屏电脑打开题目通过统计，用柱状图比较各题提交数与通过队伍数](images/manual/screen-problem-stats.jpg)
 
 - 每种画面有一个固定链接，在大屏电脑的浏览器中打开即可显示，无需登录 Hydro。点击画面、右上角“全屏”按钮或按 F 进入全屏，Esc、F 或双击退出；按钮和鼠标指针在 3 秒无操作后自动隐藏，移动鼠标重新出现。浏览器只允许由点击或按键触发全屏，打开链接后需要点一下画面；无人值守的大屏可用 Chrome / Edge 的 `--kiosk` 启动参数直接全屏打开链接。链接不区分屏幕，同一链接可在多台电脑上同时打开。
-- 固定链接仅用于选中的画面。升级至 v1.3.2 后，旧的固定链接全部失效，在管理页按画面重新复制地址即可。已经配对的设备会继续连接原画面。
+- 固定链接仅用于选中的画面。旧版固定链接失效时，请在管理页按画面重新复制地址。已经配对的设备会继续连接原画面。
 - 设置自动保存，已打开的大屏在 3 秒内（滚榜观众画面 1 秒内）更新。修改某个画面的设置会影响所有打开该链接的屏幕。
 - 榜单类画面使用与公开榜相同的数据：封榜后冻结，队名沿用公开显示名，按“向所有观众显示学校”决定是否显示学校。赛前「实时榜单」画面显示队伍和空榜，提交队列、题目列表等仍需开赛后才能查看。即使比赛没有开启公开榜，带令牌的链接也能看到这些冻结数据。
 - 判题队列会公开显示谁在何时提交了哪道题。结果可见程度与公开榜一致：比赛中错误结果只显示为未通过，封榜后的提交显示为待定，正在评测的显示为评测中。比赛中如不希望选手看到，请只在裁判室使用。
@@ -754,7 +759,7 @@ Hydro 的系统管理员（`PRIV_EDIT_SYSTEM`）可在控制面板（`/manage`�
 
 ![常用命令分类中的交题、查询与打印示例](images/manual/submit-commands.jpg)
 
-管理员也可从本版发布页下载六个平台的独立交题程序和 SHA-256 清单。分发独立程序时，在 `install --server` 后填写比赛域的完整地址，例如 `https://oj.example.edu/d/contest`。从比赛题目页下载的 ZIP 已带该地址。[v2.0.0 发布附件](https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/tag/v2.0.0)
+独立交题客户端随 Hydro 插件分发，可在解压目录的 `package/public/hydro-submit-client/` 中按系统和架构选择。运行 `install --server` 时填写比赛域的完整地址，例如 `https://oj.example.edu/d/contest`。从比赛题目页下载的 ZIP 已带该地址。
 
 ```sh
 submit info
@@ -772,10 +777,14 @@ submit print a.cpp
 
 ![添加打印服务器时填写名称、服务比赛和座位范围，再生成连接信息](images/manual/print-server.jpg)
 
-**连接一台打印电脑**
+**使用 HCB Desktop 接单**
+
+在打印管理页选择「配对桌面端 → 生成一次性配对码」。五分钟内在桌面端输入完整的 `hcb-pair:` 配对码，核对打印机、分区和纸宽，再试打并恢复接单。赛事登录与打印配对分开管理。[配对与故障排查](../desktop/README.md#连接打印工作站)
+
+**使用命令行打印客户端**
 
 1. 在本页“添加打印服务器”，填写名称（如“打印室 A 区”），点击“添加并生成连接信息”，复制以 `hydro-print:` 开头的连接信息。连接信息包含访问密钥，只在生成时显示；忘记时点击“连接信息”重新生成，原来的连接随即失效。
-2. 在打印电脑上下载对应系统的打印客户端。可选本页「打印客户端」中的链接，或 v2.0.0 发布附件中的 `hydro-print-client-*`。随本版分发的打印客户端版本为 1.0.0。按系统运行对应的程序。
+2. 在打印管理页下载对应系统的命令行打印客户端，或从插件包的 `package/public/hydro-print-client/` 目录取出对应程序。
    - Windows：双击 `hydro-print-client-windows-amd64.exe`（ARM 电脑用 `arm64`）。未签名的程序首次运行时若出现 SmartScreen 提示，点击“更多信息 → 仍要运行”；
    - macOS：在终端执行 `chmod +x hydro-print-client-darwin-arm64 && xattr -d com.apple.quarantine hydro-print-client-darwin-arm64`（Intel 电脑用 `amd64`），然后 `./hydro-print-client-darwin-arm64`；
    - Linux：`chmod +x hydro-print-client-linux-amd64 && ./hydro-print-client-linux-amd64`，需要系统已安装 CUPS（提供 `lp`、`lpstat`）。
@@ -813,7 +822,7 @@ submit print a.cpp
   - **ESC/POS 指令**（默认）：服务器生成小票机的 ESC/POS 指令（中文为 GB18030/GBK 编码，绝大多数国产热敏小票机的默认设置），客户端原样发送给打印机：Windows 以 RAW 方式交给打印队列，macOS、Linux 用 `lp -o raw`。不经过驱动排版，打印快、可自动切纸。中文需要服务器的 Node.js 带完整 ICU（官方安装包默认如此），否则设置页会提示。
   - **系统驱动**：客户端按纸宽绘制小票，经打印机驱动打印（Windows 使用驱动的纸张；macOS、Linux 生成与小票等长的 PDF，`media=Custom.宽x长mm`），适合不支持 ESC/POS 的打印机。
 - 自动切纸：打印后切纸（ESC/POS 模式发送切纸指令）。
-- 小票机需要与插件同一发布页的打印客户端；早期版本的客户端不会收到小票，它的小票机自动暂停，本页会提示更新。
+- 小票机需要 HCB Desktop 或插件随附的打印客户端；早期版本的客户端不会收到小票，它的小票机自动暂停，本页会提示更新。
 - 试运行时可把“保存到文件夹”打印机设为小票机：每张小票存为 PDF，ESC/POS 模式另存 `.escpos` 原始指令。
 
 **试运行**：客户端加 `--to-folder <文件夹>`（可配合 `--folder-printers 2`）会多出“保存到文件夹”打印机，把打印内容存为 PDF，不用纸即可检查流程与负载均衡；`--sample 样张.pdf` 只生成一张样张，`--print-sample <打印机名>` 在指定打印机上打印样张，`--printers` 列出本机打印机。
@@ -863,7 +872,7 @@ submit print a.cpp
    ```sh
    mkdir -p hydro-reactions/out
    cd hydro-reactions
-   curl -fL -o compose.yaml https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.compose.yaml
+   curl -fL -o compose.yaml https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/media-worker.compose.yaml
    ```
 
 2. 在同一目录新建 `.env`，粘贴刚复制的整行配置。若使用「复制连接码」，将示例中等号后的内容整段替换。该文件仅供媒体机操作员保管。
@@ -887,9 +896,9 @@ submit print a.cpp
 
 ![媒体机心跳表，机器连接后可查分区、状态和上次心跳](images/media-worker/media-worker.png)
 
-Windows 可在 Docker Desktop 中运行同一 Compose 配置。赛场无法访问 GHCR 时，可在联网机器下载对应架构的镜像归档和 SHA-256 清单，复制到媒体机后校验并执行 `docker load`。[离线导入步骤](https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.html#offline)
+Windows 可在 Docker Desktop 中运行同一 Compose 配置。赛场无法访问 GHCR 时，可在联网机器导出对应架构的镜像并生成 SHA-256 清单，复制到媒体机后校验并执行 `docker load`。[离线导入步骤](../media-worker/README.md#离线部署)
 
-多机部署、GPU 与 Apple VideoToolbox、本地源码方式、公开策略和故障处理见[媒体机图文教程](https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.html)。
+多机部署、GPU 与 Apple VideoToolbox、本地源码方式、公开策略和故障处理见[媒体机图文教程](media-worker.html)。
 
 ### 版式与公开播放
 
@@ -907,7 +916,7 @@ Windows 可在 Docker Desktop 中运行同一 Compose 配置。赛场无法访�
 
 导播台的「榜单」可勾选「每行提交时间轴」，默认关闭。开启后每队榜单行会显示一条细时间轴，区分通过、首解、错误和封榜区间。一血标记遵循本场奖项设置，封榜期间的标记遵循观众可见范围。
 
-场馆使用 WebRTC 采集时，可在 Hydro 插件配置中启用内置 UDP STUN（默认 3478），或在比赛采集设备设置中填写独立服务器。教程含容器端口映射、场馆防火墙、coturn 配置和双端连通性检查。[STUN 部署教程](https://albert-li-sz.github.io/Hydro-Contest-Better/#stun)
+场馆使用 WebRTC 采集时，可在 Hydro 插件配置中启用内置 UDP STUN（默认 3478），或在比赛采集设备设置中填写独立服务器。教程含容器端口映射、场馆防火墙、coturn 配置和双端连通性检查。[STUN 部署教程](index.html#stun)
 
 直播移植自 [ICPC Live v3.5.1](https://github.com/icpc/live-v3)（MIT）。原版是独立的 Java 服务，这里把后端改写为 Node.js，直接运行在 Hydro 进程中，读取 Hydro 的比赛数据，不需要另装 Java 或配置 CDS 数据源。前端（OBS 画面与导播台）沿用 ICPC Live 原版界面。
 
@@ -969,7 +978,7 @@ Windows 可在 Docker Desktop 中运行同一 Compose 配置。赛场无法访�
 
 ### 画面采集（选手屏幕与摄像头）
 
-比赛侧边栏的“采集设备与录像”（与“大屏画面与链接”“直播导播与 OBS”并列，`/contest/<比赛ID>/live/capture`）由 Hydro 统一管理选手机的屏幕和摄像头，需要比赛管理权限。已部署中转时，实时画面先发到中转，再发给 OBS、导播台和监考员。录像分片也能直接交给中转，保留本地副本并异步复制到 S3、FTP 或 SMB。未配置中转的旧站继续使用 WebRTC 直连。已接入中转的比赛会记住这项要求，配置丢失时拒绝直连。见 [部署与验收指南](releases/v2.2.0.md)。
+比赛侧边栏的“采集设备与录像”（与“大屏画面与链接”“直播导播与 OBS”并列，`/contest/<比赛ID>/live/capture`）由 Hydro 统一管理选手机的屏幕和摄像头，需要比赛管理权限。已部署中转时，实时画面先发到中转，再发给 OBS、导播台和监考员。录像分片也能直接交给中转，保留本地副本并异步复制到 S3、FTP 或 SMB。未配置中转的旧站继续使用 WebRTC 直连。已接入中转的比赛会记住这项要求，配置丢失时拒绝直连。见 [部署与验收指南](relay.md)。
 
 **只做监考**时，在“比赛类型与功能”开放实时画面采集，再到“画质与网络 → 采集设置”先勾选“仅监考”，然后启用采集。按座位前缀筛选，选择屏幕或摄像头，设置每组 1、4、9、12 或 20 路，每隔 15、30、60 或 120 秒翻组，也可以手动切到下一组。页面转到后台时暂停自动翻组。停止轮巡会保留当前预览，点击“全部关闭”释放画面。
 
@@ -1015,4 +1024,3 @@ Windows 可在 Docker Desktop 中运行同一 Compose 配置。赛场无法访�
 ### 直播来源与许可
 
 ICPC Live 的 MIT 许可证见 `licenses/ICPC-Live-MIT.txt`。前端由 `scripts/build-live.mjs` 从固定提交 `200c82f81ffdea91ffec9cc17b314ffc72436a0f` 打上 `live/frontend.patch` 后构建，修改内容为：后端地址改为从 Hydro 页面读取、画面时钟改用 Hydro 服务器时间、移除依赖 Java 服务配置文件的页面、用本地文本编辑器替换从 CDN 加载的 Monaco 编辑器，新增赛况总览、首解快报、奖牌线追踪和单题战况，支持导播台中英双语与 Hydro 采集的队伍画面。排名、奖牌与一血改用本插件统一的规则，不再使用 ICPC Live 按最后通过时间区分并列和按奖项链整组发放的做法。后端移植位置见 `live/UPSTREAM.json`。
-

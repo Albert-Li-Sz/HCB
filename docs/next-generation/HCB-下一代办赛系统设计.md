@@ -1,4 +1,4 @@
-# HCB 下一代办赛系统设计
+# HCB 架构与接口设计记录
 
 **Web 管比赛，桌面端管现场，Hydro 统一记录结果。**
 
@@ -6,9 +6,9 @@
 
 举个例子，A-023 队伍在网页上申请打印 `A.cpp`。打印室电脑把代码送到 A4 打印机。几分钟后，这支队伍通过 F 题，同一台电脑又从热敏机打出一张红色气球的配送单。工作人员把气球送到座位，在原有网页确认送达。选手、裁判和配送员都可以继续用浏览器。
 
-这次优先解决打印室的日常操作。工作人员可以在一台电脑上看设备、试打、暂停接单、处理卡纸和恢复任务。即使关掉主窗口，后台仍能值班。改比赛规则、授予权限、决定是否发气球、确定谁获奖，仍由 Hydro 统一处理。
+以打印室为例，工作人员可以在一台电脑上看设备、试打、暂停接单、处理卡纸和恢复任务。即使关掉主窗口，后台仍能值班。改比赛规则、授予权限、决定是否发气球、确定谁获奖，仍由 Hydro 统一处理。
 
-> **设计基线**　2026-12-14 的 v2.2.0 开发版工作区。文中的“现有”指仓库中已有实现。“拟增”指下一代设计，版本号用于讨论实施顺序。只规划 Web 和 HCB Desktop 两个操作入口，配送沿用现有网页。
+> **阅读提示**　下文与配套 XMind 记录早期设计。标为“拟增”的功能有一部分已在 HCB 中交付，原计划编号只用于查找设计来源。当前分工和部署步骤请看[办赛手册](../README.md)。
 >
 > **配套文件**　[打开 XMind 思维导图](HCB-下一代办赛系统设计.xmind)。第一张画布按 A1 至 F5 查 API，第二张看桌面与 Web 的功能分工，第三张跟一笔任务排查故障。展开接口编号可读细节。
 
@@ -20,7 +20,7 @@
 
 ## 功能分工
 
-**装在哪里？** 先装在连接打印机和小票机的工作人员电脑上。小型比赛可以一台电脑兼顾两个岗位。大型比赛可以把 A 区、B 区分开，也可以单独指定气球站。后续再让导播、监考、滚榜和大屏操作员按需安装。
+**装在哪里？** 先装在连接打印机和小票机的工作人员电脑上。小型比赛可以一台电脑兼顾两个岗位。大型比赛可以把 A 区、B 区分开，也可以单独指定气球站。导播、监考、滚榜和大屏操作员也可按需安装。
 
 ```mermaid
 flowchart LR
@@ -75,7 +75,7 @@ flowchart LR
 
 当前 18 个开关按相同默认值合并展示。新建 ACM 比赛默认训练赛，旧比赛保留原配置。表格描述内置预设，管理员可以逐项调整。
 
-| v2.2 的功能 | 训练赛 | 线上赛 | 线下赛 | 下一代操作入口 |
+| 比赛功能 | 训练赛 | 线上赛 | 线下赛 | 原设计入口 |
 | --- | --- | --- | --- | --- |
 | XCPCIO 榜单、滚榜与颁奖、场馆大屏 | 开 | 开 | 开 | Web 配榜和奖项。后续桌面选择显示器并控制播放。 |
 | 成绩快照与导出、代码归档、赛况总览 | 开 | 开 | 开 | Web 管版本与导出。现场只看授权摘要，不给打印机整场代码。 |
@@ -635,9 +635,9 @@ C4 使用气球记录 ID。返回 `updated` 后再读 C3，以页面记录核对
 | 阶段 | 本阶段交付 | 进入下一阶段的条件 |
 | --- | --- | --- |
 | 技术验证 | 复用 Go 打印核心，验证图形界面和常驻后台能分开运行 | 支持范围内的系统都完成 A4、58 mm 和 80 mm 真机测试。确认系统凭据库和后台启动方式 |
-| v2.3.x 第一批 | Web 配对、撤销、A4 与气球小票、托盘、暂停、回执保存、人工核对 | 一间打印室完整模拟开赛到撤场。断电后有记录可查，未知状态不自动重打 |
-| v2.3.x 第二批 | 多考场分区、换机、审计、旧命令行兼容 | 交叉提交不会串区。旧服务抢不到受保护任务。回退和恢复演练通过 |
-| v2.4.x 建议 | 滚榜与颁奖双屏、大屏、导播、监考和岗位告警 | 复用同一会话。观众屏不泄露控制信息，撤权立即停止展示，第三方原版样式保留 |
+| 打印工作站 | Web 配对、撤销、A4 与气球小票、托盘、暂停、回执保存、人工核对 | 一间打印室完整模拟开赛到撤场。断电后有记录可查，未知状态不自动重打 |
+| 多考场联排 | 多考场分区、换机、审计、旧命令行兼容 | 交叉提交不会串区。旧服务抢不到受保护任务。回退和恢复演练通过 |
+| 现场操作台 | 滚榜与颁奖双屏、大屏、导播、监考和岗位告警 | 复用同一会话。观众屏不泄露控制信息，撤权立即停止展示，第三方原版样式保留 |
 
 **切回旧程序的顺序**　暂停桌面端领单，查清已开印和待回报的任务，处理所有待核对项，撤销该机授权，最后才让旧程序接管同一范围。部分电脑先试点即可，其他比赛沿用原流程。
 
@@ -665,6 +665,6 @@ C4 使用气球记录 ID。返回 `updated` 后再读 C3，以页面记录核对
 | 比赛配置与权限 | [lib/contest-features.ts](../../lib/contest-features.ts) · [lib/feature-store.ts](../../lib/feature-store.ts) · [lib/control-routes.ts](../../lib/control-routes.ts) |
 | 成绩与滚榜 | [lib/results-routes.ts](../../lib/results-routes.ts) · [lib/code-archive.ts](../../lib/code-archive.ts) · [lib/resolver-routes.ts](../../lib/resolver-routes.ts) · [lib/resolver-sessions.ts](../../lib/resolver-sessions.ts) |
 | 接单与回报 | [lib/print.ts](../../lib/print.ts) · [lib/print-routes.ts](../../lib/print-routes.ts) · [lib/print-render.ts](../../lib/print-render.ts) · [print-client/main.go](../../print-client/main.go) · [lib/submit-api.ts](../../lib/submit-api.ts) |
-| 小票与配送 | [lib/balloons.ts](../../lib/balloons.ts) · [lib/balloon-routes.ts](../../lib/balloon-routes.ts) · [lib/escpos.ts](../../lib/escpos.ts) · [print-client/receipt.go](../../print-client/receipt.go) |
+| 小票与配送 | [lib/balloons.ts](../../lib/balloons.ts) · [lib/balloon-routes.ts](../../lib/balloon-routes.ts) · [lib/escpos.ts](../../lib/escpos.ts) · [print-client/engine/receipt.go](../../print-client/engine/receipt.go) |
 | 监考及录制 | [lib/live/capture-routes.ts](../../lib/live/capture-routes.ts) · [lib/recording-routes.ts](../../lib/recording-routes.ts) · [lib/live/video-relay.ts](../../lib/live/video-relay.ts) |
-| 中转及验证范围 | [video-relay/main.go](../../video-relay/main.go) · [video-relay/storage.go](../../video-relay/storage.go) · [docs/verification.md](../../docs/verification.md) · [docs/releases/v2.2.0.md](../../docs/releases/v2.2.0.md) |
+| 中转及验证范围 | [video-relay/main.go](../../video-relay/main.go) · [video-relay/storage.go](../../video-relay/storage.go) · [docs/verification.md](../../docs/verification.md) · [docs/relay.md](../../docs/relay.md) |

@@ -1,6 +1,10 @@
-# Hydro Contest Better v2.2.0
+# HCB Relay 部署与运维
 
-[比赛工作台和升级兼容性](v2.1.0.md) · [验收记录和复测命令](../verification.md#v220-视频中转与监考) · [Docker Compose](../video-relay.compose.yaml)
+[下载 Linux AMD64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/HCB-Relay-0.2.1-linux-amd64.tar.gz) · [下载 Linux ARM64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/HCB-Relay-0.2.1-linux-arm64.tar.gz) · [SHA-256](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/SHA256SUMS)
+
+本版沿用既有中转协议。只升级 HCB Desktop 或 Hydro 插件时，可以保留现有 Relay。首次部署时，先在服务器核对架构并校验对应文件，解压后进入同名目录。按下文设置环境变量，再以独立用户运行 `./hydro-video-relay`。启用远端备份时需要另行安装 rclone。
+
+[比赛工作台和升级兼容性](contest.md) · [验收记录和复测命令](verification.md#中转与监考) · [Docker Compose](video-relay.compose.yaml)
 
 ## 一场比赛怎么用
 
@@ -23,12 +27,13 @@
 
 ## 部署顺序
 
-先备份 Hydro 数据库、原插件和配置。升级前核对 [v2.1 旧分榜转换](v2.1.0.md)。使用本地插件包时，在包含安装包的目录校验并解压。校验值不符时停止安装。下列示例适用于装有 Hydro 和 Node.js 22 或更高版本的测试环境。
+先备份 Hydro 数据库、原插件和配置。升级前核对 [旧比赛的分榜迁移](contest.md)。使用 Hydro 插件包时，在包含安装包的目录校验并解压。校验值不符时停止安装。下列示例适用于装有 Hydro 和 Node.js 22 或更高版本的测试环境。
 
 ```bash
-# Linux 使用 sha256sum -c SHA256SUMS，macOS 使用 shasum -a 256 -c SHA256SUMS
+set -e
+sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256
 target=$(mktemp -d)
-tar -xzf hydro-scoreboard-xcpcio-plus-2.2.0.tgz -C "$target"
+tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz -C "$target"
 cd "$target/package"
 # 已安装旧版时使用 upgrade，首次安装时改为 install
 bash install.sh upgrade --no-restart
@@ -122,6 +127,6 @@ HCB_RELAY_REQUIRED=1
 - **中转进程中断**后拉起相同配置和数据卷。实时观看端重连，录制端在原有浏览器缓存允许的范围内重试。未确认的临时文件超过一小时会清理。实时会话依赖定期续租，长时间失联后服务端释放资源。
 - **远端中断**时本地仍可保存和回放。恢复后检查待处理和失败数，必要时调整并发。队列在磁盘上保留，启动时会扫描漏排任务。复制完成仍保留本地文件，清理录像也会排队清理远端对象。审核清理范围后再确认。
 - **整盘丢失**时先隔离原节点，保留或恢复 Hydro 的 MongoDB，再用原密钥、远端前缀和服务地址启动替换节点。回放时按数据库里的文件标识和 SHA-256 从远端取回。恢复后抽查不同队伍、时段和两条轨道。未复制完成的分片可能随原盘丢失。单机进程重启和人工节点切换都可能中断实时画面。
-- **回退插件版本**前先保留 MongoDB、录像卷、队列和远端配置。旧插件无法解释中转录像路径。需要恢复到升级前的完整备份，或保留 v2.2 环境供后续回放。
+- **回退插件版本**前先保留 MongoDB、录像卷、队列和远端配置。旧插件无法解释中转录像路径。需要恢复到升级前的完整备份，或保留支持中转的插件环境供后续回放。
 
-本地压力测试将设备在线、实时转发、录像写盘和协议恢复分项验收。现场完整验收还需在目标网络、磁盘和存储账户上按实际码率持续运行，确认待备份队列能清空。详细数据见[验收记录](../verification.md#v220-视频中转与监考)。
+本地压力测试将设备在线、实时转发、录像写盘和协议恢复分项验收。现场完整验收还需在目标网络、磁盘和存储账户上按实际码率持续运行，确认待备份队列能清空。详细数据见[验收记录](verification.md#中转与监考)。
