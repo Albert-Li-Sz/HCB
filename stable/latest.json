@@ -1,0 +1,17 @@
+{
+  "id": "org.hcb.desktop",
+  "version": "0.3.0",
+  "notes": "## 改进\n\n- 启动时自动检查更新。可切换稳定版和预览版、稍后提醒或跳过当前版本。\n- 下载时显示速度和剩余时间，校验完成后由你决定何时安装并重启。\n\n## 问题修复\n\n- 切换通道后清除上一通道的待安装更新，防止误装预览版。\n\n## 破坏性变更\n\n- 旧版 macOS 用户需退出应用，使用 DMG 重新安装一次，之后可使用应用内更新。",
+  "platforms": {
+    "macos-aarch64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.3.0/HCB-Desktop-0.3.0-macos-aarch64.tar.gz",
+      "sha256": "a643e6e7f45017c45958f4df798c887575b11b4d55645c0c01ec1525a94c546e",
+      "size": 20164594
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.3.0/HCB-Desktop-0.3.0-windows-x86_64.zip",
+      "sha256": "dfc092f19889267f1bd86a467ed43e7ffccb558595c06678fddd406f6c3611cb",
+      "size": 19970579
+    }
+  }
+}
