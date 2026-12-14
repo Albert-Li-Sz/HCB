@@ -265,7 +265,7 @@ describe('录像上传的停滞判断与片段去重', () => {
         vi.stubGlobal('XMLHttpRequest', FakeUpload);
         vi.stubGlobal('navigator', { onLine: true });
         FakeUpload.sent = [];
-        FakeUpload.reply = (xhr) => queueMicrotask(() => xhr.respond(200, { id: 'stored' }));
+        FakeUpload.reply = (xhr) => queueMicrotask(() => xhr.respond(200, { id: 'stored', ticket: 'test', url: 'https://relay.example/v1/upload' }));
         const messages: { rid?: string; done?: boolean; reason?: string }[] = [];
         const recorder = new CaptureRecorder({ uploadUrl: '/u', sources: () => ({}), send: (m: typeof messages[number]) => { messages.push(m); return true; }, show() {} });
         try {
@@ -279,10 +279,12 @@ describe('录像上传的停滞判断与片段去重', () => {
                 ['requests', 'wa', { ...window, rid: 'wa', windowStartMs: t + 1000, windowEndMs: t + 6000, priority: 2 }],
                 ['requests', 'ac', { ...window, rid: 'ac', windowStartMs: t + 4000, windowEndMs: t + 9000, priority: 1 }],
             ]);
-            Object.assign(recorder, { db, settings: { clips: { enabled: true } }, teamUid: 1, binding: 'd:1', deviceId: 'd', begin: 0, end: Infinity });
+            Object.assign(recorder, { db, viaRelay: true, settings: { clips: { enabled: true } }, teamUid: 1, binding: 'd:1', deviceId: 'd', begin: 0, end: Infinity });
             await recorder.tick();
             await recorder.tick();
-            expect(FakeUpload.sent).toHaveLength(1);
+            expect(FakeUpload.sent).toHaveLength(3); // authorize, one media upload, commit
+            expect(FakeUpload.sent.filter(body => body instanceof Blob)).toHaveLength(1);
+            expect((FakeUpload.sent[0] as FormData).has('file')).toBe(false);
             expect((FakeUpload.sent[0] as FormData).get('rid')).toBe('ac');
             expect(db.stores.segments.get('seg').uploaded).toBe(true);
             expect(db.stores.jobs.size).toBe(0);

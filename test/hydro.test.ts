@@ -35,6 +35,7 @@ vi.mock('hydrooj', () => {
     const names = ['ACCEPTED', 'WRONG_ANSWER', 'COMPILING', 'WAITING', 'JUDGING', 'TIME_LIMIT_EXCEEDED', 'MEMORY_LIMIT_EXCEEDED', 'RUNTIME_ERROR', 'SYSTEM_ERROR', 'COMPILE_ERROR', 'FETCHED', 'OUTPUT_LIMIT_EXCEEDED', 'ETC', 'CANCELED', 'HACKED', 'FORMAT_ERROR', 'IGNORED'];
     return {
         ObjectId, Handler, ConnectionHandler, Schema: { object: schema, boolean: schema, number: schema, string: schema, array: schema },
+        requireSudo: () => {},
         param: () => () => {},
         Types: { ObjectId: [(value: any) => new ObjectId(value)], Boolean: [(value: unknown) => value === true || value === 'true'], String: [(value: unknown) => String(value)] },
         STATUS: Object.fromEntries(names.map((name, index) => [`STATUS_${name}`, index + 1])),
@@ -284,6 +285,20 @@ describe('Hydro 数据与权限', () => {
         await removeRetiredCertificates(db);
         for (const name of retired) expect(tables.get(name)?.size, name).toBe(0);
         for (const name of retained) expect([...tables.get(name)!.values()], name).toEqual(records);
+    });
+
+    it('Relay 仅站点管理员可操作，失败的配对不回显 Token', async () => {
+        const app = setup(); await app.init();
+        const admin = app.route('manage_hcb_relay');
+        admin.user._id = 0;
+        await expect(admin.prepare()).rejects.toThrow('PrivilegeError');
+        admin.user._id = 10;
+        await admin.prepare();
+        admin.request.body = { token: 'secret-do-not-return' };
+        await admin.post();
+        expect(admin.response.status).toBe(400);
+        expect(JSON.stringify(admin.response.body)).not.toContain(admin.request.body.token);
+        expect(admin.response.body.error).toContain('配对');
     });
 
     it('系统管理：用户配置排在“导入用户”下方，评测机控制保留，移除重测和计时补偿', async () => {

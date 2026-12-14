@@ -2,11 +2,11 @@
 
 媒体机按需部署，负责在评测结束后合成 Reaction。HCB Relay 负责转发和存储录像。只使用监考或实时导播时，无需部署媒体机。
 
-在 Hydro 比赛侧边栏打开 **反应视频与渲染 → 媒体机**，为这台机器创建连接，复制完整连接码。每个节点使用自己的连接码，管理员可以单独轮换或撤销。HCB v0.2.1 的插件为 2.2.1，配套媒体机镜像沿用 1.4.3。升级后继续使用现有连接码。下面的命令都在负责合成视频的电脑上执行。
+在 Hydro 比赛侧边栏打开 **反应视频与渲染 → 媒体机**，为这台机器创建连接，复制完整连接码。每个节点使用自己的连接码，管理员可以单独轮换或撤销。新录像需先[接入 HCB Relay](../docs/relay.md)，媒体机须能访问 Hydro 和 Relay 两个地址。配套媒体机镜像沿用 1.4.3。升级后继续使用现有连接码。下面的命令都在负责合成视频的电脑上执行。
 
 ## 配置连接
 
-![HCB 媒体机连接与运行状态](https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/images/media-worker/media-worker.png)
+![HCB 媒体机连接与运行状态](https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/docs/images/media-worker/media-worker.png)
 
 进入部署目录，用文本编辑器创建 `.env`。将下面等号右侧替换成管理页复制的完整连接码，然后保存。Linux 和 macOS 上执行 `chmod 600 .env`。
 
@@ -19,12 +19,12 @@ HYDRO_MEDIA_CONNECTION=hydro-reactions:在这里粘贴完整连接码
 Linux amd64 和 arm64 可以使用同一版本标签。在含 `.env` 的目录运行：
 
 ```sh
-curl -fL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/media-worker.compose.yaml -o compose.yaml
+curl -fL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/docs/media-worker.compose.yaml -o compose.yaml
 docker compose pull
 docker compose up -d
 ```
 
-回到比赛管理页刷新「媒体机心跳」即可确认上线。[录制与回放](https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/usage.md#录制与反应视频) · [Compose 配置](https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/media-worker.compose.yaml)
+回到比赛管理页刷新「媒体机心跳」即可确认上线。[录制与回放](https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md#录制与反应视频) · [Compose 配置](https://github.com/Albert-Li-Sz/HCB/blob/main/docs/media-worker.compose.yaml)
 
 ## 离线部署
 
@@ -49,7 +49,7 @@ sha256sum -c "hcb-media-$arch.tar.sha256" &&
 
 ## 从源码构建或本机运行
 
-在 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/tree/v0.2.1/media-worker) 的仓库根目录运行下列命令。打包脚本需要 Git、Python 3.12 和网络，用于拉取指定版本的上游源码。准备好 `.env` 后在解压目录运行 `docker compose up -d --build`。
+在 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/tree/main/media-worker) 的仓库根目录运行下列命令。打包脚本需要 Git、Python 3.12 和网络，用于拉取指定版本的上游源码。准备好 `.env` 后在解压目录运行 `docker compose up -d --build`。
 
 ```bash
 python3 media-worker/package.py hcb-media-source.tar.gz

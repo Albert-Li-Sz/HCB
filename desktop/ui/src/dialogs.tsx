@@ -1,4 +1,4 @@
-import { Clipboard, computed, keymap, platform, signal, Text, View } from 'nsh'
+import { Clipboard, computed, openUrl, Scroll, keymap, platform, signal, Text, View } from 'nsh'
 import { Dialog, Input } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import {
@@ -185,6 +185,7 @@ function Explain(props: { s: Store }) {
       resume: '开始接单',
       stop: '停止后台并退出',
       install: '安装并重启',
+      update: '',
       commands: '',
       '': '',
     })[s.modal()]
@@ -256,7 +257,30 @@ export function Popup(props: { s: Store }) {
       <If when={s.modal() === 'commands'}>
         <Palette s={s} />
       </If>
-      <If when={s.modal() !== 'commands'}>
+      <If when={s.modal() === 'update'}>
+        <View style={{ padding: 12, gap: 16 }}>
+          <H2>{'发现新版本  V' + (s.update()?.version || '')}</H2>
+          <Small>{'当前 V' + s.version + '   ·   ' + (s.channel() === 'preview' ? '预览版' : '稳定版')}</Small>
+          <Scroll style={{ maxHeight: 220 }}>
+            <Text class="text-foreground" style={{ fontSize: 14, lineHeight: 22 }}>
+              {s.update()?.notes || '请到 GitHub 发布页查看版本说明。'}
+            </Text>
+          </Scroll>
+          <Small>{s.update()?.canInstall ? '下载完成后，由你决定何时安装和重启。' : '请从发布页下载适用于本机的安装包。'}</Small>
+          <View style={{ ...row, gap: 8 }}>
+            <Btn id="update-skip" label="跳过此版本" press={() => void s.skipVersion()} />
+            <View style={fill} />
+            <Btn id="update-later" label="稍后提醒" press={() => s.open('')} />
+            <Btn id="update-download" primary label={s.update()?.canInstall ? '下载更新' : '打开发行页'}
+              press={() => {
+                s.go('updates')
+                if (s.update()?.canInstall) void s.download()
+                else void openUrl('https://github.com/Albert-Li-Sz/HCB/releases').catch(() => s.say('无法打开发行页'))
+              }} />
+          </View>
+        </View>
+      </If>
+      <If when={s.modal() !== 'commands' && s.modal() !== 'update'}>
         <Explain s={s} />
       </If>
     </Dialog>

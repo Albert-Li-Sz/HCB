@@ -303,6 +303,17 @@ export class CaptureRelay {
 
     private bridge?: VideoBridge;
     constructor(private bus: (envelope: CaptureEnvelope) => void) {
+        this.refreshConnection();
+    }
+    refreshConnection() {
+        this.bridge?.dispose();
+        for (const device of this.devices.values()) device.close(4005, '视频中转配置已更新，请重新连接');
+        for (const viewer of this.viewers.values()) viewer.close(4005, '视频中转配置已更新，请重新连接');
+        this.devices.clear();
+        this.viewers.clear();
+        this.deviceSessions.clear();
+        this.viewerSessions.clear();
+        this.bridge = undefined;
         if (relayEnabled()) this.bridge = new VideoBridge(
             (device, message) => this.devices.get(device)?.send(message),
             (viewer, message) => { if (message.type === 'ended') this.deviceSessions.delete(String(message.session)); this.toViewer(viewer, message); },

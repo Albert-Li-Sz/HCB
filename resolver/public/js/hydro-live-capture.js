@@ -184,7 +184,7 @@ function renderSwitch() {
     const link = state.relay;
     const details = [['采集状态', enabled ? '已启用 ' : '未启用 ', toggle],
         ['使用范围', state.settings.monitorOnly ? '仅监考 · 禁止录像和公开画面' : state.settings.allowBroadcast === false ? '禁止公开画面' : '按本场直播与录像授权'],
-        ['视频链路', !link?.enabled ? 'WebRTC 直连' : link.missing ? tag('缺少中转配置 · 本场禁止直连', 'bad') : link.online ? '视频中转在线' : tag('中转离线 · 等待重连', 'bad')]];
+        ['视频链路', !link?.enabled ? 'WebRTC 直连 · 录制需接入 HCB Relay' : link.missing ? tag('缺少中转配置 · 本场禁止直连', 'bad') : link.online ? '视频中转在线' : tag('中转离线 · 等待重连', 'bad')]];
     if (link?.online) {
         details.push(['中转节点', `上行 ${link.publishers} 路 · 观看 ${link.viewers} 路 · 可用 ${(Math.max(0, link.free - link.reserve) / 2 ** 30).toFixed(1)} GiB`]);
         details.push(['录像备份', link.remote ? `已校验 ${link.replicated} 份 · 待处理 ${link.pending} 份 · 失败待重试 ${link.failed} 份` : '中转本地保存']);
@@ -259,7 +259,7 @@ function renderSettings() {
             fieldCells('摄像头帧率', choice('webcamFps', [[5, '5 帧'], [10, '10 帧'], [15, '15 帧'], [30, '30 帧']])),
             fieldCells('STUN / TURN（每行一个）', ice),
         ], '采集设置'),
-        el('a', { class: 'button', href: 'https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/usage.md#部署和验证-stun', target: '_blank', rel: 'noopener noreferrer', text: 'STUN 部署教程' }),
+        el('a', { class: 'button', href: 'https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md#部署和验证-stun', target: '_blank', rel: 'noopener noreferrer', text: 'STUN 部署教程' }),
         saved, retry, reload,
     );
 }

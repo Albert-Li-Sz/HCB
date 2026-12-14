@@ -2,7 +2,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  readFileSync,
+  readlinkSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -14,7 +14,7 @@ import { arch, buildWorker, config, desktop, dirs, dist, nsh, platform, read, ru
 if (!['windows', 'macos'].includes(platform) || !arch || (platform === 'windows' && arch !== 'x86_64')) {
   throw Error('Build on macOS (Apple silicon or Intel) or Windows x64.')
 }
-const { id, version, name } = config
+const { version, name } = config
 const stem = 'HCB-Desktop-' + version + '-' + platform + '-' + (arch === 'arm64' ? 'aarch64' : arch)
 const bundled = buildWorker()
 const packaging = path.join(desktop, 'packaging')
@@ -43,50 +43,22 @@ function mac() {
   const archive = path.join(dist, stem + '.tar.gz')
   run('tar', ['-czf', archive, '-C', out, bundle], desktop, { env: { ...process.env, COPYFILE_DISABLE: '1' } })
   if (!read('tar', ['-tzf', archive]).includes('/MacOS/' + worker)) throw Error('Missing print worker')
-  // The disk image is drag-and-drop. The Installer wizard uses the current
-  // user's Applications directory so the app can replace itself on update.
   const payload = dirs(path.join(stage, 'payload'))
   run('ditto', [app, path.join(payload, bundle)])
-  const plist = path.join(stage, 'components.plist')
-  run('pkgbuild', ['--analyze', '--root', payload, plist])
-  run('plutil', ['-replace', '0.BundleIsRelocatable', '-bool', 'NO', plist])
-  const component = path.join(stage, 'HCB.pkg')
-  run('pkgbuild', [
-    '--root',
-    payload,
-    '--component-plist',
-    plist,
-    '--scripts',
-    path.join(packaging, 'scripts'),
-    '--identifier',
-    id,
-    '--version',
-    version,
-    '--install-location',
-    '/Applications',
-    component,
-  ])
-  const layout = path.join(stage, 'installer.xml')
-  const resources = dirs(path.join(stage, 'resources'))
-  for (const file of ['Welcome.html', 'Complete.html'])
-    copyFileSync(path.join(packaging, file), path.join(resources, file))
-  writeFileSync(
-    layout,
-    readFileSync(path.join(packaging, 'installer.xml'), 'utf8').replace('@VERSION@', version).replace('@ARCH@', arch),
-  )
-  const installer = path.join(dist, stem + '.pkg')
-  run('productbuild', ['--distribution', layout, '--resources', resources, '--package-path', stage, installer])
-  const verify = path.join(stage, 'verify')
-  run('pkgutil', ['--expand-full', installer, verify])
-  const choices = read('installer', ['-showChoicesXML', '-pkg', installer, '-target', 'CurrentUserHomeDirectory'])
-  if (!choices.includes('<string>hcb</string>')) throw Error('Installer missing HCB destination')
-  const installed = path.join(verify, 'HCB.pkg', 'Payload', bundle)
-  run('codesign', ['--verify', '--deep', '--strict', installed])
-  if (sha(path.join(installed, 'Contents', 'MacOS', worker)) !== sha(bin)) throw Error('Unexpected worker in package')
   symlinkSync('/Applications', path.join(payload, 'Applications'))
   const image = path.join(dist, stem + '.dmg')
   run('hdiutil', ['create', '-ov', '-volname', name, '-format', 'UDZO', '-srcfolder', payload, image])
   run('hdiutil', ['verify', image])
+  const mount = dirs(path.join(stage, 'verify'))
+  run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, image])
+  try {
+    const installed = path.join(mount, bundle)
+    run('codesign', ['--verify', '--deep', '--strict', installed])
+    if (readlinkSync(path.join(mount, 'Applications')) !== '/Applications') throw Error('Invalid drop target')
+    if (sha(path.join(installed, 'Contents', 'MacOS', worker)) !== sha(bin)) throw Error('Unexpected worker in DMG')
+  } finally {
+    run('hdiutil', ['detach', mount])
+  }
   const direct = path.join(dist, bundle)
   rmSync(direct, { recursive: true, force: true })
   cpSync(app, direct, { recursive: true, verbatimSymlinks: true })
@@ -119,7 +91,7 @@ function windows() {
 if (platform === 'macos') mac()
 else windows()
 const checksums = readdirSync(dist)
-  .filter((f) => f.startsWith(stem))
+  .filter((f) => f.startsWith(stem) && /\.(?:tar\.gz|dmg|exe|zip)$/.test(f))
   .sort()
   .map((f) => sha(path.join(dist, f)) + '  ' + f)
 writeFileSync(path.join(dist, 'SHA256SUMS-' + platform + '-' + arch + '.txt'), checksums.join('\n') + '\n')

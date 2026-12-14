@@ -61,7 +61,7 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
     }
     function message(d: CaptureDevice, msg: any) {
         if (msg.type === 'clock') { send(d._id, { type: 'clock', serverTime: Date.now(), clientTime: msg.clientTime }); return true; }
-        if (msg.type === 'test-request') { if (config().monitorOnly) return true; start({ kind: 'device', deviceIds: [d._id] }); return true; }
+        if (msg.type === 'test-request') { if (config().monitorOnly || !relayEnabled()) return true; start({ kind: 'device', deviceIds: [d._id] }); return true; }
         if (msg.type === 'test-report') {
             const t = reports.get(msg.testId);
             if (!t || !t.targets.includes(d._id) || t.endedAt) return true;
@@ -113,7 +113,7 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
                     parts.push(chunk);
                 }
                 const form = await new Response(Buffer.concat(parts), { headers: { 'Content-Type': req.headers['content-type'] || '' } }).formData();
-                const blob = form.get('file') as File;
+                if (!relayEnabled()) return json({ error: '录像需要 HCB Relay' }, 409);
                 const kind = String(form.get('kind')), stream = String(form.get('stream')), assigned = uidOf(device);
                 const teamUid = assigned ?? 0;
                 if ((assigned === undefined && kind !== 'test') || Number(form.get('teamUid')) !== teamUid || form.get('deviceId') !== device._id) return json({ error: '设备绑定已改变' }, 403);
@@ -123,17 +123,16 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
                 if (kind === 'clip' && clips.get(rid)?.teamUid !== teamUid) return json({ error: '片段不属于该队' }, 403);
                 if (config().monitorOnly) return json({ error: '仅监考模式' }, 403);
                 const stage = form.get('relayStage');
-                const transfer = relayEnabled() ? recordingTransfer([base, device._id, teamUid, kind, stream, startAt, endAt, rid, testId],
-                    Number(form.get('bytes')), String(form.get('mime')), stage === 'commit' ? form.get('ticket') : undefined) : null;
-                if (transfer && stage === 'begin') return json(uploadGrant(transfer));
-                if (!transfer && (!blob || !['video/webm', 'video/mp4'].includes(blob.type))) return json({ error: '录像格式无效' }, 415);
-                const file = transfer ? Buffer.alloc(0) : Buffer.from(await blob.arrayBuffer());
-                const bytes = transfer?.bytes ?? file.length;
+                if (stage !== 'begin' && stage !== 'commit') return json({ error: '请通过 Relay 上传' }, 409);
+                const transfer = recordingTransfer([base, device._id, teamUid, kind, stream, startAt, endAt, rid, testId],
+                    Number(form.get('bytes')), String(form.get('mime')), stage === 'commit' ? form.get('ticket') || '' : undefined);
+                if (stage === 'begin') return json(uploadGrant(transfer));
+                const file = Buffer.alloc(0), bytes = transfer.bytes;
                 const id = createHash('sha256').update([kind, stream, testId, form.get('sourceKind'), teamUid, startAt].join('/')).digest('hex');
                 if (!segments.has(id)) {
                     if (segments.size >= 100 || [...segments.values()].reduce((n, r) => n + r.bytes, bytes) > 256 * 1024 * 1024) return json({ error: '预览缓存已满' }, 507);
-                    const storedPath = transfer ? await sealRecording(transfer) : undefined;
-                    segments.set(id, { id, kind, stream, teamUid, startAt, endAt, bytes, file, path: storedPath, mime: transfer?.mime ?? blob.type, testId, quality: uploadedRecordingQuality(form.get('quality')) });
+                    const storedPath = await sealRecording(transfer);
+                    segments.set(id, { id, kind, stream, teamUid, startAt, endAt, bytes, file, path: storedPath, mime: transfer.mime, testId, quality: uploadedRecordingQuality(form.get('quality')) });
                     if (testId) reports.get(testId)?.series.push({ at: Date.now(), bytes, mbps: bytes * 8 / 1e6, writeMBps: 0 });
                 }
                 if (rid && !clips.get(rid).streams[stream].segments.includes(id)) clips.get(rid).streams[stream].segments.push(id);
@@ -162,6 +161,7 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
             }
             const body = await readBody(req), payload = JSON.parse(body.payload || '{}');
             if (url === endpoint && body.operation === 'estimate') return json(plan(normalizeRecording(payload.recording, config().recording, config())));
+            if (url === testUrl && !relayEnabled()) return json({ error: '录像需要 HCB Relay' }, 409);
             if (url === testUrl && body.operation === 'start') return config().monitorOnly ? json({ error: '仅监考模式不允许录像自检' }, 403) : json(start(payload));
             if (url === testUrl && body.operation === 'storage' && relayEnabled()) return json({ storage: await relayRequest('probe') });
             if (url === testUrl && body.operation === 'storage') return json({ error: '存储读写测试需在 Hydro 环境运行' }, 400);

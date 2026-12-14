@@ -748,8 +748,12 @@ async function interactions(browser, base) {
             const seat = info.devices.find((d) => d.teamId === '1');
             return !seat?.online ? 'disconnected' : seat.streams.includes('screen') ? 'recording' : 'connected';
         };
-        await recordingWorkflow(manage, device, context, base, contest);
-        if (relayTest) {
+        if (!relayTest) {
+            check('direct', await device.locator('#record-test').isHidden(), 'self-recording requires Relay');
+            const denied = await context.request.post(base + contest + '/live/capture/tests', { data: { operation: 'start', payload: '{}' } });
+            check('direct', denied.status() === 409, 'trial recording must be refused without Relay');
+        } else {
+            await recordingWorkflow(manage, device, context, base, contest);
             const stats = await relayTest.status();
             check('relay', stats.uploaded > 0, 'no media reached relay disk');
             console.log('Relay received', stats.uploaded, 'bytes');

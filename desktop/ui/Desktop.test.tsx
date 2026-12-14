@@ -1,5 +1,5 @@
 import { test, open, expect } from 'nsh/test'
-import { activity, blank, blockUpdate, createStore, subset, type Job } from './src/model'
+import { checkDue, activity, blank, blockUpdate, createStore, subset, type Job } from './src/model'
 
 const job: Job = {
   kind: 'document',
@@ -10,6 +10,34 @@ const job: Job = {
   state: 'report',
   detail: '',
 }
+
+test('updater keeps channels separate, including pending downloads', async () => {
+  const channels: string[] = []
+  let installs = 0
+  const s = createStore(async () => '', {
+    async check(channel) {
+      channels.push(channel)
+      return { version: '0.4.0-beta.1', canInstall: true, shell: true, url: '' }
+    },
+    async download() {},
+    async install() { installs++ },
+  })
+  expect(s.autoCheck()).toBe(true)
+  expect(checkDue(100, 100 + 43199999)).toBe(false)
+  expect(checkDue(100, 100 + 43200000)).toBe(true)
+  await s.check()
+  expect(s.stage()).toBe('failed')
+  await s.changeChannel()
+  expect(s.modal()).toBe('update')
+  s.open('')
+  expect(s.stage()).toBe('found')
+  await s.download()
+  expect(s.stage()).toBe('downloaded')
+  await s.changeChannel()
+  await s.install()
+  expect(installs).toBe(0)
+  expect(channels).toEqual(['stable', 'preview', 'stable'])
+})
 
 test('filters, time boundaries and safe update rules', () => {
   const ready = { ...blank(), connected: true, paused: false }
@@ -33,7 +61,7 @@ test('signed update path refuses active service, handles errors and restores the
     },
     {
       async check() {
-        return { version: '0.3.0', canInstall: true, url: '', shell: true }
+        return { version: '0.3.1', canInstall: true, url: '', shell: true }
       },
       async download(progress) {
         progress({ received: 4, total: 8 })
@@ -64,7 +92,7 @@ test('failed verification never stops local printing', async () => {
     },
     {
       async check() {
-        return { version: '0.3.0', canInstall: true, url: '', shell: true }
+        return { version: '0.3.1', canInstall: true, url: '', shell: true }
       },
       async download() {
         throw Error('verification failed')
@@ -110,8 +138,15 @@ for (const [width, height] of [
       await app.press('id:close')
       await app.press('id:nav-settings')
       await app.press('id:check')
-      await app.waitFor('下载更新')
+      await app.waitFor('id:update-skip')
+      await app.press('id:update-skip')
       await app.press('id:check')
+      await app.waitFor('id:update-later')
+      await app.press('id:update-later')
+      await app.waitFor('下载更新')
+      await app.press('id:preview')
+      await app.waitFor('id:update-download')
+      await app.press('id:update-download')
       await app.waitFor('安装并重启')
       await app.press('id:check')
       await app.press('id:cancel')

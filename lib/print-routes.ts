@@ -484,7 +484,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
 
     const text = (value: unknown, max: number) => String(value ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 
-    class PairHandler extends ClientBase {
+    class HcbPrintPairHandler extends ClientBase {
         exchanging = true;
         async post() {
             const token = newPrintToken();
@@ -702,7 +702,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
 
     ctx.Route('manage_xcpcio_printers', '/manage/xcpcio-printers', PrintersHandler);
     ctx.Route('manage_xcpcio_printers_data', '/manage/xcpcio-printers/data', PrintersDataHandler);
-    ctx.Route('xcpcio_print_pair', '/xcpcio-print/:sid/pair', PairHandler);
+    ctx.Route('xcpcio_print_pair', '/xcpcio-print/:sid/pair', HcbPrintPairHandler);
     ctx.Route('xcpcio_print_start', '/xcpcio-print/:sid/start', StartHandler);
     ctx.Route('xcpcio_print_check', '/xcpcio-print/:sid/check', CheckHandler);
     ctx.Route('xcpcio_print_heartbeat', '/xcpcio-print/:sid/heartbeat', HeartbeatHandler);

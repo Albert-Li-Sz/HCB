@@ -1,6 +1,6 @@
 // 画面采集 on a contestant computer: captures the screen and the webcam once, and sends them to
 // whoever Hydro lets watch (the OBS overlay, the director, the management page). The video goes
-// straight to the viewer over WebRTC; Hydro only passes the handshake.
+// through Relay when paired, otherwise directly to the viewer.
 const runtime = JSON.parse(document.getElementById('capture-runtime').textContent);
 const $ = (id) => document.getElementById(id);
 const socketUrl = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${runtime.ws}`;
@@ -28,8 +28,8 @@ const recorderOptions = {
             backlogBytes ? `待上传 ${(backlogBytes / 1048576).toFixed(1)} MB（${backlogSeconds} 秒）` : '', error || ''].filter(Boolean);
         const message = text.join(' · ');
         if ($('record-status').textContent !== message) $('record-status').textContent = message;
-        $('record-test').hidden = !!state.profile?.monitorOnly;
-        $('record-test').disabled = !!state.profile?.monitorOnly || !state.connected || !supported || testing || !(state.screen || state.webcam);
+        $('record-test').hidden = !state.profile?.viaRelay || !!state.profile?.monitorOnly;
+        $('record-test').disabled = !state.profile?.viaRelay || !!state.profile?.monitorOnly || !state.connected || !supported || testing || !(state.screen || state.webcam);
     },
 };
 /** The contest's STUN/TURN servers, and Hydro's own STUN server on the host this page came from. */

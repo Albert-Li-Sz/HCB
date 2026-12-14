@@ -18,7 +18,7 @@ import {
     type CaptureStream, captureStreams, defaultCaptureSettings, isCaptureOnline, newCaptureSecret, normalizeCaptureSettings, normalizeDeviceInput,
     participantDeviceId, readCaptureSettings, streamAllowed, boardSealed,
 } from './capture';
-import { relayEnabled, relayStatus, relayTransport } from './video-relay';
+import { assertRecordingRelay, onRelayChanged, relayEnabled, relayStatus, relayTransport } from './video-relay';
 import { startStunServer } from './stun';
 import type { MediaType } from './types';
 
@@ -72,7 +72,14 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     });
     const broadcast = (envelope: CaptureEnvelope) => ctx.broadcast('xcpcio/live-capture', envelope);
     const relay = new CaptureRelay(broadcast);
-    if (relayEnabled()) ctx.effect(() => () => relay.dispose());
+    ctx.effect(() => {
+        const unsubscribe = onRelayChanged(() => {
+            mediaCache.clear();
+            promptCache.clear();
+            relay.refreshConnection();
+        });
+        return () => { unsubscribe(); relay.dispose(); };
+    });
     if (helpers.stunPort) ctx.effect(() => startStunServer(helpers.stunPort, (message) => console.warn(`[xcpcio capture] ${message}`)));
     const stunPort = helpers.stunPort;
     ctx.on('xcpcio/live-capture', (envelope: CaptureEnvelope) => {
@@ -89,8 +96,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             allowBroadcast: settings.allowBroadcast !== false && featureEnabled(tdoc, 'live'),
             screenDuringContest: settings.screenDuringContest && featureEnabled(tdoc, 'live'),
             recording: { ...recording,
-                archive: { ...recording.archive, enabled: recording.archive.enabled && featureEnabled(tdoc, 'recording') },
-                clips: { ...recording.clips, enabled: recording.clips.enabled && featureEnabled(tdoc, 'reactions') },
+                archive: { ...recording.archive, enabled: relayEnabled() && recording.archive.enabled && featureEnabled(tdoc, 'recording') },
+                clips: { ...recording.clips, enabled: relayEnabled() && recording.clips.enabled && featureEnabled(tdoc, 'reactions') },
             } };
     }
 
@@ -159,6 +166,12 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const edited = input && typeof input === 'object' ? Object.keys(input) : [];
             checkRevision(Object.fromEntries(Object.entries(previous).filter(([key]) => edited.includes(key))), base);
             const settings = normalizeCaptureSettings(input, previous);
+            const newRecording = (settings.recording.archive.enabled && !previous.recording.archive.enabled)
+                || (settings.recording.clips.enabled && !previous.recording.clips.enabled);
+            if (newRecording || (settings.enabled && (settings.recording.archive.enabled || settings.recording.clips.enabled))) {
+                try { await assertRecordingRelay(); }
+                catch (e) { throw new CaptureError((e as Error).message, 503); }
+            }
             const fields = { settings, updatedAt: new Date(), updatedBy: uid,
                 ...(relayEnabled() && settings.enabled ? { relayRequired: true } : {}) };
             if (doc) {
@@ -429,6 +442,10 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             if (this.closed) return;
             // The capture page shows the reason (the socket closes with it) and tries again later.
             if (settings.relayMissing) throw new CaptureError('本场必须经过视频中转，请联系管理员恢复配置', 503);
+            if (settings.recording.archive.enabled || settings.recording.clips.enabled) {
+                try { await assertRecordingRelay(); }
+                catch (e) { throw new CaptureError((e as Error).message, 503); }
+            }
             if (!settings.enabled) throw new CaptureError('本场比赛尚未启用画面采集，启用后会自动连接', 403);
             this.deviceId = doc._id;
             this.recordingContest = tdoc;

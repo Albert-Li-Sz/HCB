@@ -385,6 +385,13 @@ function showTests(panel, state, data) {
     };
     const refresh = async () => { try { renderReports(await get({}, tests)); } catch (error) { notify(message, error.message, true); } };
     renderReports(data);
+    if (!state.relay?.online) {
+        panel.replaceChildren(group('录像测试', detailTable([
+            ['HCB Relay', state.relay?.enabled ? '连接异常，等待重连' : '未接入，实时观看可直连'],
+            ['试录和存储测试', '请联系系统管理员连接视频中转，然后刷新本页。'],
+        ], '录像测试条件')), message, group('测试报告', button('刷新报告', refresh), reports));
+        return refresh;
+    }
     panel.replaceChildren(group('设备自检', helpTip('设备自检', '按当前画质试录并上传各路视频，约 30 秒。留空时测试全部在线设备。'),
         toolbar(...selected.map(([, label]) => label)), button('开始设备自检', () => run('start', { kind: 'device', deviceIds: selected.filter(([, , check]) => check.checked).map(([id]) => id) }))),
     group('全场压力测试', detailTable([fieldCells('测试时长 / 分钟', minutes), fieldCells('每队模拟提交间隔 / 秒', interval), fieldCells('方式', mode)], '压力测试参数'),

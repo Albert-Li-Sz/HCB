@@ -7,7 +7,7 @@ import {
     clipPriority, clipWindow, estimateRecording, missingIntervals, inScope, normalizeRecording, presets, uploadedRecordingQuality, RecordingError,
     teamStorageLimit, type Measured, type SourceName, type StreamName,
 } from './recording';
-import { inspectSegment, RecordingStore, serveRecordingMedia, type Clip, type Segment } from './recording-store';
+import { RecordingStore, serveRecordingMedia, type Clip, type Segment } from './recording-store';
 import { probeRecordingStorage, recordingTests } from './recording-tests';
 
 interface Hooks extends CaptureHelpers {
@@ -181,21 +181,19 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
                 if (!t || startAt < t.startedAt - 15000) throw new RecordingError('测试未启动或已结束', 410);
                 extra.testId = a.testId; extra.sourceKind = a.sourceKind;
             }
-            const file = this.request.files?.file;
             if (settings.monitorOnly) throw new RecordingError('仅监考模式不允许上传录像', 403);
-            const direct = relayEnabled();
-            if (direct && !['begin', 'commit'].includes(a.relayStage)) throw new RecordingError('请刷新采集页，改由视频中转保存录像', 409);
-            const transfer = direct ? recordingTransfer(
+            if (!relayEnabled()) throw new RecordingError('请先接入 HCB Relay，Hydro 不接收录像文件', 409);
+            if (!['begin', 'commit'].includes(a.relayStage)) throw new RecordingError('请刷新采集页，改由视频中转保存录像', 409);
+            const transfer = recordingTransfer(
                 [contestKey, device._id, teamUid, kind, s, startAt, endAt, clip?.rid || '', extra.testId || '', extra.sourceKind || ''],
                 Number(a.bytes), String(a.mime), a.relayStage === 'commit' ? a.ticket ?? '' : undefined,
-            ) : null;
-            if (transfer && a.relayStage === 'begin') { this.response.body = uploadGrant(transfer); return; }
-            if (!transfer && !file?.filepath) throw new RecordingError('请选择录像段');
-            const { bytes, mime, extension } = transfer ? { ...transfer, extension: '' } : await inspectSegment(file!.filepath, file!.mimetype || '');
+            );
+            if (a.relayStage === 'begin') { this.response.body = uploadGrant(transfer); return; }
+            const { bytes, mime } = transfer;
             const limit = kind === 'test' ? undefined : teamStorageLimit(settings.recording, (+tdoc.endAt - +tdoc.beginAt) / 1000, settings.webcam);
             const quality = uploadedRecordingQuality(a.quality);
             const begin = performance.now();
-            const result = await store.save({ contestKey, device: device._id, teamUid: teamUid ?? 0, kind, stream: s, startAt, endAt, bytes, mime, ...extra, ...(quality ? { quality } : {}) }, transfer ?? file!.filepath, extension, limit);
+            const result = await store.save({ contestKey, device: device._id, teamUid: teamUid ?? 0, kind, stream: s, startAt, endAt, bytes, mime, ...extra, ...(quality ? { quality } : {}) }, transfer, limit);
             if (clip) await store.clips.updateOne({ _id: clip._id, state: { $in: ['requested', 'missing'] } }, { $set: { state: 'uploading' } });
             if (kind === 'test' && result.created) {
                 const at = Math.floor(now / 1000), testId = extra.testId!;

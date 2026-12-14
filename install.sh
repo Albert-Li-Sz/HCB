@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-# Hydro's standard installation puts Node.js and PM2 in the Nix profile.
-if [[ -d "$HOME/.nix-profile/bin" ]]; then
-    export PATH="$PATH:$HOME/.nix-profile/bin"
+umask 077
+export PATH="$PATH:$HOME/.nix-profile/bin"
+command -v node >/dev/null || { echo '请使用 Hydro 的运行账号，加载 Node.js 22+ 环境。' >&2; exit 1; }
+# A local release runs its own manager. A single downloaded script also works via curl | bash.
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]:-}" ]]; then
+    root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    if [[ -f "$root/scripts/manage-addon.mjs" && -f "$root/package.json" ]]; then
+        exec node "$root/scripts/manage-addon.mjs" "$@"
+    fi
 fi
-if ! command -v node >/dev/null 2>&1; then
-    echo '请先加载 Hydro 的运行环境，确保 Node.js 22+ 和 hydrooj 命令可用。' >&2
-    exit 1
-fi
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-exec node "$script_dir/scripts/manage-addon.mjs" "$@"
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/scripts"
+for script in manage-addon.mjs backup-addon.mjs; do
+    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/scripts/$script" -o "$tmp/scripts/$script"
+done
+case " $* " in
+    *" install "*|*" upgrade "*|*" status "*|*" rollback "*|*" uninstall "*|*" --help "*|*" -h "*)
+        node "$tmp/scripts/manage-addon.mjs" "$@" ;;
+    *) node "$tmp/scripts/manage-addon.mjs" "$@" </dev/tty ;;
+esac

@@ -1,6 +1,7 @@
 .capture-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .875rem; }
 .capture-tiles figure { margin: 0; }
 .capture-tiles video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
+.capture-device #record-test[hidden] { display: none !important; }
 .capture-window .main { padding-block: 1rem; }
 
 /* Management page */

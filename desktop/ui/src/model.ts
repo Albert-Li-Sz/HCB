@@ -78,6 +78,7 @@ export type Popup =
   | 'sample'
   | 'stop'
   | 'disconnect'
+  | 'update'
   | 'install'
   | 'resume'
   | ''
@@ -131,13 +132,17 @@ export function blockUpdate(v: Snapshot): string {
   if (v.jobs.some(pending)) return '还有任务需要回报或核对，请先到任务页处理。'
   return ''
 }
+type Channel = 'stable' | 'preview'
+export function checkDue(last: number, now: number) {
+  return !last || last > now || now - last >= 12 * 3600 * 1000
+}
 export interface Updates {
-  check(): Promise<AppUpdate | null>
+  check(channel: Channel): Promise<AppUpdate | null>
   download(progress: (p: { received: number; total?: number | null }) => void): Promise<void>
   install(): Promise<void>
 }
 const nativeUpdates: Updates = {
-  check: () => checkForUpdate({ locale: 'zh-CN' }),
+  check: (channel) => checkForUpdate({ locale: 'zh-CN', channel }),
   download: (progress) => downloadUpdate(progress),
   install: () => installAndRestart(),
 }
@@ -161,12 +166,14 @@ export function createStore(
     toast = signal(''),
     theme = signal<Theme>('system')
   const startup = signal<boolean | null>(null),
-    autoCheck = signal(false)
+    autoCheck = signal(true),
+    channel = signal<Channel>('stable'),
+    transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.2.1'
+      return shellInfo().version || '0.3.0'
     } catch {
-      return '0.2.1'
+      return '0.3.0'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -297,16 +304,51 @@ export function createStore(
     autoCheck.set(enabled)
     void Storage.setItem('hcb.update', enabled ? '1' : '0').catch(() => say('无法保存更新偏好'))
   }
+  const pref = (key: string) => 'hcb.' + key + '.' + channel()
+  async function changeChannel() {
+    if (['checking', 'loading', 'installing'].includes(stage())) {
+      say('请等待当前更新操作完成')
+      return
+    }
+    if (modal() === 'update' || modal() === 'install') open('')
+    update.set(null)
+    stage.set('idle')
+    channel.set(channel() === 'preview' ? 'stable' : 'preview')
+    void Storage.setItem('hcb.channel', channel()).catch(() => say('无法保存更新通道'))
+    await check()
+  }
+  async function skipVersion() {
+    const version = update()?.version
+    if (!version || stage() !== 'found') return
+    open('')
+    stage.set('idle')
+    update.set(null)
+    try {
+      await Storage.setItem(pref('skip'), version)
+      say('已跳过 ' + version + '，仍可手动检查')
+    } catch {
+      say('未能保存跳过记录')
+    }
+  }
   async function check(quiet = false) {
     if (['checking', 'loading', 'downloaded', 'installing'].includes(stage())) return
+    const selected = channel()
     stage.set('checking')
     updateMessage.set('')
     update.set(null)
     try {
-      const info = await updateAPI.check()
+      const info = await updateAPI.check(selected)
+      if (info && selected === 'stable' && !/^\d+\.\d+\.\d+$/.test(info.version)) throw Error('Invalid stable feed')
+      if (quiet && info && await Storage.getItem(pref('skip')).catch(() => null) === info.version) {
+        stage.set('idle')
+        return
+      }
       update.set(info)
       stage.set(info ? 'found' : 'current')
-      if (info && quiet) say('有可用更新，请在设置中查看')
+      if (info && (!quiet || autoCheck())) {
+        if (!modal() && !d.busy() && !d.award() && !d.projection().length) open('update')
+        else say('有可用更新，请在设置中查看')
+      }
     } catch {
       stage.set('failed')
       updateMessage.set('暂时无法获取已签名的版本信息。请检查网络，或稍后重试。')
@@ -314,12 +356,20 @@ export function createStore(
   }
   async function download() {
     if (!update()?.canInstall || stage() !== 'found') return
+    if (modal() === 'update') open('')
     progress.set(0)
+    transfer.set('正在连接下载服务器…')
     stage.set('loading')
+    const start = Date.now()
+    const mb = (bytes: number) => (bytes / 1048576).toFixed(1) + ' MB'
     try {
-      await updateAPI.download((p) =>
-        progress.set(p.total ? Math.min(100, Math.floor((100 * p.received) / p.total)) : 0),
-      )
+      await updateAPI.download((p) => {
+        progress.set(p.total ? Math.min(100, Math.floor((100 * p.received) / p.total)) : 0)
+        const speed = p.received / Math.max(0.25, (Date.now() - start) / 1000)
+        const total = p.total ? ' / ' + mb(p.total) : ''
+        const remaining = p.total && speed ? ' · 剩余约 ' + Math.max(0, Math.ceil((p.total - p.received) / speed)) + ' 秒' : ''
+        transfer.set(mb(p.received) + total + ' · ' + mb(speed) + '/s' + remaining)
+      })
       stage.set('downloaded')
     } catch {
       stage.set('failed')
@@ -337,8 +387,8 @@ export function createStore(
       say(blocker)
       return
     }
-    if (d.base()) await d.disconnect()
     stage.set('installing')
+    if (d.base()) await d.disconnect()
     if (!(await send('stopForUpgrade'))) {
       stage.set('downloaded')
       return
@@ -380,15 +430,21 @@ export function createStore(
     void Application.launchAtLogin()
       .then((enabled) => startup.set(enabled))
       .catch(() => startup.set(null))
-    void Storage.getItem('hcb.update')
-      .then((t) => autoCheck.set(t === '1'))
+    const preferences = Promise.all([Storage.getItem('hcb.update'), Storage.getItem('hcb.channel')])
+      .then(([enabled, preferred]) => {
+        autoCheck.set(enabled !== '0')
+        if (preferred === 'preview' && stage() === 'idle') channel.set('preview')
+      })
       .catch(() => {})
     const initial = setTimeout(async () => {
-      if (!autoCheck()) return
-      const last = Number(await Storage.getItem('hcb.lastCheck').catch(() => 0))
-      if (Date.now() - last < 12 * 3600 * 1000) return
-      await Storage.setItem('hcb.lastCheck', String(Date.now())).catch(() => {})
-      await check(true)
+      await preferences
+      if (!autoCheck() || stage() !== 'idle') return
+      const key = pref('lastCheck')
+      const last = await Storage.getItem(key).catch(() => null)
+      const previous = last ?? (channel() === 'stable' ? await Storage.getItem('hcb.lastCheck').catch(() => null) : null)
+      if (!checkDue(Number(previous), Date.now()) || stage() !== 'idle' || !autoCheck()) return
+      await Storage.setItem(key, String(Date.now())).catch(() => {})
+      if (stage() === 'idle' && autoCheck() && key === pref('lastCheck')) await check(true)
     }, 4500)
     cleanup(() => {
       clearInterval(poll)
@@ -415,6 +471,10 @@ export function createStore(
     theme,
     startup,
     autoCheck,
+    channel,
+    changeChannel,
+    skipVersion,
+    transfer,
     version,
     wanted,
     rows,

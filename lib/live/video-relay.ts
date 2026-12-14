@@ -3,8 +3,20 @@ import { RecordingError } from '../recording';
 
 type Message = Record<string, unknown>;
 const id = () => randomBytes(16).toString('hex');
+export interface RelayConnection { url: string; backend: string; key: string }
+let connection: RelayConnection | undefined;
+const observers = new Set<() => void>();
+export function onRelayChanged(refresh: () => void) {
+    observers.add(refresh);
+    return () => { observers.delete(refresh); };
+}
+export function setRelayConnection(next?: RelayConnection) {
+    if (next?.key === connection?.key && next?.url === connection?.url && next?.backend === connection?.backend) return;
+    connection = next;
+    for (const refresh of observers) refresh();
+}
 export function relayEnabled() {
-    return !!(process.env.HCB_RELAY_URL || process.env.HCB_RELAY_INTERNAL_URL || process.env.HCB_RELAY_KEY || process.env.HCB_RELAY_REQUIRED === '1');
+    return !!(connection || process.env.HCB_RELAY_URL || process.env.HCB_RELAY_INTERNAL_URL || process.env.HCB_RELAY_KEY || process.env.HCB_RELAY_REQUIRED === '1');
 }
 // A contest that has used the relay must survive missing environment
 // variables (e.g. after a failed restart) without switching to direct media.
@@ -12,9 +24,9 @@ export function relayTransport(pinned = false) {
     return relayEnabled() ? 'relay' : pinned ? 'missing' : 'direct';
 }
 function config() {
-    const key = process.env.HCB_RELAY_KEY?.trim() || '';
-    const url = process.env.HCB_RELAY_URL?.trim().replace(/\/+$/, '') || '';
-    const backend = process.env.HCB_RELAY_INTERNAL_URL?.trim().replace(/\/+$/, '') || url;
+    const key = connection?.key ?? (process.env.HCB_RELAY_KEY?.trim() || '');
+    const url = connection?.url ?? (process.env.HCB_RELAY_URL?.trim().replace(/\/+$/, '') || '');
+    const backend = connection?.backend ?? (process.env.HCB_RELAY_INTERNAL_URL?.trim().replace(/\/+$/, '') || url);
     if (key.length < 32 || !/^https:\/\/|^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/.test(url)
         || !/^https?:\/\//.test(backend)) throw new RecordingError('中转配置不完整，请检查地址和服务密钥', 503);
     return { key, url, backend };
@@ -33,11 +45,16 @@ export async function relayRequest<T = Message>(action: string, payload: Message
 }
 
 export async function relayStatus() {
-    if (!relayEnabled()) return { enabled: false };
+    if (!relayEnabled()) return { enabled: false, online: false };
     try {
         const status = await relayRequest('status', {}, 1800);
         return { ...status, enabled: true, online: true };
     } catch { return { enabled: true, online: false }; }
+}
+
+export async function assertRecordingRelay() {
+    if (!relayEnabled()) throw new RecordingError('录像和试录需要 HCB Relay，请先在系统管理中连接视频中转', 409);
+    if (!(await relayStatus()).online) throw new RecordingError('HCB Relay 离线，暂时无法开始录制', 503);
 }
 
 function sign(text: string) {

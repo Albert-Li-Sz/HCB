@@ -77,6 +77,7 @@ function Updates(props: { s: Store }) {
     }
   }
   const hint = () => {
+    if (stage() === 'loading') return s.transfer()
     if (stage() === 'current') return '当前已是最新版本'
     if (stage() === 'failed') return s.updateMessage()
     if (stage() === 'downloaded') return blockUpdate(s.view()) || '已校验更新包，可以安装。'
@@ -121,6 +122,9 @@ function Updates(props: { s: Store }) {
           </Text>
         </Scroll>
       </If>
+      <Line title="接收预览版" hint={s.channel() === 'preview' ? '预览版可能不稳定。切回稳定版后会等待更高版本，不会降级。' : '当前为稳定版。切换将清除待安装的更新并重新检查。'}>
+        <Switch id="preview" name="接收预览版" value={s.channel() === 'preview'} press={() => void s.changeChannel()} />
+      </Line>
       <Line title="自动检查更新" hint="打开工作台时检查，每 12 小时最多一次。下载与重启仍需确认。">
         <Switch id="auto" name="自动检查更新" value={s.autoCheck()} press={() => s.setChecks(!s.autoCheck())} />
       </Line>

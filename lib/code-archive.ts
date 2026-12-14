@@ -39,12 +39,7 @@ const verdicts: Record<string, string> = { CORRECT: 'AC', WRONG_ANSWER: 'WA', TI
 
 /** Only a batch of records and one open source stream are held at a time. */
 export function codeArchive(source: ResultsData, board: ResultBoard, mode: ArchiveMode, load: SourceLoader) {
-    // The installer copies the addon without node_modules. Hydro 5 also uses zip.js for its native export.
-    const local = typeof require === 'function' ? require : createRequire(import.meta.url);
-    const host = createRequire(local.resolve('hydrooj/package.json'));
-    const { TextReader, Uint8ArrayReader, ZipWriter } = host('@zip.js/zip.js') as typeof import('@zip.js/zip.js');
     const output = new PassThrough();
-    const zip = new ZipWriter(Writable.toWeb(output), { useWebWorkers: false, zip64: true });
     const files = archiveRuns(source, board, mode);
     const labels = new Map(board.problems.map(p => [p.id, safePart(p.label, String(p.id))]));
     const paths = new Map<string, string>();
@@ -55,6 +50,12 @@ export function codeArchive(source: ResultsData, board: ResultBoard, mode: Archi
         counts.set(path.toLowerCase(), (counts.get(path.toLowerCase()) || 0) + 1);
     }
     async function generate() {
+        // Hydro loads a CommonJS addon without local dependencies. Resolve
+        // its ZIP library from Hydro. The ESM preview has its own dependency.
+        const { TextReader, Uint8ArrayReader, ZipWriter }: typeof import('@zip.js/zip.js') = typeof require === 'function'
+            ? createRequire(require.resolve('hydrooj/package.json'))('@zip.js/zip.js')
+            : await import('@zip.js/zip.js');
+        const zip = new ZipWriter(Writable.toWeb(output), { useWebWorkers: false, zip64: true });
         const used = new Set<string>();
         for (const team of board.rows) {
             const original = paths.get(team.id)!;

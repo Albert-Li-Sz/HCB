@@ -1,11 +1,5 @@
-import { relayEnabled, relayRequest } from './live/video-relay';
-import { randomBytes, randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { assertRecordingRelay, relayRequest } from './live/video-relay';
+import { randomUUID } from 'node:crypto';
 import type { Context } from 'hydrooj';
 import { gradeTest, qualityPreset, reportedVideoCodec, RecordingError, type Measured, type RecordingSettings, type SourceName } from './recording';
 import type { RecordingStore } from './recording-store';
@@ -25,30 +19,15 @@ function testedPeak(settings: RecordingSettings, measured: Measured) {
     const q = testQualities(settings);
     return sources.reduce((sum, key, i) => sum + (q[i] ? measured[key] || q[i]!.kbps : 0), 0) / 1000;
 }
-export async function probeRecordingStorage(ctx: Context, contestKey: string) {
-    if (relayEnabled()) return relayRequest<{ bytes: number; writeMBps: number; readMBps: number; at: number }>('probe', {}, 60000);
-    const size = 50 * 1024 * 1024;
-    const key = `xcpcio/tests/${contestKey}/${randomUUID()}.bin`;
-    const dir = await mkdtemp(join(tmpdir(), 'hydro-recording-'));
-    try {
-        const file = join(dir, 'sample');
-        const block = randomBytes(1024 * 1024);
-        await pipeline(Readable.from(Array.from({ length: 50 }, () => block)), createWriteStream(file));
-        const start = performance.now();
-        await ctx.storage.put(key, file);
-        const written = performance.now();
-        const stream = await ctx.storage.get(key);
-        if (!stream) throw new RecordingError('无法读取存储测试文件');
-        let read = 0;
-        for await (const chunk of stream) read += Buffer.byteLength(chunk);
-        if (read !== size) throw new RecordingError('存储读回字节数不一致');
-        return { bytes: size, writeMBps: size / 1000 / Math.max(1, written - start), readMBps: size / 1000 / Math.max(1, performance.now() - written), at: Date.now() };
-    } finally { try { await ctx.storage.del(key); } finally { await rm(dir, { recursive: true, force: true }); } }
+export async function probeRecordingStorage(_ctx: Context, _contestKey: string) {
+    await assertRecordingRelay();
+    return relayRequest<{ bytes: number; writeMBps: number; readMBps: number; at: number }>('probe', {}, 60000);
 }
 
 export function recordingTests(ctx: Context, store: RecordingStore, send: (device: string, message: Record<string, unknown>) => void) {
     const tests = store.tests;
     async function start(contestKey: string, raw: Record<string, any>, settings: RecordingSettings, onlineIds: string[], initiator?: string) {
+        await assertRecordingRelay();
         const kind = raw.kind;
         if (kind !== 'venue' && kind !== 'device') throw new RecordingError('测试类型无效');
         if (kind === 'venue' && !(settings.clips.enabled || settings.archive.enabled)) throw new RecordingError('请至少启用一路录制再进行全场压力测试');

@@ -3,5 +3,6 @@
 !THIRD_PARTY.txt
 !go.sum
 !main.go
+!pair.go
 !rtc.go
 !storage.go

@@ -92,7 +92,7 @@ export class CaptureRecorder {
         this.viaRelay = !!profile.viaRelay;
         // Stop encoders, testing and pending HTTP transfers immediately. Leave the
         // previous authorized queue in IndexedDB for a future authorized session.
-        if (profile.monitorOnly) { this.reset(); return; }
+        if (profile.monitorOnly || !this.viaRelay) { this.reset(); this.display(); return; }
         this.idleUntil = 0;
         this.begin = Number.isFinite(profile.beginAt) ? profile.beginAt : 0;
         this.end = Number.isFinite(profile.endAt) ? profile.endAt : Infinity;
@@ -167,7 +167,7 @@ export class CaptureRecorder {
             this.idleUntil = 0;
             this.pendingRequests.set(message.rid, message);
             this.tick();
-        } else if (message.type === 'test-start') {
+        } else if (message.type === 'test-start' && this.viaRelay) {
             if (this.opening) await this.opening;
             if (this.db && this.test?.id !== message.testId) this.runTest(message).catch((e) => this.warn(e));
         }
@@ -375,24 +375,23 @@ export class CaptureRecorder {
         this.httpAbort = abort;
         let permanent = false;
         try {
+            if (!this.viaRelay) return;
             let response;
-            if (this.viaRelay) {
-                form.delete('file');
-                form.set('bytes', String(blob.size));
-                form.set('mime', blob.type.split(';')[0].trim().toLowerCase());
-                form.set('relayStage', 'begin');
-                const grant = await postSegment(this.uploadUrl, form, 0, abort.signal);
-                if (!grant.ok) response = grant;
-                else {
-                    const { url, ticket } = grant.body;
-                    if (!ticket || !url) throw new Error('未取得视频中转上传凭证');
-                    const written = await postSegment(url, blob, blob.size, abort.signal, ticket);
-                    if (!written.ok) throw new Error(written.body?.error || '中转上传失败');
-                    form.set('relayStage', 'commit');
-                    form.set('ticket', ticket);
-                    response = await postSegment(this.uploadUrl, form, 0, abort.signal);
-                }
-            } else response = await postSegment(this.uploadUrl, form, blob.size, abort.signal);
+            form.delete('file');
+            form.set('bytes', String(blob.size));
+            form.set('mime', blob.type.split(';')[0].trim().toLowerCase());
+            form.set('relayStage', 'begin');
+            const grant = await postSegment(this.uploadUrl, form, 0, abort.signal);
+            if (!grant.ok) response = grant;
+            else {
+                const { url, ticket } = grant.body;
+                if (!ticket || !url) throw new Error('未取得视频中转上传凭证');
+                const written = await postSegment(url, blob, blob.size, abort.signal, ticket);
+                if (!written.ok) throw new Error(written.body?.error || '中转上传失败');
+                form.set('relayStage', 'commit');
+                form.set('ticket', ticket);
+                response = await postSegment(this.uploadUrl, form, 0, abort.signal);
+            }
             permanent = [400, 401, 403, 404, 410, 413, 415, 422].includes(response.status);
             const result = response.body;
             const errMessage = typeof result?.error === 'string' ? result.error : result?.error?.message;

@@ -17,7 +17,7 @@ function fixture(): Snapshot {
     host: '仅本机演练',
     prefixes: ['A-'],
     contests: 1,
-    worker: 'HCB Desktop/0.2.1',
+    worker: 'HCB Desktop/0.3.0',
     devices: [
       {
         name: 'Laser A4 · 01',
@@ -62,7 +62,7 @@ function TestApp() {
   let v = blank()
   const fake: Updates = {
     async check() {
-      return { version: '0.3.0', canInstall: true, notes: '改进启动速度', shell: true, url: '' }
+      return { version: '0.3.1', canInstall: true, notes: '改进启动速度', shell: true, url: '' }
     },
     async download(fn) {
       fn({ received: 45, total: 60 })

@@ -2,13 +2,13 @@
 
 [返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 
-第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[配置比赛](contest.md)和[连接桌面端](../desktop/README.md#第一次连接比赛)。选手和志愿者可以直接使用 Hydro 网页。只需看榜、打印或颁奖时，无需部署视频中转。
+第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[配置比赛](contest.md)和[连接桌面端](../desktop/README.md#第一次连接比赛)。选手和志愿者可以直接使用 Hydro 网页。看榜、打印、现场颁奖和只看实时视频的比赛都可以省去 Relay。需要保存新录像时先[接入 Relay](relay.md)。
 
 ## 按工作查找
 
 | 工作 | 操作说明 |
 | --- | --- |
-| 站点管理员 | [安装与升级](usage.md#安装) · [证书备份](usage.md#升级前备份证书数据) · [卸载与恢复](usage.md#卸载与恢复) |
+| 站点管理员 | [安装与升级](usage.md#安装) · [升级备份](usage.md#升级前备份证书数据) · [卸载与恢复](usage.md#卸载与恢复) |
 | 赛务 | [类型与预设](contest.md#办一场比赛) · [导入名单](usage.md#onsite-名单管理) · [学校标志](usage.md#学校-logo) · [座位与 IP](usage.md#座位与-ip) |
 | 榜单 | [手动分榜与奖项](contest.md#设置分榜和奖项) · [计分规则](usage.md#规则) · [核对观众视角](usage.md#管理员检查观众视角) |
 | 现场服务 | [桌面端打印配对](../desktop/README.md#连接打印工作站) · [服务器队列](usage.md#打印服务器管理) · [气球配送](usage.md#气球配送) · [机位监控](usage.md#机位监控) |
@@ -18,7 +18,7 @@
 
 ## 排查问题
 
-- **桌面端无法连接**　先核对 Hydro 插件是否为 2.2.1。反向代理须透传桌面端请求头和 WebSocket。[登录与连接](../desktop/README.md#第一次连接比赛)
+- **桌面端无法连接**　先核对 Hydro 插件与桌面端是否配套。反向代理须透传桌面端请求头和 WebSocket。[登录与连接](../desktop/README.md#第一次连接比赛)
 - **打印任务卡住**　核对本机接单状态和打印机分区。已有出纸但缺少回执的任务，请先查纸张和队列，避免重复打印。[工作站故障处理](../desktop/README.md#发生故障时)
 - **某个分榜没有获奖者**　新建分榜默认不发奖。先在「各榜奖项」填写规则，再核对成绩来源和所选榜单。[分榜与颁奖](contest.md#设置分榜和奖项)
 - **监看或回放中断**　已选中转的比赛会等待中转恢复。请检查节点、网络和存储。[Relay 部署与恢复](relay.md)
@@ -31,7 +31,7 @@
 | --- | --- |
 | Hydro 插件 | `pnpm lint`、`pnpm build`、`pnpm typecheck`、`pnpm test`、`pnpm test:clients`、`pnpm test:ui` |
 | 桌面端 | [原生构建和检查](../desktop/README.md#本地构建和检查) · [桌面端接口](../desktop/README.md#接口与数据) |
-| 中转与录像 | `pnpm test:relay` · [验证记录与容量边界](verification.md) |
+| 中转与录像 | `pnpm test:relay` · `python3 -B scripts/check-relay-install.py`（先构建 `hcb-relay:ci` 测试镜像） · [验证记录与容量边界](verification.md) |
 | API | [CCS Contest API](usage.md#ccs-api2026-01) · [HCB 设计文档](next-generation/HCB-下一代办赛系统设计.md) · [早期接口规划图](next-generation/HCB-下一代办赛系统设计.xmind) |
 
-需要图文版时，下载 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/archive/refs/tags/v0.2.1.zip)，解压后打开 `docs/index.html` 或 `docs/media-worker.html`。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。
+需要图文版时，下载 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/archive/refs/tags/v0.3.0.zip)，解压后打开 `docs/index.html` 或 `docs/media-worker.html`。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。

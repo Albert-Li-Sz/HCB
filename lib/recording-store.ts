@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, readdir, readFile, readlink, realpath, stat, statfs } from 'node:fs/promises';
+import { open, readdir, readFile, readlink, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import type { Context, Handler } from 'hydrooj';
 import { deleteRelayFiles, mediaLink, relayEnabled, relayRequest, sealRecording, type Transfer } from './live/video-relay';
-import { missingIntervals, readRange, RecordingError, STORAGE_RESERVE_BYTES, type StreamName } from './recording';
+import { missingIntervals, readRange, RecordingError, type StreamName } from './recording';
 
 export interface Segment {
     _id: string; contestKey: string; teamUid: number; device: string; kind: 'archive' | 'clip' | 'test'; stream: StreamName;
@@ -88,15 +88,10 @@ const currentOwner: Promise<Owner | null> = process.platform === 'linux' ? Promi
     readFile('/proc/sys/kernel/random/boot_id', 'utf8'), readlink('/proc/self/ns/pid'), processStart(process.pid),
 ]).then(([boot, namespace, started]) => started ? { scope: `${boot.trim()}/${namespace}`, pid: process.pid, started } : null).catch(() => null) : Promise.resolve(null);
 
-export async function recordingFreeBytes(ctx: Context): Promise<number | null> {
-    if (relayEnabled()) {
-        const status = await relayRequest<{ free: number; reserve: number }>('status', {}, 2000).catch(() => null);
-        return status ? Math.max(0, status.free - status.reserve) : null;
-    }
-    const info = await ctx.storage.status();
-    if (!('dir' in info) || typeof info.dir !== 'string') return null;
-    const space = await statfs(info.dir);
-    return space.bsize * space.bavail;
+export async function recordingFreeBytes(_ctx: Context): Promise<number | null> {
+    if (!relayEnabled()) return null;
+    const status = await relayRequest<{ free: number; reserve: number }>('status', {}, 2000).catch(() => null);
+    return status ? Math.max(0, status.free - status.reserve) : null;
 }
 
 export class RecordingStore {
@@ -185,7 +180,8 @@ export class RecordingStore {
             }
         }
     }
-    async save(segment: Omit<Segment, '_id' | 'path' | 'createdAt'>, file: string | Transfer, ext: string, teamLimit?: number) {
+    async save(segment: Omit<Segment, '_id' | 'path' | 'createdAt'>, file: Transfer, teamLimit?: number) {
+        if (!file?.ticket) throw new RecordingError('录像须通过 HCB Relay 上传', 409);
         const _id = segmentId(segment);
         const savedSegment = async () => {
             const previous = await this.segments.findOne({ _id }, { readPreference: 'primary' });
@@ -194,9 +190,7 @@ export class RecordingStore {
         };
         const previous = await savedSegment();
         if (previous) return previous;
-        const base = `xcpcio/recordings/${segment.contestKey}/`;
-        const directory = segment.kind === 'test' ? `tests/${segment.testId}/${segment.device}` : `${segment.teamUid}/${segment.kind}/${segment.stream}`;
-        const path = typeof file === 'string' ? `${base}${directory}/${segment.startAt}-${randomUUID()}.${ext}` : `relay/${file.id}`;
+        const path = `relay/${file.id}`;
         const doc: Segment = { _id, ...segment, path, createdAt: Date.now() };
         const reservations: Reservation[] = [];
         try {
@@ -208,18 +202,9 @@ export class RecordingStore {
                     return teamLimit - (used?.bytes ?? 0);
                 }, new RecordingError('本队录像已超过本场录制设置预计用量的 3 倍', 413)));
             }
-            const info = typeof file === 'string' ? await this.ctx.storage.status() : {};
-            if ('dir' in info && typeof info.dir === 'string') {
-                const dir = await realpath(info.dir);
-                reservations.push(await this.reserve('disk/' + dir, segment.bytes, async () => {
-                    const space = await statfs(dir);
-                    return space.bsize * space.bavail - STORAGE_RESERVE_BYTES;
-                }, new RecordingError('录像服务器磁盘空间不足，设备会稍后重试', 507)));
-            }
             const existing = await savedSegment();
             if (existing) return existing;
-            if (typeof file === 'string') await this.ctx.storage.put(path, file, { 'Content-Type': doc.mime });
-            else doc.path = await sealRecording(file);
+            doc.path = await sealRecording(file);
             try { await this.segments.insertOne(doc); }
             catch (e) {
                 if ((e as { code?: number }).code !== 11000) throw e; // An ambiguous DB outcome is reconciled by the orphan audit.

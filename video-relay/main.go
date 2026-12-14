@@ -74,6 +74,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, true)
 		return
 	}
+	if r.URL.Path == "/v1/pair" {
+		s.pair(w, r)
+		return
+	}
 	auth := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if r.URL.Path == "/v1/upload" || r.URL.Path == "/v1/media" {
 		if origin := r.Header.Get("Origin"); origin != "" {
@@ -252,6 +256,14 @@ func run() error {
 	return err
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "token" {
+		token, err := newPairing(time.Now())
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(token)
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}

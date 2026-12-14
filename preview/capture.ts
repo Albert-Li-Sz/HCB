@@ -120,7 +120,11 @@ export function createCapturePreview(env: Environment, options: {
         case 'settings': {
             const previous = settings;
             checkRevision(Object.fromEntries(Object.entries(previous).filter(([key]) => Object.hasOwn(payload.settings || {}, key))), payload.versions);
-            settings = normalizeCaptureSettings(payload.settings, settings);
+            const next = normalizeCaptureSettings(payload.settings, settings);
+            if (!relayEnabled() && ((next.recording.archive.enabled && (next.enabled || !settings.recording.archive.enabled))
+                || (next.recording.clips.enabled && (next.enabled || !settings.recording.clips.enabled))))
+                throw Error('录像需要 HCB Relay');
+            settings = next;
             const now = Date.now();
             if (!settings.enabled) for (const id of devices.keys()) relay.kickDevice(id, '本场比赛已停用画面采集，重新启用后会自动连接', 4005);
             else {

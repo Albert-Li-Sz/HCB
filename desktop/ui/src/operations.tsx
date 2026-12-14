@@ -412,6 +412,9 @@ export function Service(props: Props) {
             amber={r().enabled && !r().online}
           />
         </Head>
+        <If when={!r().enabled}>
+          <Note text="实时观看可直连。试录、全程留档或 Reaction 片段需要先在 Hydro 的「系统管理 → HCB 视频中转」接入 Relay。" />
+        </If>
         <If when={r().enabled && !r().online}>
           <Note warn text="中转不可用。已接入的比赛不会回退直连，请检查节点与站点配置。" />
         </If>

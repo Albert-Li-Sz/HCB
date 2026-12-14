@@ -2,7 +2,32 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
-## HCB v0.2.1
+## 当前开发版
+
+| 检查项 | 覆盖范围 |
+| --- | --- |
+| 安装与恢复 | 在隔离的 Hydro 5.1.0 中从插件 2.2.1 升级至 2.2.2，加载插件后回滚并卸载，核对新增数据库记录仍在。用独立 PM2 管理两条测试进程，验证自动重启和逐实例检查 |
+| 备份和异常 | 校验发行包被替换、备份失败、注册失败和重启失败。用 MongoDB 核对集合前缀、集合映射、旧设置筛选和二进制素材 |
+| 录像与监考 | 无中转时拒绝试录。中转模式下强制结束进程后恢复播放，断网后补传。仅监考时禁止公开画面和录像 |
+| 同机与分机 | 隔离 Compose 项目验证容器健康、TLS 上传与回放入口、Token 单次使用、同机自动注册和密钥保持。Caddy 配置用真实解析器验证，代理回滚用模拟故障验证 |
+| 桌面更新 | 用临时 Ed25519 密钥检查双通道清单、旧 Mac 提示、Windows 归档和篡改拒绝。在 macOS 上检查原生窗口、任务限制、DMG 签名及内置打印服务 |
+| 发布格式 | `pnpm check:releases` 检查发行说明。发布工作流还会核对 GitHub 标题和正文 |
+
+本地测试使用合成画面、隔离数据库和测试证书。生产站点的 HTTPS 签发、真实设备、跨网段传输、Windows 安装以及正式签名更新仍需在发布环境复核。不同版本的容量数据不能直接作为新站点的承载承诺。
+
+```bash
+pnpm lint && pnpm build && pnpm typecheck
+pnpm test && pnpm test:clients && pnpm test:ui
+pnpm test:desktop
+node --test desktop/scripts/manifest.test.mjs
+pnpm check:releases
+docker build -t hcb-relay:ci video-relay
+python3 -B scripts/check-relay-install.py
+```
+
+在空闲的隔离主机执行 Compose 测试。测试需要 TCP 8189、UDP 8190 和 OpenSSL，结束后清理自己的容器及测试卷。
+
+## V0.2.1
 
 | 验证对象 | 结果 |
 | --- | --- |

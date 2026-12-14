@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="HCB v0.2.1 办赛手册。图解选手命令行、赛务工作台、场馆大屏和直播，附安装包与升级步骤。">
+  <meta name="description" content="HCB 办赛手册。图解选手命令行、赛务工作台、场馆大屏和直播，附安装包与升级步骤。">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1b1b1f" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="./images/hcb.png" type="image/png">
   <script>try{const t=localStorage.getItem("hcb-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
-  <title>HCB v0.2.1 操作手册</title>
+  <title>HCB 操作手册</title>
   <link rel="stylesheet" href="./manual.css">
   <script src="./manual.js" defer></script>
 </head>
@@ -25,7 +25,7 @@
         <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md">完整文档</a>
       </nav>
       <div class="nav-tools">
-        <a class="version-pill" href="https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1" title="下载 v0.2.1">v0.2.1</a>
+        <a class="version-pill" href="https://github.com/Albert-Li-Sz/HCB/releases/latest" title="下载稳定版">最新版本</a>
         <button class="icon-btn theme-toggle" type="button" aria-label="切换深色模式"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2M12 20.5v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1.5 12h2M20.5 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg></button>
         <a class="icon-btn" href="https://github.com/Albert-Li-Sz/HCB" aria-label="GitHub 仓库" title="GitHub 仓库"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.3.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg></a>
       </div>
@@ -43,7 +43,7 @@
         <div class="sidebar-group">
           <p>开始</p>
           <a href="#start">入口与角色</a>
-          <a href="#release">HCB v0.2.1</a>
+          <a href="#release">连接桌面端</a>
           <a href="#install">安装与升级</a>
           <a href="#configuration">比赛配置与工作台</a>
         </div>
@@ -81,10 +81,10 @@
     <div class="content">
     <main id="manual">
       <header class="hero">
-        <a class="hero-badge" href="#release"><span>v0.2.1</span>本版更新</a>
+        <a class="hero-badge" href="#release"><span>HCB</span>连接工作台</a>
         <h1><span class="name">HCB</span><br>比赛操作手册</h1>
         <p class="tagline">用 Hydro 插件配置比赛，用 HCB Desktop 管理现场。需要视频转发和集中录像时，再部署 HCB Relay。</p>
-        <p class="meta">适用于 HCB v0.2.1 · 插件 2.2.1 · Hydro 5.x · Node.js 22+ · 截图使用演示比赛数据，点击配图可查看原图</p>
+        <p class="meta">适用于 HCB · 插件 2.2.2 · Hydro 5.x · Node.js 22+ · 截图使用演示比赛数据，点击配图可查看原图</p>
         <div class="actions">
           <a class="btn btn-brand" href="#configuration">开始配置比赛</a>
           <a class="btn btn-alt" href="#install">安装与升级</a>
@@ -116,39 +116,38 @@
       </section>
 
       <section id="release" aria-labelledby="release-heading">
-        <h2 id="release-heading">HCB v0.2.1</h2>
-        <p>先安装或升级 Hydro 插件 2.2.1，再在桌面端点「连接比赛」。填写站点与域，在系统浏览器登录，核对账号并输入桌面端的八位数字。配对打印机需单独生成一次性配对码。</p>
+        <h2 id="release-heading">连接 HCB Desktop</h2>
+        <p>先安装或升级配套的 Hydro 插件，再在桌面端点「连接比赛」。填写站点与域，在系统浏览器登录，核对账号并输入桌面端的八位数字。配对打印机需单独生成一次性配对码。</p>
+        <p>macOS 使用 DMG，旧版退出后手动重装一次。新版默认每 12 小时最多检查一次稳定版，可在「版本与更新」切换预览版。收到提醒后可以稍后处理、跳过或下载，安装和重启需要再次确认。</p>
         <figure class="guide-shot">
           <a href="./images/hcb-desktop.png"><img src="./images/hcb-desktop.png" width="2400" height="1580" loading="lazy" alt="HCB Desktop 赛事总览、设备状态和赛前检查"></a>
           <figcaption>桌面工作台使用演示数据。正式比赛前请核对设备和异常告警。</figcaption>
         </figure>
-        <div class="actions"><a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/desktop/README.md">桌面端操作</a><a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/relay.md">中转与监考</a><a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1">下载与更新日志</a></div>
+        <div class="actions"><a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/blob/main/desktop/README.md">桌面端操作</a><a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/relay.md">中转与监考</a><a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/releases/latest">下载与更新日志</a></div>
       </section>
 
       <section id="install" aria-labelledby="install-heading">
         <h2 id="install-heading">安装与升级</h2>
         <p>使用运行 Hydro 的系统账号执行命令。需要 Hydro 5.x、Node.js 22 或以上。用 PM2 管理 Hydro 时，默认进程名为 <code>hydrooj</code>。</p>
-        <p>将安装包与 SHA-256 校验文件下载到同一个目录。</p>
-        <div class="actions">
-          <a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/hydro-scoreboard-xcpcio-plus-2.2.1.tgz">下载插件 2.2.1</a>
-          <a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256">下载校验文件</a>
-          <a class="btn btn-alt" href="https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1">发布说明</a>
-        </div>
-        <p>已有安装在新目录解压插件 2.2.1 安装包，按下方步骤运行 <code>upgrade</code>。Hydro 重启后刷新管理页面和主持端。本版沿用媒体机 v1.4.3 和原有连接码。<a href="./media-worker.html#operate">媒体机部署步骤</a></p>
+        <p>一键安装适用于官方原生部署的 Hydro。安装服务器无需 Docker。首次执行选择安装，再次运行可升级、回滚、卸载或查看状态。</p>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install.sh -o hcb.sh
+bash hcb.sh</code></pre>
+        <p><strong>升级会立即重启 Hydro。</strong>脚本不检查比赛状态。新版会先校验安装包，备份插件、注册信息和即将删除或迁移的记录。回滚只恢复插件文件和注册，不会覆盖新提交与成绩。</p>
+        <p>离线安装时从<a href="https://github.com/Albert-Li-Sz/HCB/releases/latest">发行页</a>将安装包和校验文件下载到同一目录，按实际版本替换以下文件名。本文对应当前源码。</p>
 
         <p><strong>从带获奖证书功能的早期版本升级</strong>　升级后首次启动 Hydro 时，插件会永久清除历届比赛的证书配置、签发记录和上传素材。需要留档时，请在升级前备份这三类数据。旧领取链接和验真二维码随功能移除而失效。</p>
 
         <h3>校验并解压</h3>
-        <pre><code>sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256 &amp;&amp;
-  mkdir -p hcb-2.2.1 &amp;&amp;
-  tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz -C hcb-2.2.1</code></pre>
+        <pre><code>sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.2.tgz.sha256 &amp;&amp;
+  mkdir -p hcb-2.2.2 &amp;&amp;
+  tar -xzf hydro-scoreboard-xcpcio-plus-2.2.2.tgz -C hcb-2.2.2</code></pre>
 
         <figure class="guide-shot">
           <a href="./images/manual/install-archive.svg"><img src="./images/manual/install-archive.svg" width="840" height="262" loading="lazy" alt="终端示例中的 SHA-256 校验显示 OK，解压后可找到 package/install.sh"></a>
           <figcaption>校验结果显示 OK 后再解压。进入新目录，确认 package 下有 install.sh。</figcaption>
         </figure>
         <h3>首次安装</h3>
-        <pre><code>bash hcb-2.2.1/package/install.sh install</code></pre>
+        <pre><code>bash hcb-2.2.2/package/install.sh install</code></pre>
         <p>脚本将插件复制到 <code>$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus</code>，执行 <code>hydrooj addon add</code>，然后重启 Hydro。</p>
         <figure class="guide-shot">
           <a href="./images/manual/install-choice.svg"><img src="./images/manual/install-choice.svg" width="840" height="298" loading="lazy" alt="首次安装选 install，已有安装从新包执行 upgrade，两种方式都要验证比赛入口"></a>
@@ -158,7 +157,7 @@
           <summary>手动安装到新目录</summary>
           <pre><code>addon_dir="$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus"
 mkdir -p "$addon_dir"
-tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz -C "$addon_dir" --strip-components=1
+tar -xzf hydro-scoreboard-xcpcio-plus-2.2.2.tgz -C "$addon_dir" --strip-components=1
 hydrooj addon add "$addon_dir"
 pm2 restart hydrooj</code></pre>
           <figure class="guide-shot">
@@ -168,16 +167,16 @@ pm2 restart hydrooj</code></pre>
         </details>
 
         <h3>已有安装时升级</h3>
-        <pre><code>bash hcb-2.2.1/package/install.sh upgrade
+        <pre><code>bash hcb-2.2.2/package/install.sh upgrade
 pm2 status hydrooj</code></pre>
-        <p>在浏览器打开 Hydro 首页和一场 ACM 比赛，确认榜单、滚榜和大屏入口可用。自定义目录用 <code>--dir</code> 指向原安装位置，非默认 PM2 进程用 <code>--service</code>。容器部署用 <code>--no-restart</code>，然后通过容器管理方式重启 Hydro。</p>
+        <p>在浏览器打开 Hydro 首页和一场 ACM 比赛，确认榜单、滚榜和大屏入口可用。自定义目录用 <code>--dir</code> 指向原安装位置，非默认 PM2 进程用 <code>--service</code>。无人值守升级直接执行 <code>bash hcb.sh upgrade</code>，重启后检查所有 PM2 实例。</p>
         <figure class="guide-shot">
           <a href="./images/manual/scoreboard-rankings.jpg"><img src="./images/manual/scoreboard-rankings.jpg" width="1652" height="561" loading="lazy" alt="增强榜显示演示比赛各队名次、过题数、罚时与题目格"></a>
           <figcaption>升级后打开 ACM 比赛的增强榜，确认能加载队伍和逐题成绩。</figcaption>
         </figure>
         <details>
           <summary>卸载与恢复旧版</summary>
-          <pre><code>bash "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus/install.sh" uninstall</code></pre>
+          <p>执行 <code>bash hcb.sh rollback</code> 恢复上一份有效备份。卸载使用 <code>bash hcb.sh uninstall</code>。</p>
           <p>卸载解除 addon 注册并把文件归档。MongoDB 中的比赛配置、滚榜会话和直播资料可在重新安装后继续使用。安装目录旁的 <code>.hydro-addon-backups/hydro-scoreboard-xcpcio-plus/</code> 保存每次操作的旧插件和注册记录。需恢复时，根据备份的 <code>operation.json</code> 和 <code>addon.json</code> 核对原目录及注册项，恢复插件后重启 Hydro。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md#卸载与恢复">安装参数和恢复说明</a></p>
           <figure class="guide-shot">
             <a href="./images/manual/install-backup.svg"><img src="./images/manual/install-backup.svg" width="840" height="281" loading="lazy" alt="升级或卸载的备份中，operation.json 记录位置，addon.json 记录注册，plugin 保存旧文件"></a>
@@ -370,8 +369,9 @@ pm2 status hydrooj</code></pre>
         </figure>
         <p>字幕页的 <strong>Title</strong> 点「+」先新建一条空字幕，再点编辑选择 SVG 模板（内置 ICPC 下三分之一条模板，也可在「媒体文件」上传）并填写数据，保存后即可显示；未选模板时点显示会提示原因。<strong>Picture</strong> 和滚动条中的图片可填写完整网址、以 <code>/</code> 开头的站内路径，或直接填写「媒体文件」里的文件名，保存后自动换成文件地址。</p>
         <h3 id="relay">视频中转与实时监考</h3>
-        <p>v2.2 支持由中转服务向监考员、导播台和 OBS 分发画面。中转可将录像留在本地，并向 S3、FTP 或 SMB 复制校验。已接入的比赛在中转不可用时等待恢复。</p>
-        <p>训练赛可在「采集设备与录像 → 画质与网络 → 采集设置」勾选「仅监考」，关闭录像和公开画面。按座位筛选后选择每组画面数量和间隔，点击「开始轮巡」。退出仅监考后，公开画面和录像需分别重新授权。<a href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/relay.md">查看部署步骤和恢复演练</a></p>
+        <p>站点未接入 Relay 时可直连观看。接入后所有比赛经 Relay 分发，离线时等待重连。所有新录像、提交片段和试录都需要在线的 Relay，可异步备份到 S3、FTP 或 SMB。</p>
+        <p>在已安装 Docker 和 Compose 的服务器运行 <code>bash install-relay.sh</code>。同机模式自动接入，分机模式在「系统管理 → HCB 视频中转」粘贴一次性 Token。</p>
+        <p>训练赛可在「采集设备与录像 → 画质与网络 → 采集设置」勾选「仅监考」，关闭录像和公开画面。按座位筛选后选择每组画面数量和间隔，点击「开始轮巡」。退出仅监考后，公开画面和录像需分别重新授权。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/relay.md">查看部署步骤和恢复演练</a></p>
         <h3 id="stun">部署和验证 STUN</h3>
         <p>STUN 用于发现选手机和导播机的网络地址。以下示例假定场馆网段为 <code>192.168.10.0/24</code>，服务器为 <code>192.168.10.20</code>，部署时请替换成实际地址。</p>
         <ol>
@@ -435,7 +435,7 @@ submit print a.cpp</code></pre>
         <p>文件名和扩展名可提供题号和语言。同时参加多场比赛时，可用 <code>--tid 比赛编号</code> 指定交题、评测查询和打印的比赛。</p>
         <ol>
           <li>比赛开启「允许打印」。系统管理员在 <code>/manage</code> 进入「打印设备与队列」，添加打印电脑，选择服务的比赛和座位前缀。</li>
-          <li>使用 HCB Desktop 时，在 Hydro 选择「配对桌面端」，把 <code>hcb-pair:</code> 一次性配对码交给打印员，五分钟内完成配对。<a href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/desktop/README.md#连接打印工作站">桌面端配对步骤</a></li>
+          <li>使用 HCB Desktop 时，在 Hydro 选择「配对桌面端」，把 <code>hcb-pair:</code> 一次性配对码交给打印员，五分钟内完成配对。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/desktop/README.md#连接打印工作站">桌面端配对步骤</a></li>
           <li>使用命令行客户端时，下载适合当前系统的程序，运行后粘贴 <code>hydro-print:</code> 连接信息。Linux 与 macOS 的系统打印依赖 CUPS。</li>
           <li>连接后核对后台同步的打印机，启用所需设备并点「打印测试页」。也可先用 <code>--to-folder &lt;目录&gt;</code> 把打印请求保存为 PDF。</li>
           <li>选手从该场比赛的「打印」页提交。工作人员按页眉上显示的座位和队伍分发。</li>
@@ -503,7 +503,7 @@ submit print a.cpp</code></pre>
 
         <p>默认使用原版 2D。CCPCOJ 一代在白底榜单上弹出获奖信息，二代用深色幕布开场，获奖时全屏展示队伍和奖项。主持端和观众屏可单独选择样式，共用一份进度。</p>
         <p>打开首次发布包保存的滚榜会话时，插件使用会话中的比赛快照和配置重新生成步骤，从所选起始画面的第一步播放。缺少快照或配置时，页面提示「该会话由新版样式创建，请重新创建滚榜会话」。原会话链接和已配对设备继续有效。原先显示「题目与气球颜色」的屏幕会切换到「题目通过统计」。</p>
-        <p>滚榜和大屏的西文字体为 Contest Heros，开场使用赛事方提供的标志。ICPC Tools 移植部分限非商业用途，ICPC Foundation 可书面撤销授权。<a href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/NOTICE">来源与许可</a></p>
+        <p>滚榜和大屏的西文字体为 Contest Heros，开场使用赛事方提供的标志。ICPC Tools 移植部分限非商业用途，ICPC Foundation 可书面撤销授权。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/NOTICE">来源与许可</a></p>
         <p>在滚榜播放页打开「颁奖台本」，按本场会话的揭晓顺序查看候场、上台和特别奖名单。可直接打印，彩排会话的台本标有「仅供彩排」。</p>
         <ol>
           <li>在比赛侧边栏打开「滚榜预演与播放」。赛前可彩排。正式滚榜应在比赛结束、相关提交评测完成之后进行。</li>
@@ -539,7 +539,7 @@ submit print a.cpp</code></pre>
           <a href="./images/manual/results-export.jpg"><img src="./images/manual/results-export.jpg" width="1272" height="716" loading="lazy" alt="成绩筛选表列出分榜、对比基准、成绩来源和比较范围"></a>
           <figcaption>选择历史快照与当前成绩对比，确认变化后再导出成绩和获奖名单。</figcaption>
         </figure>
-        <p><a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md#成绩与导出">成绩快照与导出说明</a> · <a href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/contest.md#下载按队伍整理的代码">按队伍归档代码</a></p>
+        <p><a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md#成绩与导出">成绩快照与导出说明</a> · <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/contest.md#下载按队伍整理的代码">按队伍归档代码</a></p>
       </section>
 
       <section id="cleanup" aria-labelledby="cleanup-heading">
@@ -706,8 +706,8 @@ submit print a.cpp</code></pre>
       <footer class="manual-footer">
         <nav aria-label="更多资料">
           <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md">完整使用文档</a>
-          <a href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/verification.md">验证记录</a>
-          <a href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/NOTICE">来源与许可</a>
+          <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/verification.md">验证记录</a>
+          <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/NOTICE">来源与许可</a>
           <a href="https://github.com/Albert-Li-Sz/HCB/issues">报告问题</a>
         </nav>
         <p>自研代码以 MIT 许可发布，第三方组件、字体与标识保留各自许可。</p>

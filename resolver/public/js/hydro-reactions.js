@@ -189,8 +189,8 @@ function workers() {
         }
     });
     const help = el('div', { class: 'rx-actions' },
-            el('a', { class: 'button', href: 'https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/media-worker.compose.yaml', text: '下载 Compose 配置' }),
-            el('a', { class: 'button', href: 'https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/media-worker/README.md#配置连接', target: '_blank', rel: 'noopener', text: '媒体机安装图解' }),
+            el('a', { class: 'button', href: 'https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/docs/media-worker.compose.yaml', text: '下载 Compose 配置' }),
+            el('a', { class: 'button', href: 'https://github.com/Albert-Li-Sz/HCB/blob/main/media-worker/README.md#配置连接', target: '_blank', rel: 'noopener', text: '媒体机安装图解' }),
             helpTip('Compose 部署', '将 compose.yaml 与含连接码的 .env 放在同一目录，运行 docker compose up -d。'));
     const connectionList = el('div');
     root.append(mediaSection('媒体机连接', [detailTable([fieldCells('媒体机名称', name)], '创建连接'), connectionList], [create, help]));

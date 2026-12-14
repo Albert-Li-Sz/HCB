@@ -25,7 +25,7 @@
         <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md">完整文档</a>
       </nav>
       <div class="nav-tools">
-        <a class="version-pill" href="https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1" title="下载 HCB v0.2.1">v0.2.1</a>
+        <a class="version-pill" href="https://github.com/Albert-Li-Sz/HCB/releases/latest" title="下载稳定版">最新版本</a>
         <button class="icon-btn theme-toggle" type="button" aria-label="切换深色模式"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2M12 20.5v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1.5 12h2M20.5 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg></button>
         <a class="icon-btn" href="https://github.com/Albert-Li-Sz/HCB" aria-label="GitHub 仓库" title="GitHub 仓库"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.3.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg></a>
       </div>
@@ -65,7 +65,7 @@
       <header class="hero hero-compact">
         <a class="hero-badge" href="#install"><span>v1.4.3</span>反应视频媒体机 · Docker Compose</a>
         <h1>安装媒体机与<span class="name">制作反应视频</span></h1>
-        <p class="tagline">选手机在判题后上传指定时间窗的录像。媒体机从 Hydro 领取任务，按版式合成 MP4 并交回比赛管理员审核。以下步骤用一台 CPU 媒体机制作第一条视频。</p>
+        <p class="tagline">选手机在判题后向 HCB Relay 上传指定时间窗的录像。媒体机从 Hydro 领取任务，按版式合成 MP4 并交回比赛管理员审核。以下步骤用一台 CPU 媒体机制作第一条视频。</p>
         <div class="actions">
           <a class="btn btn-brand" href="#install">安装媒体机</a>
           <a class="btn btn-alt" href="./media-worker.compose.yaml" download="compose.yaml">下载 Compose 配置</a>
@@ -75,15 +75,12 @@
       <section id="prepare">
         <h2>准备比赛和媒体机</h2>
         <dl class="entries">
-          <div><dt>Hydro 服务器</dt><dd>插件 2.2.1 继续使用媒体机 v1.4.3。已安装该镜像的赛场可沿用原连接码，升级插件后在管理页核对心跳。比赛所有者或有「编辑比赛」权限的账号负责配置 ACM 比赛。若侧边栏没有相应入口，请系统管理员确认插件的「启用直播模块」和「启用直播的画面采集」两个开关。<a href="./index.html#install">插件安装与升级</a></dd></div>
+          <div><dt>Hydro 服务器</dt><dd>插件继续使用媒体机 v1.4.3。已安装该镜像的赛场可沿用原连接码，升级插件后在管理页核对心跳。比赛所有者或有「编辑比赛」权限的账号负责配置 ACM 比赛。若侧边栏没有相应入口，请系统管理员确认插件的「启用直播模块」和「启用直播的画面采集」两个开关。<a href="./index.html#install">插件安装与升级</a></dd></div>
           <div><dt>媒体机</dt><dd>准备一台能访问比赛站点和容器仓库的电脑，为下载片段和编码输出留出磁盘。Linux 可使用 Docker Engine 和 Compose 插件；Windows、macOS 可使用 Docker Desktop 的 Linux 容器。<a href="https://docs.docker.com/compose/install/">Docker Compose 安装说明</a></dd></div>
           <div><dt>选手机</dt><dd>使用可共享整个屏幕的桌面 Chrome 或 Edge，通过 HTTPS 访问比赛。比赛启用摄像头时，还需要相应设备和浏览器授权。赛前在参赛须知写明录制内容、保存期限、联系人和公开范围。</dd></div>
         </dl>
-        <p>媒体机主动访问 Hydro。部署时需要从容器访问比赛的完整地址；地址中的 <code>localhost</code> 和 <code>127.0.0.1</code> 在容器内指向容器自身。</p>
-        <figure class="guide-shot">
-          <a href="./images/media-worker/deployment-topology.svg"><img width="640" height="346" src="./images/media-worker/deployment-topology.svg" alt="画面从选手机上传到 Hydro，媒体机领取素材并交回成品，导播台从 Hydro 回放。" loading="lazy" decoding="async"></a>
-          <figcaption>部署时，从媒体机容器检查能否访问比赛域名。选手机和导播台也通过 Hydro 交换素材与成品。</figcaption>
-        </figure>
+        <p>媒体机主动访问 Hydro 和 HCB Relay。部署时需要从容器访问比赛的完整地址；地址中的 <code>localhost</code> 和 <code>127.0.0.1</code> 在容器内指向容器自身。</p>
+        <p><strong>新录像需要中转。</strong>先按<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/relay.md">部署手册</a>接入 Relay。选手机向 Hydro 申请短期凭证，将片段发送到 Relay。媒体机领取任务后下载片段、合成视频并把成品交给 Hydro。</p>
       </section>
 
       <section id="install">
@@ -101,7 +98,7 @@
 docker compose version
 mkdir -p hydro-reactions/out
 cd hydro-reactions
-curl -fL -o compose.yaml https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/media-worker.compose.yaml</code></pre>
+curl -fL -o compose.yaml https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/docs/media-worker.compose.yaml</code></pre>
         <p>在 <code>compose.yaml</code> 旁新建名为 <code>.env</code> 的文本文件，保存下列一行。若已复制 .env 配置，直接粘贴整行。如果只复制了连接码，把等号后的示例整段替换，保留 <code>hydro-reactions:</code> 前缀。Windows 保存时确认文件名为 <code>.env</code>。在 Linux 或 macOS 上可运行 <code>chmod 600 .env</code> 限制该文件的读取权限。</p>
         <pre><code>HYDRO_MEDIA_CONNECTION=hydro-reactions:此处粘贴完整连接码</code></pre>
         <figure class="guide-shot">
@@ -195,13 +192,13 @@ docker compose logs --tail=50 reactions</code></pre>
           <a href="./images/media-worker/archive-hd-settings.jpg"><img width="825" height="263" src="./images/media-worker/archive-hd-settings.jpg" alt="全程留档设置中，屏幕与摄像头两行均选择高清留档，各显示 720p、24 fps 和 1200 kbps。" loading="lazy"></a>
           <figcaption>演示比赛同时启用了屏幕与摄像头留档。麦克风在采集设置中单独控制，默认关闭。管理员勾选「录制全程留档」后，点击页面下方的「保存录制设置」。</figcaption>
         </figure>
-        <p>按目标码率估算，双路视频合计约 18 MB/分钟，五小时每台约 5.4 GB。麦克风音轨、封装和提交片段另计。服务器按本场设置和比赛时长估算每队用量，单队超过估算值的 3 倍（至少 1 GiB）才停止接收；本地存储磁盘剩余不足 2 GiB 时暂停接收，机位稍后补传。已有比赛保留保存的画质和开关。要使用新编码顺序，可分别在屏幕和摄像头行改选「高清留档」。录像仍写入 Hydro 原有存储，现有媒体机继续合成反应视频。</p>
+        <p>按目标码率估算，双路视频合计约 18 MB/分钟，五小时每台约 5.4 GB。麦克风音轨、封装和提交片段另计。服务器按本场设置和比赛时长估算每队用量，单队超过估算值的 3 倍（至少 1 GiB）才停止接收。中转磁盘可用空间低于预留值时暂停接收，机位稍后补传。已有比赛保留保存的画质和开关。要使用新编码顺序，可分别在屏幕和摄像头行改选「高清留档」。录像仍写入 Hydro 原有存储，现有媒体机继续合成反应视频。</p>
         <p>断网或上行拥堵时，机位在本机保留最近 30 分钟的留档，恢复后按顺序补传。仍在传输的段不会因耗时长而从头重传，30 秒没有进度才重试。相邻提交共用的片段只上传一次。</p>
         <p>录像状态会从「等待上传」「上传中」变为「已就绪」。点「查看」可分别播放屏幕和摄像头。若某一路只有部分覆盖，管理页会标为「部分缺失」，合成时缺段可出现背景占位。</p>
         <details>
           <summary>热身赛怎样试录和测带宽？</summary>
           <p>双路自检前，在选手机位确认「屏幕」和「摄像头」都显示「正在采集」。管理员进入「采集设备与录像 → 测试」，选中该机位并点击「开始设备自检」。约 30 秒后核对各路码率、掉帧和上传吞吐。</p>
-          <p>全场压力测试可选 3–15 分钟，报告给出峰值、P95、最大积压及失败率。点击「测试存储写入与读回」可单独测量 Hydro 存储。测试结束后会清理试录文件并保留报告。首次出片仍需要本场队伍的一条有效提交。</p>
+          <p>全场压力测试可选 3–15 分钟，报告给出峰值、P95、最大积压及失败率。点击「测试存储写入与读回」可单独测量 Relay 存储。测试结束后会清理试录文件并保留报告。首次出片仍需要本场队伍的一条有效提交。</p>
           <figure class="guide-shot">
             <a href="./images/media-worker/warmup-controls.jpg"><img width="870" height="318" src="./images/media-worker/warmup-controls.jpg" alt="全场压力测试表列出测试时长、每队模拟提交间隔和测试方式，表下可启动测试或测试存储读写。" loading="lazy" decoding="async"></a>
             <figcaption>演示比赛的测试页。图中压力测试时长为 3 分钟，每队模拟提交间隔为 180 秒，可按热身赛规模调整。</figcaption>
@@ -256,7 +253,7 @@ HYDRO_WORKER_ID=1</code></pre></div>
           <div><dt>CPU</dt><dd>默认使用 CPU，可直接运行上述配置。建议先完成一条样片，再决定是否启用硬件编码。</dd></div>
           <div><dt>NVIDIA</dt><dd>Linux 主机需提供驱动、NVIDIA Container Toolkit 和可用的 H.264 NVENC。给 Compose 服务配置 GPU 访问，在 <code>.env</code> 设置 <code>HYDRO_HARDWARE=nvidia</code>。可选的 <code>nvidia_full</code> 还依赖 CUDA 叠加滤镜和版式越界检查。<a href="https://docs.docker.com/compose/how-tos/gpu-support/">Docker Compose 的 GPU 配置</a></dd></div>
           <div><dt>Intel / VAAPI</dt><dd>Linux 主机及容器内需具备相应媒体驱动。将 <code>/dev/dri</code> 映射到容器的同一路径；Intel QSV 选 <code>HYDRO_HARDWARE=qsv</code>，VAAPI 选 <code>HYDRO_HARDWARE=vaapi</code>。本版 VAAPI 使用 <code>/dev/dri/renderD128</code>。</dd></div>
-          <div><dt>Apple 芯片</dt><dd>需要 VideoToolbox 时，在 macOS 本机安装 Python 3.12、Poetry、FFmpeg 和 FFprobe。按 <a href="https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/media-worker/README.md#从源码构建或本机运行">HCB 媒体机源码说明</a>打包、解压，在解压目录内配置 <code>.env</code> 后执行以下命令。</dd></div>
+          <div><dt>Apple 芯片</dt><dd>需要 VideoToolbox 时，在 macOS 本机安装 Python 3.12、Poetry、FFmpeg 和 FFprobe。按 <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/media-worker/README.md#从源码构建或本机运行">HCB 媒体机源码说明</a>打包、解压，在解压目录内配置 <code>.env</code> 后执行以下命令。</dd></div>
         </dl>
         <pre><code>poetry install
 poetry run main all --hydro-upload --hardware apple</code></pre>

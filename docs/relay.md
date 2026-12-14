@@ -1,10 +1,14 @@
 # HCB Relay 部署与运维
 
-[下载 Linux AMD64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/HCB-Relay-0.2.1-linux-amd64.tar.gz) · [下载 Linux ARM64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/HCB-Relay-0.2.1-linux-arm64.tar.gz) · [SHA-256](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.2.1/SHA256SUMS)
+[办赛手册](README.md) · [安装脚本](../install-relay.sh) · [Compose 文件](video-relay.compose.yaml) · [验收记录](verification.md#中转与监考)
 
-本版沿用既有中转协议。只升级 HCB Desktop 或 Hydro 插件时，可以保留现有 Relay。首次部署时，先在服务器核对架构并校验对应文件，解压后进入同名目录。按下文设置环境变量，再以独立用户运行 `./hydro-video-relay`。启用远端备份时需要另行安装 rclone。
+**只看实时画面可以不装 Relay。保存任何新录像都需要 Relay。** 一套 Relay 服务整个 Hydro 站点，管理员无需逐场选择线路。
 
-[比赛工作台和升级兼容性](contest.md) · [验收记录和复测命令](verification.md#中转与监考) · [Docker Compose](video-relay.compose.yaml)
+| 站点状态 | 观看、导播、OBS、监考 | 全程留档、Reaction 片段、试录 |
+| --- | --- | --- |
+| 未接入 | WebRTC 直连 | 禁止录制 |
+| 已接入且在线 | 统一经过 Relay | 按比赛授权保存 |
+| 已接入但离线或配置损坏 | 等待重连，禁止自动直连 | 无法开始新录制，已有片段在浏览器缓存期限内重试 |
 
 ## 一场比赛怎么用
 
@@ -23,25 +27,76 @@
 | 存储和回放 | 先保留本地副本。可异步复制到一个 rclone 目标，复制后读回并校验。浏览器获得短期播放链接，支持拖动和分段读取。本地文件丢失、截断或内容损坏时尝试由远端恢复。旧录像继续使用原 Hydro 存储。 |
 | 反应视频 | 已有媒体机继续负责合成。中转服务负责传输和分片存储，媒体机需能访问播放链接。 |
 
-未配置中转的旧站继续直连。站点一旦配置中转，启用采集的比赛会在保存或首次加载采集配置时把「必须中转」记到本场数据库。已接入的比赛遇到断线会重试，重启后即使丢失环境变量也会拒绝直连。所有 Hydro 进程应使用相同的环境变量，避免滚动升级期间并存两套传输配置。中转按站点部署，域预设中不保存服务地址或密钥。
+未接入时可以直连观看。站点一旦配置中转，启用采集的比赛会在保存或首次加载采集配置时把「必须中转」记到本场数据库。已接入的比赛遇到断线会重试，重启后即使丢失环境变量也会拒绝直连。同一站点的 Hydro 进程应共享同一个配置目录，文件更新后各进程会自动重新加载。中转按站点部署，域预设中不保存服务地址或密钥。
 
 ## 部署顺序
 
-先备份 Hydro 数据库、原插件和配置。升级前核对 [旧比赛的分榜迁移](contest.md)。使用 Hydro 插件包时，在包含安装包的目录校验并解压。校验值不符时停止安装。下列示例适用于装有 Hydro 和 Node.js 22 或更高版本的测试环境。
+在 Relay 服务器准备 Python 3.9+、可用的 Docker Engine、支持 `up --wait` 的 Docker Compose、持久化磁盘和 HTTPS 域名。脚本只检查 Docker 和 Compose，缺少依赖时会退出。先运行 `docker info`、`docker compose version` 确认当前用户能操作 Docker。
+
+从当前源码运行 `bash install-relay.sh`，或下载已上线的安装脚本。交互安装会先显示部署位置、端口和将修改的代理规则。确认前不会修改站点。
 
 ```bash
-set -e
-sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256
-target=$(mktemp -d)
-tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz -C "$target"
-cd "$target/package"
-# 已安装旧版时使用 upgrade，首次安装时改为 install
-bash install.sh upgrade --no-restart
+curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay.sh -o install-relay.sh
+bash install-relay.sh
 ```
 
-### 1. 准备中转节点
+正式版镜像为 `ghcr.io/albert-li-sz/hcb-relay:latest`，也可用 `--image` 指定固定版本或本地镜像。开发版请在源码根目录先运行 `docker build -t hcb-relay:local video-relay`，再用 `bash install-relay.sh --image hcb-relay:local`。旧二进制不支持生成配对 Token。
 
-建议以独立的非特权用户运行。先准备持久化磁盘、能被两端访问的 IPv4 地址和带可信证书的域名。所有节点校时。将密钥保存在权限受限的环境文件或密钥管理器中，使用 `openssl rand -hex 32` 生成一次，双方使用相同值。
+离线部署时，将与服务器架构一致的归档传到节点，核对 SHA-256 后执行以下命令。示例是 Linux x86-64，ARM 节点请将两处 `amd64` 改为 `arm64`。脚本和 `scripts/`、`docs/` 请保留原目录结构。若分机使用内置 HTTPS，还需预先准备 `caddy:2-alpine`。
+
+```bash
+docker load -i HCB-Relay-0.3.0-linux-amd64.docker.tar.gz
+bash install-relay.sh --image hcb-relay:0.3.0-amd64
+```
+
+### 同机部署
+
+选择「同机」，填写 Hydro 对外地址和选手机可达的 IPv4 地址。脚本复用 Hydro 域名下的 `/relay`，通过本机回环地址访问管理接口。健康检查和 HTTPS 验证通过后，脚本会把连接配置写入 Hydro 运行账号的配置目录。进入 **系统管理 → HCB 视频中转** 确认在线，无需复制 Token。
+
+```bash
+bash install-relay.sh --yes --mode same --https auto \
+  --hydro https://oj.example.org --ip 192.0.2.20 \
+  --profile /home/hydro/.hydro --dir /opt/hcb-relay
+```
+
+示例地址和路径需替换。若用 root 操作 Caddy，务必指定实际运行账号的 `--profile`，多配置实例传入 `.hydro/profiles/<名称>`。文件 `hcb-relay.json` 只允许所属账号读写，包含长期凭据。
+
+### 分机部署
+
+先把媒体域名指向 Relay 主机。公网部署时，浏览器和 Hydro 均通过该域名访问。管理通信也可以单独使用内网 HTTPS 地址，需保证 Hydro 信任其证书并能解析域名。无需再填写端口和密钥。
+
+```bash
+bash install-relay.sh --yes --mode separate --https auto \
+  --hydro https://oj.example.org --url https://media.example.org \
+  --ip 192.0.2.30 --dir /opt/hcb-relay
+bash install-relay.sh --token --dir /opt/hcb-relay
+```
+
+交互安装会直接生成 Token。无人值守安装后请在可信终端单独运行第二条命令，避免把 Token 留在部署日志。用系统管理员账号打开 **系统管理 → HCB 视频中转**，完成身份验证，粘贴 Token 并点击连接。配对码绑定 Hydro 站点，10 分钟内有效，使用一次后失效。连接成功后无需续期。失败时保留原配置，修复后生成新 Token。
+
+内网管理可追加 `--management-url https://relay.intra.example.org`。只在内网访问的站点可直接给 `--url` 填写浏览器可达的内网域名。已有内网证书或内部 CA 时，先配置反向代理并选择 `--https external`。
+
+### HTTPS 和网络
+
+| 模式 | 行为 |
+| --- | --- |
+| `--https auto` | 尝试识别可编辑的 Caddy 站点，预览差异，验证配置，备份后重新加载。分机未安装 Caddy 且 80、443 端口空闲时可启用 Compose 内的 Caddy |
+| `--https manual` | 输出供手动配置的片段。遇到无法识别的站点也会保留现状并提供片段 |
+| `--https external` | 使用已配置的 HTTPS 代理，验证通过后接入 |
+
+无人值守需同时指定 `--yes` 和 `--https`。若要求手动处理会返回非零状态。可用 `--caddyfile` 指定现有 Caddyfile。确认系统服务加载该文件后再操作。脚本会核对容器健康、上传接口和同机 Hydro 首页。若修改后检查失败，尝试恢复原代理配置和服务。原 Caddyfile 备份位于安装目录内。
+
+- 浏览器只需 `/v1/upload` 和 `/v1/media`。同机入口在路径前加 `/relay`，转发时去掉前缀。保留 Authorization、Origin、Range 和 OPTIONS，允许至少 21 MiB 的请求。请勿记录含票据的完整播放 URL。
+- 分机管理地址还应转发 `/v1/pair`、`/v1/control`、`/v1/status`、`/v1/seal`、`/v1/delete`、`/v1/probe`。仅经 HTTPS 提供，管理请求需认证。宿主机的 HTTP 端口 8189 默认绑定回环地址，勿将其直接暴露到公网。
+- 向选手机、导播机和监考机放行 UDP 8190，NAT 映射保持端口一致。HTTPS 成功无法证明 WebRTC 可达，请在实际网络核对两路画面。实时画面采用 VP8，音频采用 Opus，节点不做实时转码。
+
+### 状态检查与升级
+
+在安装目录执行 `docker compose ps`、`docker compose logs --tail 50 relay` 和 `curl -fsS http://127.0.0.1:8189/healthz`。更新前备份 `.env`、配置目录和录像卷，保留原目录和 Compose 项目名。再次运行安装脚本，选择原模式、代理和地址。默认镜像会重新拉取。不要使用 `docker compose down -v` 删除录像卷。
+
+### 手动运行和旧站环境变量
+
+已有站点可以沿用原环境变量。新版优先读取配对后的配置文件。手动部署可在源码目录运行 `cd video-relay && go build -o hydro-video-relay .`。以非特权账号运行并持久化下列配置。Docker 镜像已包含 rclone。
 
 | 中转环境变量 | 取值与说明 |
 | --- | --- |
@@ -57,45 +112,7 @@ bash install.sh upgrade --no-restart
 | `HCB_RELAY_WORKERS` | 默认 4 个并发远端任务。根据远端吞吐、限流和积压量调整。 |
 | `HCB_RELAY_MAX_PEERS` | 默认 4096 个 WebRTC 连接，发布者和观看端都占用连接。实际容量需实测。 |
 
-**直接运行**时，选用对应架构的 `hydro-video-relay-linux-amd64`、`linux-arm64`、`darwin-arm64` 或 `darwin-amd64` 二进制。也可以在解压目录用 Go 1.24 或更高版本编译。进程管理器应在异常退出后重新拉起服务。
-
-```bash
-(cd video-relay && go build -mod=readonly -trimpath -o ../hydro-video-relay .)
-# 由进程管理器加载上述环境变量
-./hydro-video-relay
-```
-
-**Docker Compose** 可使用包内的 `docs/video-relay.compose.yaml`。从解压后的插件根目录运行，长期保留这份部署目录。`/etc/hcb/relay.env` 需设置 `HCB_RELAY_KEY`、`HCB_RELAY_ORIGIN`、`HCB_RELAY_PUBLIC_IP`、`HCB_RELAY_CONFIG_DIR`。最后一项指向宿主机上只放 rclone 配置的独立目录，未启用远端时可为空目录。容器使用 UID 10001，需能读取该目录中的 `rclone.conf`。Compose 使用独立的持久卷，避免删除卷或更改项目名。
-
-```bash
-docker compose -p hcb-relay --env-file /etc/hcb/relay.env -f docs/video-relay.compose.yaml up -d --build
-curl -fsS http://127.0.0.1:8189/healthz
-```
-
-### 2. 设置 HTTPS 和 UDP
-
-浏览器只需要两个 HTTPS 路径。下例放在已有证书的专用 Nginx 站点内。保留 Authorization、Range、Origin 和 OPTIONS。关闭带票据的 URL 日志，避免代理、CDN 或错误追踪服务记录播放链接。跨机器管理请求走受保护的内网或加密隧道。
-
-```nginx
-location = /v1/upload {
-    client_max_body_size 21m;
-    proxy_http_version 1.1;
-    proxy_request_buffering off;
-    proxy_read_timeout 420s;
-    proxy_pass http://127.0.0.1:8189;
-}
-location = /v1/media {
-    access_log off;
-    proxy_buffering off;
-    proxy_read_timeout 420s;
-    proxy_pass http://127.0.0.1:8189;
-}
-location / { return 404; }
-```
-
-放行选手机、导播和监考电脑访问 `8190/udp`。实时画面使用 VP8，声音使用 Opus，不做实时转码。网络无法直达媒体端口时，在采集设置里提供可用的 TURN 服务并再次实测。HTTPS 可访问只说明上传和回放路径可达。
-
-### 3. 连接 Hydro
+生成分机 Token 还需配置 `HCB_RELAY_URL` 和可选的 `HCB_RELAY_INTERNAL_URL`，均为可信 HTTPS 地址。使用与服务相同的用户、环境及临时目录运行 `./hydro-video-relay token`。只在未使用配对文件的兼容环境中手动配置 Hydro。
 
 将以下变量放到 Hydro 服务的启动环境，再统一重启所有进程。控制接口包括 `/v1/control`、`/v1/seal`、`/v1/delete`、`/v1/probe` 和 `/v1/status`，仅供服务端访问。
 
@@ -108,7 +125,9 @@ HCB_RELAY_REQUIRED=1
 
 浏览器地址要求 HTTPS，本机调试可用 HTTP 的 localhost 或 127.0.0.1。显式设置 `HCB_RELAY_REQUIRED=1` 后地址或密钥缺失会显示离线。若部署前希望老站继续直连，应同时保持这四个变量未设置。启用后在采集页查看中转在线状态、实时连接数、可用磁盘和备份队列。连接数及队列统计反映整个中转节点。
 
-### 4. 选择远端存储
+## 选择远端存储
+
+Compose 安装时把 rclone 配置放在安装目录下的 `config/rclone.conf`，仅赋予容器用户 UID 10001 必要读取权限。在 `.env` 中设置 `HCB_RELAY_REMOTE`，再运行 `docker compose up -d`。
 
 用运行中转服务的用户执行 `rclone config`，在独立配置文件中创建一个命名目标。密钥不进入比赛设置。示例三选一。
 

@@ -1,12 +1,13 @@
-# Run from the extracted plugin package using --env-file outside the package.
+# Installed by install-relay.sh. Keep the environment file outside source control.
 services:
   relay:
-    build:
-      context: ../video-relay
+    image: "${HCB_RELAY_IMAGE:-ghcr.io/albert-li-sz/hcb-relay:latest}"
     restart: unless-stopped
     stop_grace_period: 20s
     environment:
       HCB_RELAY_KEY: "${HCB_RELAY_KEY:?Set a random shared key}"
+      HCB_RELAY_URL: "${HCB_RELAY_URL:-}"
+      HCB_RELAY_INTERNAL_URL: "${HCB_RELAY_INTERNAL_URL:-}"
       HCB_RELAY_ORIGIN: "${HCB_RELAY_ORIGIN:?Set the Hydro origin}"
       HCB_RELAY_PUBLIC_IP: "${HCB_RELAY_PUBLIC_IP:?Set the reachable IPv4 address}"
       HCB_RELAY_REMOTE: "${HCB_RELAY_REMOTE:-}"
@@ -26,5 +27,18 @@ services:
       - /home/relay/.cache:uid=10001,gid=10001
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
 volumes:
+  caddy-data:
+  caddy-config:
   relay-recordings:

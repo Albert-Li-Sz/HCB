@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -25,12 +26,12 @@ function registry(entries?: string[]) {
 }
 
 function makePackage(folder: string, version = '0.8.1', resolverAssetSuffix = '', boardBase = version + resolverAssetSuffix) {
-    const files = ['index.ts', 'public', 'scripts/manage-addon.mjs', 'install.sh', 'README.md'];
+    const files = ['index.ts', 'public', 'scripts/manage-addon.mjs', 'scripts/backup-addon.mjs', 'install.sh', 'README.md'];
     write(path.join(folder, 'package.json'), JSON.stringify({ name: packageName, version, main: 'index.ts', files,
         ...(resolverAssetSuffix && { resolverAssetSuffix }) }));
     write(path.join(folder, 'index.ts'), `export const version = '${version}';`);
     write(path.join(folder, 'README.md'), 'Fixture');
-    for (const file of ['install.sh', 'scripts/manage-addon.mjs']) write(path.join(folder, file), fs.readFileSync(file, 'utf8'));
+    for (const file of ['install.sh', 'scripts/manage-addon.mjs', 'scripts/backup-addon.mjs']) write(path.join(folder, file), fs.readFileSync(file, 'utf8'));
     write(path.join(folder, 'public/hydro-xcpcio/manifest.json'), JSON.stringify({ base: boardBase, js: 'app.js', css: 'app.css' }));
     for (const file of [
         `public/hydro-xcpcio/${boardBase}/app.js`, `public/hydro-xcpcio/${boardBase}/app.css`,
@@ -66,6 +67,13 @@ beforeEach(() => {
     fs.mkdirSync(profile, { recursive: true });
     fs.mkdirSync(binaries);
     registry(['other-plugin']);
+    write(path.join(profile, 'config.json'), '{"uri":"mongodb://localhost/hydro"}');
+    write(path.join(binaries, 'node_modules/mongodb/index.js'), `
+exports.MongoClient = class {
+  async connect() { if (process.env.TEST_BACKUP_FAILURE) throw Error('offline'); }
+  async close() {}
+  db() { return { collection() { return { find() { return [Buffer.from([5,0,0,0,0])]; } }; } }; }
+};`);
     makePackage(source);
     const fakeCommand = `#!${process.execPath}
 const fs = require('node:fs');
@@ -81,6 +89,8 @@ if (name === 'hydrooj') {
   if (args[1] === 'add' && process.env.TEST_CONCURRENT_ADD) entries.push('new-plugin');
   if (args[1] === 'remove' && !process.env.TEST_SILENT_REMOVE_FAILURE) entries = entries.filter(entry => entry !== args[2]);
   fs.writeFileSync(file, JSON.stringify(entries));
+} else if (args[0] === 'jlist') {
+  console.log(JSON.stringify(['hydrooj','hydro-contest'].map(name => ({name, pm2_env:{status:'online'}}))));
 } else if (args[0] === 'restart' && process.env.TEST_RESTART_FAILURE) {
   const marker = path.join(root, 'restart-failed-once');
   if (!fs.existsSync(marker)) {
@@ -109,6 +119,8 @@ describe('安装脚本', () => {
         const names = manifest.files.map(entry => entry.path);
         const boardBase = pkg.version + pkg.resolverAssetSuffix;
         expect(names).toEqual(expect.arrayContaining([
+            'scripts/backup-addon.mjs', 'install-relay.sh', 'scripts/install-relay.py', 'video-relay/pair.go',
+            'docs/video-relay.compose.yaml', 'templates/xcpcio_manage_relay.html',
             'licenses/Resolver-Web-Apache-2.0.txt', 'licenses/Resolver-original-MIT.txt',
             'public/hydro-resolver/assets/font/ContestHeros-Regular.otf', 'licenses/GUST-FONT-LICENSE.txt',
             'licenses/ICPC-Software-License.txt',
@@ -230,6 +242,66 @@ describe('安装脚本', () => {
             expect(invoke('install').status).toBe(0);
         },
     );
+    it('独立安装器拒绝被替换的发行包，正确校验后才可重启并切换版本', () => {
+        const release = path.join(directory, 'release');
+        const name = packageName + '-0.8.1.tgz';
+        const archive = path.join(release, name);
+        write(path.join(release, 'latest'), JSON.stringify({ tag_name: 'v0.3.0', assets: [{ name }, { name: name + '.sha256' }] }));
+        const tar = spawnSync('tar', ['-czf', archive, '-C', path.dirname(source), 'package']);
+        expect(tar.status).toBe(0);
+        const fake = path.join(binaries, 'curl');
+        write(fake, `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path');
+const args = process.argv.slice(2);
+const url = new URL(args.at(-1));
+if (url.protocol !== 'https:') process.exit(1);
+fs.copyFileSync(path.join(process.env.TEST_RELEASE, path.basename(url.pathname)), args[args.indexOf('-o') + 1]);
+`);
+        fs.chmodSync(fake, 0o755);
+        makePackage(target, '0.7.8');
+        registry(['other-plugin', target]);
+        write(archive + '.sha256', '0'.repeat(64) + '  ' + name);
+        const upgrade = () => invoke('upgrade', ['--latest'], { TEST_RELEASE: release });
+        expect(upgrade().stderr).toContain('SHA-256 校验失败');
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
+        expect(calls().filter(call => call[1] === 'restart')).toHaveLength(0);
+        write(archive + '.sha256', createHash('sha256').update(fs.readFileSync(archive)).digest('hex') + '  ' + name);
+        const ok = upgrade();
+        expect(ok.status, ok.stderr).toBe(0);
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.8.1');
+        expect(calls().filter(call => call[1] === 'restart')).toHaveLength(1);
+    });
+
+    it('交互式状态检查不写入或重启，备份异常中止升级', () => {
+        makePackage(target, '0.7.8');
+        registry(['other-plugin', target]);
+        const menu = spawnSync('bash', [path.join(source, 'install.sh')], {
+            input: '4\n', encoding: 'utf8', env: { ...process.env, PATH: binaries + ':' + process.env.PATH, HYDRO_PROFILE: profile },
+        });
+        expect(menu.stdout).toContain('0.7.8');
+        expect(menu.stdout).not.toContain('预下载');
+        expect(backups()).toEqual([]);
+        expect(invoke('upgrade', [], { TEST_BACKUP_FAILURE: '1' }).stderr).toContain('数据备份失败');
+        expect(calls().some(([, op]) => op === 'restart')).toBe(false);
+        expect(registry()).toEqual(['other-plugin', target]);
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
+    });
+    it('升级写入已校验的选择性备份，显式回滚保留新增的插件与成绩', () => {
+        makePackage(target, '0.7.8');
+        registry(['other-plugin', target]);
+        expect(invoke('upgrade').status).toBe(0);
+        const manifest = JSON.parse(fs.readFileSync(path.join(backups()[0], 'data/manifest.json'), 'utf8'));
+        expect(manifest).toHaveLength(6);
+        expect(manifest[0]).toMatchObject({ count: 1, sha256: expect.stringMatching(/^[a-f0-9]{64}$/) });
+        registry([...registry(), 'added']);
+        write(path.join(profile, 'scores'), 'new');
+        const result = invoke('rollback');
+        expect(result.status, result.stderr).toBe(0);
+        expect(registry()).toEqual(['other-plugin', target, 'added']);
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
+        expect(fs.readFileSync(path.join(profile, 'scores'), 'utf8')).toBe('new');
+        expect(invoke('rollback').status).toBe(1);
+    });
     it('安装包缺少校徽时在修改已安装版本之前退出', () => {
         makePackage(target, '0.7.8');
         registry(['other-plugin', target]);

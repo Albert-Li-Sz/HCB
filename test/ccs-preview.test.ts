@@ -30,9 +30,15 @@ describe('CCS real HTTP with isolated Hydro adapter', () => {
             const feed = await fetch(`${url}/event-feed`, { headers: auth, signal: abort.signal });
             expect(feed.headers.get('content-type')).toBe('application/x-ndjson');
             const reader = feed.body!.getReader();
-            const first = await reader.read();
-            const lines = new TextDecoder().decode(first.value).trim().split('\n').map(line => JSON.parse(line));
-            expect(lines[0].token).toMatch(/^[a-f0-9]+-\d+$/);
+            // HTTP chunks may end in the middle of a JSON string or a UTF-8 character.
+            const decoder = new TextDecoder();
+            let data = '';
+            while (!data.includes('\n')) {
+                const part = await reader.read();
+                if (part.done) throw new Error('Event feed ended before the first complete line');
+                data += decoder.decode(part.value, { stream: true });
+            }
+            expect(JSON.parse(data.split('\n')[0]).token).toMatch(/^[a-f0-9]+-\d+$/);
             await reader.cancel(); abort.abort();
             const submissions = await (await fetch(`${url}/submissions`, { headers: auth })).json();
             const file = await fetch(`${base}/${submissions[0].files[0].href}`, { headers: auth });

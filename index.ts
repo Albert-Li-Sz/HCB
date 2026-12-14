@@ -18,6 +18,7 @@ import { applyResolver } from './lib/resolver-routes';
 import { resolverCodeBase } from './lib/resolver-data';
 import { applyReactions } from './lib/reactions-routes';
 import { applyScreens } from './lib/screens-routes';
+import { applyRelayAdmin } from './lib/live/relay-admin';
 import { applyLive } from './lib/live/routes';
 import { applyMonitor } from './lib/monitor-routes';
 import { applyOverview } from './lib/overview-routes';
@@ -525,6 +526,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     applyPresence(ctx, links);
     applySubmit(ctx, jury.load);
     const printers = applyPrintServers(ctx, { receipts: balloons.receipts });
+    applyRelayAdmin(ctx);
     const live = config.live !== false
         ? applyLive(ctx, { loadSettings, loadData: (tdoc, identity) => loadData(tdoc, false, identity, 'live'), capture: config.liveCapture !== false, publicVideos: reactions?.publicVideos, staffReplay: reactions?.staffReplay, captureStunPort: config.liveCaptureStunPort ?? 3478, links })
         : null;

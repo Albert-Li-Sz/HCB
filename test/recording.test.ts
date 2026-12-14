@@ -9,6 +9,7 @@ import {
 } from '../lib/recording';
 import { inspectSegment, RecordingStore, segmentId, serveRecordingMedia } from '../lib/recording-store';
 import { defaultCaptureSettings, normalizeCaptureSettings, readCaptureSettings } from '../lib/live/capture';
+import * as relay from '../lib/live/video-relay';
 import { previewDatabase } from '../preview/resolver-memory-db';
 
 describe('recording settings and match planning', () => {
@@ -205,11 +206,13 @@ it('shares recording capacity across workers and settles it on success, retry an
     let entered!: () => void, finish!: () => void;
     const started = new Promise<void>(resolve => { entered = resolve; });
     const writing = new Promise<void>(resolve => { finish = resolve; });
-    const put = vi.fn(async (_path: string, file: string) => {
+    const transfer = (id: string) => ({ id, ticket: 'stub', bytes: 5, mime: 'video/mp4' });
+    const put = vi.spyOn(relay, 'sealRecording').mockImplementation(async ({ id: file }) => {
         if (file === 'delayed') { entered(); await writing; }
         if (file === 'unavailable') throw new Error('storage unavailable');
+        return 'relay/' + file;
     });
-    const ctx = { db: memory.db, storage: { status: async () => ({ type: 'S3' }), put } } as unknown as Context;
+    const ctx = { db: memory.db } as unknown as Context;
     const first = new RecordingStore(ctx), second = new RecordingStore(ctx);
     for (const store of [first, second]) {
         store.segments.aggregate = ([{ $match: filter }]: [{ $match: object }]) => ({
@@ -218,17 +221,18 @@ it('shares recording capacity across workers and settles it on success, retry an
     }
     const segment = { contestKey: 'a/b', teamUid: 10, device: 'desk', kind: 'archive', stream: 'screen', startAt: 0, endAt: 1, mime: 'video/mp4', bytes: 5 } as const;
     await first.segments.insertOne({ ...segment, _id: 'legacy', bytes: 4 });
-    const upload = first.save(segment, 'delayed', 'mp4', 10);
+    const upload = first.save(segment, transfer('delayed'), 10);
     await started;
     try {
-        await expect(second.save({ ...segment, startAt: 1 }, 'second', 'mp4', 10)).rejects.toMatchObject({ status: 503 });
+        await expect(second.save({ ...segment, startAt: 1 }, transfer('second'), 10)).rejects.toMatchObject({ status: 503 });
         expect(put).toHaveBeenCalledTimes(1);
     } finally { finish(); }
     const saved = await upload;
-    await expect(second.save(segment, 'retry', 'mp4', 9)).resolves.toEqual({ doc: saved.doc, created: false });
-    await expect(second.save({ ...segment, startAt: 2 }, 'next', 'mp4', 10)).rejects.toMatchObject({ status: 413 });
+    await expect(second.save(segment, transfer('retry'), 9)).resolves.toEqual({ doc: saved.doc, created: false });
+    await expect(second.save({ ...segment, startAt: 2 }, transfer('next'), 10)).rejects.toMatchObject({ status: 413 });
     await first.segments.deleteOne({ _id: 'legacy' });
-    await expect(first.save({ ...segment, startAt: 2 }, 'unavailable', 'mp4', 10)).rejects.toThrow('storage unavailable');
-    await expect(second.save({ ...segment, startAt: 2 }, 'next', 'mp4', 10)).resolves.toMatchObject({ created: true });
+    await expect(first.save({ ...segment, startAt: 2 }, transfer('unavailable'), 10)).rejects.toThrow('storage unavailable');
+    await expect(second.save({ ...segment, startAt: 2 }, transfer('next'), 10)).resolves.toMatchObject({ created: true });
+    put.mockRestore();
     expect([...memory.tables.get('xcpcio.recording.allocations')!.values()]).toMatchObject([{ held: 0, tickets: {} }]);
 });

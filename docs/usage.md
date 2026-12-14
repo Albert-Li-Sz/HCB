@@ -2,7 +2,7 @@
 
 [HCB 首页](../README.md) · [办赛手册](README.md) · [桌面端](../desktop/README.md) · [中转服务](relay.md)
 
-HCB 插件 2.2.1 将管理页面和服务端一起安装到 Hydro。工作人员可用浏览器管理 ACM 比赛，也可授权 HCB Desktop 处理现场事务。榜单使用 XCPCIO 0.98.0，可与 Hydro 原有插件并存，通过 `xcpcio-plus` 视图访问。
+HCB 插件将管理页面和服务端一起安装到 Hydro。工作人员可用浏览器管理 ACM 比赛，也可授权 HCB Desktop 处理现场事务。榜单使用 XCPCIO 0.98.0，可与 Hydro 原有插件并存，通过 `xcpcio-plus` 视图访问。
 
 ## 网页榜单
 
@@ -112,68 +112,65 @@ Schema 测试固定使用官方 2026-01 分支文件；上游 schema 对 runs �
 
 ## 安装
 
-需要 Node.js 22 或以上版本及 Hydro 5.x。使用运行 Hydro 的系统用户操作；命令中的 `$HOME` 对应这个用户。安装包包含供 Hydro 直接加载的源码和完整预构建资源。
-
-颁奖可以在桌面端控制，也可在网页滚榜主持端打印台本。在「成绩快照与导出」下载获奖名单。
-
-### 升级前备份证书数据
-
-从提供获奖证书的早期版本升级时，插件会在 Hydro 启动后永久清空所有域和比赛的证书配置与名单（`xcpcio.certificates`）、签发记录（`xcpcio.certificates.issued`）和上传素材（`xcpcio.certificates.assets`）。需要留档时，请在升级前备份这三个 MongoDB 集合。如果设置了集合前缀或自定义映射，请按实际集合名备份。原领取链接和验真二维码随证书功能移除而失效。
-
-### 手动安装
-
-已有安装请按[脚本安装与升级](#脚本安装与升级)操作。重启后刷新比赛页面和滚榜主持端。已有媒体机可沿用原连接码。
-
-从 [HCB v0.2.1 发布页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1) 下载 `hydro-scoreboard-xcpcio-plus-2.2.1.tgz` 和同名 `.sha256` 文件，放入同一个目录。校验失败时停止安装。手动安装仅适用于首次部署。
-
-```bash
-set -e
-sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256
-mkdir -p "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus"
-tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz \
-  -C "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus" --strip-components=1
-hydrooj addon add "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus"
-pm2 restart hydrooj
-```
-
-![把安装包解压到 Hydro 用户的插件目录，并把同一路径注册为 addon](images/manual/install-target.svg)
+本节针对当前源码提供的安装器。支持按官方方式原生安装的 Hydro 5.x，需要 Node.js 22+、PM2、curl 和 tar。以 Hydro 运行账号操作，确认 `hydrooj addon list` 可用。请使用与站点一致的 `HYDRO_PROFILE`。插件包含网页和服务端，安装时无需 Docker。
 
 ### 脚本安装与升级
 
-在 [HCB 发布页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1) 下载插件 2.2.1 和同名校验文件，在新目录中校验并解压安装包。
-
 ```bash
-sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.1.tgz.sha256 &&
-mkdir -p hcb-2.2.1 &&
-tar -xzf hydro-scoreboard-xcpcio-plus-2.2.1.tgz -C hcb-2.2.1
+curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install.sh -o hcb.sh
+bash hcb.sh
 ```
 
-首次安装运行 `bash hcb-2.2.1/package/install.sh install`。升级已有安装运行 `bash hcb-2.2.1/package/install.sh upgrade`。
+首次运行选择安装。再次运行会看到升级、回滚、卸载和状态检查。打开菜单或选择退出不会修改站点。命令行明确指定动作即可无人值守执行。下列命令按需任选一条。
 
-脚本先检查完整资源并准备新目录，再备份旧目录和 addon 列表、注册新路径，最后重启 Hydro。旧版通过 `yarn global add` 安装时，脚本会将包名注册迁移到目录注册；也会解除同名插件旧目录的注册。原来由包管理器安装的文件仍由该包管理器管理。
-
-![第一次安装用 install，已有安装用 upgrade。重启 Hydro 后从比赛菜单检查入口](images/manual/install-choice.svg)
-
-| 参数 | 用途 |
+| 命令 | 行为 |
 | --- | --- |
-| `--dir /绝对路径` | 设置安装目录，默认当前 Hydro 配置目录下的 `addons/hydro-scoreboard-xcpcio-plus` |
-| `--service hydrooj` | 设置要重启的 PM2 进程名 |
-| `--no-restart` | 由容器或其他服务管理器执行重启 |
-| `--help` | 查看脚本用法 |
+| `bash hcb.sh install` | 下载最新稳定版，校验 SHA-256 和包内资源，注册插件并重启 Hydro |
+| `bash hcb.sh status` | 只读查看已安装版本、注册路径和 PM2 状态 |
+| `bash hcb.sh upgrade` | 在同一次操作中下载、备份、替换、重启并检查全部 PM2 实例 |
+| `bash hcb.sh rollback` | 恢复上一次有效备份中的插件及注册，重启 Hydro |
+| `bash hcb.sh uninstall` | 解除注册、归档文件和静态资源，重启 Hydro，保留数据库 |
 
-指定自定义安装目录后，升级和卸载时继续传入相同的 `--dir`。Hydro profile 使用对应的 `HYDRO_PROFILE`，并通过 `--service` 指定该 profile 的 PM2 进程。容器内使用持久化目录和 `--no-restart`，操作完成后重启 Hydro 主服务。
+**升级会重启 Hydro。脚本不检查比赛状态。** 操作可能短暂中断服务，请管理员自行选择执行时间。修改操作通过目录锁互斥。脚本校验 GitHub 正式版随附的同名 `.tgz.sha256` 文件，验证失败时保留现有版本。
+
+- `--version v0.3.0` 用于指定已有的正式版标签。HCB 发行版号与插件包号各自独立。旧包不含新功能。
+- `--dir /绝对路径` 选择插件目录，默认位于当前配置目录下的 `addons/hydro-scoreboard-xcpcio-plus`。以后维护请继续指定相同路径。
+- `--service hydrooj` 指定 PM2 进程名，使用多个 profile 时请逐个核对。
+- `--latest` 强制使用 GitHub 最新稳定版。`--help` 查看参数。升级不接受 `--no-restart`。
+
+### 手动安装
+
+使用本地构建或已校验的离线包时，解压到新的空目录，在解压目录运行 `bash package/install.sh`。安装或升级默认使用包内资源。独立下载的脚本从 GitHub 取包。要维护已经安装的插件，也可运行安装目录内的新版脚本。
+
+```bash
+set -e
+# 将两个文件放在同一目录，按实际插件版本修改包名
+pkg=hydro-scoreboard-xcpcio-plus-2.2.2.tgz
+sha256sum -c "$pkg.sha256"
+work=$(mktemp -d)
+tar -xzf "$pkg" -C "$work"
+bash "$work/package/install.sh"
+```
+
+重启后打开 Hydro 首页和一场 ACM 比赛，检查榜单、滚榜、大屏以及系统管理入口。使用包管理器安装的旧版会迁移成目录注册，保留旧包管理器维护的文件。
+
+### 升级前备份证书数据
+
+每次升级前，安装器会保存插件文件与 `addon.json`，读取会被清理或迁移的记录，并按 Hydro 的集合前缀和映射写出原始 BSON。校验失败会停止操作。备份目录仅供运行账号使用，请同步备份到安全位置。
+
+| 备份对象 | 筛选条件 |
+| --- | --- |
+| `xcpcio.certificates`、`.issued`、`.assets` | 旧版证书配置、签发记录和素材全部保留。新版启动后会清理原集合，旧领取链接和二维码失效 |
+| `xcpcio.enhanced.settings` | 尚未标记为仅手动分榜的设置 |
+| `xcpcio.screens`、`xcpcio.live` | 分别缺少链接密钥、直播状态条目的旧记录 |
+
+每次备份位于安装目录旁的 `.hydro-addon-backups/hydro-scoreboard-xcpcio-plus/<时间戳>/`。其中 `data/manifest.json` 列出实际集合名、记录数和 SHA-256。该备份仅涵盖选定记录，其他比赛数据仍应按站点策略定期备份。执行过程不停止比赛写入，不能将它当成全库一致性快照。
 
 ### 卸载与恢复
 
-```bash
-bash "$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus/install.sh" uninstall
-```
+升级时注册失败、重启失败或实例未全部上线，会尝试恢复旧目录与注册。需要人工回退时执行 `bash hcb.sh rollback`。确认备份中的 `plugin/`、`operation.json`、`addon.json` 和完成标记，核对恢复后的服务。回滚仅恢复插件文件及 HCB 注册项，保留期间新增的其他插件、提交和成绩。确需恢复旧记录时，先在隔离数据库中按清单检查 BSON，再按记录逐项合并。
 
-卸载会解除本插件的 addon 注册，将安装目录和发布的静态资源移入备份，然后重启 Hydro。MongoDB 中的比赛设置、滚榜会话、直播配置和媒体保留，再次安装后可继续使用。旧版尚无脚本时，可以下载新包并运行其中的 `install.sh uninstall`。
-
-备份位于安装目录旁的 `.hydro-addon-backups/hydro-scoreboard-xcpcio-plus/<时间戳>/`。`addon.json` 记录操作前的注册列表，`operation.json` 记录安装目录和服务名，`plugin/` 保存操作前的目录安装。正常执行期间若注册或重启命令失败，脚本会恢复旧目录和注册，并尝试重新启动原服务。发生进程被强制终止等异常时，可依据这些备份恢复原注册和插件目录，再重启服务。
-
-![从时间戳备份目录找到旧插件和原注册信息，核对后恢复](images/manual/install-backup.svg)
+卸载请使用独立脚本 `bash hcb.sh uninstall`。MongoDB 中的比赛设置、会话和直播资料，以及单独部署的 Relay 与录像卷都会保留。
 
 从源码打包需要 Go 1.22 或更高版本。在项目根目录依次运行 `pnpm install --frozen-lockfile` 和 `pnpm pack --pack-destination ./dist`。打包时自动构建打印和交题客户端，校验两组各六个平台的程序后，和预构建前端一起放入插件包。
 
@@ -831,7 +828,13 @@ submit print a.cpp
 
 ## 录制与反应视频
 
-![选手机向 Hydro 上传录像，媒体机领取素材并回传成品，工作人员再查看反应视频](images/media-worker/deployment-topology.svg)
+**录像须先[接入 HCB Relay](relay.md)。** 全程留档、Reaction 提交片段、试录和存储测试都要求节点在线。选手向 Hydro 申请上传凭证，文件直接发到 Relay。媒体机按授权读取素材，合成后向 Hydro 交回成品。
+
+| 阶段 | 数据流向 |
+| --- | --- |
+| 申请与确认 | 选手机向 Hydro 申请短期凭证，上传后由 Hydro 校验并登记 |
+| 录制与合成 | 选手机 → HCB Relay → 已授权的媒体机 |
+| 成品 | 媒体机 → Hydro → 审核后在导播台或大屏播放 |
 
 ### 比赛前
 
@@ -853,7 +856,7 @@ submit print a.cpp
 
 ![录制设置页的全程留档已勾选，屏幕和摄像头均选用高清留档，各路显示 720p、24 fps、1200 kbps。](images/media-worker/archive-hd-settings.jpg)
 
-以单路 1.2 Mbps 估算，屏幕和摄像头合计 2.4 Mbps，每分钟约 18 MB，五小时每台约 5.4 GB，100 台约 540 GB（十进制单位）。麦克风、文件封装、提交片段与存储开销另计。热身赛可用自检、压力测试的实收字节数和场地上行调整容量。服务器按本场录制设置和比赛时长估算每队用量，单队录像超过估算值的 3 倍（至少 1 GiB）时不再接收；本地存储所在磁盘剩余不足 2 GiB 时暂停接收，机位保留录像段并稍后补传（S3 存储不检查磁盘余量）。录像仍由 Hydro 的本地或 S3 存储保存，可在「采集设备与录像 → 录像」接续回看。现有媒体机可以继续领取反应视频任务。
+以单路 1.2 Mbps 估算，屏幕和摄像头合计 2.4 Mbps，每分钟约 18 MB，五小时每台约 5.4 GB，100 台约 540 GB（十进制单位）。麦克风、文件封装、提交片段与存储开销另计。热身赛可用自检、压力测试的实收字节数和场地上行调整容量。服务器按本场录制设置和比赛时长估算每队用量，单队录像超过估算值的 3 倍（至少 1 GiB）时不再接收。Relay 可用空间低于预留值时暂停接收，机位会尝试补传。录像先写入中转磁盘，可异步复制到 S3、FTP 或 SMB。旧的 Hydro 录像仍可按原权限回看。
 
 ### 赛中与赛后
 
@@ -872,7 +875,7 @@ submit print a.cpp
    ```sh
    mkdir -p hydro-reactions/out
    cd hydro-reactions
-   curl -fL -o compose.yaml https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/media-worker.compose.yaml
+   curl -fL -o compose.yaml https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/docs/media-worker.compose.yaml
    ```
 
 2. 在同一目录新建 `.env`，粘贴刚复制的整行配置。若使用「复制连接码」，将示例中等号后的内容整段替换。该文件仅供媒体机操作员保管。
@@ -986,7 +989,7 @@ Windows 可在 Docker Desktop 中运行同一 Compose 配置。赛场无法访�
 
 ### 画面采集（选手屏幕与摄像头）
 
-比赛侧边栏的“采集设备与录像”（与“大屏画面与链接”“直播导播与 OBS”并列，`/contest/<比赛ID>/live/capture`）由 Hydro 统一管理选手机的屏幕和摄像头，需要比赛管理权限。已部署中转时，实时画面先发到中转，再发给 OBS、导播台和监考员。录像分片也能直接交给中转，保留本地副本并异步复制到 S3、FTP 或 SMB。未配置中转的旧站继续使用 WebRTC 直连。已接入中转的比赛会记住这项要求，配置丢失时拒绝直连。见 [部署与验收指南](relay.md)。
+比赛侧边栏的“采集设备与录像”（与“大屏画面与链接”“直播导播与 OBS”并列，`/contest/<比赛ID>/live/capture`）由 Hydro 统一管理选手机的屏幕和摄像头，需要比赛管理权限。已部署中转时，实时画面先发到中转，再发给 OBS、导播台和监考员。新录像分片必须直接交给中转，保留本地副本并异步复制到 S3、FTP 或 SMB。未接入中转时仅实时观看使用 WebRTC 直连。已接入中转的比赛会记住这项要求，配置丢失时拒绝直连。见 [部署与验收指南](relay.md)。
 
 **只做监考**时，在“比赛类型与功能”开放实时画面采集，再到“画质与网络 → 采集设置”先勾选“仅监考”，然后启用采集。按座位前缀筛选，选择屏幕或摄像头，设置每组 1、4、9、12 或 20 路，每隔 15、30、60 或 120 秒翻组，也可以手动切到下一组。页面转到后台时暂停自动翻组。停止轮巡会保留当前预览，点击“全部关闭”释放画面。
 
