@@ -166,6 +166,21 @@ jobs:
           }
       - name: Package desktop and verify bundled worker
         run: pnpm package:desktop
+      - name: Preserve installers and archives for offline release signing
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HCB-Desktop-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          path: |
+            dist/desktop/*/*.pkg
+            dist/desktop/*/*.dmg
+            dist/desktop/*/*.tar.gz
+            dist/desktop/*/*.exe
+            dist/desktop/*/*.zip
+            dist/desktop/*/SHA256SUMS-*.txt
 
   media-worker:
     name: Media Worker (Python)

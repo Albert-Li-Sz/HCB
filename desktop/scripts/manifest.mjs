@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { config, desktop, dist, nsh, sha } from './tools.mjs'
 
-const release = 'https://github.com/' + config.updater.github + '/releases/download/desktop-v' + config.version
+const release = 'https://github.com/' + config.updater.github + '/releases/download/v' + config.version
 const archives = readdirSync(dist).filter(
   (f) =>
     f.startsWith('HCB-Desktop-' + config.version + '-') &&

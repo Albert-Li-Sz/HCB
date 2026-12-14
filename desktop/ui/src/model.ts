@@ -149,9 +149,9 @@ export function createStore(transport: Transport, updateAPI = nativeUpdates) {
     autoCheck = signal(false)
   const version = (() => {
     try {
-      return shellInfo().version || '0.2.0'
+      return shellInfo().version || '0.1.0'
     } catch {
-      return '0.2.0'
+      return '0.1.0'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))

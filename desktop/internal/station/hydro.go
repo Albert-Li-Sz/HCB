@@ -20,7 +20,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const Version = "HCB Desktop/0.2.0"
+const Version = "HCB Desktop/0.1.0"
 
 var revoked = errors.New("配对信息失效，请在 Hydro 重新生成配对码")
 var offline = errors.New("暂时无法连接 Hydro，后台将自动重试")
