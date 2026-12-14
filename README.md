@@ -5,19 +5,19 @@
 <h1 align="center">Hydro Contest Better</h1>
 
 <p align="center">
-  面向 <a href="https://github.com/hydro-dev/Hydro">Hydro OJ</a> 的 ACM 办赛插件，集成 XCPCIO 榜单、ICPC Live 导播台和 Resolver 滚榜。
+  面向 <a href="https://github.com/hydro-dev/Hydro">Hydro OJ</a> 的办赛系统，包含 Hydro 插件、现场桌面端和视频中转服务。
 </p>
 
 <p align="center">
-  <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/latest"><img src="https://img.shields.io/github/v/release/Albert-Li-Sz/Hydro-Contest-Better?label=release" alt="最新版本"></a>
-  <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/actions/workflows/ci.yml"><img src="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/actions/workflows/ci.yml/badge.svg?branch=main" alt="持续集成"></a>
+  <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/latest"><img src="https://img.shields.io/github/v/release/Albert-Li-Sz/Hydro-Contest-Better?label=legacy" alt="原仓库发布版"></a>
+  <a href="https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml"><img src="https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml/badge.svg?branch=main" alt="持续集成"></a>
 </p>
 
 <p align="center">
   <a href="#快速安装">快速安装</a> ·
   <a href="#校赛示例">校赛示例</a> ·
-  <a href="https://albert-li-sz.github.io/Hydro-Contest-Better/">图文手册</a> ·
-  <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases">版本下载</a>
+  <a href="https://albert-li-sz.github.io/Hydro-Contest-Better/">原版图文手册</a> ·
+  <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases">历史版本</a>
 </p>
 
 <p align="center">
@@ -27,6 +27,18 @@
 </p>
 
 插件直接读取 Hydro 的参赛名单和提交记录。你可以只为一场比赛开启公开榜单，也可以在工作台分配答疑任务、安排气球配送、管理场馆大屏，赛后再用同一份成绩滚榜和颁奖。
+
+## HCB 下一代开发版
+
+| 组件 | 运行位置 | 负责的工作 |
+| --- | --- | --- |
+| [HCB 插件](index.ts) | Hydro 站点，Web 和 Server 一起安装 | 管理比赛、队伍、权限、榜单、颁奖、打印队列和气球配送 |
+| [HCB Desktop](desktop/README.md) | 连接打印机的工作人员电脑 | 配对、设备状态、试打、接单、A4 和热敏小票、断线补报 |
+| [HCB Relay](video-relay/) | 使用中转时独立部署 | 分发视频、接收录像、本地回放和远端备份 |
+
+第一次体验可以打开 **HCB Desktop → 进入演练**。两台模拟设备会展示 A4 和小票的处理过程。要连真实队列，需使用本仓库的插件与一次性配对码。下方旧版安装包不包含桌面端协议。
+
+[桌面端构建、配对与故障处理](desktop/README.md) · [下一代系统设计](docs/next-generation/HCB-下一代办赛系统设计.md) · [API 与岗位分工思维导图](docs/next-generation/HCB-下一代办赛系统设计.xmind)
 
 ## v2.2.0 开发版
 
@@ -106,8 +118,8 @@ dir=$(mktemp -d) && cd "$dir" &&
 准备 Node.js 22+ 和 [pnpm 11.25.0](package.json)。演示比赛使用模拟数据和权限，无需安装 Hydro。
 
 ```bash
-git clone https://github.com/Albert-Li-Sz/Hydro-Contest-Better.git
-cd Hydro-Contest-Better
+git clone https://github.com/Albert-Li-Sz/HCB.git
+cd HCB
 pnpm install --frozen-lockfile
 pnpm preview
 ```
@@ -124,7 +136,7 @@ pnpm preview
 
 感谢 [Hydro](https://github.com/hydro-dev/Hydro)、[XCPCIO](https://github.com/xcpcio/xcpcio)、[ICPC Live](https://github.com/icpc/live-v3) 和 [Resolver-Web](resolver/CHANGES.md) 等项目。
 
-本项目自研代码采用 [MIT 许可证](LICENSE)。第三方代码、字体和标识各自的许可与来源见 [NOTICE](NOTICE) 和 [licenses](licenses/)。
+本项目自研代码采用 [MIT 许可证](LICENSE)，迁入的代码保留[原项目许可声明](licenses/Hydro-Contest-Better.txt)。第三方代码、字体和标识各自的许可与来源见 [NOTICE](NOTICE) 和 [licenses](licenses/)。
 
 滚榜与大屏中源自 ICPC Tools 的部分适用 [ICPC Software License](licenses/ICPC-Software-License.txt)。商业或创收用途需获 ICPC Foundation 书面许可，基金会可书面撤销授权。使用者须公开源码，并在分发版本中附上该许可。
 
@@ -150,5 +162,5 @@ pnpm preview
 [ccs]: https://albert-li-sz.github.io/Hydro-Contest-Better/#integration
 [worker]: https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.html#install
 [render]: https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.html#render
-[issues]: https://github.com/Albert-Li-Sz/Hydro-Contest-Better/issues
-[pulls]: https://github.com/Albert-Li-Sz/Hydro-Contest-Better/pulls
+[issues]: https://github.com/Albert-Li-Sz/HCB/issues
+[pulls]: https://github.com/Albert-Li-Sz/HCB/pulls

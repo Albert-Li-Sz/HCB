@@ -4,20 +4,19 @@ import {
     ConnectionHandler, ContestModel, Context, Handler, ObjectId, param, PRIV, SystemModel, Types, UserModel,
 } from 'hydrooj';
 import {
-    CLAIM_TIMEOUT_MS, connectionCode, headerFields, languageOfFile, lineCount, MAX_ATTEMPTS, MAX_PRINT_BYTES, newPrintToken, hashToken,
-    normalizePrinterPreference, normalizePrintSettings, normalizeServerInput, ONLINE_MS, PrintError, preferenceOf, type PrinterPreference,
-    type PrintServerInput, type PrintSettings, seatOf, serverTakes, tokenMatches,
+    CLAIM_TIMEOUT_MS, connectionCode, desktopPairCode, hashToken, headerFields, languageOfFile, lineCount, MAX_ATTEMPTS, MAX_PRINT_BYTES,
+    newPrintToken, normalizePrinterPreference, normalizePrintSettings, normalizeServerInput, ONLINE_MS, PAIR_LIFETIME_MS, PrintError,
+    type PrinterPreference, type PrintServerInput, type PrintSettings, seatOf, serverTakes, stationPreference as preferenceFor, tokenMatches,
+    TYPE_CONTEST_PRINT,
 } from './print';
+import { desktopClaims, notStarted } from './desktop-print';
 import type { ReceiptQueue } from './balloon-routes';
 import type { ReceiptJob } from './escpos';
-import { defaultReceiptConfig } from './balloons';
 import { printJob, type PrintSheet } from './print-render';
 import { resolverCodeBase } from './resolver-data';
 import { toScriptJson } from './settings';
 import { describeTeam, isTeamEntry, loadSeats, memberIds, type TeamEntry } from './teams';
 
-/** Hydro's print requests: documents of type 32 under a contest (model/contest.ts addPrintTask). */
-const TYPE_CONTEST_PRINT = 32;
 const TYPE_CONTEST = 30;
 
 interface ClientPrinter {
@@ -34,6 +33,7 @@ interface ClientPrinter {
 interface ServerDoc extends PrintServerInput {
     _id: ObjectId;
     tokenHash: string;
+    pairing?: { hash: string; until: Date };
     createdAt: Date;
     createdBy: number;
     lastSeen: Date | null;
@@ -71,12 +71,6 @@ const CLIENT_PREFIX = 'hydro-print-client-';
 /** A poll looks at up to SCAN_PAGES × SCAN_PAGE waiting requests for ones this PC may take. */
 const SCAN_PAGE = 200;
 const SCAN_PAGES = 10;
-const defaultPreference = (printer: { virtual?: boolean }): PrinterPreference => ({
-    enabled: !printer.virtual, weight: 1, kind: 'document', receipt: defaultReceiptConfig(),
-});
-/** A printer's saved preference (or the default), also for preferences saved before printer types. */
-const preferenceFor = (doc: { preferences?: Record<string, PrinterPreference> }, printer: { name: string; virtual?: boolean }) =>
-    preferenceOf(doc.preferences?.[printer.name], () => defaultPreference(printer));
 const printsDocuments = (doc: ServerDoc) => doc.printers?.some(printer => {
     const pref = preferenceFor(doc, printer);
     return pref.enabled && pref.kind === 'document' && !['offline', 'error', 'paused'].includes(printer.status);
@@ -96,8 +90,12 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
     const raw = (name: string): any => ctx.db.collection(name as never);
     const servers = raw('xcpcio.print.servers');
     const config = raw('xcpcio.print.config');
+    const guards = desktopClaims(raw);
     const documents = raw('document');
     ctx.on('app/started', async () => {
+        for (const coll of [documents, raw('xcpcio.balloons')]) {
+            await coll.createIndex({ 'xcpcioGuard.at': 1 }, { sparse: true }).catch(() => null);
+        }
         await documents.createIndex({ docType: 1, status: 1, _id: 1 }, { partialFilterExpression: { docType: TYPE_CONTEST_PRINT } }).catch(() => null);
     });
 
@@ -191,7 +189,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
     /** Requests a PC claimed and never reported (closed, crashed) go back to the queue. */
     async function releaseStale(now: number) {
         await documents.updateMany(
-            { docType: TYPE_CONTEST_PRINT, status: 'printing', xcpcioClaimedAt: { $lt: new Date(now - CLAIM_TIMEOUT_MS) } },
+            { docType: TYPE_CONTEST_PRINT, status: 'printing', ...notStarted, xcpcioClaimedAt: { $lt: new Date(now - CLAIM_TIMEOUT_MS) } },
             { $set: { status: 'pending' }, $unset: { xcpcioServer: '', xcpcioClaimedAt: '' } },
         );
     }
@@ -291,8 +289,29 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const body = this.payload(input);
             const doc = await this.server(body.id);
             const server = normalizeServerInput(body.server, doc);
-            await servers.updateOne({ _id: doc._id }, { $set: { name: server.name, note: server.note, enabled: server.enabled, contests: server.contests, seatPrefixes: server.seatPrefixes } });
+            await servers.updateOne({ _id: doc._id }, {
+                $set: { name: server.name, note: server.note, enabled: server.enabled, contests: server.contests, seatPrefixes: server.seatPrefixes },
+                ...server.enabled ? {} : { $unset: { pairing: '' } },
+            });
             this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postPair(_domainId: string, input: string) {
+            const body = this.payload(input);
+            const doc = await this.server(body.id);
+            if (!doc.enabled) throw new PrintError('请先启用这台工作站');
+            const token = newPrintToken();
+            const until = new Date(Date.now() + PAIR_LIFETIME_MS);
+            const code = desktopPairCode(serverUrl(body.origin), String(doc._id), token);
+            await servers.updateOne({ _id: doc._id }, { $set: { pairing: { hash: hashToken(token), until } } });
+            this.response.body = { code, until };
+        }
+
+        @param('payload', Types.String)
+        async postResolve(_domainId: string, input: string) {
+            const body = this.payload(input);
+            this.response.body = await guards.resolve(String(body.id), String(body.decision), String(body.reason || ''), this.user._id);
         }
 
         /** A new secret: the PC's current connection stops working until it is given the new code. */
@@ -301,7 +320,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const body = this.payload(input);
             const doc = await this.server(body.id);
             const token = newPrintToken();
-            await servers.updateOne({ _id: doc._id }, { $set: { tokenHash: hashToken(token) } });
+            await servers.updateOne({ _id: doc._id }, { $set: { tokenHash: hashToken(token) }, $unset: { pairing: '' } });
             this.response.body = { code: connectionCode(serverUrl(body.origin), String(doc._id), token) };
         }
 
@@ -312,7 +331,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             await this.verifyAdmin(body.password);
             await servers.deleteOne({ _id: doc._id });
             // What it held goes back to the queue for the other print servers.
-            await documents.updateMany({ docType: TYPE_CONTEST_PRINT, status: 'printing', xcpcioServer: String(doc._id) },
+            await documents.updateMany({ docType: TYPE_CONTEST_PRINT, status: 'printing', ...notStarted, xcpcioServer: String(doc._id) },
                 { $set: { status: 'pending' }, $unset: { xcpcioServer: '', xcpcioClaimedAt: '' } });
             this.response.body = { ok: true };
         }
@@ -391,7 +410,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 if (!infos.has(key)) infos.set(key, await contestInfo(task.domainId, task.parentId));
             }
             this.response.body = {
-                settings, clients: await clientFiles(),
+                settings, clients: await clientFiles(), reviews: await guards.pending(),
                 queue: Object.fromEntries(counts.map((row: { _id: string; n: number }) => [row._id, row.n])),
                 contests: contests.map((tdoc: { domainId: string; docId: ObjectId; title: string; beginAt: Date; endAt: Date; allowPrint?: boolean; rule?: string }) => ({
                     key: `${tdoc.domainId}/${tdoc.docId}`, domainId: tdoc.domainId, title: tdoc.title, beginAt: tdoc.beginAt, endAt: tdoc.endAt,
@@ -435,6 +454,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
         noCheckPermView = true;
         notUsage = true;
         doc!: ServerDoc;
+        exchanging = false;
 
         @param('sid', Types.String)
         async prepare(_domainId: string, sid: string) {
@@ -442,7 +462,8 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const header = String(this.request.headers.authorization || '');
             const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1] || '';
             const doc = /^[a-f\d]{24}$/i.test(sid) ? await servers.findOne({ _id: new ObjectId(sid) }) : null;
-            if (!doc || !token || !tokenMatches(token, doc.tokenHash)) throw new PrintError('连接信息无效或已重新生成，请在“打印服务器管理”中复制新的连接信息', 401);
+            const hash = this.exchanging ? doc?.pairing?.hash : doc?.tokenHash;
+            if (!doc || !token || !hash || !tokenMatches(token, hash)) throw new PrintError('连接信息无效或已重新生成，请在“打印服务器管理”中复制新的连接信息', 401);
             this.doc = doc;
         }
 
@@ -463,6 +484,38 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
 
     const text = (value: unknown, max: number) => String(value ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 
+    class PairHandler extends ClientBase {
+        exchanging = true;
+        async post() {
+            const token = newPrintToken();
+            const result = await servers.updateOne({
+                _id: this.doc._id, enabled: true, 'pairing.hash': this.doc.pairing!.hash,
+                'pairing.until': { $gt: new Date() },
+            }, { $set: { tokenHash: hashToken(token), lastSeen: null }, $unset: { pairing: '' } });
+            if (!result.modifiedCount) throw new PrintError('配对码已过期、使用或撤销', 401);
+            this.response.body = { token };
+            changed();
+        }
+    }
+
+    class StartHandler extends ClientBase {
+        async post() {
+            const body = this.body();
+            const id = String(body.id || ''), printer = text(body.printer, 200);
+            const target = this.doc.printers.find(p => p.name === printer);
+            const pref = target && preferenceFor(this.doc, target);
+            if (!this.doc.enabled || !target || !pref?.enabled || (pref.kind === 'receipt') !== id.startsWith('balloon-')
+                || ['error', 'offline', 'paused'].includes(target.status)) throw new PrintError('设备不可用或用途不符', 409);
+            this.response.body = await guards.start(id, String(this.doc._id), printer);
+        }
+    }
+
+    class CheckHandler extends ClientBase {
+        async post() {
+            this.response.body = await guards.check(String(this.body().id || ''), String(this.doc._id));
+        }
+    }
+
     class HeartbeatHandler extends ClientBase {
         async post() {
             const body = this.body();
@@ -479,9 +532,10 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 || JSON.stringify(capabilities) !== JSON.stringify(this.doc.client?.capabilities || [])) changed();
             const receiptsKnown = capabilities.includes('receipt');
             this.response.body = {
-                name: this.doc.name, enabled: this.doc.enabled, pollMs: 3000,
+                name: this.doc.name, enabled: this.doc.enabled, pollMs: 3000, guardVersion: 1,
+                contests: this.doc.contests || [], seatPrefixes: this.doc.seatPrefixes || [],
                 preferences: Object.fromEntries(printers.map((printer) => {
-                    const preference = preferenceFor(this.doc, printer);
+                    const preference = preferenceFor({ client, preferences: this.doc.preferences }, printer);
                     // An older client would send printouts to a receipt printer: it is off for it.
                     return [printer.name, preference.kind === 'receipt' && !receiptsKnown ? { ...preference, enabled: false } : preference];
                 })),
@@ -520,7 +574,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             }
             await releaseStale(now);
             const active = await servers.find({ enabled: true, lastSeen: { $gt: new Date(now - ONLINE_MS) } })
-                .project({ contests: 1, seatPrefixes: 1, printers: 1, preferences: 1 }).toArray() as ServerDoc[];
+                .project({ contests: 1, seatPrefixes: 1, printers: 1, preferences: 1, client: 1 }).toArray() as ServerDoc[];
             const others = active.filter(printsDocuments).map((doc) => ({ id: String(doc._id), contests: doc.contests || [], seatPrefixes: doc.seatPrefixes || [] }));
             const me = { id: String(this.doc._id), contests: this.doc.contests || [], seatPrefixes: this.doc.seatPrefixes || [] };
             const filter: Record<string, unknown> = { docType: TYPE_CONTEST_PRINT, parentType: TYPE_CONTEST, status: 'pending' };
@@ -611,14 +665,17 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 this.response.body = { ok: true }; return;
             }
             if (!task || task.status !== 'printing' || task.xcpcioServer !== serverId) throw new PrintError('打印请求不存在或领取已过期', 404);
-            const claimFilter = { _id: task._id, status: 'printing', xcpcioServer: serverId, xcpcioClaim: claim };
+            const claimFilter = {
+                _id: task._id, status: 'printing', xcpcioServer: serverId, xcpcioClaim: claim,
+                ...(status === 'printed' ? { $or: [notStarted, { 'xcpcioGuard.printer': printer }] } : notStarted),
+            };
             const xcpcioReport = { server: serverId, status };
             if (status === 'released') {
                 const updated = await documents.updateOne(claimFilter, { $set: { xcpcioReport, status: 'pending' }, $unset: { xcpcioServer: '', xcpcioClaimedAt: '' } });
                 if (!updated.modifiedCount) throw new PrintError('打印请求不存在或已交给其他打印服务器', 404);
             } else if (status === 'printed') {
                 const updated = await documents.updateOne(claimFilter, {
-                    $set: { xcpcioReport, status: 'printed', xcpcioPrinter: printer, xcpcioPrintedAt: new Date() }, $unset: { xcpcioClaimedAt: '', xcpcioError: '' },
+                    $set: { xcpcioReport, status: 'printed', xcpcioPrinter: printer, xcpcioPrintedAt: new Date() }, $unset: { xcpcioClaimedAt: '', xcpcioError: '', xcpcioGuard: '' },
                 });
                 if (!updated.modifiedCount) throw new PrintError('打印请求不存在或已交给其他打印服务器', 404);
                 await servers.updateOne({ _id: this.doc._id }, { $inc: { 'stats.printed': 1 } });
@@ -645,6 +702,9 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
 
     ctx.Route('manage_xcpcio_printers', '/manage/xcpcio-printers', PrintersHandler);
     ctx.Route('manage_xcpcio_printers_data', '/manage/xcpcio-printers/data', PrintersDataHandler);
+    ctx.Route('xcpcio_print_pair', '/xcpcio-print/:sid/pair', PairHandler);
+    ctx.Route('xcpcio_print_start', '/xcpcio-print/:sid/start', StartHandler);
+    ctx.Route('xcpcio_print_check', '/xcpcio-print/:sid/check', CheckHandler);
     ctx.Route('xcpcio_print_heartbeat', '/xcpcio-print/:sid/heartbeat', HeartbeatHandler);
     ctx.Route('xcpcio_print_next', '/xcpcio-print/:sid/next', NextHandler);
     ctx.Route('xcpcio_print_report', '/xcpcio-print/:sid/report', ReportHandler);
@@ -655,7 +715,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
     ctx.i18n.load('en', { manage_xcpcio_printers: 'Print Servers' });
     return async (key: string, now: number) => {
         const active: ServerDoc[] = await servers.find({ enabled: true, lastSeen: { $gt: new Date(now - ONLINE_MS) } })
-            .project({ contests: 1, printers: 1, preferences: 1 }).toArray();
+            .project({ contests: 1, printers: 1, preferences: 1, client: 1 }).toArray();
         return active.filter(server => (!server.contests?.length || server.contests.includes(key)) && printsDocuments(server)).length;
     };
 }

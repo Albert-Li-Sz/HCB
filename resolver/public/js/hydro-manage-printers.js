@@ -22,11 +22,13 @@ const downloads = el('div');
 const serverList = el('div');
 const recentTable = el('table', { class: 'data-table' });
 const settingsBox = el('div');
+const reviews = el('div');
 
 $('manage-overview').replaceChildren(stats, status);
 $('manage-root').replaceChildren(
     section('打印服务器', serverList, el('div', { class: 'resolver-actions' },
         el('button', { class: 'button primary', type: 'button', text: '添加打印服务器', onclick: () => create() }))),
+    reviews,
     section('最近的打印请求', el('div', { class: 'manage-scroll' }, recentTable), recentStatus,
         el('div', { class: 'resolver-actions' }, el('button', { class: 'button', type: 'button', text: '重新排队所选', onclick: () => requeue() }))),
     section('打印客户端', downloads),
@@ -126,6 +128,7 @@ function serverCard(server) {
             el('h3', { style: 'margin:0' }, server.name, ' ', tag(state_)),
             el('span', { class: 'manage-spacer' }),
             el('button', { class: 'button', type: 'button', text: '设置', onclick: () => editServer(server) }),
+            el('button', { class: 'button', type: 'button', text: '配对桌面端', disabled: !server.enabled, onclick: () => pair(server) }),
             el('button', { class: 'button', type: 'button', text: '连接信息', onclick: () => regenerate(server) }),
             el('button', { class: 'button', type: 'button', text: '打印测试页', disabled: !server.online, onclick: () => testPage(server, '') }),
             el('button', { class: 'button manage-danger', type: 'button', text: '删除', onclick: () => remove(server) })),
@@ -220,8 +223,43 @@ async function load() {
         renderStats();
         if (fresh) { renderDownloads(); renderSettings(); }
         renderServers();
+        renderReviews(data.reviews || []);
         renderRecent();
     } catch (error) { notify(status, error.message, true); loadFailed = true; }
+}
+
+function pair(server) {
+    openDialog({
+        title: '配对 HCB Desktop',
+        confirm: '生成一次性配对码',
+        body: [el('p', { text: '工作站将使用“' + server.name + '”的比赛与座位范围。请先停止旧客户端。新电脑配对成功后旧凭证立即失效。' })],
+        submit: async () => {
+            const result = await post('pair', { id: server.id, origin: location.origin });
+            setTimeout(() => showCode(server, result.code, true), 0);
+        },
+    });
+}
+
+function renderReviews(items) {
+    if (!items.length) { reviews.replaceChildren(); return; }
+    const actions = [['printed', '已出纸'], ['retry', '确认未印，重新排队'], ['cancel', '取消任务']];
+    function resolve(item, decision, label) {
+        const reason = input({ maxlength: 240, placeholder: '请填写核对依据和处理原因' });
+        openDialog({
+            title: label,
+            confirm: '确认处理',
+            body: [el('p', { text: '请先暂停该工作站并检查纸张和系统队列。原任务仍在队列内时请勿重新排队。' }), reason],
+            submit: async () => {
+                await post('resolve', { id: item.id, decision, reason: reason.value });
+                await load();
+            },
+        });
+    }
+    reviews.replaceChildren(section('桌面打印待核对', el('p', { text: '以下任务开印超过两分钟仍无回报，已暂停自动转派。核对前请优先让原工作站联网补报。' }),
+        ...items.map(item => el('div', { class: 'resolver-actions' },
+            el('span', { text: [state.servers.find(s => s.id === item.server)?.name || '原工作站', item.printer,
+                item.id.startsWith('balloon-') ? '小票' : '文档', item.id.split('.')[0].slice(-8), new Date(item.at).toLocaleTimeString()].join(' · ') }),
+            ...actions.map(([decision, label]) => el('button', { class: 'button', type: 'button', text: label, onclick: () => resolve(item, decision, label) }))))));
 }
 
 function showCode(server, code, created) {
@@ -235,7 +273,8 @@ function showCode(server, code, created) {
         body: [
             text,
             el('div', { class: 'resolver-actions', style: 'justify-content:flex-start;margin-top:8px' }, copy),
-            el('p', { class: created ? 'resolver-muted manage-small' : 'manage-error manage-small', text: created
+            el('p', { class: created ? 'resolver-muted manage-small' : 'manage-error manage-small', text: code.startsWith('hcb-pair:')
+                ? '配对码 5 分钟内有效，仅可使用一次。请粘贴到 HCB Desktop，勿发送给他人。' : created
                 ? '只显示这一次；遗失时可重新生成。'
                 : '原连接已失效，请在客户端中重新粘贴。' }),
         ],

@@ -121,6 +121,35 @@ jobs:
           pnpm build:print-client && pnpm build
           CHROME_PATH="$(command -v google-chrome)" pnpm test:ui
 
+  desktop:
+    name: Desktop, plugin pairing and print recovery
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - run: pnpm install --frozen-lockfile
+      - run: npm --prefix desktop/frontend ci --no-audit --no-fund
+      - name: Run Go, SQLite, WebView and Hydro preview checks
+        run: |
+          (cd desktop && go mod verify && go vet ./...)
+          pnpm test:desktop
+      - name: Build native desktop application
+        working-directory: desktop
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+          export CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
+          wails build -s
+          "build/bin/HCB Desktop.app/Contents/MacOS/hcb-desktop" --version
+
   media-worker:
     name: Media Worker (Python)
     runs-on: ubuntu-latest

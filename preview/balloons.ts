@@ -155,6 +155,11 @@ export function createBalloonsPreview(env: Environment, version: string, demo: (
     }
 
     const receipts = {
+        canStart(id: string, server: string, printer: string) {
+            return doc.settings.enabled && doc.settings.tickets.enabled && balloons.some(b => 'balloon-' + b.id === id
+                && b.state === 'active' && !b.held && !b.delivered && b.ticket.status === 'printing'
+                && b.ticket.server === server && b.ticket.printer === printer);
+        },
         async claim(serverId: string, now: number, limit = 10) {
             sync();
             const printers = receiptPrinters();
@@ -179,10 +184,11 @@ export function createBalloonsPreview(env: Environment, version: string, demo: (
             if (jobs.length) bump();
             return jobs;
         },
-        async report(id: string, serverId: string, status: 'printed' | 'failed' | 'released', printer: string, message: string) {
+        async report(id: string, serverId: string, status: 'printed' | 'failed' | 'released' | 'cancel', printer: string, message: string) {
             const balloon = balloons.find((candidate) => `balloon-${candidate.id}` === id && candidate.ticket.server === serverId && candidate.ticket.status === 'printing');
             if (!balloon) return false;
-            if (status === 'released') balloon.ticket = { ...balloon.ticket, status: 'pending', server: undefined };
+            if (status === 'cancel') balloon.ticket = { ...balloon.ticket, status: 'none' };
+            else if (status === 'released') balloon.ticket = { ...balloon.ticket, status: 'pending', server: undefined };
             else if (status === 'printed') balloon.ticket = { ...balloon.ticket, status: 'printed', printer: printer || balloon.ticket.printer, printedAt: Date.now(), prints: balloon.ticket.prints + 1, error: undefined, attempts: 0 };
             else {
                 const attempts = balloon.ticket.attempts + 1;

@@ -1,4 +1,5 @@
 import { checkRevision, contestHistory } from './contest-ops';
+import { notStarted } from './desktop-print';
 import { timeZone } from './time-zone';
 /**
  * 气球配送 in Hydro: the contest's balloons (lib/balloons.ts) kept in MongoDB and in step with the
@@ -17,7 +18,7 @@ import {
     type BalloonSettings, type ReceiptConfig, type ReceiptPrinter, type StoredBalloon, type TicketStatus,
 } from './balloons';
 import { gbkAvailable, receiptJob, type ReceiptJob } from './escpos';
-import { ONLINE_MS, preferenceOf, seatOf, type PrinterPreference } from './print';
+import { ONLINE_MS, preferenceOf, seatOf, TICKET_CLAIM_MS, type PrinterPreference } from './print';
 import type { ContestLinks } from './links';
 import { heldProblems, type JuryState } from './jury';
 import { VERDICT_CHANGED } from './verdict-event';
@@ -91,7 +92,6 @@ export interface BalloonScreenData {
     withheld?: boolean;
 }
 
-const TICKET_CLAIM_MS = 2 * 60_000;
 const MAX_TICKET_ATTEMPTS = 3;
 const newToken = () => randomBytes(24).toString('base64url');
 const contestKey = (tdoc: Tdoc) => `${tdoc.domainId}/${tdoc.docId}`;
@@ -336,7 +336,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                 await sync(key);
             }
             // Tickets a client claimed and never reported go back to the queue.
-            await balloons.updateMany({ 'ticket.status': 'printing', 'ticket.claimedAt': { $lt: new Date(now - TICKET_CLAIM_MS) } },
+            await balloons.updateMany({ ...notStarted, 'ticket.status': 'printing', 'ticket.claimedAt': { $lt: new Date(now - TICKET_CLAIM_MS) } },
                 { $set: { 'ticket.status': 'pending' }, $unset: { 'ticket.server': '', 'ticket.claimedAt': '' } });
         } catch { /* the next round tries again */ }
     }, 5000);
@@ -466,7 +466,10 @@ export function applyBalloons(ctx: Context, dependencies: {
             const match = /^balloon-([a-f\d]{24})(?:\.([a-f\d]{24}))?$/i.exec(id);
             if (!match) return false;
             const identity = { _id: new ObjectId(match[1]), 'ticket.claim': match[2] ?? { $exists: false } };
-            const filter = { ...identity, 'ticket.server': serverId, 'ticket.status': 'printing' };
+            const filter = {
+                ...identity, 'ticket.server': serverId, 'ticket.status': 'printing',
+                ...(status === 'printed' ? { $or: [notStarted, { 'xcpcioGuard.printer': printer }] } : notStarted),
+            };
             const balloon = await balloons.findOne(identity) as BalloonDoc | null;
             if (match[2] && balloon?.ticket.report?.server === serverId && balloon.ticket.report.status === status) return 'duplicate';
             if (!balloon || balloon.ticket.server !== serverId || balloon.ticket.status !== 'printing') return false;
@@ -477,7 +480,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             } else if (status === 'printed') {
                 result = await balloons.updateOne(filter, {
                     $set: { 'ticket.report': report, 'ticket.status': 'printed', 'ticket.printer': printer || balloon.ticket.printer, 'ticket.printedAt': new Date(), 'ticket.attempts': 0 },
-                    $inc: { 'ticket.prints': 1 }, $unset: { 'ticket.claimedAt': '', 'ticket.error': '' },
+                    $inc: { 'ticket.prints': 1 }, $unset: { 'ticket.claimedAt': '', 'ticket.error': '', xcpcioGuard: '' },
                 });
             } else {
                 const attempts = (balloon.ticket.attempts || 0) + 1;

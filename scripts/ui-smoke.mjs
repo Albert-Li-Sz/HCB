@@ -5,7 +5,8 @@
 // preview), screens autosave, resolver freeze options, user search and the announce screen.
 //
 //   pnpm test:ui            CHROME_PATH=/path/to/chrome pnpm test:ui            UI_SMOKE=interactions pnpm test:ui
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1043,12 +1044,20 @@ async function concurrentSettings(browser, base) {
 
 const statePath = path.join(await mkdtemp(path.join(tmpdir(), 'xcpcio-ui-')), 'preview-state.json');
 const port = await freePort();
-const mode = process.argv.includes('--clients') ? 'clients' : process.env.UI_SMOKE;
+const mode = process.argv.includes('--clients') ? 'clients' : process.argv.includes('--desktop') ? 'desktop' : process.env.UI_SMOKE;
 const base = `http://127.0.0.1:${port}`;
 const relayTest = process.env.HCB_RELAY_TEST_BIN ? await testRelay(process.env.HCB_RELAY_TEST_BIN, base, path.dirname(statePath), freePort) : null;
 const preview = await startPreview(port, statePath).catch(async error => { await relayTest?.stop(); throw error; });
 let browser;
-try {
+async function runDesktop() {
+    const { stdout } = await promisify(execFile)('go', ['test', '-race', '-count=1', '-v', './...'], {
+        cwd: path.join(root, 'desktop'),
+        env: { ...process.env, HCB_UI_SMOKE: '1', HCB_TEST_PREVIEW: base },
+    }).catch(error => { console.error(error.stdout); throw error; });
+    console.log(stdout);
+}
+
+async function runClientPages() {
     browser = await chromium.launch({
         ...process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
         headless: true,
@@ -1121,6 +1130,11 @@ try {
         finally { child?.kill(); }
     }
     if (process.env.BASELINE_PREVIEW) console.log('Resolver v1.18.0', JSON.stringify(await resolverAudience(browser, process.env.BASELINE_PREVIEW, true)));
+}
+
+try {
+    if (mode === 'desktop') await runDesktop();
+    else await runClientPages();
 } finally {
     await browser?.close();
     preview.kill();

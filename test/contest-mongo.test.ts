@@ -1,3 +1,5 @@
+import { desktopClaims } from '../lib/desktop-print';
+import { hashToken, REVIEW_AFTER_MS } from '../lib/print';
 import { featureStore } from '../lib/feature-store';
 import { builtIn } from '../lib/contest-features';
 import { defaultBalloonSettings } from '../lib/balloons';
@@ -38,6 +40,7 @@ vi.mock('hydrooj', async () => {
         ObjectId,
         param: () => () => {},
         Types: {},
+        SystemModel: { get: () => 'https://oj.example.org' },
         ValidationError: class extends Error {},
         PRIV: {},
         PERM: {},
@@ -224,6 +227,110 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         };
         return { servers, main, poll, task, docs: db.collection('document'), routes };
     }
+    it('pairs a desktop exactly once, invalidates the previous connection and enforces expiry', async () => {
+        const { main, servers, routes } = await printers();
+        await servers.insertOne({ ...main, tokenHash: hashToken('original') });
+        const admin = new routes.manage_xcpcio_printers();
+        const issue = async () => {
+            await admin.postPair('', JSON.stringify({ id: String(main._id) }));
+            expect(admin.response.body.code).toMatch(/^hcb-pair:/);
+            return JSON.parse(Buffer.from(admin.response.body.code.slice(9), 'base64url').toString()).token;
+        };
+        const make = async (token: string, action = 'pair') => {
+            const h = new routes['xcpcio_print_' + action]();
+            h.response.addHeader = vi.fn();
+            h.request = { headers: { authorization: 'Bearer ' + token } };
+            await h.prepare('', String(main._id));
+            return h;
+        };
+        const token = await issue();
+        await expect(make(token, 'next')).rejects.toMatchObject({ status: 401 });
+        const both = await Promise.all([make(token), make(token)]);
+        const results = await Promise.allSettled(both.map(h => h.post()));
+        expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+        await expect(make('original', 'next')).rejects.toMatchObject({ status: 401 });
+        const active = both.find(h => h.response.body?.token);
+        await make(active.response.body.token, 'next');
+        const expired = await issue();
+        await servers.updateOne({ _id: main._id }, { $set: { 'pairing.until': new Date(0) } });
+        await expect((await make(expired)).post()).rejects.toMatchObject({ status: 401 });
+    });
+    it('keeps newly discovered Desktop queues disabled until assigned while retaining CLI defaults', async () => {
+        const { main, servers, routes, docs, task, poll } = await printers();
+        await servers.insertOne({ ...main, tokenHash: hashToken('active') });
+        await docs.insertOne(task(1));
+        const heartbeat = async (capabilities: string[]) => {
+            const h = new routes.xcpcio_print_heartbeat();
+            h.response.addHeader = vi.fn();
+            h.request = { headers: { authorization: 'Bearer active' }, body: { capabilities, printers: main.printers } };
+            await h.prepare('', String(main._id));
+            await h.post();
+            return h.response.body;
+        };
+        expect((await heartbeat(['receipt'])).preferences.X.enabled).toBe(true);
+        const desktop = ['receipt', 'guard-v1'];
+        const reply = await heartbeat(desktop);
+        expect(reply.guardVersion).toBe(1);
+        expect(reply.preferences.X.enabled).toBe(false);
+        const server = () => servers.findOne({ _id: main._id });
+        expect(await poll(await server())).toHaveLength(0);
+        const admin = new routes.manage_xcpcio_printers();
+        await admin.postPrinter('', JSON.stringify({ id: String(main._id), printer: 'X', preference: { kind: 'document', enabled: true } }));
+        expect((await heartbeat(desktop)).preferences.X.enabled).toBe(true);
+        expect(await poll(await server())).toHaveLength(1);
+    });
+    it('locks physical dispatch across timeouts and permits only one audited manual settlement', async () => {
+        const { main, poll, servers, task, docs, routes } = await printers();
+        await servers.insertOne(main);
+        const row = task(1);
+        await docs.insertOne(row);
+        const [job] = await poll(main);
+        const call = async (action: string, status?: string) => {
+            const h = new routes['xcpcio_print_' + action]();
+            h.doc = main;
+            h.request = { body: { id: job.id, printer: 'X', status } };
+            await h.post();
+            return h.response.body;
+        };
+        const results = await Promise.allSettled([call('start'), call('start')]);
+        expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+        expect(await call('check')).toEqual({ guarded: true });
+        await expect(call('report', 'failed')).rejects.toMatchObject({ status: 404 });
+        await docs.updateOne({ _id: row._id }, { $set: { xcpcioClaimedAt: new Date(0), 'xcpcioGuard.at': new Date(0) } });
+        expect(await poll(main)).toHaveLength(0);
+        const guards = desktopClaims(name => db.collection(name));
+        expect(await guards.pending()).toHaveLength(1);
+        await guards.resolve(job.id, 'retry', '已检查出纸口和系统队列', 99);
+        await expect(guards.resolve(job.id, 'printed', '晚到的操作', 99)).rejects.toMatchObject({ status: 409 });
+        expect((await docs.findOne({ _id: row._id })).xcpcioResolutions).toHaveLength(1);
+        expect(await call('check')).toEqual({ guarded: false });
+        const [next] = await poll(main);
+        expect(next.id).not.toBe(job.id);
+        await expect(call('report', 'printed')).rejects.toMatchObject({ status: 404 });
+        job.id = next.id;
+        await call('start');
+        await call('report', 'printed');
+        await call('report', 'printed');
+        expect(await guards.pending()).toHaveLength(0);
+        expect((await servers.findOne({ _id: main._id })).stats.printed).toBe(1);
+    });
+    it('never dispatches held or delivered balloon tickets, even after the client has claimed one', async () => {
+        const guards = desktopClaims(name => db.collection(name));
+        const balloons = db.collection('xcpcio.balloons');
+        const _id = new ObjectId(), claim = String(new ObjectId()), id = 'balloon-' + _id + '.' + claim;
+        await db.collection('xcpcio.balloon.settings').insertOne({ _id: 'test', settings: { enabled: true, tickets: { enabled: true } } });
+        await balloons.insertOne({ _id, state: 'active', contest: 'test', held: true, delivered: null,
+            ticket: { server: 'A', status: 'printing', claim, printer: 'T', claimedAt: new Date(), prints: 0 } });
+        const start = () => guards.start(id, 'A', 'T');
+        await expect(start()).rejects.toMatchObject({ status: 409 });
+        await balloons.updateOne({ _id }, { $set: { held: false } });
+        await start();
+        await expect(start()).rejects.toMatchObject({ status: 409 });
+        await balloons.updateOne({ _id }, { $set: { delivered: {}, 'xcpcioGuard.at': new Date(Date.now() - REVIEW_AFTER_MS - 100) } });
+        await expect(guards.resolve(id, 'retry', '已送达', 99)).rejects.toMatchObject({ status: 409 });
+        await guards.resolve(id, 'printed', '核对完成', 99);
+        expect((await balloons.findOne({ _id })).ticket.prints).toBe(1);
+    });
     it('R07 lets a document printer take over when the only seat-specific PC only prints receipts', async () => {
         const { servers, main, poll, task, docs } = await printers();
         const receipt = {

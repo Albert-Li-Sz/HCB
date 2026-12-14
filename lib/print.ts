@@ -99,7 +99,12 @@ export const MAX_PRINT_BYTES = 256 * 1024;
 export const MAX_ATTEMPTS = 3;
 /** A print server that has not reported for this long is offline; its claimed requests return to the queue. */
 export const ONLINE_MS = 30_000;
+/** Hydro's print requests are contest documents (model/contest.ts addPrintTask). */
+export const TYPE_CONTEST_PRINT = 32;
 export const CLAIM_TIMEOUT_MS = 5 * 60_000;
+export const PAIR_LIFETIME_MS = 5 * 60_000;
+export const TICKET_CLAIM_MS = 2 * 60_000;
+export const REVIEW_AFTER_MS = 2 * 60_000;
 
 export interface PrintServerInput {
     name: string;
@@ -165,6 +170,19 @@ export function normalizePrinterPreference(input: unknown): PrinterPreference {
 /** A saved preference from before printer types: a printer for printouts. */
 export const preferenceOf = (saved: Partial<PrinterPreference> | undefined, fallback: () => PrinterPreference): PrinterPreference =>
     (saved ? normalizePrinterPreference(saved) : fallback());
+
+/** Newly discovered Desktop queues must be assigned a purpose before receiving source code. */
+export function stationPreference(doc: {
+    client?: { capabilities?: string[] } | null;
+    preferences?: Record<string, PrinterPreference>;
+}, printer: { name: string; virtual?: boolean }) {
+    const saved = doc.preferences && Object.hasOwn(doc.preferences, printer.name) ? doc.preferences[printer.name] : undefined;
+    return preferenceOf(saved, () => normalizePrinterPreference({ enabled: !printer.virtual && !doc.client?.capabilities?.includes('guard-v1') }));
+}
+
+export function desktopPairCode(url: string, id: string, token: string) {
+    return connectionCode(url, id, token).replace(/^hydro-print:/, 'hcb-pair:');
+}
 
 /** A new secret for a print server; only its hash is stored. */
 export const newPrintToken = () => randomBytes(24).toString('base64url');

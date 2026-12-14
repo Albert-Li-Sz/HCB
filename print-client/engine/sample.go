@@ -1,4 +1,4 @@
-package main
+package engine
 
 // A sample job for `--sample`: shows the layout without a Hydro server.
 func sampleJob() Job {
