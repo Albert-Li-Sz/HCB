@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Albert-Li-Sz/HCB/desktop/internal/station"
@@ -73,6 +72,9 @@ func (e endpoint) handler(s *station.Station, stop func()) http.Handler {
 			defer stop()
 		default:
 			err = s.Command(r.Context(), req.Action, req.Argument)
+			if err == nil && req.Action == "stopForUpgrade" {
+				defer stop()
+			}
 		}
 		resp := reply{View: s.Snapshot()}
 		if err != nil {
@@ -185,12 +187,6 @@ func Ensure(ctx context.Context, dir string) error {
 	}
 	cmd := exec.Command(exe, "--service")
 	detach(cmd)
-	// Keep renderer/dev environment overrides out of the long-running process.
-	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "WAILS_") {
-			cmd.Env = append(cmd.Env, v)
-		}
-	}
 	if err = cmd.Start(); err != nil {
 		return unavailable
 	}

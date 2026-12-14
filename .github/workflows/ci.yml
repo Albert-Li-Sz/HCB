@@ -122,9 +122,13 @@ jobs:
           CHROME_PATH="$(command -v google-chrome)" pnpm test:ui
 
   desktop:
-    name: Desktop, plugin pairing and print recovery
-    runs-on: macos-latest
-    timeout-minutes: 25
+    name: NSH Desktop on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -136,19 +140,32 @@ jobs:
         with:
           go-version-file: desktop/go.mod
           cache-dependency-path: desktop/go.sum
-      - run: pnpm install --frozen-lockfile
-      - run: npm --prefix desktop/frontend ci --no-audit --no-fund
-      - name: Run Go, SQLite, WebView and Hydro preview checks
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.nsh/nshms
+            desktop/.tooling
+            desktop/ui/target
+          key: hcb-nsh-0.8.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/ui/Cargo.lock', 'desktop/ui/nsh.lock', 'desktop/scripts/tools.mjs') }}
+      - run: cargo fmt --manifest-path desktop/ui/Cargo.toml -- --check
+      - if: runner.os == 'macOS'
+        run: pnpm install --frozen-lockfile
+      - name: Native components, pairing, SQLite and print recovery
+        if: runner.os == 'macOS'
+        run: pnpm test:desktop
+      - name: Check the Windows worker and NSH project
+        if: runner.os == 'Windows'
         run: |
-          (cd desktop && go mod verify && go vet ./...)
-          pnpm test:desktop
-      - name: Build native desktop application
-        working-directory: desktop
-        run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
-          export CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
-          wails build -s
-          "build/bin/HCB Desktop.app/Contents/MacOS/hcb-desktop" --version
+          pnpm desktop:setup
+          go test -C desktop ./...
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Package desktop and verify bundled worker
+        run: pnpm package:desktop
 
   media-worker:
     name: Media Worker (Python)

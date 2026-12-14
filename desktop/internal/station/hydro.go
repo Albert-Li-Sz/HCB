@@ -20,7 +20,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const version = "HCB Desktop/0.1.0"
+const Version = "HCB Desktop/0.2.0"
 
 var revoked = errors.New("配对信息失效，请在 Hydro 重新生成配对码")
 var offline = errors.New("暂时无法连接 Hydro，后台将自动重试")
@@ -119,7 +119,7 @@ func (h *hydro) post(ctx context.Context, action string, input, output any) erro
 	req.Header.Set("Authorization", "Bearer "+h.conn.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", version)
+	req.Header.Set("User-Agent", Version)
 	res, err := h.client.Do(req)
 	if err != nil {
 		return offline
@@ -161,7 +161,7 @@ func (h *hydro) beat(ctx context.Context, ps []engine.SysPrinter, paused bool) (
 		}
 	}
 	var r heart
-	err := h.post(ctx, "heartbeat", map[string]any{"host": host, "version": version, "os": runtime.GOOS + "/" + runtime.GOARCH, "printers": advertised, "capabilities": []string{"receipt", "guard-v1"}}, &r)
+	err := h.post(ctx, "heartbeat", map[string]any{"host": host, "version": Version, "os": runtime.GOOS + "/" + runtime.GOARCH, "printers": advertised, "capabilities": []string{"receipt", "guard-v1"}}, &r)
 	if err == nil && (r.Guard != 1 || r.Preferences == nil) {
 		err = errors.New("服务端缺少开印保护，请升级 HCB 插件")
 	}

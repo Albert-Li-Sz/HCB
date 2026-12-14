@@ -1,0 +1,42 @@
+{
+  "name": "HCB Desktop",
+  "id": "org.hcb.desktop",
+  "version": "0.2.0",
+  "build": 2,
+  "rust": ".",
+  "singleInstance": true,
+  "capabilities": {
+    "clipboard": true,
+    "statusBar": true,
+    "application": true,
+    "windows": true,
+    "openUrl": {
+      "schemes": [
+        "https"
+      ]
+    }
+  },
+  "updater": {
+    "github": "Albert-Li-Sz/HCB",
+    "publicKey": "hHLB7NDoh1rJMboXEuer7/k3FZGqqOnENFtxwWEN4HE="
+  },
+  "window": {
+    "titleBar": {
+      "style": "hidden",
+      "height": 44
+    },
+    "defaultSize": {
+      "width": 1200,
+      "height": 790
+    },
+    "minSize": {
+      "width": 820,
+      "height": 620
+    },
+    "restoreBounds": true
+  },
+  "dependencies": {
+    "nsh-icon": "0.2.4",
+    "nsh-icon-lucide": "0.2.4"
+  }
+}

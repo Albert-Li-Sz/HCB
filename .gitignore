@@ -22,13 +22,14 @@ video-relay/dist/
 
 # HCB Desktop. Rebuild the embedding and app bundle locally.
 /desktop/build/bin/
-/desktop/frontend/dist/*
-!/desktop/frontend/dist/.gitkeep
-/desktop/frontend/wailsjs/
-/desktop/frontend/package.json.md5
-/desktop/frontend/test-results/
-/desktop/frontend/playwright-report/
 /desktop/.tooling/
 /desktop/*.exe
 /desktop/hcb-desktop
 /desktop/HCB
+
+# NSH native app build outputs and local credentials
+/desktop/ui/.nsh/
+/desktop/ui/target/
+/desktop/build/worker/
+/desktop/build/staging/
+*.secret

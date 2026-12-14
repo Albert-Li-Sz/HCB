@@ -281,3 +281,26 @@ func TestRequiredGuardAndSecureExchange(t *testing.T) {
 		}
 	}
 }
+
+func TestSafeUpgrade(t *testing.T) {
+	h := &site{jobs: []engine.Job{{ID: documentID}}, fail: "report"}
+	f := setup(t, h)
+	ctx := context.Background()
+	f.command("resume", "")
+	f.expect("report", 1)
+	if err := f.station.Command(ctx, "stopForUpgrade", ""); err == nil {
+		t.Fatal("service stopped while accepting jobs")
+	}
+	f.station.mu.Lock()
+	f.station.view.Paused = true
+	f.station.mu.Unlock()
+	if err := f.station.Command(ctx, "stopForUpgrade", ""); err == nil {
+		t.Fatal("service stopped with an outstanding print report")
+	}
+	f.station.Poll(ctx)
+	f.expect("done", 1)
+	f.command("stopForUpgrade", "")
+	if err := f.station.Command(ctx, "resume", ""); err == nil {
+		t.Fatal("service resumed during update")
+	}
+}

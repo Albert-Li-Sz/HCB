@@ -1,0 +1,260 @@
+import { Clipboard, computed, keymap, platform, signal, Text, View } from 'nsh'
+import { Dialog, Input } from 'nsh/base'
+import { Icon } from 'nsh-icon'
+import {
+  CircleHelp,
+  Copy,
+  Download,
+  History,
+  LayoutDashboard,
+  Pause,
+  Play,
+  Printer,
+  RefreshCw,
+  Search,
+  Settings2,
+  Unplug,
+} from 'nsh-icon-lucide'
+import { labels, time, type Area, type Store } from './model'
+import { Btn, body, cut, fill, H2, hover, row, Small, tint, Tool } from './kit'
+
+export const nav: { key: Area; title: string; icon: string }[] = [
+  { key: 'home', title: '工作台', icon: LayoutDashboard },
+  { key: 'devices', title: '打印机', icon: Printer },
+  { key: 'jobs', title: '任务', icon: History },
+  { key: 'settings', title: '设置', icon: Settings2 },
+]
+export const mod = platform.os === 'macos' ? '⌘' : 'Ctrl + '
+function Palette(props: { s: Store }) {
+  const s = props.s
+  const find = signal(''),
+    index = signal(0)
+  const list = computed(() => {
+    const actions = nav.map((v, i) => ({ title: v.title, icon: v.icon, run: () => s.go(v.key), key: mod + (i + 1) }))
+    function add(title: string, icon: string, run: () => void, key = '') {
+      actions.push({ title, icon, run, key })
+    }
+    add(
+      '刷新设备状态',
+      RefreshCw,
+      () => void s.send(s.offline() ? 'restart' : 'refresh'),
+      mod + (platform.os === 'macos' ? '⇧R' : 'Shift + R'),
+    )
+    add('检查更新', Download, () => {
+      s.go('settings')
+      void s.check()
+    })
+    if (!s.view().connected) {
+      add('如何获取配对码', CircleHelp, () => s.open('guide'))
+      add('进入演练', Play, () => void s.send('demo'))
+    } else {
+      add('查看待处理任务', History, () => s.go('jobs', 'pending'))
+      if (!s.view().paused) add('暂停接单', Pause, () => void s.send('pause'))
+      else if (s.canResume()) add('开始接单', Play, () => s.ask('resume'))
+      if (s.view().demo) add('退出演练', Unplug, () => s.ask('disconnect'))
+    }
+    const q = find().trim().toLowerCase()
+    return actions.filter((a) => a.title.toLowerCase().includes(q))
+  })
+  const move = (delta: number) => {
+    const n = list().length
+    if (n) index.set((index() + delta + n) % n)
+  }
+  function choose(at: number) {
+    const item = list()[at]
+    if (item) {
+      s.open('')
+      item.run()
+    }
+  }
+  keymap.bind({ up: () => move(-1), down: () => move(1) }, { when: 'always' })
+  return (
+    <View style={{ gap: 7 }}>
+      <View class="border-b border-border" style={{ ...row, height: 46, paddingHorizontal: 10, marginBottom: 3 }}>
+        <Icon icon={Search} size={17} class="text-muted-foreground" />
+        <Input
+          testID="search"
+          autoFocus
+          placeholder="搜索页面或操作"
+          style={{ ...fill, fontSize: 15, height: 40 }}
+          class="text-foreground"
+          value={find()}
+          onChange={(e) => {
+            find.set(e.value)
+            index.set(0)
+          }}
+          onSubmit={() => choose(index())}
+        />
+        <Tool id="close" label="关闭" press={() => s.open('')} />
+      </View>
+      <Each of={list()} key={(a) => a.title}>
+        {(item, i) => (
+          <View
+            role="button"
+            testID={'cmd-' + item().title}
+            onPress={() => choose(i())}
+            class={hover}
+            style={{
+              ...row,
+              paddingHorizontal: 12,
+              height: 35,
+              borderRadius: 6,
+              backgroundColor: i() === index() ? tint() : undefined,
+            }}
+          >
+            <Icon
+              icon={item().icon}
+              class={i() === index() ? 'text-primary' : 'text-secondary-foreground'}
+              size={16}
+            />
+            <Text class="text-foreground" style={{ ...body, ...fill }}>
+              {item().title}
+            </Text>
+            <Small>{item().key}</Small>
+          </View>
+        )}
+      </Each>
+      <If when={!list().length}>
+        <View style={{ padding: 24 }}>
+          <Small>没有匹配的操作</Small>
+        </View>
+      </If>
+      <View class="border-t border-border" style={{ padding: 9 }}>
+        <Small>↑ ↓ 选择　　 ↵ 执行　　 Esc 关闭</Small>
+      </View>
+    </View>
+  )
+}
+
+function Details(props: { s: Store }) {
+  const s = props.s
+  const job = computed(() => s.view().jobs.find((j) => j.id === s.target()))
+  const copy = () =>
+    void Clipboard.writeText(s.target())
+      .then(() => {
+        s.open('')
+        s.say('已复制任务编号')
+      })
+      .catch(() => s.say('无法写入剪贴板'))
+  return (
+    <View style={{ gap: 12 }}>
+      <If when={!job()}>
+        <Small>该任务已超出最近记录范围。</Small>
+      </If>
+      <If when={job()}>
+        <Text class="text-foreground" style={{ ...body, ...cut }}>
+          {job()!.title}
+        </Text>
+        <Small>
+          {time(job()!.at, true) +
+            '   ·   ' +
+            job()!.printer +
+            '   ·   ' +
+            (s.view().demo ? '演练完成' : labels[job()!.state])}
+        </Small>
+        <Text class="text-secondary-foreground" style={{ fontSize: 13, lineHeight: 21 }}>
+          {job()!.detail || '暂无详细信息'}
+        </Text>
+        <If when={job()!.state === 'review'}>
+          <Text class="text-primary" style={body}>
+            请先核对现场是否已出纸，再到 Hydro 打印管理处理，避免重复打印。
+          </Text>
+        </If>
+        <View style={row}>
+          <View style={fill}>
+            <Small>{s.target()}</Small>
+          </View>
+          <Btn icon={Copy} label="复制编号" press={copy} />
+        </View>
+      </If>
+    </View>
+  )
+}
+function Explain(props: { s: Store }) {
+  const s = props.s
+  const title = () =>
+    ({
+      guide: '连接工作站',
+      details: '任务详情',
+      disconnect: '解除本机连接',
+      sample: '确认试打',
+      resume: '开始接单',
+      stop: '停止后台并退出',
+      install: '安装并重启',
+      commands: '',
+      '': '',
+    })[s.modal()]
+  const hint = () => {
+    switch (s.modal()) {
+      case 'guide':
+        return '1. 在 Hydro 管理页面打开打印管理，选择工作站。\n2. 点击「配对桌面端」，生成一次性配对码。\n3. 回到这里粘贴并连接，然后在 Hydro 启用打印机。\n4. 确认设备就绪并试打后，点击「开始接单」。'
+      case 'sample':
+        return '即将向 ' + s.target() + ' 发送一张真实测试页。请确认设备、纸张和打印方向。'
+      case 'resume':
+        return '将从 ' + s.view().host + ' 领取任务并自动打印，请确认打印机和座位范围。'
+      case 'stop':
+        return '本机将停止领取任务并退出程序。重新打开工作台即可启动服务，已保存的配对和打印记录会保留。'
+      case 'disconnect':
+        return '将暂停接单并清除本机保存的凭据。再次连接需要新配对码。请先完成任务核对。'
+      case 'install':
+        return '即将停止本机服务，安装 v' + s.update()?.version + ' 并重启。更新后请检查工作站状态，再恢复接单。'
+      default:
+        return ''
+    }
+  }
+  function confirm() {
+    const action = s.modal(),
+      arg = s.target()
+    s.open('')
+    if (action === 'install') void s.install()
+    else if (action === 'stop' || action === 'sample' || action === 'disconnect' || action === 'resume')
+      void s.send(action, arg)
+  }
+  return (
+    <View style={{ gap: 16, padding: 10 }}>
+      <View style={row}>
+        <View style={fill}>
+          <H2>{title()}</H2>
+        </View>
+        <Tool id="close" label="关闭" press={() => s.open('')} />
+      </View>
+      <If when={s.modal() === 'details'}>
+        <Details s={s} />
+      </If>
+      <If when={s.modal() !== 'details'}>
+        <Text class="text-secondary-foreground" style={{ fontSize: 14, lineHeight: 24 }}>
+          {hint()}
+        </Text>
+        <View style={{ ...row, justifyContent: 'flex-end' }}>
+          <If when={s.modal() !== 'guide'}>
+            <Btn label="取消" id="cancel" press={() => s.open('')} />
+          </If>
+          <Btn label={s.modal() === 'guide' ? '知道了' : title()} id="confirm" primary press={confirm} />
+        </View>
+      </If>
+    </View>
+  )
+}
+
+export function Popup(props: { s: Store }) {
+  const s = props.s
+  return (
+    <Dialog
+      open
+      animation="fade"
+      backdropStyle={{ backgroundColor: '#00000050' }}
+      class="bg-card border border-border"
+      style={{ width: 500, alignSelf: 'center', marginVertical: 'auto', padding: 12, borderRadius: 14 }}
+      onOpenChange={(e) => {
+        if (!e.open) s.open('')
+      }}
+    >
+      <If when={s.modal() === 'commands'}>
+        <Palette s={s} />
+      </If>
+      <If when={s.modal() !== 'commands'}>
+        <Explain s={s} />
+      </If>
+    </Dialog>
+  )
+}

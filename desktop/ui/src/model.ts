@@ -1,0 +1,403 @@
+import { batch, cleanup, computed, signal, Storage, setColorScheme } from 'nsh'
+import { Application } from 'nsh/desktop'
+import { checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate } from 'nsh/updater'
+
+export type Area = 'home' | 'devices' | 'jobs' | 'settings'
+export type Filter = 'all' | 'document' | 'receipt' | 'pending'
+export type Action =
+  | 'boot'
+  | 'snapshot'
+  | 'restart'
+  | 'demo'
+  | 'refresh'
+  | 'pair'
+  | 'pause'
+  | 'resume'
+  | 'sample'
+  | 'disconnect'
+  | 'stop'
+  | 'stopForUpgrade'
+export type Theme = 'light' | 'dark' | 'system'
+export interface Device {
+  name: string
+  status: string
+  enabled: boolean
+  receipt: boolean
+  width: number
+  mode: string
+  queue: number
+  virtual: boolean
+}
+export interface Job {
+  id: string
+  title: string
+  kind: 'document' | 'receipt'
+  printer: string
+  state: 'dispatching' | 'review' | 'report' | 'done' | 'released' | 'settled'
+  at: number
+  detail: string
+}
+export interface Snapshot {
+  name: string
+  host: string
+  worker?: string
+  connected: boolean
+  online: boolean
+  enabled: boolean
+  paused: boolean
+  demo: boolean
+  notice: string
+  lastBeat: number
+  prefixes: string[]
+  contests: number
+  devices: Device[]
+  jobs: Job[]
+}
+export const blank = (): Snapshot => ({
+  name: '',
+  host: '',
+  connected: false,
+  online: false,
+  enabled: false,
+  paused: true,
+  demo: false,
+  notice: '',
+  lastBeat: 0,
+  prefixes: [],
+  contests: 0,
+  devices: [],
+  jobs: [],
+})
+export type Transport = (action: Action, arg: string) => Promise<string>
+export type Popup = 'guide' | 'commands' | 'details' | 'sample' | 'stop' | 'disconnect' | 'install' | 'resume' | ''
+export const pending = (j: Job) => ['dispatching', 'review', 'report'].includes(j.state)
+export const usable = (d: Device) => d.enabled && ['idle', 'printing'].includes(d.status)
+export const labels: Record<Job['state'], string> = {
+  done: '已回报',
+  review: '待核对',
+  report: '待回报',
+  released: '已退回',
+  settled: '已结案',
+  dispatching: '提交中',
+}
+export const devices: Record<string, string> = {
+  idle: '就绪',
+  printing: '打印中',
+  paused: '已暂停',
+  offline: '离线',
+  error: '异常',
+}
+
+export function time(at: number, withDate = false) {
+  if (!at) return '暂无'
+  const d = new Date(at)
+  const num = (n: number) => String(n).padStart(2, '0')
+  return (
+    (withDate ? num(d.getMonth() + 1) + '/' + num(d.getDate()) + '  ' : '') +
+    [d.getHours(), d.getMinutes(), d.getSeconds()].map(num).join(':')
+  )
+}
+
+export function subset(all: Job[], filter: Filter, query: string) {
+  const q = query.trim().toLowerCase()
+  return all.filter(
+    (j) =>
+      (filter === 'all' || (filter === 'pending' ? pending(j) : filter === j.kind)) &&
+      (!q || [j.id, j.title, j.printer].some((value) => value.toLowerCase().includes(q))),
+  )
+}
+export function activity(jobs: Job[], now: number) {
+  const end = Math.floor(now / 300000)
+  const bins = Array.from({ length: 12 }, (_, i) => ({ at: (end - 11 + i) * 300000, document: 0, receipt: 0 }))
+  for (const job of jobs) {
+    const i = Math.floor(job.at / 300000) - end + 11
+    if (job.at <= now && i >= 0 && i < bins.length) bins[i][job.kind]++
+  }
+  return bins
+}
+export function blockUpdate(v: Snapshot): string {
+  if (v.connected && !v.demo && !v.paused) return '请先暂停接单，再安装更新。'
+  if (v.jobs.some(pending)) return '还有任务需要回报或核对，请先到任务页处理。'
+  return ''
+}
+export interface Updates {
+  check(): Promise<AppUpdate | null>
+  download(progress: (p: { received: number; total?: number | null }) => void): Promise<void>
+  install(): Promise<void>
+}
+const nativeUpdates: Updates = {
+  check: () => checkForUpdate({ locale: 'zh-CN' }),
+  download: (progress) => downloadUpdate(progress),
+  install: () => installAndRestart(),
+}
+
+export function createStore(transport: Transport, updateAPI = nativeUpdates) {
+  const view = signal<Snapshot>(blank())
+  const ready = signal(false),
+    offline = signal(false),
+    busy = signal<Action | ''>('')
+  const area = signal<Area>('home'),
+    filter = signal<Filter>('all'),
+    query = signal('')
+  const modal = signal<Popup>(''),
+    target = signal(''),
+    pairing = signal('')
+  const error = signal(''),
+    toast = signal(''),
+    theme = signal<Theme>('system')
+  const startup = signal<boolean | null>(null),
+    autoCheck = signal(false)
+  const version = (() => {
+    try {
+      return shellInfo().version || '0.2.0'
+    } catch {
+      return '0.2.0'
+    }
+  })()
+  const wanted = computed(() => view().jobs.filter(pending))
+  const rows = computed(() => subset(view().jobs, filter(), query()))
+  const available = computed(() => view().devices.filter(usable))
+  const canResume = computed(() => !!(view().online && view().enabled && available().length))
+  const status = computed(() => {
+    const v = view()
+    if (!ready()) return '启动中'
+    if (offline()) return '后台未连接'
+    if (!v.connected) return '未配对'
+    if (v.demo) return v.paused ? '演练暂停' : '本机演练'
+    if (!v.online) return '等待重连'
+    if (!v.enabled) return '已停用'
+    if (v.paused) return '已暂停'
+    return available().length ? '正在接单' : '等待设备'
+  })
+  const stage = signal<
+    'idle' | 'checking' | 'found' | 'current' | 'loading' | 'downloaded' | 'installing' | 'failed'
+  >('idle')
+  const update = signal<AppUpdate | null>(null),
+    updateMessage = signal(''),
+    progress = signal(0)
+  const installing = computed(() => stage() === 'installing')
+  let toastTimer: ReturnType<typeof setTimeout> | undefined
+  let reading = false,
+    revision = 0,
+    suspended = false,
+    lastResponse = ''
+  function say(text: string) {
+    if (toastTimer) clearTimeout(toastTimer)
+    toast.set(text)
+    toastTimer = setTimeout(() => toast.set(''), 2800)
+  }
+  function open(popup: Popup, name = '') {
+    target.set(name)
+    modal.set(popup)
+  }
+  function go(next: Area, by: Filter = 'all') {
+    if (!view().connected && (next === 'jobs' || next === 'devices')) {
+      open('')
+      say('请先连接工作站，或进入演练体验该功能')
+      return
+    }
+    batch(() => {
+      modal.set('')
+      pairing.set('')
+      query.set('')
+      filter.set(by)
+      area.set(next)
+      error.set('')
+    })
+  }
+  async function send(action: Action, arg = ''): Promise<boolean> {
+    if (busy() || (suspended && action !== 'restart')) return false
+    const poll = action === 'snapshot'
+    if (poll && reading) return false
+    if (poll) reading = true
+    else {
+      busy.set(action)
+      error.set('')
+    }
+    if (action === 'pair') pairing.set('')
+    const previous = view()
+    const id = ++revision
+    try {
+      const response = await transport(action, arg)
+      if (id !== revision) return false
+      if (poll && response === lastResponse && !offline()) return true
+      const reply = JSON.parse(response) as { View?: Snapshot; Error?: string }
+      if (reply.Error) {
+        if (poll || action === 'restart' || action === 'boot' || !reply.View) offline.set(true)
+        if (!poll) error.set(reply.Error)
+        return false
+      }
+      const next = reply.View
+      if (!next || !Array.isArray(next.jobs) || !Array.isArray(next.devices)) throw Error('incomplete')
+      offline.set(false)
+      lastResponse = response
+      view.set(next)
+      if (previous.connected !== next.connected || previous.demo !== next.demo) go('home')
+      if (action === 'stopForUpgrade' || action === 'stop') suspended = true
+      if (action === 'restart') suspended = false
+      if (action === 'stop') Application.quit()
+      const messages: Partial<Record<Action, string>> = {
+        pair: '配对成功，已暂停接单。请在 Hydro 中启用设备。',
+        pause: '已暂停领取新任务',
+        resume: '开始接单',
+        refresh: '设备状态已刷新',
+        disconnect: previous.demo ? '已退出演练' : '已解除本机连接',
+        sample: previous.demo ? '模拟试打完成，未实际出纸' : '测试页已送入系统打印队列',
+        restart: '后台已连接',
+      }
+      if (messages[action] && !next.notice) say(messages[action]!)
+      return true
+    } catch {
+      offline.set(true)
+      error.set('后台暂时无法响应。请检查打印服务后重新连接。')
+      return false
+    } finally {
+      ready.set(true)
+      if (poll) reading = false
+      else busy.set('')
+    }
+  }
+  function ask(action: 'sample' | 'stop' | 'disconnect' | 'resume', arg = '') {
+    if (view().demo && action !== 'stop') void send(action, arg)
+    else open(action, arg)
+  }
+  function changeTheme(t: Theme) {
+    theme.set(t)
+    setColorScheme(t)
+    void Storage.setItem('hcb.theme', t).catch(() => say('主题已切换，但保存失败'))
+  }
+  async function toggleLogin() {
+    try {
+      await Application.setLaunchAtLogin(!startup())
+      startup.set(await Application.launchAtLogin())
+    } catch {
+      say('系统未允许登录时启动，请检查系统设置。')
+    }
+  }
+  function setChecks(enabled: boolean) {
+    autoCheck.set(enabled)
+    void Storage.setItem('hcb.update', enabled ? '1' : '0').catch(() => say('无法保存更新偏好'))
+  }
+  async function check(quiet = false) {
+    if (['checking', 'loading', 'downloaded', 'installing'].includes(stage())) return
+    stage.set('checking')
+    updateMessage.set('')
+    update.set(null)
+    try {
+      const info = await updateAPI.check()
+      update.set(info)
+      stage.set(info ? 'found' : 'current')
+      if (info && quiet) say('有可用更新，请在设置中查看')
+    } catch {
+      stage.set('failed')
+      updateMessage.set('暂时无法获取已签名的版本信息。请检查网络，或稍后重试。')
+    }
+  }
+  async function download() {
+    if (!update()?.canInstall || stage() !== 'found') return
+    progress.set(0)
+    stage.set('loading')
+    try {
+      await updateAPI.download((p) =>
+        progress.set(p.total ? Math.min(100, Math.floor((100 * p.received) / p.total)) : 0),
+      )
+      stage.set('downloaded')
+    } catch {
+      stage.set('failed')
+      updateMessage.set('下载或校验失败，当前版本未更改。请重新检查更新。')
+    }
+  }
+  async function install() {
+    if (stage() !== 'downloaded' || busy() || offline()) return
+    const blocker = blockUpdate(view())
+    if (blocker) {
+      say(blocker)
+      return
+    }
+    stage.set('installing')
+    if (!(await send('stopForUpgrade'))) {
+      stage.set('downloaded')
+      return
+    }
+    try {
+      await updateAPI.install()
+    } catch {
+      await send('restart')
+      stage.set('failed')
+      updateMessage.set('安装未完成，已尝试恢复当前版本的后台。请重新检查更新。')
+    }
+  }
+  function start() {
+    void send('boot')
+    const poll = setInterval(() => {
+      if (!suspended) void send('snapshot')
+    }, 3000)
+    void Storage.getItem('hcb.theme')
+      .then((t) => {
+        if (t === 'light' || t === 'dark' || t === 'system') {
+          theme.set(t)
+          setColorScheme(t)
+        }
+      })
+      .catch(() => {})
+    void Application.launchAtLogin()
+      .then((enabled) => startup.set(enabled))
+      .catch(() => startup.set(null))
+    void Storage.getItem('hcb.update')
+      .then((t) => autoCheck.set(t === '1'))
+      .catch(() => {})
+    const initial = setTimeout(async () => {
+      if (!autoCheck()) return
+      const last = Number(await Storage.getItem('hcb.lastCheck').catch(() => 0))
+      if (Date.now() - last < 12 * 3600 * 1000) return
+      await Storage.setItem('hcb.lastCheck', String(Date.now())).catch(() => {})
+      await check(true)
+    }, 4500)
+    cleanup(() => {
+      clearInterval(poll)
+      clearTimeout(initial)
+      if (toastTimer) clearTimeout(toastTimer)
+    })
+  }
+  return {
+    view,
+    ready,
+    offline,
+    busy,
+    area,
+    filter,
+    query,
+    modal,
+    target,
+    pairing,
+    error,
+    toast,
+    theme,
+    startup,
+    autoCheck,
+    version,
+    wanted,
+    rows,
+    available,
+    canResume,
+    status,
+    stage,
+    update,
+    updateMessage,
+    progress,
+    installing,
+    say,
+    open,
+    go,
+    send,
+    ask,
+    changeTheme,
+    toggleLogin,
+    setChecks,
+    check,
+    download,
+    install,
+    start,
+  }
+}
+export type Store = ReturnType<typeof createStore>

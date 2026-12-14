@@ -33,10 +33,10 @@
 | 组件 | 运行位置 | 负责的工作 |
 | --- | --- | --- |
 | [HCB 插件](index.ts) | Hydro 站点，Web 和 Server 一起安装 | 管理比赛、队伍、权限、榜单、颁奖、打印队列和气球配送 |
-| [HCB Desktop](desktop/README.md) | 连接打印机的工作人员电脑 | 配对、设备状态、试打、接单、A4 和热敏小票、断线补报 |
+| [HCB Desktop](desktop/README.md) | 连接打印机的工作人员电脑 | NSH 原生工作台、A4 和气球小票、断线补报、托盘与应用内更新 |
 | [HCB Relay](video-relay/) | 使用中转时独立部署 | 分发视频、接收录像、本地回放和远端备份 |
 
-第一次体验可以打开 **HCB Desktop → 进入演练**。两台模拟设备会展示 A4 和小票的处理过程。要连真实队列，需使用本仓库的插件与一次性配对码。下方旧版安装包不包含桌面端协议。
+桌面端 0.2.0 的 [安装与升级说明](desktop/README.md) 包含 macOS 安装向导和 Windows 构建步骤。第一次体验可以打开 **HCB Desktop → 进入演练**。两台模拟设备会展示 A4 和小票的处理过程。要连真实队列，需使用本仓库的插件与一次性配对码。下方旧版安装包不包含桌面端协议。
 
 [桌面端构建、配对与故障处理](desktop/README.md) · [下一代系统设计](docs/next-generation/HCB-下一代办赛系统设计.md) · [API 与岗位分工思维导图](docs/next-generation/HCB-下一代办赛系统设计.xmind)
 

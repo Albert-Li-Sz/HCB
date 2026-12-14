@@ -34,6 +34,7 @@ type Device struct {
 	Virtual bool   `json:"virtual"`
 }
 type View struct {
+	Worker    string   `json:"worker"`
 	Name      string   `json:"name"`
 	Host      string   `json:"host"`
 	Connected bool     `json:"connected"`
@@ -65,6 +66,7 @@ type Station struct {
 	balancer  engine.Balancer
 	demoCount int
 	revoked   bool
+	stopping  bool
 	fatal     bool
 }
 
@@ -108,6 +110,7 @@ func (s *Station) attach(h *hydro) {
 }
 func (s *Station) publish() {
 	v := s.view
+	v.Worker = Version
 	if !v.Demo {
 		v.Devices = []Device{}
 		for _, p := range s.printers {
@@ -136,7 +139,7 @@ func (s *Station) publish() {
 func (s *Station) Poll(ctx context.Context) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.view.Demo || s.fatal || s.revoked {
+	if s.view.Demo || s.fatal || s.revoked || s.stopping {
 		return 5 * time.Second
 	}
 	defer s.publish()
@@ -355,6 +358,23 @@ func (s *Station) Command(ctx context.Context, cmd, arg string) error {
 	if s.fatal {
 		return diskError
 	}
+	if s.stopping {
+		return errors.New("后台即将关闭")
+	}
+	if cmd == "stopForUpgrade" {
+		if s.remote != nil && !s.view.Paused {
+			return errors.New("请先暂停接单，再安装更新")
+		}
+		var n int
+		if err := s.db.QueryRow("SELECT count(*) FROM jobs WHERE scope=? AND state IN ('dispatching','report','review')", s.scope()).Scan(&n); err != nil {
+			return diskError
+		}
+		if n > 0 {
+			return errors.New("请先处理待回报和待核对任务")
+		}
+		s.stopping = true
+		return nil
+	}
 	if cmd == "demo" && s.remote == nil && !s.view.Demo {
 		s.startDemo()
 		return nil
@@ -449,8 +469,14 @@ func (s *Station) startDemo() {
 	s.demoCount = 0
 	s.view = View{Name: "A 区打印室", Host: "仅本机演练", Demo: true, Online: true, Connected: true, Enabled: true, Contests: 1, Prefixes: []string{"A-"}, LastBeat: time.Now().UnixMilli(),
 		Devices: []Device{{Name: "Laser A4 · 01", Status: "idle", Enabled: true}, {Name: "Ticket 80 · 02", Receipt: true, Width: 80, Mode: "escpos", Status: "idle", Enabled: true}}}
-	for _, kind := range []string{"document", "receipt", "document"} {
+	// A little under an hour of simulated history for the activity graph.
+	for i := 23; i >= 0; i-- {
+		kind := "document"
+		if i%3 == 1 {
+			kind = "receipt"
+		}
 		s.demoAction("sample", kind)
+		s.view.Jobs[0].At = s.view.LastBeat - int64(i*i*5720)
 	}
 }
 func (s *Station) demoAction(cmd, arg string) error {
@@ -466,10 +492,10 @@ func (s *Station) demoAction(cmd, arg string) error {
 		ticket := arg == "receipt" || arg == s.view.Devices[1].Name
 		n := s.demoCount
 		s.demoCount++
-		r := Record{ID: fmt.Sprintf("demo-%04d", 1024+n), At: time.Now().UnixMilli(), Kind: "document", Title: fmt.Sprintf("A-%03d · main.cpp", 22+n), Printer: s.view.Devices[0].Name, State: "done", Detail: "演练完成，未实际打印"}
+		r := Record{ID: fmt.Sprintf("demo-%04d", 1003+n), At: time.Now().UnixMilli(), Kind: "document", Title: fmt.Sprintf("A-%03d · main.cpp", 1+n), Printer: s.view.Devices[0].Name, State: "done", Detail: "演练完成，未实际打印"}
 		if ticket {
 			r.Kind = "receipt"
-			r.Title = fmt.Sprintf("气球 #%d · A-%03d · F", 325+n, 22+n)
+			r.Title = fmt.Sprintf("气球 #%d · A-%03d · F", 304+n, 1+n)
 			r.Printer = s.view.Devices[1].Name
 		}
 		s.view.Jobs = append([]Record{r}, s.view.Jobs[:min(99, len(s.view.Jobs))]...)

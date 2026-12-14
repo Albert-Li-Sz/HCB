@@ -1,0 +1,196 @@
+import { openUrl, Scroll, Text, View, type JSX } from 'nsh'
+import { Icon } from 'nsh-icon'
+import { ArrowUpRight, Download, Laptop, Moon, Power, RefreshCw, Sun, Unplug } from 'nsh-icon-lucide'
+import { blockUpdate, type Store, type Theme } from './model'
+import { blue, body, Btn, fill, H2, hover, Panel, row, Small } from './kit'
+
+function Line(p: { title: string; hint: string; children: JSX.Element }) {
+  return (
+    <View class="border-t border-border" style={{ ...row, gap: 16, paddingHorizontal: 18, paddingVertical: 14 }}>
+      <View style={{ ...fill, gap: 4 }}>
+        <Text class="text-foreground" style={body}>
+          {p.title}
+        </Text>
+        <Text class="text-muted-foreground" style={{ fontSize: 12, lineHeight: 18 }}>
+          {p.hint}
+        </Text>
+      </View>
+      {p.children}
+    </View>
+  )
+}
+function Switch(p: { id: string; value: boolean; name: string; press: () => void }) {
+  return (
+    <View
+      role="switch"
+      testID={p.id}
+      accessibilityLabel={p.name}
+      onPress={p.press}
+      class={
+        (p.value ? 'bg-primary' : 'bg-accent') + ' focus-visible:ring-2 focus-visible:ring-primary hover:opacity-90'
+      }
+      style={{ height: 23, width: 41, borderRadius: 14, padding: 3, alignItems: p.value ? 'flex-end' : 'flex-start' }}
+    >
+      <View class="bg-card" style={{ height: 17, width: 17, borderRadius: 9 }} />
+    </View>
+  )
+}
+
+const schemes: { key: Theme; label: string; icon: string }[] = [
+  { key: 'system', label: '系统', icon: Laptop },
+  { key: 'light', label: '浅色', icon: Sun },
+  { key: 'dark', label: '深色', icon: Moon },
+]
+function Updates(props: { s: Store }) {
+  const s = props.s
+  const stage = s.stage
+  const action = () => {
+    if (stage() === 'found') {
+      if (s.update()?.canInstall) void s.download()
+      else void openUrl('https://github.com/Albert-Li-Sz/HCB/releases').catch(() => s.say('无法打开发布页'))
+    } else if (stage() === 'downloaded') s.open('install')
+    else void s.check()
+  }
+  const label = () => {
+    switch (stage()) {
+      case 'found':
+        return s.update()?.canInstall ? '下载更新' : '打开发布页'
+      case 'checking':
+        return '正在检查…'
+      case 'loading':
+        return s.progress() ? '已下载 ' + s.progress() + '%' : '正在下载…'
+      case 'installing':
+        return '正在重启…'
+      case 'downloaded':
+        return '安装并重启'
+      case 'failed':
+        return '重新检查'
+      default:
+        return '检查更新'
+    }
+  }
+  const hint = () => {
+    if (stage() === 'current') return '当前已是最新版本'
+    if (stage() === 'failed') return s.updateMessage()
+    if (stage() === 'downloaded') return blockUpdate(s.view()) || '已校验更新包，可以安装。'
+    if (s.update())
+      return (
+        '发现新版本 ' +
+        s.update()!.version +
+        (s.update()!.canInstall ? '' : '。当前安装位置不支持自动更新，请手动安装。')
+      )
+    return '检查 GitHub 发布的版本，确认后下载并安装'
+  }
+  return (
+    <Panel>
+      <View style={{ padding: 18, ...row }}>
+        <View style={{ ...fill, gap: 5 }}>
+          <H2>{'HCB Desktop   v' + s.version}</H2>
+          <Text class="text-muted-foreground" style={{ fontSize: 12, lineHeight: 18 }}>
+            {hint()}
+          </Text>
+        </View>
+        <Btn
+          id="check"
+          label={label()}
+          icon={stage() === 'found' ? (s.update()?.canInstall ? Download : ArrowUpRight) : RefreshCw}
+          primary={stage() === 'found' || stage() === 'downloaded'}
+          disabled={
+            ['checking', 'loading', 'installing'].includes(stage()) ||
+            (stage() === 'downloaded' && (!!blockUpdate(s.view()) || s.offline() || !!s.busy()))
+          }
+          press={action}
+        />
+      </View>
+      <If when={stage() === 'loading'}>
+        <View class="bg-muted" style={{ height: 3 }}>
+          <View style={{ width: `${s.progress()}%`, height: 3, backgroundColor: blue() }} />
+        </View>
+      </If>
+      <If when={s.update()?.notes && stage() !== 'failed'}>
+        <Scroll style={{ maxHeight: 138 }} contentStyle={{ paddingHorizontal: 18, paddingBottom: 14 }}>
+          <Text class="text-secondary-foreground" style={{ fontSize: 13, lineHeight: 20 }}>
+            {s.update()?.notes || ''}
+          </Text>
+        </Scroll>
+      </If>
+      <Line title="自动检查更新" hint="打开工作台时检查，每 12 小时最多一次。下载与重启仍需确认。">
+        <Switch id="auto" name="自动检查更新" value={s.autoCheck()} press={() => s.setChecks(!s.autoCheck())} />
+      </Line>
+    </Panel>
+  )
+}
+export function Settings(props: { s: Store }) {
+  const s = props.s
+  return (
+    <View style={{ gap: 16 }}>
+      <H2>通用</H2>
+      <Panel>
+        <View style={{ ...row, paddingHorizontal: 18, paddingVertical: 14 }}>
+          <View style={fill}>
+            <Text class="text-foreground" style={body}>
+              外观
+            </Text>
+          </View>
+          <View style={{ ...row, padding: 3, borderRadius: 8, gap: 2 }} class="bg-muted">
+            <Each of={schemes} key={(item) => item.key}>
+              {(item) => (
+                <View
+                  class={s.theme() === item().key ? 'bg-card' : 'hover:bg-accent'}
+                  testID={'theme-' + item().key}
+                  role="button"
+                  onPress={() => s.changeTheme(item().key)}
+                  style={{ ...row, borderRadius: 6, height: 29, paddingHorizontal: 11, gap: 5 }}
+                >
+                  <Icon
+                    icon={item().icon}
+                    size={14}
+                    class={s.theme() === item().key ? 'text-primary' : 'text-muted-foreground'}
+                  />
+                  <Text style={body} class={s.theme() === item().key ? 'text-primary' : 'text-secondary-foreground'}>
+                    {item().label}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </View>
+        <Line title="登录时启动" hint="登录系统后打开 HCB，保留上次的接单状态。">
+          <If when={s.startup() !== null}>
+            <Switch id="login" name="登录时启动" value={!!s.startup()} press={() => void s.toggleLogin()} />
+          </If>
+          <If when={s.startup() === null}>
+            <Small>系统暂不可用</Small>
+          </If>
+        </Line>
+      </Panel>
+      <H2>版本与更新</H2>
+      <Updates s={s} />
+      <H2>连接与服务</H2>
+      <Panel>
+        <View style={{ ...row, padding: 18 }}>
+          <View style={{ ...fill, gap: 5 }}>
+            <Text class="text-foreground" style={body}>
+              {s.view().name || '工作站'}
+            </Text>
+            <Small>{s.view().host || '尚未配对'}</Small>
+          </View>
+          <If when={s.view().connected}>
+            <Btn
+              id="disconnect"
+              icon={Unplug}
+              label={s.view().demo ? '退出演练' : '解除本机连接'}
+              press={() => s.ask('disconnect')}
+            />
+          </If>
+          <If when={!s.view().connected}>
+            <Btn id="connect" label="前往配对" press={() => s.go('home')} />
+          </If>
+        </View>
+        <Line title={s.view().worker || '打印服务'} hint="关闭窗口后，打印服务继续运行。停止后将不再接单。">
+          <Btn id="stop" danger icon={Power} label="停止后台并退出" press={() => s.ask('stop')} />
+        </Line>
+      </Panel>
+    </View>
+  )
+}

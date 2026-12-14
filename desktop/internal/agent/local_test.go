@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -114,7 +115,7 @@ func TestLocalWorker(t *testing.T) {
 		}
 	}
 	v, err := Request(ctx, dir, "demo", "")
-	if err != nil || !v.Demo || len(v.Jobs) != 3 {
+	if err != nil || !v.Demo || len(v.Jobs) != 24 || v.Jobs[1].Kind != "receipt" {
 		t.Fatal(err, v)
 	}
 	if _, err = Request(ctx, dir, "pause", ""); err != nil {
@@ -136,22 +137,66 @@ func TestLocalWorker(t *testing.T) {
 }
 
 func TestWorkbench(t *testing.T) {
-	if os.Getenv("HCB_UI_SMOKE") != "1" {
-		t.Skip("set HCB_UI_SMOKE=1 after building the frontend")
+	if os.Getenv("HCB_UI_SMOKE") != "1" || os.Getenv("HCB_TEST_PREVIEW") == "" {
+		t.Skip("run pnpm test:desktop for the isolated Hydro preview")
 	}
-	var hw testDevice = isolated{}
-	if os.Getenv("HCB_TEST_PREVIEW") != "" {
-		hw = &previewDevice{}
-	}
+	hw := &previewDevice{}
 	dir, _ := start(t, hw)
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "tests/smoke.mjs", dir)
-	cmd.Dir = "../../frontend"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
+	cmd := exec.CommandContext(ctx, "node", "tests/preview.mjs")
+	cmd.Dir = "../.."
+	var out bytes.Buffer
+	cmd.Stderr = &out
+	responses, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if p, ok := hw.(*previewDevice); ok && (p.docs.Load() == 0 || p.tickets.Load() != 1) {
+	requests, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	err = Bridge(ctx, dir, requests, responses)
+	responses.Close()
+	if status := cmd.Wait(); status != nil || err != nil {
+		t.Fatalf("%v %v\n%s", status, err, out.String())
+	}
+	if p := hw; p.docs.Load() == 0 || p.tickets.Load() != 1 {
 		t.Fatalf("expected A4 and one test ticket, received %d and %d", p.docs.Load(), p.tickets.Load())
+	}
+}
+
+func TestJSONBridge(t *testing.T) {
+	dir, _ := start(t, isolated{})
+	var out bytes.Buffer
+	input := strings.NewReader("bad\n" + `{"Action":"invalid"}
+{"Action":"boot"}
+{"Action":"demo"}
+{"Action":"stopForUpgrade"}
+{"Action":"restart"}
+`)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := Bridge(ctx, dir, input, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []reply
+	d := json.NewDecoder(&out)
+	for d.More() {
+		var r reply
+		if err := d.Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if len(got) != 5 || got[0].Error == "" || got[1].Error == "" || got[2].View.Worker != station.Version ||
+		!got[3].View.Demo || got[4].Error != "" {
+		t.Fatalf("unexpected replies: %+v", got)
+	}
+	if _, err := Request(ctx, dir, "snapshot", ""); err == nil {
+		t.Fatal("worker remained active")
 	}
 }

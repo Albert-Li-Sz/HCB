@@ -1,12 +1,32 @@
-# HCB Desktop 0.1.0 开发版
+# HCB Desktop 0.2.0 开发版
 
 这台电脑可以同时负责代码打印和气球小票。选手照常在 Hydro 提交打印请求，志愿者照常在网页确认送达。管理员在网页决定哪台电脑负责哪场比赛和哪些座位。桌面端只负责本机的设备与接单状态。
 
+## 安装
+
+安装包内含工作台和 Go 打印服务。使用者无需准备开发工具。当前为本地开发版，尚无公开下载。
+
+| 系统 | 首次安装 |
+| --- | --- |
+| macOS 14 或更高 | 推荐双击匹配芯片的 `HCB-Desktop-…pkg`，按向导安装到 `~/Applications`。也可以打开 `.dmg` 将应用拖入「应用程序」。请从安装目录启动，磁盘映像内的应用无法自行更新。 |
+| Windows x64 | 构建产物中的 `…-Setup.exe` 使用当前用户安装，默认位于 `%LOCALAPPDATA%\Programs\HCB Desktop`。选择是否创建桌面快捷方式，完成后可启动。便携包需整体解压到可写目录，保留其中的打印服务。 |
+
+从 0.1 升级时，请先在旧版暂停接单，完成回报、核对未决任务，在连接设置中选 **停止后台并退出**，再安装新版。两个版本使用同一凭据库与打印记录目录。升级后确认工作站和打印机，再恢复接单。若旧版安装在另一个目录，请使用新版图标启动。
+
+## 日常操作与更新
+
+- **⌘K**（Windows 为 **Ctrl+K**）搜索页面和操作，方向键选择、回车执行、Esc 关闭。用 **⌘1–4** 依次打开工作台、打印机、任务和设置，**⌘⇧R** 刷新设备。Windows 使用 Ctrl 组合键。
+- 工作台展示设备、文档、小票与待处理数。点击数字查看明细。打印动态按 5 分钟分组，取当前和前 11 个时间段，最多统计本机展示的 100 条记录。点击任务可查看时间、设备和回报详情。
+- 设置中可选跟随系统、浅色或深色。关闭窗口可从系统托盘唤回。选择「退出界面，保留打印服务」只退出应用界面，再次打开可继续管理。
+- **设置 → 版本与更新 → 检查更新**。有更新时先看说明，再下载、校验并确认重启。自动检查默认关闭，开启后在应用启动时检查，每 12 小时最多一次。它不会自行安装。
+- 升级前请暂停接单。如果还有提交中、待回报或待核对任务，先在「任务 → 待处理」检查。后台安装前会再次查询 SQLite。安装失败时应用会尝试重启旧服务。若安装目录不可写，请使用发布页的安装包。
+- 桌面更新独立于 Hydro 插件与 Relay。应用只接受与内置公钥、应用标识和目标平台匹配的更新。在 GitHub 发布签名清单前，检查更新可能提示暂时不可用。
+
 ## 先试用
 
-1. 打开 HCB Desktop，点 **进入演练**。演练只在内存里生成两台设备、两份代码和一张气球单。
+1. 打开 HCB Desktop，点 **进入演练**。演练只在内存里生成两台设备、24 条文档与小票记录。
 2. 点 **暂停接单**，进入 **打印机**，在 Ticket 80 旁点 **模拟试打**。暂停只影响领取新任务，仍可试打。
-3. 打开 **任务记录 → 气球小票**，点一条记录查看编号、时间和结果。点 **退出演练** 会清空本次演练。整个过程无需 Hydro，也不会向实体打印机发送任务。
+3. 打开 **任务 → 气球小票**，点一条记录查看编号、时间和结果。点 **退出演练** 会清空本次演练。整个过程无需 Hydro，也不会向实体打印机发送任务。
 
 ## 连接比赛
 
@@ -21,7 +41,7 @@
 本机 ESC/POS 试打使用英文测试条，不切纸。要检查中文、颜色文字和切纸，请在打印服务器管理页发测试小票，并在桌面端开启接单。来自网页的测试任务也会进入系统队列。
 
 - 不绑定具体比赛时，工作站可服务全部比赛。座位前缀按插件现有分配逻辑处理。未指定前缀的服务器接收其他站未认领的座位。没有兜底站时，指定了前缀的站点也可能接收未覆盖座位。
-- **关闭窗口** 保留当前用户的独立后台，重新打开应用会连回同一进程。**停止后台并退出** 才结束值守。重新启动时保留上次暂停状态。当前版本不负责开机自启或注销后的值守。
+- **关闭窗口** 保留当前用户的独立后台，重新打开应用会连回同一进程。**停止后台并退出** 才结束值守。重新启动时保留上次暂停状态。需要登录后自动打开工作台时，可在设置中开启「登录时启动」。注销用户或关闭电脑后不会继续值守。
 - **解除本机连接** 清除本机凭据。设备丢失时请由管理员在网页重新生成连接信息，撤销旧凭据。不要同时用旧命令行程序和 Desktop 操作同一台工作站。
 - 旧程序仍使用 `hydro-print:`。Desktop 要求本仓库新版插件提供开印保护。旧站点无法提供保护时停止接单。
 
@@ -56,7 +76,7 @@ Hydro 插件继续提供页面和接口。每个设备请求均为 POST，路径
 
 系统管理员在 `/manage/xcpcio-printers` 使用 `pair` 签发配对码，`resolve` 提交 `id`、`decision` 和 `reason`。`decision` 取 `printed`、`retry` 或 `cancel`。`/manage/xcpcio-printers/data` 中的 `reviews` 列出超时未结案项。
 
-Wails 窗口通过 Go 绑定连接后台。后台只监听本机回环地址的随机端口，拒绝浏览器来源，并验证当前用户目录内的临时令牌。该目录位于系统配置目录下的 `HCB Desktop`，macOS 默认路径为 `~/Library/Application Support/HCB Desktop`。
+[NSH 0.8.1](https://github.com/longbridge/nsh/releases/tag/v0.8.1) 负责窗口、原生控件、托盘、快捷键和更新。工作台布局参考 [XCPC Workstation 0.12.0](https://github.com/lihaoze123/xcpc-workstation/tree/v0.12.0/apps/desktop)。Rust 通过标准输入输出调用随应用附带的 Go 程序，配对码不进命令行。后台只监听本机回环地址的随机端口，拒绝浏览器来源，并验证当前用户目录内的临时令牌。该目录位于系统配置目录下的 `HCB Desktop`，macOS 默认路径为 `~/Library/Application Support/HCB Desktop`。
 
 - 长期凭据由操作系统凭据库保存。配对失败时先检查系统登录会话和凭据库，再申请新配对码。
 - `station.db` 用 SQLite 保存站点、领取编号、标题、设备、时间、状态和简短说明。标题可能包含队名和座位。数据库不保存代码正文或令牌。打印时操作系统可能使用临时文件或保留队列记录。
@@ -64,28 +84,37 @@ Wails 窗口通过 Go 绑定连接后台。后台只监听本机回环地址的�
 
 ## 本地构建和检查
 
-本机开发需要 Node.js 22.12+、pnpm 11.25.0、npm、Go 1.26+、Chrome 和平台编译工具。Wails 使用系统 WebView。Windows 需要 WebView2，macOS 应用声明的最低系统为 13。插件和 Relay 可独立构建，无需安装桌面依赖。
+开发机需要 Node.js 24、仓库指定的 pnpm、Go 1.26 以上、Rust stable、Chrome 和平台编译工具。macOS 需要 Command Line Tools，Windows 需要 MSVC、Windows SDK 和 Inno Setup 6。首次构建需要联网下载依赖。脚本优先使用已有的 NSH 0.8.1，也可以用 `HCB_NSH` 指定路径。缺少时会从官方发布下载对应平台的 CLI，核对 SHA-256 后放在 `desktop/.tooling`。
 
-从 HCB 仓库根目录运行以下命令。前端使用独立的 npm 锁文件。
+在 HCB 根目录运行以下命令。
 
-```bash
+```sh
 pnpm install --frozen-lockfile
-npm --prefix desktop/frontend ci --no-audit --no-fund
-pnpm test:desktop
-cd desktop
-go mod verify
-go vet ./...
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
-export PATH="$(go env GOPATH)/bin:$PATH"
-# 在 macOS 构建时设定最低系统版本
-export CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
-wails build
+pnpm desktop:setup
+pnpm desktop:dev
 ```
 
-`pnpm test:desktop` 会构建前端、启动临时 Hydro 预览和真实 Go 后台，使用独立的模拟凭据库与打印机。Chrome 测试通过适配层调用本机后台，覆盖两个窗口尺寸、网页配对、设备分配、A4 任务回报和模拟 ESC/POS 试打。可单独运行 `cd desktop && go test -race ./...` 检查后台。运行 `wails dev` 做原生界面调试。
+| 命令 | 检查内容 |
+| --- | --- |
+| `pnpm test:desktop` | Go 依赖、静态检查、NSH 类型和组件测试。启动本地 Hydro 预览，通过浏览器生成配对码，再经桌面通信管道、SQLite 和内存打印机验证 A4 和 ESC/POS。 |
+| `pnpm test:desktop:native` | 需要可用的桌面会话。测试平台原生窗口、正式入口、Rust 通信管道和使用临时目录的隔离服务。测试不会写入真实配对凭据或向真实打印机出纸。 |
+| `pnpm package:desktop` | 在当前平台编译 Go 与 NSH，检查两者版本，生成安装包、完整应用更新包和校验文件。macOS 还会展开安装包验证嵌套签名和打印服务文件。 |
 
-原生构建输出在 `desktop/build/bin/`。从 macOS 交叉编译 Windows 时，在全新的终端进入 `desktop` 执行 `wails build -platform windows/amd64`。程序还提供 `--version`、`--status` 和 `--stop-service`。状态输出含任务标题，分享前请隐去队伍信息。
+产物保存在 `dist/desktop/0.2.0/`。Windows 界面需要 Windows x64 构建机。macOS 根据构建机架构生成对应版本。诊断时使用随包的 `hcb-worker`（Windows 为 `hcb-worker.exe`），可传 `--version`、`--status` 或 `--stop-service`。状态输出含任务标题，请避免公开。
 
-## 当前验证范围
+## 维护更新源
 
-本地生成了 macOS Apple 芯片应用和 Windows x64 程序。macOS 应用仅用于开发测试。未完成正式签名公证、Windows 真机运行、Linux 打包、实体打印机与真实凭据库配对验收。系统托盘、开机自启、滚榜与导播桌面控制属于后续工作。比赛规则、颁奖、气球送达和视频授权仍由 Hydro 管理。
+把同一版本的完整更新包集中到版本目录中，macOS 使用 `.tar.gz`，Windows 使用 `.zip`。版本号需同时更新 `ui/nsh.json`、`ui/Cargo.toml` 和 `internal/station/hydro.go`，递增构建号并填写 `packaging/notes.md`。在保存了对应私钥的受信任机器上运行以下命令。
+
+```sh
+HCB_UPDATE_KEY="/absolute/path/outside/repo/desktop.secret" pnpm desktop:manifest
+pnpm desktop:manifest --verify
+```
+
+本地脚本用 NSH 生成 `latest.json` 与 `latest.json.sig`。独立检查会验证 Ed25519 签名、篡改拒绝、版本、下载链接及每个更新包的哈希。脚本不会上传文件。私钥应另行加密备份，不能放入仓库、安装包或 CI 日志。丢失私钥后，旧客户端将无法信任新密钥签发的更新。
+
+若以后正式发布，需在 `Albert-Li-Sz/HCB` 将对应清单、签名、完整更新包和安装包放到 `desktop-v<版本>` 最新稳定 Release，确保 GitHub 的 latest 链接指向带清单的版本。该流程不更新插件或 Relay。公开分发前还需要完成平台代码签名、macOS 公证和跨版本安装验收。
+
+## 验证范围
+
+本机开发环境为 Apple 芯片 Mac。应用使用本地临时签名，未完成 Apple 开发者签名与公证。Windows 安装、各平台凭据库、实体打印机、真实登录自启与线上发布后跨版本重启仍需在对应环境验收。滚榜、多屏和直播导播的桌面控制属于后续工作。

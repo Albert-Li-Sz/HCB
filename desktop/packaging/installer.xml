@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>HCB Desktop</title>
+  <options customize="never" require-scripts="false" hostArchitectures="@ARCH@"/>
+  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+  <welcome file="Welcome.html"/>
+  <conclusion file="Complete.html"/>
+  <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
+  <choices-outline><line choice="hcb"/></choices-outline>
+  <choice id="hcb" visible="false"><pkg-ref id="org.hcb.desktop"/></choice>
+  <pkg-ref id="org.hcb.desktop" version="@VERSION@" onConclusion="none">HCB.pkg</pkg-ref>
+  <pkg-ref id="org.hcb.desktop">
+    <must-close>
+      <app id="org.hcb.desktop"/>
+    </must-close>
+  </pkg-ref>
+</installer-gui-script>
