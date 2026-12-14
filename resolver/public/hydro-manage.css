@@ -1,0 +1,172 @@
+/* System administration pages in Hydro's control panel (/manage). Hydro's own sections, tables and buttons. */
+#hydro-resolver-config.xcpcio-manage { --manage-line: rgba(127, 127, 127, .25); --manage-ok: #3cba54; --manage-bad: #e05d44; --manage-warn: #e6a23c; }
+.xcpcio-manage .manage-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.xcpcio-manage .manage-toolbar .textbox { flex: 1 1 220px; min-width: 0; margin: 0; }
+.xcpcio-manage .manage-toolbar .button { margin: 0; }
+.xcpcio-manage .manage-toolbar .manage-spacer { flex: 1; }
+.xcpcio-manage .manage-tabs, .xcpcio-manage .manage-segments { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+.xcpcio-manage :is(.manage-tabs, .manage-segments, .manage-filters, .manage-chips) .button { margin: 0; }
+.xcpcio-manage .manage-summary { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+.xcpcio-manage .manage-scroll { overflow-x: auto; }
+.xcpcio-manage .data-table { width: 100%; }
+.xcpcio-manage .data-table td, .xcpcio-manage .data-table th { vertical-align: middle; }
+.xcpcio-manage .data-table .col-check { width: 32px; text-align: center; }
+.xcpcio-manage .data-table .col-check input { margin: 0; }
+.xcpcio-manage .data-table .col-actions { text-align: right; }
+.xcpcio-manage .data-table td.col-actions { min-width: 76px; white-space: normal; }
+.xcpcio-manage .data-table .col-actions .button { margin: 2px 0 2px 6px; padding: 0 10px; line-height: 28px; height: 30px; white-space: nowrap; }
+.xcpcio-manage .data-table tr.is-selected td { background: rgba(95, 159, 214, .1); }
+.xcpcio-manage .manage-nowrap { white-space: nowrap; }
+.xcpcio-manage .manage-dim { opacity: .6; }
+.xcpcio-manage .manage-small { font-size: 12px; }
+.xcpcio-manage .manage-tag--bad { color: var(--manage-bad); }
+.xcpcio-manage .manage-tag--warn { color: var(--manage-warn); }
+.xcpcio-manage .manage-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.xcpcio-manage .manage-pager .button { margin: 0; }
+.xcpcio-manage .manage-empty { text-align: center; padding: 24px 0; opacity: .6; }
+.xcpcio-manage dialog { width: 560px; }
+.xcpcio-manage dialog .resolver-fields { margin-bottom: 0; }
+.xcpcio-manage dialog .resolver-actions { justify-content: flex-end; }
+.xcpcio-manage dialog textarea.textbox { width: 100%; min-height: 72px; resize: vertical; }
+.xcpcio-manage dialog .manage-password { display: flex; gap: 8px; }
+.xcpcio-manage dialog .manage-password .textbox { flex: 1; margin: 4px 0 8px; }
+.xcpcio-manage dialog .manage-password .button { margin: 4px 0 8px; flex: none; }
+.xcpcio-manage .manage-readonly { padding: 6px 0 10px; font-family: var(--code-font-family, monospace); }
+.xcpcio-manage .manage-config { width: 100%; min-height: 170px; font-family: var(--code-font-family, monospace); font-size: 12px; white-space: pre; }
+.xcpcio-manage .manage-list { margin: 0 0 12px; padding-left: 18px; max-height: 180px; overflow: auto; }
+.xcpcio-manage .manage-error { color: #d74747; }
+.xcpcio-manage .manage-langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; max-height: 200px; overflow: auto; padding: 6px 0 10px; }
+.xcpcio-manage .manage-langs label { display: flex; gap: 6px; align-items: center; line-height: 1.6; font-size: 13px; }
+.xcpcio-manage .manage-langs input { margin: 0; }
+.xcpcio-manage .manage-problems { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 16px; }
+.xcpcio-manage .manage-problems label { display: flex; gap: 8px; align-items: center; line-height: 1.7; min-width: 0; }
+.xcpcio-manage .manage-problems label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xcpcio-manage .manage-statuses { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.xcpcio-manage .manage-statuses label { display: flex; gap: 6px; align-items: center; line-height: 1.8; }
+.xcpcio-manage .manage-group { margin-bottom: 18px; }
+.xcpcio-manage .manage-group > h3 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+.xcpcio-manage .manage-quick { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 8px; }
+.xcpcio-manage td > .manage-quick { margin-left: 0; }
+.xcpcio-manage .manage-quick .button { flex: none; margin: 0; white-space: nowrap; }
+.xcpcio-manage .manage-quick .link { font-size: 13px; cursor: pointer; color: #5f9fd6; background: none; border: 0; padding: 0; }
+@media (max-width: 640px) {
+  .xcpcio-manage dialog { width: auto; }
+  #hydro-resolver-config.xcpcio-manage[data-page="onsite"] dialog .xcpcio-detail-table th { white-space: normal; }
+}
+#hydro-resolver-config.xcpcio-manage label.checkbox { display: flex !important; align-items: center; gap: 8px; line-height: 1.8; margin-inline-end: 0 !important; }
+#hydro-resolver-config.xcpcio-manage label.checkbox input { display: inline-block; margin: 0; flex: none; }
+#hydro-resolver-config.xcpcio-manage textarea.textbox { min-height: 64px; height: auto; resize: vertical; }
+#hydro-resolver-config.xcpcio-manage textarea.manage-config { min-height: 170px; }
+.xcpcio-manage .manage-alerts { list-style: none; margin: 0 0 10px; padding: 0; }
+.xcpcio-manage .manage-alerts:empty { display: none; }
+.xcpcio-manage .manage-alert { padding: 6px 12px; margin-bottom: 6px; border: 1px solid var(--manage-warn); background: rgba(230, 162, 60, .12); }
+.xcpcio-manage .manage-alert--error { border-color: var(--manage-bad); background: rgba(224, 93, 68, .12); }
+.xcpcio-manage .manage-search-box { position: relative; max-width: 560px; }
+.xcpcio-manage .manage-search-box .textbox { width: 100%; margin: 0; }
+.xcpcio-manage .manage-search { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px 0; list-style: none; max-height: 300px; overflow: auto; background: #fff; border: 1px solid var(--manage-line); }
+.theme--dark .xcpcio-manage .manage-search { background: #323334; }
+.xcpcio-manage .manage-search li { display: flex; gap: 10px; align-items: baseline; padding: 6px 12px; cursor: pointer; line-height: 1.5; }
+.xcpcio-manage .manage-search li:hover { background: rgba(95, 159, 214, .12); }
+.xcpcio-manage .manage-search li.is-picked { background: rgba(95, 159, 214, .2); }
+.xcpcio-manage .manage-search li strong { flex: none; font-family: var(--code-font-family, monospace); font-size: 13px; }
+.xcpcio-manage .manage-search li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xcpcio-manage .manage-search li small { flex: none; opacity: .6; }
+.xcpcio-manage .manage-picked { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.xcpcio-manage .manage-chip { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding-right: 2px; font-size: 13px; line-height: 22px; }
+.xcpcio-manage .manage-chip__remove { border: 0; background: none; cursor: pointer; color: inherit; opacity: .6; font-size: 15px; padding: 0 4px; line-height: 1; }
+.xcpcio-manage .manage-chip__remove:hover { opacity: 1; }
+.xcpcio-manage .manage-group > .manage-alert { margin-top: 4px; }
+.xcpcio-manage .manage-group > .manage-alert div { margin-top: 4px; font-size: 13px; line-height: 1.6; }
+/* Hydro's tables are fixed-width with ellipsis; these admin tables size to content and scroll sideways instead. */
+#hydro-resolver-config.xcpcio-manage .data-table { table-layout: auto; }
+#hydro-resolver-config.xcpcio-manage .data-table th { overflow: visible; text-overflow: clip; white-space: nowrap; }
+#hydro-resolver-config.xcpcio-manage .resolver-actions .manage-spacer { flex: 1; }
+.xcpcio-manage .manage-transitions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.xcpcio-manage .manage-transition { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--manage-line); font-size: 13px; }
+.xcpcio-manage .manage-transition.is-changed { border-color: rgba(224, 93, 68, .55); background: rgba(224, 93, 68, .06); }
+.xcpcio-manage .manage-transition .manage-tag { margin: 0; }
+.xcpcio-manage .manage-transition strong { margin-left: 4px; }
+.xcpcio-manage .manage-arrow { opacity: .55; }
+.xcpcio-manage .data-table td.manage-arrow { width: 16px; text-align: center; padding-left: 0; padding-right: 0; }
+.xcpcio-manage .manage-server { border: 1px solid var(--manage-line); padding: 12px 14px; margin-bottom: 14px; }
+.xcpcio-manage .manage-server .manage-toolbar { margin-bottom: 4px; }
+.xcpcio-manage .manage-server h3 .manage-tag { font-weight: normal; vertical-align: middle; }
+#hydro-resolver-config.xcpcio-manage .manage-server .data-table td:first-child { white-space: normal; word-break: break-all; min-width: 160px; max-width: 320px; }
+.xcpcio-manage .manage-binding { font-size: 13px; line-height: 1.9; margin: 2px 0 4px; }
+.xcpcio-manage .manage-binding b { font-weight: 600; margin-right: 4px; }
+#hydro-resolver-config.xcpcio-manage .manage-contests { grid-template-columns: 1fr; max-height: 240px; border: 1px solid var(--manage-line); padding: 6px 10px; margin-top: 6px; }
+.xcpcio-manage .manage-contests label .manage-tag { margin-left: 6px; }
+#hydro-resolver-config.xcpcio-manage .manage-langs label { display: flex; gap: 8px; align-items: center; }
+#hydro-resolver-config.xcpcio-manage .manage-langs label input { display: inline-block; margin: 0; flex: none; }
+.xcpcio-manage .manage-contest-picker > summary { width: auto; }
+.xcpcio-manage .manage-contest-picker label { min-height: 2rem; cursor: pointer; }
+#hydro-resolver-config.xcpcio-manage dialog .manage-toolbar .textbox { margin: 0; }
+.xcpcio-manage details.manage-group > summary { cursor: pointer; font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+/* Inputs in a toolbar line up with its buttons. */
+.xcpcio-manage .manage-toolbar input.textbox { height: 2.5em; padding-top: 0; padding-bottom: 0; }
+/* Several row buttons stay on one line; the table scrolls sideways instead of growing tall. */
+.xcpcio-manage .data-table td.col-actions.manage-nowrap { white-space: nowrap; }
+/* 座位与 IP */
+.xcpcio-manage .manage-toolbar .select { flex: 0 1 auto; width: auto; max-width: 280px; margin: 0; }
+.xcpcio-manage .manage-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.xcpcio-manage .manage-ip { font-family: var(--code-font-family, monospace); }
+.xcpcio-manage .manage-seats .seat-cell { font-family: var(--code-font-family, monospace); font-weight: 600; }
+.xcpcio-manage .manage-seats .seat-cell.is-duplicate { color: var(--manage-bad); }
+.xcpcio-manage .manage-seats .is-elsewhere { color: var(--manage-warn); }
+.xcpcio-manage .manage-seats tr.is-missing td { opacity: .65; }
+.xcpcio-manage .manage-links { margin-bottom: 1em; }
+.xcpcio-manage .manage-scope { font-weight: 600; margin: 0 0 8px; }
+/* 分类菜单、设置区块与操作按钮沿用 Hydro 的竞赛和管理页。 */
+.xcpcio-control .control-status, .xcpcio-control .control-row, .xcpcio-control .control-links {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
+}
+.xcpcio-control .control-row { align-items: baseline; margin-bottom: .6rem; }
+.xcpcio-control .control-links .button, .xcpcio-control .control-status .button { margin: 0; }
+.xcpcio-control .control-field { display: grid; gap: .25rem; max-width: 100%; }
+.xcpcio-control .control-row:has(.control-preset-picker) { align-items: end; }
+.xcpcio-control .control-preset-picker { min-width: min(15rem, 100%); }
+.xcpcio-control .control-row:has(.control-preset-picker, .control-preset-name) .button { margin: 0; }
+.xcpcio-control .control-row .control-preset-name { width: min(100%, 18rem); margin: 0; }
+.xcpcio-control .control-field--short { width: 8em; }
+.xcpcio-control .control-field :is(.select, .textbox) { margin: 0; }
+.xcpcio-control .control-check { display: inline-flex; gap: .4rem; align-items: center; }
+.xcpcio-control .control-check input { margin: 0; }
+.xcpcio-control #control-status { margin-inline-start: .5em; }
+@media (max-width: 599px) {
+    .xcpcio-control { display: flex; flex-direction: column; }
+    .xcpcio-control aside { order: -1; }
+    .xcpcio-control .menu { display: flex; flex-wrap: wrap; }
+}
+.seat-coverage { max-height: 19rem; }
+.seat-coverage:not(:empty) { margin-block: .5rem 1rem; }
+
+.xcpcio-control #control-save-hint { margin: .6rem 0 0; }
+.xcpcio-control dialog .data-table :is(th,td) { white-space: normal; overflow-wrap: anywhere; }
+.xcpcio-control .control-field--short:has([placeholder]) { width: auto; }
+
+/* Only the contest workbench. Keep upstream player and broadcast styles isolated. */
+.xcpcio-control .control-checklist { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); column-gap: 1.5rem; }
+.xcpcio-control .control-probe { display: grid; grid-template-columns: auto 1fr auto; gap: .65rem; align-items: center; border-top: 1px solid #8883; padding: .75rem 0; }
+.xcpcio-control .control-probe small, .xcpcio-control .control-history small { display: block; margin-top: .25rem; line-height: 1.5; font-size: .9em; }
+.xcpcio-control .control-history details { border-top: 1px solid #8883; padding: .75rem 0; overflow-wrap: anywhere; }
+.xcpcio-control .control-history summary { cursor: pointer; }
+.xcpcio-control .control-diff { display: grid; grid-template-columns: 1fr 2fr 2fr; gap: .75rem; padding: .55rem 0; line-height: 1.5; }
+.xcpcio-control #control-back { margin: 0 0 0 auto; }
+.xcpcio-control #control-savebar { position: sticky; bottom: 0; z-index: 6; box-shadow: 0 -2px 9px #0001; }
+.xcpcio-control #control-savebar .control-row { align-items: center; margin-bottom: 0; padding-block: .75rem; }
+.xcpcio-control #control-savebar :is(.button, .help-text) { margin: 0; }
+.xcpcio-control #control-status { overflow-wrap: anywhere; }
+.xcpcio-control #control-nav a[aria-current] { font-weight: 600; }
+.xcpcio-control #control-nav { margin: 0; }
+@media (max-width: 599px) {
+    .xcpcio-control #control-nav { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+    .xcpcio-control #control-nav .menu__link { text-align: center; font-size: 13px; padding: .6rem .1rem; white-space: normal; line-height: 1.4; }
+    .xcpcio-control .control-row > *, .xcpcio-control .control-field, .xcpcio-control .control-field select { min-width: 0; max-width: 100%; }
+    .xcpcio-control .control-row .button { margin: 0; padding-inline: .6rem; }
+    .xcpcio-control .control-diff { grid-template-columns: 1fr; gap: .2rem; }
+    .xcpcio-control #control-savebar .control-row { gap: .4rem; }
+    .xcpcio-control #control-savebar:has(#control-retry:not([hidden])) #control-save-hint { display: none; }
+    .xcpcio-control .control-links .button { white-space: normal; }
+}
+.xcpcio-control #manage-root .help-text { margin: .4rem 0 .85rem; line-height: 1.55; }
+.xcpcio-control .control-field:has(+ .help-text) { margin-bottom: .35rem; }

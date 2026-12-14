@@ -1,0 +1,85 @@
+{% set page_name = 'contest_xcpcio_live' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-live-workspace.css">
+<div class="row resolver-config xcpcio-workspace" id="hydro-resolver-config">
+  <div class="medium-9 columns live-workspace">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">直播导播与 OBS</h1></div>
+      <div class="section__body"><span id="contest-title"></span></div>
+    </section>
+    <div id="message" class="section visible section__body resolver-error" role="alert" hidden></div>
+    <section class="section visible" id="director" data-section-view="director">
+      <div class="section__header"><h2 class="section__title">导播台</h2></div>
+      <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="直播导播"><tbody>
+        <tr><th scope="row">ICPC Live</th><td><a class="button primary" id="open-admin" target="_blank" rel="noopener">打开导播台</a></td></tr>
+      </tbody></table></div>
+    </section>
+    <section class="section visible" id="obs" data-section-view="obs">
+      <div class="section__header"><h2 class="section__title">OBS 直播画面</h2></div>
+<div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="OBS 直播画面"><tbody>
+        <tr><th scope="row"><label for="overlay-link">画面地址</label></th><td><input class="textbox" id="overlay-link" readonly></td></tr>
+        <tr><th scope="row">OBS 浏览器源</th><td>1920 × 1080</td></tr>
+        <tr><th scope="row">自定义 CSS</th><td><code>body { background-color: rgba(0, 0, 0, 0); margin: 0 auto; overflow: hidden; }</code></td></tr>
+      </tbody></table></div>
+      <footer class="section__footer">
+        <button type="button" class="button" id="copy-overlay">复制链接</button>
+        <a class="button" id="open-overlay" target="_blank" rel="noopener" aria-label="打开直播画面">打开画面</a>
+      </footer>
+    </section>
+    <section class="section visible xc-danger-zone" data-section-view="obs">
+      <div class="section__header"><h2 class="section__title">直播链接管理</h2></div>
+      <footer class="section__footer">
+        <p>重新生成后需更换 OBS 浏览器源地址。</p>
+        <button type="button" class="button xc-danger" id="reset-token">作废并重新生成链接</button>
+        <span class="resolver-muted" id="save-status" role="status"></span>
+      </footer>
+    </section>
+    <section class="section visible" id="clients" data-section-view="clients" aria-labelledby="overlay-clients-title">
+      <div class="section__header"><h2 class="section__title" id="overlay-clients-title">直播画面客户端</h2></div>
+      <div class="section__body"><p class="supplementary" id="overlay-count"></p>
+        <p class="resolver-muted" id="overlay-list-status" role="status">正在读取画面…</p>
+        <div class="section__table-container"><table class="data-table" aria-label="直播画面客户端"><thead><tr><th scope="col">画面</th><th scope="col">连接</th><th scope="col">浏览器</th><th scope="col">操作</th></tr></thead><tbody id="overlay-clients"></tbody></table></div>
+      </div>
+    </section>
+  <template id="overlay-client-row">
+    <tr class="live-client">
+      <th scope="row" data-name></th><td><span data-online></span><div class="supplementary" data-info></div></td>
+      <td><details><summary>查看信息</summary><p data-agent></p></details></td>
+      <td><button type="button" class="button" data-action="identify">识别画面</button> <button type="button" class="button" data-action="reload">刷新画面</button><div role="status" data-receipt></div></td>
+    </tr>
+  </template>
+  <dialog class="dialog withBg" id="reset-confirm" aria-labelledby="reset-title">
+    <form method="dialog" class="dialog__content">
+      <div class="dialog__body">
+        <h1 id="reset-title">作废直播画面链接</h1>
+        <p>旧链接立即失效。请在 OBS 中换成新链接。</p>
+      </div>
+      <div class="dialog__action"><button class="button" value="cancel">取消</button><button class="button primary" value="confirm">作废并重新生成</button></div>
+    </form>
+  </dialog>
+  <div class="section visible"><footer class="section__footer">ICPC Live v3.5.1 <a class="button" href="https://github.com/icpc/live-v3" target="_blank" rel="noopener">上游项目</a><a class="button" href="/hydro-live/LICENSE.txt">查看 MIT 许可</a></footer></div>
+  </div>
+  <aside class="medium-3 columns">
+      <nav class="section side visible" aria-label="直播工作区" data-section-nav>
+        <div class="section__header"><h2 class="section__title">直播工作区</h2></div>
+        <ul class="menu">
+          <li class="menu__item"><a class="menu__link" href="#director">导播台</a></li>
+          <li class="menu__item"><a class="menu__link" href="#obs">OBS 直播画面</a></li>
+          <li class="menu__item"><a class="menu__link" href="#clients">直播画面客户端</a></li>
+        </ul>
+      </nav>
+      <nav class="section side visible" aria-label="比赛导航">
+        <div class="section__header"><h2 class="section__title">比赛导航</h2></div>
+        <ul class="menu">
+          <li class="menu__item"><a class="menu__link" href="control#media">返回工作台</a></li>
+          <li class="menu__item"><a class="menu__link" id="back-link">返回比赛</a></li>
+        </ul>
+      </nav>
+  </aside>
+</div>
+<script type="application/json" id="live-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-live.js"></script>
+{% endblock %}

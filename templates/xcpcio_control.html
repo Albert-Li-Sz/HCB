@@ -1,0 +1,33 @@
+{% set page_name = 'contest_xcpcio_control' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-manage.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-recordings.css">
+<div class="row xcpcio-manage xcpcio-control" id="hydro-resolver-config">
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">比赛配置与工作台</h1></div>
+      <div class="section__body">
+        <div class="control-row"><strong>{{ tdoc.title }}</strong><a class="button" id="control-back">返回比赛</a></div>
+        <div id="control-phase"></div>
+      </div>
+    </section>
+    <div id="manage-root"></div>
+    <section class="section visible" id="control-savebar">
+      <div class="section__body control-row">
+        <span id="control-save-hint" class="help-text" hidden>修改后自动保存</span>
+        <span id="control-status" role="status">加载中…</span>
+        <button hidden class="button primary" type="button" id="control-retry">重试保存</button>
+        <button hidden class="button" type="button" id="control-reload">重新加载</button>
+      </div>
+    </section>
+    <section class="section visible" id="control-recording" hidden><div class="section__body"></div></section>
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" aria-label="比赛配置分类"><ul class="menu" id="control-nav"></ul></nav>
+  </aside>
+</div>
+<script type="application/json" id="manage-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-control.js"></script>
+{% endblock %}

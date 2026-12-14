@@ -1,0 +1,10 @@
+.live-workspace .live-source .textbox { width: 100%; font-family: var(--code-font-family, monospace); }
+.live-workspace .section__footer { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.live-workspace .section__footer .button { margin: 0; }
+.live-workspace pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-workspace > p { margin: 0; }
+
+.live-workspace .data-table { table-layout: auto; }
+.live-workspace .data-table td { white-space: normal; overflow-wrap: anywhere; }
+.live-client[data-online="true"] [data-online] { color: var(--success-color, #15784d); }
+.live-client details p { margin: .25rem 0; }

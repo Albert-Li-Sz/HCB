@@ -1,0 +1,157 @@
+{% set page_name = 'contest_xcpcio_results' %}
+{% extends "layout/basic.html" %}
+{% macro rank(row) %}{% if row %}{{ row.rank if row.rank else '*' }}{% else %}—{% endif %}{% endmacro %}
+{% macro school_rank(row) %}{% if row %}{{ row.schoolRank if row.schoolRank else '*' }}{% else %}—{% endif %}{% endmacro %}
+{% macro metric(row, field) %}{% if row %}{{ row[field] }}{% else %}—{% endif %}{% endmacro %}
+{% macro awards(row, field) %}{% if row and row[field].length %}{{ row[field] | join('、') }}{% else %}—{% endif %}{% endmacro %}
+{% macro difference(left, right, field) %}
+  <span{% if left[field] != right[field] %} class="results-cell--changed"{% endif %}>{{ metric(left, field) }} → {{ metric(right, field) }}</span>
+{% endmacro %}
+{% macro award_difference(left, right, field) %}
+  <span{% if (left[field] | join('、')) != (right[field] | join('、')) %} class="results-cell--changed"{% endif %}>{{ awards(left, field) }} → {{ awards(right, field) }}</span>
+{% endmacro %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-results.css">
+<div class="row xcpcio-workspace results" id="contest-results"><div class="medium-9 columns">
+  <section class="section visible">
+    <div class="section__header"><h1 class="section__title">成绩快照与导出</h1></div>
+    <div class="section__body"><p>{{ tdoc.title }} · {% if isFinal %}定榜{% else %}暂定{% endif %}</p>
+      {% if saved %}<p role="status" class="note">快照已保存</p>{% endif %}
+    </div>
+    <footer class="section__footer results-actions"><a class="button" href="control#results">返回工作台</a><a class="button" href="{{ contestUrl }}">返回比赛</a></footer>
+  </section>
+  <section class="section visible" id="snapshot" data-section-view="snapshot">
+    <div class="section__header"><h2 class="section__title">新建快照</h2></div>
+    <div class="section__body">
+      <form class="results-form" method="post" action="{{ base }}">
+<div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="新建成绩快照"><tbody>
+        <tr><th scope="row"><label for="results-snapshotName">快照名称</label></th><td><input id="results-snapshotName" type="text" class="textbox" name="snapshotName" maxlength="80"></td></tr>
+      </tbody></table></div>
+<button class="button primary" type="submit">拍快照</button>
+      </form>
+    </div>
+  </section>
+  <section class="section visible" id="standings" data-section-view="standings">
+    <div class="section__header"><h2 class="section__title">查看与比较</h2></div>
+    <div class="section__body">
+      <form class="results-form" id="results-filters" method="get" action="{{ base }}">
+<div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="成绩筛选"><tbody>
+        <tr><th scope="row"><label for="results-board">分榜</label></th><td><select id="results-board" class="select" name="board">
+          {% for board in boards %}<option value="{{ board.id }}"{% if board.id == selectedBoard %} selected{% endif %}>{{ board.name }}</option>{% endfor %}
+        </select></td></tr>
+        <tr><th scope="row"><label for="results-before">对比基准</label></th><td><select id="results-before" class="select" name="before">
+          <option value="">不比较</option>
+          {% for option in options %}{% if option.id != 'current' %}<option value="{{ option.id }}"{% if option.id == beforeId %} selected{% endif %}>{{ option.name }}</option>{% endif %}{% endfor %}
+        </select></td></tr>
+        <tr><th scope="row"><label for="results-after">成绩来源</label></th><td><select id="results-after" class="select" name="after">
+          {% for option in options %}<option value="{{ option.id }}"{% if option.id == afterId %} selected{% endif %}>{{ option.name }}</option>{% endfor %}
+        </select></td></tr>
+        <tr><th scope="row"><label for="results-filter">比较范围</label></th><td><select id="results-filter" class="select" name="filter">
+          <option value="changed"{% if not allRows %} selected{% endif %}>只显示有变化</option>
+          <option value="all"{% if allRows %} selected{% endif %}>显示全部</option>
+        </select></td></tr>
+      </tbody></table></div>
+<button class="button primary" type="submit">应用</button>
+      </form>
+    </div>
+    <footer class="section__footer results-actions">
+      {% if exportable %}
+      {% if unsetAwards.length %}<p class="results-unset" role="status">尚未设置奖项，以下分榜不发奖　{{ unsetAwards | join('、') }}</p>{% endif %}
+      <span id="results-export-source" role="status"></span>
+      <a class="button" data-results-export href="{{ base }}/export/standings?{{ exportQuery }}">下载成绩 CSV</a>
+      <a class="button" data-results-export href="{{ base }}/export/awards?{{ exportQuery }}">下载获奖名单 CSV</a>
+      <a class="button" data-results-export href="{{ base }}/export/cdp?{{ exportQuery }}">下载 CDP 滚榜包（ZIP）</a>
+      {% if resolverEnabled != false %}<a class="button" data-results-export href="{{ contestUrl }}/resolver?{{ exportQuery }}">使用此版本滚榜</a>{% endif %}
+      <small class="supplementary">CDP 含封榜后的真实判定，仅供后台滚榜。解压后打开 event-feed.ndjson。{% if afterId == 'current' %}本页下载链接有效期 30 分钟。{% endif %}</small>
+      {% else %}<span class="supplementary">此版本没有该分榜</span>{% endif %}
+      {% if canArchive %}
+      <a class="button" href="{{ nativeCode }}" title="Hydro 原版导出，包含全场代码">下载全部代码</a>
+      {% if exportable %}
+      <details class="results-archive"><summary>按学校和队伍归档代码</summary>
+        <p class="supplementary">按所选成绩版本和榜单筛选。每队一个目录，按题目分文件夹，附提交记录和缺失清单。</p>
+        {% for id, name in [['all','全部提交'], ['accepted','所有通过提交'], ['last','每题最后一次通过']] %}
+          <a class="button" data-results-export href="{{ base }}/export/code?{{ exportQuery }}&amp;mode={{ id }}">{{ name }} ZIP</a>
+        {% endfor %}
+      </details>
+      {% endif %}
+      {% endif %}
+    </footer>
+  </section>
+  <section class="section visible" data-section-view="standings">
+    {% if exportable %}
+    <details class="section__body">
+      <summary>{% if selectedBoard == 'all' %}主榜与各分榜{% else %}本榜{% endif %}获奖名单（{{ winners.length }} 项）{% if not isFinal %} · 暂定{% endif %}</summary>
+      <div class="results-table results-winners"><table class="data-table"><thead><tr><th>榜单</th><th>奖项</th><th>获奖队伍</th></tr></thead><tbody>
+        {% for item in winners %}<tr><th scope="row">{{ item.boardName }}</th><td>{{ item.name }}</td><td>{% for team in item.teams %}{{ team.name }}{% if team.school %}（{{ team.school }}）{% endif %}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>{% else %}<tr><td colspan="3">当前没有获奖队伍</td></tr>{% endfor %}
+      </tbody></table></div>
+    </details>
+    {% endif %}
+    <div class="section__header"><h2 class="section__title">{% if comparison %}成绩对比{% else %}成绩表{% endif %}</h2></div>
+    <div class="results-table" tabindex="0" role="region" aria-label="{% if comparison %}成绩对比{% else %}成绩表{% endif %}">
+      {% if comparison %}
+        {% if changes.length %}
+        <table class="data-table" id="results-comparison">
+          <thead><tr><th scope="col">队伍</th><th scope="col">名次</th><th scope="col">学校名次</th><th scope="col">过题数</th><th scope="col">罚时（秒）</th><th scope="col">奖杯</th><th scope="col">奖牌</th><th scope="col">一血</th><th scope="col">特别奖</th></tr></thead>
+          <tbody>
+          {% for row in changes %}
+            <tr>
+              <th scope="row">{{ row.name }}</th>
+              <td><span{% if row.before.rank != row.after.rank %} class="results-cell--changed"{% endif %}>{{ rank(row.before) }} → {{ rank(row.after) }}</span></td>
+              <td><span{% if row.before.schoolRank != row.after.schoolRank %} class="results-cell--changed"{% endif %}>{{ school_rank(row.before) }} → {{ school_rank(row.after) }}</span></td>
+              <td>{{ difference(row.before, row.after, 'solved') }}</td>
+              <td>{{ difference(row.before, row.after, 'penalty') }}</td>
+              <td>{{ award_difference(row.before, row.after, 'trophies') }}</td>
+              <td>{{ award_difference(row.before, row.after, 'medals') }}</td>
+              <td>{{ award_difference(row.before, row.after, 'firsts') }}</td>
+              <td>{{ award_difference(row.before, row.after, 'specials') }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}<p class="results-empty" id="results-no-changes">所选分榜没有变化。</p>{% endif %}
+      {% else %}
+        {% if result.rows.length %}
+        <table class="data-table" id="results-standings">
+          <thead><tr><th scope="col">名次</th><th scope="col">学校名次</th><th scope="col">队伍 / 学校</th><th scope="col">过题数</th><th scope="col">罚时（秒）</th><th scope="col">奖杯</th><th scope="col">奖牌</th><th scope="col">一血</th><th scope="col">特别奖</th></tr></thead>
+          <tbody>
+          {% for row in result.rows %}
+            <tr><td>{{ rank(row) }}</td><td>{{ school_rank(row) }}</td><th scope="row">{{ row.name }} <small>{{ row.school }}</small></th><td>{{ row.solved }}</td><td>{{ row.penalty }}</td><td>{{ awards(row, 'trophies') }}</td><td>{{ awards(row, 'medals') }}</td><td>{{ awards(row, 'firsts') }}</td><td>{{ awards(row, 'specials') }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}<p class="results-empty">所选分榜暂无队伍。</p>{% endif %}
+      {% endif %}
+    </div>
+  </section>
+  {% if comparison %}
+  <section class="section visible" data-section-view="standings">
+    <div class="section__header"><h2 class="section__title">受影响的提交（{{ comparison.submissions.length }}）</h2></div>
+    {% if comparison.submissions.length %}
+    <div class="results-table" tabindex="0" role="region" aria-label="受影响的提交">
+      <table class="data-table" id="results-submissions">
+        <thead><tr><th scope="col">提交</th><th scope="col">队伍</th><th scope="col">题号</th><th scope="col">提交时间（秒）</th><th scope="col">判定</th><th scope="col">分数</th><th scope="col">操作</th></tr></thead>
+        <tbody>
+        {% for row in comparison.submissions %}
+          <tr>
+            <th scope="row">{{ row.id }}</th><td>{{ row.team }}</td><td>{{ row.problem }}</td><td>{{ row.time }}</td>
+            <td>{{ row.before }} → {{ row.after }}</td><td>{{ row.beforeScore if row.beforeScore != null else '—' }} → {{ row.afterScore if row.afterScore != null else '—' }}</td><td><a class="button" href="{{ submissionsUrl }}{{ row.id }}">查看提交</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="results-empty">没有判定或分数变化的提交。</p>{% endif %}
+  </section>
+  {% endif %}
+</div>
+<aside class="medium-3 columns">
+  <nav class="section side visible" aria-label="成绩管理分类" data-section-nav><ul class="menu">
+    <li class="menu__item"><a class="menu__link" href="#standings">成绩与比较</a></li>
+    <li class="menu__item"><a class="menu__link" href="#snapshot">新建快照</a></li>
+  </ul></nav>
+</aside>
+</div>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-results.js"></script>
+{% endblock %}

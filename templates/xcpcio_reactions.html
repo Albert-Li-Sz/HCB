@@ -1,0 +1,30 @@
+{% set page_name = 'contest_xcpcio_reactions_manage' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-manage.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-reactions.css">
+<div class="row resolver-config xcpcio-manage xcpcio-workspace reactions-page" id="hydro-resolver-config">
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">反应视频与渲染</h1></div>
+      <div class="section__body"><p>{{ tdoc.title }} <span role="status" id="rx-status"></span></p></div>
+    </section>
+    <div id="rx-root" aria-busy="true"><p class="section visible section__body">加载中…</p></div>
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" aria-label="反应视频管理">
+      <div class="section__header"><h2 class="section__title">反应视频管理</h2></div>
+      <ul class="menu" id="rx-tabs"></ul>
+    </nav>
+      <nav class="section side visible" aria-label="比赛导航">
+        <div class="section__header"><h2 class="section__title">比赛导航</h2></div>
+        <ul class="menu">
+          <li class="menu__item"><a class="menu__link" id="rx-config">返回工作台</a></li>
+          <li class="menu__item"><a class="menu__link" id="rx-contest">返回比赛</a></li>
+        </ul>
+      </nav>
+  </aside>
+</div>
+<script type="application/json" id="manage-runtime">{{ runtimeJson | safe }}</script><script type="module" src="{{ codeBase }}/js/hydro-reactions.js"></script>
+{% endblock %}

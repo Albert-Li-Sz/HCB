@@ -1,0 +1,10 @@
+{% extends "xcpcio_screen_view.html" %}
+{% block device %}
+<div id="screen-pair" class="main">
+  <section class="section visible text-center">
+    <div class="section__header"><h1 class="section__title">大屏配对码</h1></div>
+    <div class="section__body"><strong id="screen-code" aria-live="polite">…</strong><p class="supplementary" id="screen-site"></p></div>
+  </section>
+</div>
+<div id="screen-identify" class="section visible section__body" role="status" hidden></div>
+{% endblock %}

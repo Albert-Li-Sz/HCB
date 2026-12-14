@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="用公共 Docker 镜像部署 Hydro 反应视频媒体机，从设备录制、提交判题和渲染回传，到导播回放与公开大屏。含多机分区、硬件编码和故障排查。">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1b1f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <script>try{const t=localStorage.getItem("hcb-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+  <title>安装媒体机与制作反应视频 · Hydro 比赛操作手册</title>
+  <link rel="stylesheet" href="./manual.css">
+  <script src="./manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#guide">跳到教程正文</a>
+  <header class="navbar">
+    <div class="navbar-inner">
+      <button class="icon-btn menu-toggle" type="button" aria-label="打开目录" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      <a class="brand" href="./"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="hcb-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3451b2"/><stop offset="1" stop-color="#8d5cf6"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#hcb-mark)"/><path fill="#fff" d="M7 19h5v6H7zM13.5 12h5v13h-5zM20 16h5v9h-5z"/><circle cx="16" cy="7.5" r="2.2" fill="#ffd54a"/></svg><span>Hydro Contest Better</span></a>
+      <nav class="nav-links" aria-label="站点导航">
+        <a href="./">操作手册</a>
+        <a href="./media-worker.html" aria-current="page">媒体机</a>
+        <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases">更新日志</a>
+        <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/blob/main/docs/usage.md">完整文档</a>
+      </nav>
+      <div class="nav-tools">
+        <a class="version-pill" href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/tag/v2.0.0" title="下载插件 v2.0.0">v2.0.0</a>
+        <button class="icon-btn theme-toggle" type="button" aria-label="切换深色模式"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2M12 20.5v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1.5 12h2M20.5 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg></button>
+        <a class="icon-btn" href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better" aria-label="GitHub 仓库" title="GitHub 仓库"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.3.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg></a>
+      </div>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav class="sidebar-mobile-links" aria-label="站点导航">
+        <a href="./">操作手册</a>
+        <a href="./media-worker.html">媒体机教程</a>
+        <a class="external" href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases">更新日志</a>
+        <a class="external" href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/blob/main/docs/usage.md">完整使用文档</a>
+      </nav>
+      <nav aria-label="手册目录">
+        <div class="sidebar-group">
+          <p>媒体机教程</p>
+          <a href="#prepare">准备比赛和媒体机</a>
+          <a href="#install">用 Compose 启动</a>
+          <a href="#heartbeat">确认上线</a>
+          <a href="#record">录制第一条提交</a>
+          <a href="#render">版式与出片</a>
+          <a href="#publish">回放、公开与大屏</a>
+          <a href="#scale">多机分区与硬件编码</a>
+          <a href="#operate">更新、停机与排查</a>
+        </div>
+        <div class="sidebar-group">
+          <p>办赛手册</p>
+          <a href="./#broadcast">直播与 OBS</a>
+          <a href="./#install">插件安装与升级</a>
+          <a href="./#troubleshoot">故障排查</a>
+        </div>
+      </nav>
+    </aside>
+    <div class="backdrop" aria-hidden="true"></div>
+    <div class="content">
+    <main id="guide">
+      <header class="hero hero-compact">
+        <a class="hero-badge" href="#install"><span>v1.4.3</span>反应视频媒体机 · Docker Compose</a>
+        <h1>安装媒体机与<span class="name">制作反应视频</span></h1>
+        <p class="tagline">选手机在判题后上传指定时间窗的录像。媒体机从 Hydro 领取任务，按版式合成 MP4 并交回比赛管理员审核。以下步骤用一台 CPU 媒体机制作第一条视频。</p>
+        <div class="actions">
+          <a class="btn btn-brand" href="#install">安装媒体机</a>
+          <a class="btn btn-alt" href="./media-worker.compose.yaml" download="compose.yaml">下载 Compose 配置</a>
+        </div>
+      </header>
+
+      <section id="prepare">
+        <h2>准备比赛和媒体机</h2>
+        <dl class="entries">
+          <div><dt>Hydro 服务器</dt><dd>插件 v2.0.0 继续使用媒体机 v1.4.3。已安装该镜像的赛场可沿用原连接码，升级插件后在管理页核对心跳。比赛所有者或有「编辑比赛」权限的账号负责配置 ACM 比赛。若侧边栏没有相应入口，请系统管理员确认插件的「启用直播模块」和「启用直播的画面采集」两个开关。<a href="./#install">插件安装与升级</a></dd></div>
+          <div><dt>媒体机</dt><dd>准备一台能访问比赛站点和容器仓库的电脑，为下载片段和编码输出留出磁盘。Linux 可使用 Docker Engine 和 Compose 插件；Windows、macOS 可使用 Docker Desktop 的 Linux 容器。<a href="https://docs.docker.com/compose/install/">Docker Compose 安装说明</a></dd></div>
+          <div><dt>选手机</dt><dd>使用可共享整个屏幕的桌面 Chrome 或 Edge，通过 HTTPS 访问比赛。比赛启用摄像头时，还需要相应设备和浏览器授权。赛前在参赛须知写明录制内容、保存期限、联系人和公开范围。</dd></div>
+        </dl>
+        <p>媒体机主动访问 Hydro。部署时需要从容器访问比赛的完整地址；地址中的 <code>localhost</code> 和 <code>127.0.0.1</code> 在容器内指向容器自身。</p>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/deployment-topology.svg"><img width="640" height="346" src="./images/media-worker/deployment-topology.svg" alt="画面从选手机上传到 Hydro，媒体机领取素材并交回成品，导播台从 Hydro 回放。" loading="lazy" decoding="async"></a>
+          <figcaption>部署时，从媒体机容器检查能否访问比赛域名。选手机和导播台也通过 Hydro 交换素材与成品。</figcaption>
+        </figure>
+      </section>
+
+      <section id="install">
+        <h2>用 Docker Compose 启动</h2>
+        <h3>为这台媒体机创建连接</h3>
+        <p>打开<strong>比赛配置与工作台 → 采集与播出</strong>，点击「反应视频」底部的「媒体机连接」。在「媒体机名称」输入这台机器的名字，点「创建连接」，再点「复制 .env 配置」即可取得完整配置行。若选择「复制连接码」，整串以 <code>hydro-reactions:</code> 开头，只在创建或更换密钥时显示。第二台机器请另建连接，方便赛后单独撤销。</p>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/api-controls.jpg"><img width="870" height="317" src="./images/media-worker/api-controls.jpg" alt="媒体机管理页中的机器名称、创建连接及逐台更换密钥与撤销连接操作。" loading="lazy" decoding="async"></a>
+          <figcaption>演示比赛的媒体机管理页。创建连接后点「复制 .env 配置」，把整行交给这台机器的操作员。</figcaption>
+        </figure>
+
+        <h3>在媒体机创建工作目录</h3>
+        <p>Linux 或 macOS 终端中执行以下命令，确认 Docker 服务可用，然后将配置下载为 <code>compose.yaml</code>。Windows 可以用浏览器下载配置并保存为同名文件，在该目录打开 PowerShell。</p>
+        <pre><code>docker version
+docker compose version
+mkdir -p hydro-reactions/out
+cd hydro-reactions
+curl -fL -o compose.yaml https://albert-li-sz.github.io/Hydro-Contest-Better/media-worker.compose.yaml</code></pre>
+        <p>在 <code>compose.yaml</code> 旁新建名为 <code>.env</code> 的文本文件，保存下列一行。若已复制 .env 配置，直接粘贴整行。如果只复制了连接码，把等号后的示例整段替换，保留 <code>hydro-reactions:</code> 前缀。Windows 保存时确认文件名为 <code>.env</code>。在 Linux 或 macOS 上可运行 <code>chmod 600 .env</code> 限制该文件的读取权限。</p>
+        <pre><code>HYDRO_MEDIA_CONNECTION=hydro-reactions:此处粘贴完整连接码</code></pre>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/compose-directory.svg"><img width="640" height="350" src="./images/media-worker/compose-directory.svg" alt="工作目录内并列放置 compose.yaml、.env 和 out，容器的 /app/out 写入本机 ./out。" loading="lazy" decoding="async"></a>
+          <figcaption>在 hydro-reactions 目录运行 Compose。将 .env 放在 compose.yaml 旁，编码输出保存到 out。</figcaption>
+        </figure>
+
+        <h3>拉取镜像并运行</h3>
+        <pre><code>docker compose config --quiet
+docker compose pull
+docker compose up -d
+docker compose ps</code></pre>
+        <p>配置校验成功时无输出。公共镜像包含 <code>linux/amd64</code> 和 <code>linux/arm64</code> 两种架构，可匿名拉取。首次拉取 <code>ghcr.io/albert-li-sz/reactions-generator-hydro:1.4.3</code> 后，<code>ps</code> 中的 <code>reactions</code> 服务应处于运行状态。FFmpeg 和中文字体随镜像提供，默认使用 CPU。常驻模式下成片上传成功后会自动清理本地临时视频，失败任务按单任务指数退避，避免阻塞后续任务或占满 <code>out</code> 目录。<a href="https://github.com/users/Albert-Li-Sz/packages/container/package/reactions-generator-hydro">查看公开镜像与标签</a></p>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/compose-start.svg"><img width="640" height="337" src="./images/media-worker/compose-start.svg" alt="测试时先看到镜像 Pulled，再看到 reactions 容器 Started，随后回到 Hydro 检查在线心跳。" loading="lazy" decoding="async"></a>
+          <figcaption>Compose 实测输出摘录。容器名称前缀由项目名决定。看到 Started 后，到「反应视频与渲染 → 媒体机」确认它已连上本场比赛。</figcaption>
+        </figure>
+        <details>
+          <summary>核对镜像与横竖屏样片</summary>
+          <p>用以下命令查看本版镜像的索引摘要及 Linux 平台清单。</p>
+          <pre><code>docker buildx imagetools inspect ghcr.io/albert-li-sz/reactions-generator-hydro:1.4.3</code></pre>
+          <p>运行后，先到管理页核对心跳，再用一条提交分别生成横屏与竖屏样片，检查本站的编码、上传和公开回放。下图取自固定版式媒体机用两路测试录像编码的 MP4。</p>
+          <figure class="guide-shot">
+            <a href="./images/media-worker/rendered-formats.jpg"><img width="1008" height="480" src="./images/media-worker/rendered-formats.jpg" alt="同一提交的两份成品。赛事横屏同时显示屏幕和摄像头测试画面，竖屏按选手反应版式排布。" loading="lazy" decoding="async"></a>
+            <figcaption>两段成片均取自判题结果揭晓后的同一时刻。左侧为 1920×1080 横屏，右侧为 1080×1920 竖屏。两个源使用不同图案，便于对照版式中的屏幕和摄像头位置。</figcaption>
+          </figure>
+        </details>
+        <details id="offline">
+          <summary>赛场不能访问 GHCR 时，离线导入镜像</summary>
+          <p>在联网电脑下载与目标媒体机 CPU 对应的镜像归档、校验清单和本页 Compose 配置，一并复制到比赛网络。x86_64 选 amd64，aarch64 或 Apple 芯片运行 Linux 容器时选 arm64。媒体机启动后仍需能访问本场 Hydro。<a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/download/v1.4.3/reactions-generator-hydro-1.4.3-linux-amd64.tar.gz">amd64 镜像归档</a> · <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/download/v1.4.3/reactions-generator-hydro-1.4.3-linux-arm64.tar.gz">arm64 镜像归档</a> · <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/download/v1.4.3/reactions-generator-hydro-1.4.3-images.SHA256SUMS">镜像校验清单</a> · <a href="./media-worker.compose.yaml" download="compose.yaml">Compose 配置</a></p>
+          <p>在存放归档和清单的目录执行下列命令。arm64 机器将第一行改为 <code>arch=arm64</code>。清单包含两种平台，<code>awk</code> 只选当前文件，校验成功才导入。macOS 可把 <code>sha256sum -c -</code> 换成 <code>shasum -a 256 -c -</code>。</p>
+          <pre><code>arch=amd64
+archive="reactions-generator-hydro-1.4.3-linux-${arch}.tar.gz"
+awk -v file="$archive" '$2 == file' reactions-generator-hydro-1.4.3-images.SHA256SUMS | sha256sum -c - &amp;&amp; docker load -i "$archive"</code></pre>
+          <p>amd64 导入后会显示 <code>Loaded image: reactions-generator-hydro:1.4.3-amd64</code>。将下列一行<strong>追加</strong>到保存本机连接码的 <code>.env</code>。arm64 使用 <code>reactions-generator-hydro:1.4.3-arm64</code>。</p>
+          <pre><code>HYDRO_MEDIA_IMAGE=reactions-generator-hydro:1.4.3-amd64</code></pre>
+          <p>在 <code>compose.yaml</code> 所在目录执行 <code>docker compose up -d --pull never</code>，使用已导入的镜像启动，再到管理页检查心跳。</p>
+          <figure class="guide-shot">
+            <a href="./images/media-worker/offline-transfer.svg"><img width="640" height="406" src="./images/media-worker/offline-transfer.svg" alt="从联网电脑复制匹配架构的镜像归档，校验并导入，配置本地镜像标签后禁止拉取启动。" loading="lazy" decoding="async"></a>
+            <figcaption>离线赛场需要镜像归档、对应的校验清单和 Compose 配置。导入后把本地镜像标签追加到原有 .env，以 --pull never 启动。</figcaption>
+          </figure>
+        </details>
+        <details>
+          <summary>更换单台媒体机的密钥</summary>
+          <p>在「反应视频与渲染 → 媒体机」找到该机器，点「更换密钥」，复制新的连接码并替换该机 <code>.env</code> 中的 <code>HYDRO_MEDIA_CONNECTION</code>。旧码立即失效。执行下列命令让服务重新读取文件，然后回到管理页核对心跳。</p>
+          <pre><code>docker compose up -d --force-recreate
+docker compose logs --tail=50 reactions</code></pre>
+          <figure class="guide-shot">
+            <a href="./images/media-worker/foreground-run.svg"><img width="640" height="360" src="./images/media-worker/foreground-run.svg" alt="为单台媒体机更换密钥，更新 .env，重建容器并核对心跳。" loading="lazy" decoding="async"></a>
+            <figcaption>需要永久停用机器时选择「撤销连接」。更换单台密钥时，其他媒体机可继续领取任务。</figcaption>
+          </figure>
+        </details>
+      </section>
+
+      <section id="heartbeat">
+        <h2>确认媒体机上线</h2>
+        <p>回到 <strong>反应视频与渲染 → 媒体机</strong>，在「媒体机心跳」旁点击「刷新」。找到带有 <code>reactions-01</code> 的机器名，核对版本、分区 <code>0/1</code> 和「在线」。媒体机每 15 秒更新心跳；距上次心跳满一分钟时，页面会显示「离线」。</p>
+        <figure class="guide-shot"><a href="./images/media-worker/media-worker.png"><img width="870" height="233" src="./images/media-worker/media-worker.png" alt="媒体机心跳表列出机器、分区、状态、上次心跳和队列，示例尚未收到心跳" loading="lazy"></a><figcaption>收到首次心跳后，表中会出现这台媒体机。</figcaption></figure>
+        <p>新比赛的队列可以为 0。下一步让一条真实提交产生片段，就能检查完整流程。</p>
+      </section>
+
+      <section id="record">
+        <h2>录制第一条提交</h2>
+        <ol>
+          <li>管理员进入 <strong>采集设备与录像 → 采集设备</strong>，启用本场采集，并将测试机位绑定到参赛队伍或对应座位。</li>
+          <li>进入 <strong>录制设置 → 提交片段</strong>，勾选「录制提交片段」，首次测试选「所有判完的提交」，点击「保存录制设置」。需要整场审阅时，可另行启用<a href="#screen-archive">屏幕和摄像头全程留档</a>。</li>
+          <li>在该队的采集窗口点「开始采集」，选择整个屏幕，按本场要求授权摄像头，保持窗口打开。先让它录满提交前的时间窗，默认 20 秒。</li>
+          <li>用同一队伍在<strong>正式比赛时间内</strong>提交一份可评测的程序。默认截取到通过判定后 40 秒，其他结果后 10 秒。等后段录完并上传，再进入 <strong>采集设备与录像 → 录像</strong> 查看该提交。</li>
+        </ol>
+        <figure class="guide-shot"><a href="./images/media-worker/recording-settings.png"><img width="870" height="421" src="./images/media-worker/recording-settings.png" alt="录制设置页中的提交片段、录制范围和画质设置" loading="lazy"></a><figcaption>截图展示提交片段的画质和时间窗，录制范围决定哪些判题会请求上传。全程留档的画质在同一页下方单独设置。</figcaption></figure>
+        <h3 id="screen-archive">配置屏幕和摄像头全程留档</h3>
+          <p>从「比赛配置与工作台 → 录制与存储」打开本场设置。也可以在「采集设备与录像 → 录制设置」进入相同表单。在「采集与播出」启用画面采集和摄像头后，选手机分别授权两个来源。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/recording-archive-settings.jpg"><img src="./images/manual/recording-archive-settings.jpg" width="870" height="377" loading="lazy" alt="全程留档表单分别设置屏幕和摄像头，两路均为 720p、24 fps、1200 kbps"></a>
+          <figcaption>勾选「录制全程留档」，为两路分别选择「高清留档」。问号显示编码回退顺序，点击表单末尾的「保存录制设置」生效。</figcaption>
+        </figure>
+          <p>在「带宽与存储」填写现场测得的上行带宽、预计每队提交数和通过数。下图以 8 支队伍、5 小时为例，两路全程留档加提交片段的估计峰值为 60.60 Mbps。填入现场上行带宽后即可核对峰值占比。可调整码率或上行容量，再到「测试」用实际机位试录并检查积压。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/recording-capacity.jpg"><img src="./images/manual/recording-capacity.jpg" width="870" height="448" loading="lazy" alt="8 支队伍的带宽与存储估算，峰值为 60.60 Mbps，按片段和留档分别列出屏幕与摄像头用量"></a>
+          <figcaption>示例中的 47.72 GB 是按这场比赛参数估算的容量。实测码率、比赛时长和片段数都会改变结果。</figcaption>
+        </figure>
+        <ol>
+          <li>打开 <strong>采集设备与录像 → 采集设备</strong> 确认屏幕和摄像头都已启用。新比赛两路的采集目标均为 <strong>1080p、30 fps</strong>。在 <strong>录制设置 → 全程留档</strong> 勾选「录制全程留档」，核对「留档 · 屏幕」和「留档 · 摄像头」后保存。</li>
+          <li>新比赛的屏幕与摄像头分别使用<strong>「高清留档」</strong>，目标为 <strong>720p、24 fps、1200 kbps</strong>。机位先用最多 <strong>2 秒</strong>的短段确认编码，成功后保存该段，随后每 <strong>60 秒</strong> 分段，停止录制时保存尾段。保持机位共享约 65 秒，再到「录像」的队伍留档时间轴分别点开屏幕和摄像头的常规段，核对播放器下方的实际编码、分辨率，并试播或下载。测试无需提交代码。</li>
+          <li>「高清留档」按 <strong>H.265（HEVC）→ AV1 → H.264（AVC）</strong> 的顺序尝试编码。两路各自选取编码。一条源不可用时，另一条已授权的画面可继续录制。用现场选手机实际试录，再用工作人员的浏览器验证回看。新配置的「上传积压时自动降低画质」默认关闭，可按热身赛结果手动开启。</li>
+        </ol>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/archive-hd-settings.jpg"><img width="825" height="263" src="./images/media-worker/archive-hd-settings.jpg" alt="全程留档设置中，屏幕与摄像头两行均选择高清留档，各显示 720p、24 fps 和 1200 kbps。" loading="lazy"></a>
+          <figcaption>演示比赛同时启用了屏幕与摄像头留档。麦克风在采集设置中单独控制，默认关闭。管理员勾选「录制全程留档」后，点击页面下方的「保存录制设置」。</figcaption>
+        </figure>
+        <p>按目标码率估算，双路视频合计约 18 MB/分钟，五小时每台约 5.4 GB。麦克风音轨、封装和提交片段另计。服务器按本场设置和比赛时长估算每队用量，单队超过估算值的 3 倍（至少 1 GiB）才停止接收；本地存储磁盘剩余不足 2 GiB 时暂停接收，机位稍后补传。已有比赛保留保存的画质和开关。要使用新编码顺序，可分别在屏幕和摄像头行改选「高清留档」。录像仍写入 Hydro 原有存储，现有媒体机继续合成反应视频。</p>
+        <p>断网或上行拥堵时，机位在本机保留最近 30 分钟的留档，恢复后按顺序补传。仍在传输的段不会因耗时长而从头重传，30 秒没有进度才重试。相邻提交共用的片段只上传一次。</p>
+        <p>录像状态会从「等待上传」「上传中」变为「已就绪」。点「查看」可分别播放屏幕和摄像头。若某一路只有部分覆盖，管理页会标为「部分缺失」，合成时缺段可出现背景占位。</p>
+        <details>
+          <summary>热身赛怎样试录和测带宽？</summary>
+          <p>双路自检前，在选手机位确认「屏幕」和「摄像头」都显示「正在采集」。管理员进入「采集设备与录像 → 测试」，选中该机位并点击「开始设备自检」。约 30 秒后核对各路码率、掉帧和上传吞吐。</p>
+          <p>全场压力测试可选 3–15 分钟，报告给出峰值、P95、最大积压及失败率。点击「测试存储写入与读回」可单独测量 Hydro 存储。测试结束后会清理试录文件并保留报告。首次出片仍需要本场队伍的一条有效提交。</p>
+          <figure class="guide-shot">
+            <a href="./images/media-worker/warmup-controls.jpg"><img width="870" height="318" src="./images/media-worker/warmup-controls.jpg" alt="全场压力测试表列出测试时长、每队模拟提交间隔和测试方式，表下可启动测试或测试存储读写。" loading="lazy" decoding="async"></a>
+            <figcaption>演示比赛的测试页。图中压力测试时长为 3 分钟，每队模拟提交间隔为 180 秒，可按热身赛规模调整。</figcaption>
+          </figure>
+        </details>
+      </section>
+
+      <section id="render">
+        <h2>选择版式，检查第一条成品</h2>
+        <ol>
+          <li>在 <strong>反应视频与渲染 → 版式</strong> 选择竖屏或横屏。点「播放示例」查看成绩卡揭晓判题结果和名次变化。竖屏从上到下是摄像头、成绩卡和屏幕；横屏以摄像头铺满画面，成绩卡在左上，屏幕在右上。</li>
+          <li>如需更换竖屏底部图样，上传 PNG 或 JPEG（建议 1080 × 192 像素），检查预览后点「保存图样」。队名前显示该队所属学校的校徽。学校未填写或校徽库未收录时，该位置留空。顶部的 Hydro 标识是平台标识。在「赛事样片」选择一条提交录像，点「生成样片」，到渲染队列查看进度。</li>
+          <li>在 <strong>反应视频与渲染 → 渲染队列</strong> 看待处理数和媒体机状态。随后在「视频」按队伍、题目或版式筛选；成品状态从「等待」「渲染中」变为「已完成」。点「预览」检查画面与声音，或下载 MP4。</li>
+        </ol>
+        <figure class="guide-shot"><a href="./images/media-worker/layout-editor.png"><img width="870" height="517" src="./images/media-worker/layout-editor.png" alt="竖屏实际成片预览、底部图样上传和赛事样片控件" loading="lazy"></a><figcaption>点「播放示例」预览所选版式。在设置表中更换底部图样，或选择本场提交生成样片。</figcaption></figure>
+        <figure class="guide-shot"><a href="./images/media-worker/school-card.jpg"><img width="650" height="198" src="./images/media-worker/school-card.jpg" alt="成绩卡左侧是南京晓庄学院校徽，右侧是星河队、学校名称和判题结果" loading="lazy"></a><figcaption>示例队伍的学校为南京晓庄学院，成绩卡取用校徽库中对应的校徽。</figcaption></figure>
+        <p>同一提交可按多个版式分别出片。保存图样时勾选「同时重渲染历史视频」，即可把图样应用到已有提交。旧版媒体机请先更新到本版，再领取固定版式任务。判题结果改变时，旧成品标为「已过期」并重新排队。</p>
+      </section>
+
+      <section id="publish">
+        <h2>导播回放、公开与大屏轮播</h2>
+        <dl class="entries">
+          <div><dt>导播审片</dt><dd>在导播台的精选提交或队伍画面中展开「提交回放」。工作人员可预看原始片段及成品。公开 OBS 精选提交受比赛公开规则约束。</dd></div>
+          <div><dt>公开页</dt><dd>打开「比赛配置与工作台 → 公开与访问」，点击「画面与视频」底部的「视频公开与下载权限」。在公开设置中勾选「开启公开页」，选择公开范围、时机、版式、学校和下载选项，点「保存公开设置」。点「打开公开页」，用观众身份核对后再分享单条视频。</dd></div>
+          <div><dt>场馆大屏</dt><dd>进入「大屏画面与链接 → 反应视频轮播」，选择一血或所有通过，设置分榜、轮播版式和每条播放秒数，打开该画面的投屏链接。可为大屏单独选横屏，公开页继续用竖屏。</dd></div>
+        </dl>
+        <figure class="guide-shot"><a href="./images/media-worker/public-replay.png"><img width="1272" height="716" src="./images/media-worker/public-replay.png" alt="公开反应视频表列出提交时间、队伍、题目、结果和播放按钮" loading="lazy"></a><figcaption>观众可按队伍、学校、题目和结果筛选，点该行的「播放」打开回放。</figcaption></figure>
+        <p>公开默认关闭，启用后的默认时机为「解除封榜后」。即使选「比赛结束后」，终场仍封榜时也只可显示封榜前的提交。赛中要公开含屏幕的版式，检查「比赛中屏幕」及直播的「比赛中直播可用屏幕」两个设置。启用 CCPC 隐藏题号规则时，赛中公开受限。</p>
+        <p>需要收回时，在管理端对应成品点「撤下」，该成品的公开页、大屏和原分享链接会停止提供播放；点「恢复」后仍要符合当前公开规则。已下载的副本由持有者保管。选择隐藏学校时，系统还会排除已烧录学校字段或学校 Logo 的版式；自定义图片、文字和实拍画面由工作人员审片确认。</p>
+      </section>
+
+      <section id="scale">
+        <h2>多机分区与硬件编码</h2>
+        <h3>两台机器分摊同一场比赛</h3>
+        <p>两台电脑各自下载同一份 Compose 配置，各自在自己的 <code>.env</code> 保存该机专用的 <code>HYDRO_MEDIA_CONNECTION</code>，并使用独立的 <code>out</code> 目录。在各自 <code>.env</code> 末尾加入对应设置。</p>
+        <div class="guide-pair">
+          <div><h3>第一台</h3><pre><code>HYDRO_MEDIA_NODE=reactions-01
+HYDRO_WORKER_TOTAL=2
+HYDRO_WORKER_ID=0</code></pre></div>
+          <div><h3>第二台</h3><pre><code>HYDRO_MEDIA_NODE=reactions-02
+HYDRO_WORKER_TOTAL=2
+HYDRO_WORKER_ID=1</code></pre></div>
+        </div>
+        <p>在两台机器分别执行 <code>docker compose up -d</code>。后台应出现 <code>0/2</code> 和 <code>1/2</code> 两个在线分区。分区按提交 ID 分派，一条提交的多个版式由同一分区处理。某个分区离线时，可以在替代机器上用同一分区号继续处理。</p>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/worker-partitions.svg"><img width="640" height="346" src="./images/media-worker/worker-partitions.svg" alt="演示提交分别进入 0/2 与 1/2，同一提交的横屏和竖屏始终落在同一台机器。" loading="lazy" decoding="async"></a>
+          <figcaption>示例中的两个提交 ID 分别以 0003、0001 结尾，其余位全为零。分区计算使用完整提交 ID。两台机器都设置总数为 2，各自使用不同的分区号。</figcaption>
+        </figure>
+
+        <h3>按媒体机硬件选择编码器</h3>
+        <dl class="entries">
+          <div><dt>CPU</dt><dd>默认使用 CPU，可直接运行上述配置。建议先完成一条样片，再决定是否启用硬件编码。</dd></div>
+          <div><dt>NVIDIA</dt><dd>Linux 主机需提供驱动、NVIDIA Container Toolkit 和可用的 H.264 NVENC。给 Compose 服务配置 GPU 访问，在 <code>.env</code> 设置 <code>HYDRO_HARDWARE=nvidia</code>。可选的 <code>nvidia_full</code> 还依赖 CUDA 叠加滤镜和版式越界检查。<a href="https://docs.docker.com/compose/how-tos/gpu-support/">Docker Compose 的 GPU 配置</a></dd></div>
+          <div><dt>Intel / VAAPI</dt><dd>Linux 主机及容器内需具备相应媒体驱动。将 <code>/dev/dri</code> 映射到容器的同一路径；Intel QSV 选 <code>HYDRO_HARDWARE=qsv</code>，VAAPI 选 <code>HYDRO_HARDWARE=vaapi</code>。本版 VAAPI 使用 <code>/dev/dri/renderD128</code>。</dd></div>
+          <div><dt>Apple 芯片</dt><dd>要使用 VideoToolbox，请在 macOS 本机运行。下载发布附件 <code>reactions-generator-hydro-1.4.3.tar.gz</code>，解压后进入 <code>reactions-generator-hydro</code>，安装 Python 3.12、Poetry、FFmpeg 和 FFprobe。在解压目录写入相同格式的 <code>.env</code> 后执行下列命令。<a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/releases/tag/v1.4.3">下载媒体机源码包</a></dd></div>
+        </dl>
+        <pre><code>poetry install
+poetry run main all --hydro-upload --hardware apple</code></pre>
+        <p>更改 Docker 硬件配置后运行 <code>docker compose up -d</code>，重新生成一条样片并验证播放。驱动、设备权限和镜像内 FFmpeg 提供的编码器都会影响硬件模式可用性。</p>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/encoder-choice.svg"><img width="640" height="406" src="./images/media-worker/encoder-choice.svg" alt="CPU、Linux NVIDIA、Intel 或 VAAPI、macOS 本机四种配置路径，以及生成样片并回放的检查顺序。" loading="lazy" decoding="async"></a>
+          <figcaption>按媒体机操作系统和设备选择编码方式。完成驱动、设备映射与权限配置后，用本场样片确认最终效果。</figcaption>
+        </figure>
+      </section>
+
+      <section id="operate">
+        <h2>更新、停机与故障排查</h2>
+        <p>以下命令在保存 <code>compose.yaml</code> 的目录执行。<code>stop</code> 可在赛后暂停服务，<code>start</code> 可恢复同一容器。升级时在本机 <code>.env</code> 中将 <code>HYDRO_MEDIA_IMAGE</code> 设为新版本镜像全名，执行 <code>docker compose pull</code>、<code>docker compose up -d</code>，再到管理页核对版本和心跳。</p>
+        <pre><code>docker compose ps
+docker compose logs --tail=100 reactions
+docker compose stop
+docker compose start</code></pre>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/service-lifecycle.svg"><img width="640" height="309" src="./images/media-worker/service-lifecycle.svg" alt="停止和启动可在运行中与已停止之间切换；升级按更新标签、pull、up -d、核对心跳的顺序操作。" loading="lazy" decoding="async"></a>
+          <figcaption>暂停后可用 start 恢复原容器。升级需应用 .env 中的新镜像标签，并在心跳列表核对新版本。</figcaption>
+        </figure>
+        <dl class="entries">
+          <div><dt>拉取镜像失败</dt><dd>核对 <code>ghcr.io/albert-li-sz/reactions-generator-hydro:1.4.3</code>、主机架构，以及 Docker 守护进程到 GHCR 的网络和代理。能访问网页的终端与执行镜像拉取的守护进程可能使用不同代理。</dd></div>
+          <div><dt>没有心跳</dt><dd>检查容器是否运行，查看最近日志。如果是 DNS、连接超时或证书错误，检查媒体机能否解析并访问比赛域名，以及 TLS 证书链。若提示连接信息无效，在管理页为该机更换密钥，更新 <code>.env</code> 并执行 <code>docker compose up -d --force-recreate</code>。从旧版迁移时，逐台换好新码并核对心跳，再点击「撤销旧版链接」。</dd></div>
+          <div><dt>在线但没有任务</dt><dd>依次核对「录制提交片段」、比赛时间、队伍绑定、设备共享状态及录制范围。先在「录像」找到对应提交，再检查版式适用范围、多机分区是否齐全。「全程留档」与「测试」各有独立用途。</dd></div>
+          <div><dt>片段缺失或画面空白</dt><dd>在「录像」查看发生缺失的时间段及原因。首次提交前应先累积录制窗口，并在采集页确认摄像头、屏幕两路都有画面。若素材存在但合成失败，检查媒体机磁盘、日志与硬件编码器，修复后点「重渲染」。</dd></div>
+          <div><dt>已完成但观众看不到</dt><dd>检查是否开启公开页，核对版式、结果范围、封榜时机、学校和屏幕限制，以及该条是否已撤下。只在大屏缺失时，再核对大屏的分榜、版式和「只播一血」设置。</dd></div>
+        </dl>
+        <figure class="guide-shot">
+          <a href="./images/media-worker/troubleshooting.svg"><img width="640" height="450" src="./images/media-worker/troubleshooting.svg" alt="从镜像拉取、媒体机心跳、任务、成品或公开播放的症状，找到对应的配置与日志。" loading="lazy" decoding="async"></a>
+          <figcaption>先找到最早出错的一步。已有心跳就从录像和任务开始查。已有可播放成品时，转到公开范围和大屏筛选。</figcaption>
+        </figure>
+      </section>
+      <footer class="manual-footer">
+        <nav aria-label="更多资料">
+          <a href="./">返回操作手册</a>
+          <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/blob/main/docs/verification.md">功能验证记录</a>
+          <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/blob/main/media-worker/README.md">媒体机源码说明</a>
+          <a href="https://github.com/Albert-Li-Sz/Hydro-Contest-Better/issues">报告问题</a>
+        </nav>
+        <p>媒体机基于 ICPC reactions-generator（MIT），镜像与源码包随每个版本发布。</p>
+      </footer>
+    </main>
+      <aside class="outline" aria-label="本页内容" hidden>
+        <p>本页内容</p>
+        <nav></nav>
+      </aside>
+    </div>
+  </div>
+</body>
+</html>

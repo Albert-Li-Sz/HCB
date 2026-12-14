@@ -1,0 +1,22 @@
+.xcpcio-balloons :is(.balloon-stats, .balloon-inline, .balloon-filter-row, .balloon-hints) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+}
+.xcpcio-balloons #balloon-heading-actions .textbox { max-width: 15rem; }
+.xcpcio-balloons .balloon-stats .button, .xcpcio-balloons .balloon-filter-row .button { margin: 0; }
+.xcpcio-balloons .balloon-pill { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.xcpcio-balloons .balloon-swatch { display: inline-block; width: 1em; height: 1em; border: 1px solid #8888; vertical-align: middle; }
+.xcpcio-balloons .balloon-matrix summary { cursor: pointer; padding-bottom: .75rem; }
+.xcpcio-balloons .balloon-matrix :is(td, th) { white-space: nowrap; }
+.xcpcio-balloons .balloon-filters { display: grid; gap: .5rem; margin-bottom: .75rem; }
+.xcpcio-balloons .balloon-filter-tools .select { width: auto; margin: 0; }
+.xcpcio-balloons .balloon-printer-picks { display: grid; gap: .25rem; }
+.xcpcio-balloons .balloon-hints { margin: .5rem 0; }
+.xcpcio-balloons .balloon-team-matrix .section__table-container { max-height: 52vh; }
+.xcpcio-balloons .balloon-team-matrix :is(td, th:not(:first-child)) { text-align: center; }
+.xcpcio-balloons .balloon-team-matrix td:focus { outline: 2px solid currentColor; outline-offset: -2px; }
+.xcpcio-balloons .balloon-rule label { display: block; }
+.xcpcio-balloons .balloon-rule .checkbox { display: flex; }
+.xcpcio-balloons .balloon-list .data-table td { white-space: normal; }
+.xcpcio-balloons .balloon-list .data-table td.col-actions { white-space: nowrap; }
+.xcpcio-balloons .balloon-list .balloon-inline .button { margin: 0; }
+.xcpcio-balloons #balloon-root > p[role="status"]:not([hidden]) { margin: 0 0 .75rem; }

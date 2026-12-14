@@ -1,0 +1,45 @@
+{% set page_name = 'contest_xcpcio_submit_client' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">
+<div class="row xcpcio-workspace">
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">选手命令行 submit</h1></div>
+      <div class="section__body"><p>在已绑定比赛账号的选手机上安装。</p></div>
+    </section>
+    <section class="section visible" id="install" data-section-view="install">
+      <div class="section__header"><h2 class="section__title">下载安装包</h2></div>
+      <div class="section__body typo">
+        <p>将两个文件解压到同一目录，在此目录执行 <code>./submit install</code>。Windows 使用 <code>.\submit.exe install</code>。</p>
+      </div>
+      <div class="section__table-container"><table class="data-table"><thead><tr><th scope="col">平台</th><th scope="col">安装包</th></tr></thead><tbody>
+        {% for item in downloads %}<tr><th scope="row">{{ item.title }}</th><td><a class="button" href="{{ item.url }}" download aria-label="下载 {{ item.title }}">下载</a></td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+    <section class="section visible" id="commands" data-section-view="commands">
+      <div class="section__header"><h2 class="section__title">比赛中使用</h2></div>
+      <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="常用命令"><tbody>
+        <tr><th scope="row"><code>submit info</code></th><td>确认本机账号、进行中的比赛和可用语言。</td></tr>
+        <tr><th scope="row"><code>submit a.cpp</code></th><td>按文件名识别题号和语言。也可以执行 <code>submit solution.cpp -p B -l cpp</code>。</td></tr>
+        <tr><th scope="row"><code>submit status</code></th><td>查看本队最近 10 次提交。</td></tr>
+        <tr><th scope="row"><code>submit print a.cpp</code></th><td>将源文件送到本场比赛的打印队列。</td></tr>
+      </tbody></table></div>
+      <div class="section__body typo">
+        <p>同时参加多场比赛时，在命令后加 <code>--tid 比赛编号</code>。</p>
+      </div>
+    </section>
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" data-section-nav aria-label="命令行交题帮助">
+      <ul class="menu">
+        <li class="menu__item"><a class="menu__link" href="#install">下载与安装</a></li>
+        <li class="menu__item"><a class="menu__link" href="#commands">常用命令</a></li>
+        <li class="menu__seperator"></li>
+        <li class="menu__item"><a class="menu__link" href="problems">比赛题目</a></li>
+      </ul>
+    </nav>
+  </aside>
+</div>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+{% endblock %}

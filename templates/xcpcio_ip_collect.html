@@ -1,0 +1,35 @@
+{% extends "xcpcio_standalone.html" %}
+{% block title %}机位 IP 登记 · {{ title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">{% endblock %}
+{% block content %}
+<main class="main xcpcio-actions-scope"><div class="row"><div class="medium-6 medium-centered columns">
+  <section class="section visible">
+    <header class="section__header"><h1 class="section__title">机位 IP 登记</h1></header>
+    <div class="section__body">
+      <p>{{ title }}</p>
+      {% if closed %}<p role="alert">{{ closed }}</p>{% endif %}
+    </div>
+  </section>
+  {% if loginUrl %}
+  <section class="section visible"><div class="section__body">
+    <a class="button primary" href="{{ loginUrl }}">使用参赛账号登录 Hydro</a>
+  </div></section>
+  {% elif not closed %}
+  <section class="section visible">
+    <header class="section__header"><h2 class="section__title">登记比赛账号</h2></header>
+    <div class="section__body">
+      <form id="register" method="post">
+        <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="登记比赛账号"><tbody>
+        <tr><th scope="row">本机地址</th><td>{{ ip }}</td></tr>
+        <tr><th scope="row">当前登录账号</th><td>{{ account }}</td></tr>
+      </tbody></table></div>
+        <input type="hidden" name="nonce" value="{{ nonce }}">
+        <button class="button primary" type="submit">登记本机 IP</button>
+      </form>
+      <p id="message" role="status" aria-live="polite"></p><p id="registered"></p>
+    </div>
+  </section>
+  <script type="module" src="{{ codeBase }}/js/hydro-ip-collect.js"></script>
+  {% endif %}
+</div></div></main>
+{% endblock %}

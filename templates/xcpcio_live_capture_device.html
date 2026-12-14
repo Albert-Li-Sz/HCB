@@ -1,0 +1,37 @@
+{% extends "xcpcio_standalone.html" %}
+{% block styles %}<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css"><link rel="stylesheet" href="{{ codeBase }}/hydro-capture.css">{% endblock %}
+{% block content %}
+<main class="main capture-device xcpcio-actions-scope"><div class="row"><div class="medium-10 medium-centered columns">
+  <section class="section visible">
+    <header class="section__header"><h1 class="section__title" id="device-name"></h1></header>
+    <div class="section__body">
+      <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="采集设备"><tbody>
+        <tr><th scope="row">比赛</th><td><span id="device-contest"></span></td></tr>
+        <tr><th scope="row">座位</th><td><span id="device-seat"></span></td></tr>
+        <tr><th scope="row">连接</th><td><span id="status" role="status" aria-live="polite">—</span></td></tr>
+      </tbody></table></div>
+      <p id="recording" role="alert" hidden><strong id="recording-what" class="text-red">正在录制</strong> 保持本窗口打开，可以最小化。</p>
+      <p id="capture-transport" aria-live="polite"></p>
+      <p id="record-notice" hidden>本场按赛事设置录制比赛画面。录像供赛事工作人员回看，反应视频可按赛事公布的范围公开，保存期限以本场参赛须知为准。</p>
+      <p id="record-status" role="status" aria-live="polite"></p>
+    </div>
+    <div class="section__footer">
+      <button type="button" class="button primary" id="start">开始采集</button>
+      <button type="button" class="button" id="record-test" disabled>设备自检</button>
+      <span id="watching"></span>
+    </div>
+  </section>
+  <section class="section visible">
+    <header class="section__header"><h2 class="section__title">采集画面</h2></header>
+    <div class="section__body">
+      <div class="capture-tiles">
+        <figure id="screen-tile"><video id="screen-video" muted autoplay playsinline></video><figcaption>屏幕 · <span id="screen-state"></span></figcaption></figure>
+        <figure id="webcam-tile"><video id="webcam-video" muted autoplay playsinline></video><figcaption>摄像头 · <span id="webcam-state"></span></figcaption></figure>
+      </div>
+    </div>
+  </section>
+</div></div></main>
+<script type="application/json" id="capture-runtime">{{ runtimeJson | safe }}</script>
+<script src="{{ codeBase }}/js/vendor/fix-webm-duration.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-live-capture-device.js"></script>
+{% endblock %}

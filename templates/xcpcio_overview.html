@@ -1,0 +1,88 @@
+{% set page_name = 'contest_xcpcio_overview' %}
+{% extends "layout/basic.html" %}
+{% macro heading(text, hintId='', hint='') %}
+  <div class="section__header ov-heading"><h2 class="section__title">{{ text }}</h2>{% if hintId or hint %}<span class="supplementary"{% if hintId %} id="{{ hintId }}"{% endif %}>{{ hint }}</span>{% endif %}</div>
+{% endmacro %}
+{% macro table(id, label) %}
+  <div class="section__table-container ov-table-wrap"><table class="data-table" id="{{ id }}" aria-label="{{ label }}"></table></div>
+{% endmacro %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-overview.css">
+<div class="row xcpcio-workspace">
+<div class="medium-9 columns">
+<div class="ov" id="overview">
+  <section class="section visible ov-summary">
+    <header class="section__header ov-heading">
+      <h1 class="section__title">赛况总览</h1>
+      <span class="supplementary" id="status" hidden></span>
+      <time id="now" class="supplementary"></time>
+    </header>
+    <div class="section__body">
+      <p id="title">{{ tdoc.title }}</p>
+      <div class="ov-time" aria-label="比赛时间">
+        <div><span id="clock-label">已进行</span> <strong id="clock">--:--:--</strong></div>
+        <div class="ov-progress-wrap">
+          <progress id="progress" max="100" value="0" aria-label="比赛进度"></progress>
+          <div class="ov-progress__marks supplementary"><span id="begin-at"></span><span id="lock-at"></span><span id="end-at"></span></div>
+        </div>
+        <div><span id="remain-label">剩余</span> <strong id="remain">--:--:--</strong></div>
+      </div>
+      <div class="ov-kpis" id="kpis">
+        {% for key, label in [['teams', '参赛情况'], ['runs', '提交与通过']] %}
+        <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="{{ label }}"><tbody id="kpis-{{ key }}"></tbody></table></div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="section__footer ov-actions">
+      <button class="button" type="button" id="full" title="全屏 (F)">全屏</button>
+      <span class="supplementary">含封榜后结果，请勿向选手展示</span>
+      <span class="supplementary" id="updated" role="status">正在加载…</span>
+      <span class="supplementary" id="full-status" role="status"></span>
+    </div>
+  </section>
+  <section class="section visible ov-rank" id="teams" data-section-view="teams">{{ heading('实时排名', '', '正式队伍 · 前十') }}{{ table('rank', '实时排名') }}</section>
+  <section class="section visible ov-problems" id="problem-stats" data-section-view="problem-stats">{{ heading('题目情况') }}{{ table('problems', '题目情况') }}</section>
+  <div class="ov-side">
+    <section class="section visible" data-section-view="teams">{{ heading('学校情况', 'school-hint') }}{{ table('schools', '学校情况') }}</section>
+    <section class="section visible" data-section-view="problem-stats">{{ heading('最近通过') }}{{ table('recent', '最近通过') }}</section>
+  </div>
+  <section class="section visible ov-trend" id="submissions" data-section-view="submissions">
+    {{ heading('累计提交与通过') }}
+    <div class="section__body"><div class="supplementary">提交 <span class="ov-line-key"></span>　通过 <span class="ov-line-key ov-accepted"></span></div>
+      <svg class="ov-chart" id="chart" role="img" aria-label="累计提交与通过"></svg>
+    </div>
+  </section>
+  <section class="section visible ov-hist" data-section-view="submissions">
+    {{ heading('队伍过题数分布') }}
+    <div class="section__body ov-histogram" id="histogram"></div>
+  </section>
+  <section class="section visible ov-verdicts" data-section-view="submissions">{{ heading('评测结果') }}{{ table('verdicts', '评测结果') }}</section>
+  <section class="section visible ov-system" id="judge-load" data-section-view="judge-load">
+    {{ heading('系统负载') }}
+    <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="服务器负载"><tbody>
+      <tr><th scope="row">CPU</th><td><strong id="cpu">—</strong> <span class="supplementary" id="cpu-note"></span></td></tr>
+      <tr><th scope="row">内存</th><td><strong id="mem">—</strong> <span class="supplementary" id="mem-note"></span></td></tr>
+      <tr><th scope="row">Hydro 进程</th><td id="sys-process">—</td></tr>
+      <tr><th scope="row">评测队列</th><td id="sys-queue">—</td></tr>
+      <tr><th scope="row">已运行</th><td id="sys-uptime">—</td></tr>
+    </tbody></table></div>
+    {{ table('judges', '评测机负载') }}
+  </section>
+</div>
+</div>
+<aside class="medium-3 columns">
+  <nav class="section side visible" data-section-nav aria-label="赛况总览分类"><ul class="menu">
+    {% for key, label in [['teams', '队伍与学校'], ['problem-stats', '题目与首解'], ['submissions', '提交统计'], ['judge-load', '系统与评测机']] %}
+    <li class="menu__item"><a class="menu__link" href="#{{ key }}">{{ label }}</a></li>
+    {% endfor %}
+    <li class="menu__seperator"></li>
+    <li class="menu__item"><a class="menu__link" href="{{ contestUrl }}/control#work">返回工作台</a></li>
+        <li class="menu__item"><a class="menu__link" href="{{ contestUrl }}">返回比赛</a></li>
+  </ul></nav>
+</aside>
+</div>
+<script type="application/json" id="overview-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-overview.js"></script>
+{% endblock %}

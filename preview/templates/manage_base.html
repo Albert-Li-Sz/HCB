@@ -1,0 +1,13 @@
+{% extends "layout/basic.html" %}
+{% block content %}
+<div class="row" data-sticky-parent>
+  <div class="medium-9 columns">{% block manage_content %}{% endblock %}</div>
+  <aside class="medium-3 columns"><div data-sticky="large">
+    <nav class="section side visible" aria-label="控制面板"><ol class="menu">
+      {% for item in manageMenu %}
+      <li class="menu__item"><a class="menu__link{% if item.active %} active{% endif %}" href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a></li>
+      {% endfor %}
+    </ol></nav>
+  </div></aside>
+</div>
+{% endblock %}

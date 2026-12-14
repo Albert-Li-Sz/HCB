@@ -1,0 +1,27 @@
+{% set page_name = 'contest_xcpcio_reactions_public' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-reactions.css">
+<div class="row xcpcio-workspace" id="hydro-resolver-config">
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">反应视频</h1></div>
+      <div class="section__body"><p>{{ title }} <span role="status" id="rx-status"></span></p></div>
+    </section>
+    <section class="section visible">
+      <div class="section__header"><h2 class="section__title">视频列表</h2></div>
+      <div id="rx-root" class="section__body">加载中…</div>
+      <footer id="rx-pager" class="section__footer" hidden></footer>
+    </section>
+  </div>
+  <aside class="medium-3 columns">
+    <section class="section side visible">
+      <div class="section__header"><h2 class="section__title">筛选视频</h2></div>
+      <div class="section__body rx-filter-fields" id="rx-filters"></div>
+    </section>
+  </aside>
+</div>
+<script type="application/json" id="manage-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-reactions-public.js"></script>
+{% endblock %}

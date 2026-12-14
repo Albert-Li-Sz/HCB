@@ -1,0 +1,13 @@
+{% extends "xcpcio_standalone.html" %}
+{% block styles %}<link rel="stylesheet" href="{{ codeBase }}/hydro-screen.css">{% endblock %}
+{% block content %}
+<canvas id="screen" aria-label="{{ title }}"></canvas>
+<main id="screen-content" hidden></main>
+{% block device %}{% endblock %}
+<div id="screen-style-controls" class="section visible section__body" hidden></div>
+<button type="button" class="rounded button" id="screen-full" title="全屏 (F)">全屏</button>
+<p id="screen-hint" class="section visible section__body" hidden>点击画面或按 F 进入全屏，Esc 退出</p>
+<p id="screen-status" class="section visible section__body" role="status" hidden></p>
+<script type="application/json" id="screen-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-screen.js"></script>
+{% endblock %}

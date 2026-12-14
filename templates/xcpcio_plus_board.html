@@ -1,0 +1,74 @@
+{% set page_name = 'contest_scoreboard_xcpcio_plus' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/{{ css }}">
+<link rel="stylesheet" href="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/enhanced.css">
+<div class="row xp-page xp-board-page{% if hideSubmissions %} xp-no-submissions{% endif %}" id="xcpcio-plus"><div class="medium-12 columns">
+  <section class="section visible xp-board-section" aria-label="竞赛榜单">
+    <div class="section__header xp-page-header">
+      <div><h1 class="section__title">{{ tdoc.title }}</h1></div>
+      <div class="xp-page-actions">
+        {% if realtimeUrl %}<a class="button" href="{{ realtimeUrl }}">查看实时榜</a>{% endif %}
+        {% if audienceUrl %}<a class="button xp-view-switch" href="{{ audienceUrl }}">观众视角</a>{% endif %}
+        {% if perspectiveUrl %}<a class="button" href="{{ perspectiveUrl }}">选手视角</a>{% endif %}
+        {% if managerUrl %}<a class="button xp-view-switch" href="{{ managerUrl }}">返回管理视角</a>{% endif %}
+        {% if frozenUrl %}<a class="button" href="{{ frozenUrl }}">返回封榜视图</a>{% endif %}
+        {% if publicUrl %}<a class="button" href="{{ publicUrl }}">免登录榜单</a>{% endif %}
+        {% if settingsUrl %}<a class="button" href="{{ settingsUrl }}">榜单规则与奖项</a>{% endif %}
+        {% if unlock %}<form method="post" action="{{ unlock.url }}" class="xp-unlock-form" id="xp-unlock-form">
+          <input type="hidden" name="operation" value="unlock">
+          {% if unlock.ready %}<button type="submit" class="button primary">解除封榜</button>
+          {% else %}<button type="button" class="button" disabled title="比赛结束后才能解除封榜">解除封榜</button>{% endif %}
+        </form>{% endif %}
+      </div>
+    </div>
+    <div class="section__body xp-board-body">
+      {% if realtime %}<blockquote class="note">当前为有权限用户的实时榜，可能包含封榜后的结果。</blockquote>{% endif %}
+      <details id="xp-board-filter">
+        <summary>高级筛选</summary>
+        <div id="xp-filter-rules"></div>
+        <div class="xp-filter-controls">
+          <button type="button" class="button" id="xp-filter-add">添加规则</button>
+          <label>规则组合 <select class="select" id="xp-filter-match"><option value="any">任一满足</option><option value="all">全部满足</option></select></label>
+          <label>匹配队伍 <select class="select" id="xp-filter-action"><option value="pin">置顶</option><option value="only">仅显示</option></select></label>
+          <button type="button" class="button primary" id="xp-filter-apply">应用筛选</button>
+          <button type="button" class="button" id="xp-filter-clear">清除筛选</button>
+          <button type="button" class="button" id="xp-filter-export">导出文本</button>
+          <button type="button" class="button" id="xp-filter-import">导入文本</button>
+        </div>
+        <textarea class="textbox" id="xp-filter-transfer" aria-label="筛选规则文本" rows="4" hidden></textarea>
+        <span id="xp-filter-message" role="status"></span>
+      </details>
+      <div id="app" aria-label="XCPCIO 榜单"></div>
+      <p id="xp-podium" class="xp-muted" hidden></p>
+      <p id="xp-special" class="xp-special" hidden></p>
+      <div class="xp-board-footnote">
+        <div class="xp-legend" id="xp-legend" aria-label="榜单图例">
+          <span><i class="xp-dot xp-gold"></i>金奖</span><span><i class="xp-dot xp-silver"></i>银奖</span><span><i class="xp-dot xp-bronze"></i>铜奖</span>
+          <span class="xp-result-key"><i class="xp-dot xp-first"></i>首次通过</span><span class="xp-result-key"><i class="xp-dot xp-correct"></i>通过</span><span class="xp-result-key"><i class="xp-dot xp-incorrect"></i>未通过</span><span class="xp-result-key"><i class="xp-dot xp-pending"></i>评测中</span><span class="xp-result-key"><i class="xp-dot xp-frozen"></i>封榜</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</div></div>
+<script type="application/json" id="xcpcio-runtime">{{ runtimeJson | safe }}</script>
+{% if unlock and unlock.ready %}<script>
+document.getElementById('xp-unlock-form').addEventListener('submit', (event) => {
+    if (!confirm('解除封榜后，所有人（包括免登录榜单、大屏与直播）都会看到封榜后的全部结果，且不能重新封榜。确定解除？')) event.preventDefault();
+});
+</script>{% endif %}
+<script>
+(() => {
+    const config = JSON.parse(document.getElementById('xcpcio-runtime').textContent);
+    window.CDN_HOST = "{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/";
+    window.__toAssetUrl = url => window.CDN_HOST + url;
+    window.DATA_HOST = '/';
+    window.DATA_REGION = 'Hydro';
+    window.DEFAULT_LANG = 'zh-CN';
+    window.DATA_SOURCE = config.dataSource;
+    window.REFETCH_INTERVAL = config.refreshInterval;
+})();
+</script>
+<script type="module" src="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/board-ui.js"></script>
+<script type="module" crossorigin src="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/{{ js }}"></script>
+{% endblock %}

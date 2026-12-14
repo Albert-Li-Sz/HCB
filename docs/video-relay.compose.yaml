@@ -1,0 +1,30 @@
+# Run from the extracted plugin package using --env-file outside the package.
+services:
+  relay:
+    build:
+      context: ../video-relay
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      HCB_RELAY_KEY: "${HCB_RELAY_KEY:?Set a random shared key}"
+      HCB_RELAY_ORIGIN: "${HCB_RELAY_ORIGIN:?Set the Hydro origin}"
+      HCB_RELAY_PUBLIC_IP: "${HCB_RELAY_PUBLIC_IP:?Set the reachable IPv4 address}"
+      HCB_RELAY_REMOTE: "${HCB_RELAY_REMOTE:-}"
+      HCB_RELAY_RESERVE_MB: "${HCB_RELAY_RESERVE_MB:-1024}"
+      HCB_RELAY_WORKERS: "${HCB_RELAY_WORKERS:-4}"
+      HCB_RELAY_MAX_PEERS: "${HCB_RELAY_MAX_PEERS:-4096}"
+      RCLONE_CONFIG: /etc/hcb/rclone.conf
+    ports:
+      - "127.0.0.1:8189:8189/tcp"
+      - "8190:8190/udp"
+    volumes:
+      - relay-recordings:/recordings
+      - "${HCB_RELAY_CONFIG_DIR:?Set an absolute config directory}:/etc/hcb:ro"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/relay/.cache:uid=10001,gid=10001
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  relay-recordings:

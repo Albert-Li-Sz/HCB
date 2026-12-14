@@ -1,0 +1,275 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func fixture(t *testing.T) *server {
+	t.Helper()
+	s, err := newStorage(t.TempDir(), "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &server{storage: s, key: []byte(strings.Repeat("t", 32)), origin: "http://localhost:9999"}
+}
+func (s *server) token(g grant) string {
+	raw, _ := json.Marshal(g)
+	b := base64.RawURLEncoding.EncodeToString(raw)
+	m := hmac.New(sha256.New, s.key)
+	m.Write([]byte(b))
+	return b + "." + hex.EncodeToString(m.Sum(nil))
+}
+func (s *server) send(path string, data []byte, key string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", path, bytes.NewReader(data))
+	r.Header.Set("Authorization", "Bearer "+key)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w
+}
+func (s *server) get(g grant, rg string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", "/v1/media?ticket="+s.token(g), nil)
+	r.Header.Set("Range", rg)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w
+}
+func sample() ([]byte, grant) {
+	d := []byte("1234ftypmp42abcdefghijklmnop")
+	return d, grant{Op: "upload", ID: strings.Repeat("1", 32), Expires: time.Now().Unix() + 600, Mime: "video/mp4", Size: int64(len(d))}
+}
+func TestGrantAndMedia(t *testing.T) {
+	s := fixture(t)
+	d, g := sample()
+	key := s.token(g)
+	if s.send("/v1/status", nil, key).Code != 403 {
+		t.Fatal("upload could control")
+	}
+	for _, badGrant := range []grant{{ID: "../data", Op: "upload", Expires: g.Expires}, {ID: g.ID, Op: "upload", Expires: 1}, {ID: g.ID, Op: "read", Expires: g.Expires}} {
+		if s.send("/v1/upload", d, s.token(badGrant)).Code != 401 {
+			t.Fatal("bad grant accepted")
+		}
+	}
+	if s.send("/v1/upload", d, key+"bad").Code != 401 || s.send("/v1/upload", d[1:], key).Code != 413 || s.send("/v1/upload", make([]byte, len(d)), key).Code != 415 {
+		t.Fatal("input validation")
+	}
+	s.reserve = 1 << 60
+	if s.send("/v1/upload", d, key).Code != 507 {
+		t.Fatal("reserve")
+	}
+	s.reserve = 1
+	if s.send("/v1/upload", d, key).Code != 200 || s.send("/v1/upload", d, key).Code != 409 {
+		t.Fatal("write or replay")
+	}
+	g.Op = "read"
+	if s.get(g, "").Code != 404 {
+		t.Fatal("read before authorization")
+	}
+	payload, _ := json.Marshal(map[string]string{"ticket": key})
+	if s.send("/v1/seal", payload, string(s.key)).Code != 200 {
+		t.Fatal("commit failed")
+	}
+	if w := s.get(g, "bytes=1-4"); w.Code != 206 || !bytes.Equal(w.Body.Bytes(), d[1:5]) {
+		t.Fatal("range read")
+	}
+	if s.get(g, "bytes=4096-").Code != 416 {
+		t.Fatal("bad range")
+	}
+	if s.erase(g.ID) != nil || s.get(g, "").Code != 404 {
+		t.Fatal("delete")
+	}
+}
+func TestRemote(t *testing.T) {
+	remote := os.Getenv("HCB_TEST_REMOTE")
+	if remote == "" {
+		t.Skip("use an isolated rclone target")
+	}
+	s := fixture(t)
+	d, g := sample()
+	g.ID = fmt.Sprintf("%032x", time.Now().UnixNano())
+	// Simulate remote downtime during commit, then restart against the same disk.
+	s.remote = remote
+	s.tool = filepath.Join(s.dir, "no-process")
+	if s.send("/v1/upload", d, s.token(g)).Code != 200 || s.seal(g) != nil {
+		t.Fatal("write")
+	}
+	s.drain(context.Background())
+	g.Op = "read"
+	if s.failed.Load() != 1 || s.get(g, "").Code != 200 {
+		t.Fatal("outage must not break local playback")
+	}
+	recovered, err := newStorage(s.dir, remote, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.storage = recovered
+	s.drain(context.Background())
+	if s.copied.Load() != 1 || s.failed.Load() != 0 || exists(s.job(g.ID)) {
+		t.Fatal("remote copy not verified")
+	}
+	// Simulate loss of the whole media disk. Only Hydro metadata and the backup survive.
+	standby, err := newStorage(t.TempDir(), remote, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.storage = standby
+	g.Hash = strings.Repeat("0", 64)
+	if s.get(g, "").Code == 200 {
+		t.Fatal("invalid hash")
+	}
+	g.Hash = fmt.Sprintf("%x", sha256.Sum256(d))
+	if w := s.get(g, ""); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), d) || s.restored.Load() != 1 {
+		t.Fatal("restore")
+	}
+	// Bitrot of identical size must be detected before playback too.
+	if err = os.WriteFile(s.file(g.ID), make([]byte, len(d)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w := s.get(g, "bytes=2-4"); w.Code != 206 || !bytes.Equal(w.Body.Bytes(), d[2:5]) || s.restored.Load() != 2 {
+		t.Fatal("corrupt local copy")
+	}
+	if err = s.erase(g.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.reconcile(context.Background())
+	if data, _ := os.ReadFile(s.job(g.ID)); string(data) != "delete" {
+		t.Fatal("overrode delete")
+	}
+	s.drain(context.Background())
+	var result bytes.Buffer
+	err = s.run(context.Background(), &result, "lsf", s.remote, "--recursive", "--files-only")
+	if exists(s.job(g.ID)) || s.get(g, "").Code != 404 || strings.Contains(result.String(), g.ID) {
+		t.Fatalf("remote delete, job pending=%t listing=%s err=%v", exists(s.job(g.ID)), result.String(), err)
+	}
+}
+func TestLoadRecordings(t *testing.T) {
+	if os.Getenv("HCB_LOAD") != "1" {
+		t.Skip("opt-in load test")
+	}
+	s := fixture(t)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	client := srv.Client()
+	client.Timeout = 30 * time.Second
+	teams := number("TEAMS", 500)
+	streams := teams * 2
+	data, g := sample()
+	if path := os.Getenv("HCB_LOAD_FILE"); path != "" {
+		var e error
+		data, e = os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+	} else {
+		data = append(data, make([]byte, 1024*1024-len(data))...)
+	}
+	g.Size = int64(len(data))
+	durations := make([]time.Duration, streams)
+	q := make(chan int)
+	var wg sync.WaitGroup
+	begin := time.Now()
+	for range number("CONCURRENCY", 48) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for n := range q {
+				at := time.Now()
+				local := g
+				local.ID = fmt.Sprintf("%032x", n)
+				tok := s.token(local)
+				payload, _ := json.Marshal(map[string]string{"ticket": tok})
+				for _, req := range []struct {
+					path, key string
+					body      []byte
+				}{{"upload", tok, data}, {"seal", string(s.key), payload}} {
+					r, _ := http.NewRequest("POST", srv.URL+"/v1/"+req.path, bytes.NewReader(req.body))
+					r.Header.Set("Authorization", "Bearer "+req.key)
+					res, e := client.Do(r)
+					if e != nil {
+						t.Error(e)
+						return
+					}
+					_, _ = io.Copy(io.Discard, res.Body)
+					res.Body.Close()
+					if res.StatusCode != 200 {
+						t.Errorf("%s failed %d", req.path, res.StatusCode)
+						break
+					}
+				}
+				durations[n] = time.Since(at)
+			}
+		}()
+	}
+	for n := range streams {
+		q <- n
+	}
+	close(q)
+	wg.Wait()
+	elapsed := time.Since(begin)
+	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
+	if s.written.Load() != int64(streams)*g.Size {
+		t.Fatal("missing data")
+	}
+	sum := sha256.Sum256(data)
+	for i := range streams {
+		b, e := os.ReadFile(s.file(fmt.Sprintf("%032x", i)))
+		if e != nil || sha256.Sum256(b) != sum {
+			t.Fatal("checksum", i, e)
+		}
+	}
+	if elapsed > 60*time.Second {
+		t.Errorf("recordings did not drain within a 60-second archive interval: %s", elapsed)
+	}
+	if p95 := durations[streams*95/100]; p95 > time.Duration(number("P95_MS", 3000))*time.Millisecond {
+		t.Errorf("upload p95 over configured limit: %s", p95)
+	}
+	t.Logf("teams=%d streams=%d concurrency=%d bytes=%d wall=%s MiB/s=%.1f p50=%s p95=%s p99=%s", teams, streams, number("CONCURRENCY", 48), s.written.Load(), elapsed, float64(s.written.Load())/(1<<20)/elapsed.Seconds(), durations[streams/2], durations[streams*95/100], durations[streams*99/100])
+}
+
+func TestReconcileAndGrantIsolation(t *testing.T) {
+	s := fixture(t)
+	d, g := sample()
+	req := httptest.NewRequest("OPTIONS", "/v1/upload", nil)
+	req.Header.Set("Origin", "https://unknown.example")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	if w.Code != 403 {
+		t.Fatal("bad origin")
+	}
+	if s.send("/v1/upload", d, s.token(g)).Code != 200 || s.seal(g) != nil {
+		t.Fatal("write")
+	}
+	s.remote = "test:bucket"
+	s.reconcile(context.Background())
+	if op, _ := os.ReadFile(s.job(g.ID)); string(op) != "copy" {
+		t.Fatal("untracked backup")
+	}
+	g.Op = "read"
+	g.Hash = strings.Repeat("a", 64)
+	if s.get(g, "").Code != 503 {
+		t.Fatal("corrupted local data was served")
+	}
+	if err := s.enqueue(g.ID, "delete"); err != nil {
+		t.Fatal(err)
+	}
+	s.reconcile(context.Background())
+	if op, _ := os.ReadFile(s.job(g.ID)); string(op) != "delete" || s.get(g, "").Code != 404 {
+		t.Fatal("resurrected recording")
+	}
+}

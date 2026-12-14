@@ -1,0 +1,86 @@
+/** Separate a contest's services from its scoring rules (Hydro / ICPC / CCPC). */
+export const featureNames = {
+    board: 'XCPCIO 榜单', resolver: '滚榜与颁奖', screens: '场馆大屏', results: '成绩快照与导出',
+    archive: '比赛代码归档', overview: '赛况总览', monitor: '评测队列与监控', jury: '裁判操作',
+    desk: '答疑与公告', perspective: '选手视角', submit: '命令行 Submit', print: '现场打印',
+    balloons: '气球配送', presence: '机位签到与监控', live: '直播导播与 OBS', capture: '实时画面采集',
+    reactions: 'Reaction', recording: '全程录制',
+};
+export type Feature = keyof typeof featureNames;
+export type Features = Record<Feature, boolean>;
+export const featureKeys = Object.keys(featureNames) as Feature[];
+export const kinds = { online: '线上赛', onsite: '线下赛', training: '训练赛', legacy: '原有比赛' };
+export type ContestKind = keyof typeof kinds;
+export interface ContestProfile { kind: ContestKind; features: Features }
+export type ProfileDocument = ContestProfile & { revision: number };
+export interface NamedPreset extends ContestProfile { id: string; name: string; revision: number }
+export const prerequisites: Partial<Record<Feature, Feature>> = { archive: 'results', reactions: 'capture', recording: 'capture' };
+export function builtIn(kind: ContestKind): ContestProfile {
+    const enabled: Feature[] = ['board', 'resolver', 'screens', 'results', 'archive', 'overview'];
+    if (kind !== 'training') enabled.push('monitor', 'jury', 'desk', 'perspective', 'live');
+    if (kind === 'onsite') enabled.push('submit', 'print', 'balloons', 'presence');
+    if (kind === 'online') enabled.push('capture');
+    return { kind, features: Object.fromEntries(featureKeys.map(k => [k, kind === 'legacy' || enabled.includes(k)])) as Features };
+}
+
+export function parseProfile(input: unknown): ContestProfile {
+    const { kind, features } = (input || {}) as ContestProfile;
+    if (typeof kind !== 'string' || !Object.hasOwn(kinds, kind) || !features || typeof features !== 'object' || Array.isArray(features)
+        || Object.keys(features).some(key => !Object.hasOwn(featureNames, key))) throw new Error('比赛类型或功能列表无效');
+    const result = builtIn(kind);
+    for (const key of featureKeys) {
+        if (typeof features[key] !== 'boolean') throw new Error('请确认功能开关 ' + featureNames[key]);
+        const parent = prerequisites[key];
+        if (parent && features[key] && !features[parent]) throw new Error(featureNames[key] + '需要先开启' + featureNames[parent]);
+        result.features[key] = features[key];
+    }
+    return result;
+}
+
+export function namedPreset(input: unknown) {
+    const name = (input as { name?: unknown })?.name;
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 48) throw new Error('请填写 1 至 48 个字符的预设名称');
+    return { name: name.trim(), ...parseProfile(input) };
+}
+
+export function featureState(profile: ProfileDocument | undefined, presets: NamedPreset[], canManage: boolean) {
+    return {
+        current: profile || { ...builtIn('legacy'), revision: 0 },
+        names: featureNames, prerequisites, canManage, kinds, presets,
+        builtins: (['online', 'onsite', 'training'] as const).map(kind => ({ ...builtIn(kind), name: kinds[kind], id: kind })),
+    };
+}
+
+export function profileOf(doc: unknown): ProfileDocument | undefined {
+    return (doc as { xcpcioProfile?: ProfileDocument } | undefined)?.xcpcioProfile;
+}
+export function enabled(doc: unknown, feature: Feature) {
+    const flags = profileOf(doc)?.features;
+    const parent = prerequisites[feature];
+    return flags?.[feature] !== false && (!parent || flags?.[parent] !== false);
+}
+
+const routes: Record<string, Feature> = {
+    'xcpcio-audience': 'board', 'xcpcio-public': 'board', 'submit-client': 'submit', print: 'print',
+    balloons: 'balloons', 'balloon-desk': 'balloons', jury: 'jury', 'clarification-desk': 'desk',
+    resolver: 'resolver', screens: 'screens', screen: 'screens', results: 'results', presence: 'presence',
+    perspective: 'perspective', overview: 'overview', monitor: 'monitor', 'ip-collect': 'presence',
+    live: 'live', 'live-overlay': 'live', 'live-media': 'live', 'live-capture': 'capture',
+    reactions: 'reactions', 'reactions-api': 'reactions',
+};
+export function routeFeature(path: string): Feature | undefined {
+    const [first, second, third] = path.split(/[?#]/)[0].replace(/^\/+/, '').split('/');
+    if (first === 'scoreboard' && second === 'xcpcio-plus') return 'board';
+    if (first === 'results' && second === 'export' && third === 'code') return 'archive';
+    if (first === 'live' && (second === 'capture' || (second === 'ws' && third === 'capture'))) return 'capture';
+    return Object.hasOwn(routes, first) ? routes[first] : undefined;
+}
+
+export function routeAllowed(doc: unknown, path: string) {
+    const feature = routeFeature(path);
+    if (feature && !enabled(doc, feature)) return false;
+    const screen = /^screen\/[^/]+\/([^/]+)/.exec(path)?.[1];
+    if (screen === 'balloons' || screen === 'resolver' || screen === 'reactions') return enabled(doc, screen);
+    if (/^(?:live\/capture\/(?:recordings|tests)|live-capture\/.+\/segments)/.test(path)) return enabled(doc, 'recording') || enabled(doc, 'reactions');
+    return true;
+}

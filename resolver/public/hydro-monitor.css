@@ -1,0 +1,6 @@
+#hydro-monitor .monitor-summary { display: flex; flex-wrap: wrap; gap: .65rem 1.25rem; line-height: 1.5; }
+#hydro-monitor .monitor-summary li { margin: 0; }
+#hydro-monitor .data-table th, #hydro-monitor .data-table td { white-space: nowrap; }
+#hydro-monitor .section__list__item .supplementary { line-height: 1.5; margin: .5rem 0; overflow-wrap: anywhere; }
+#hydro-monitor details { margin-top: .5rem; }
+#hydro-monitor summary { cursor: pointer; }

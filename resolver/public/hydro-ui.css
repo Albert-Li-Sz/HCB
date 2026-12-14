@@ -1,0 +1,82 @@
+.xc-help { padding: 0 .25em; border: 0; background: none; color: inherit; cursor: help; }
+.xc-help-text { position: fixed; z-index: 10000; max-width: calc(100vw - 16px); }
+.xc-help-text .drop-content { overflow-wrap: anywhere; }
+.xc-field-help { position: relative; padding-inline-end: 1.6em; }
+.xc-field-help > .xc-help { position: absolute; inset-inline-end: 0; top: 0; }
+
+.xcpcio-workspace > .columns { min-width: 0; }
+
+:is(.xcpcio-workspace, .xcpcio-actions-scope, .xcpcio-manage:not(.xcpcio-control)) :is(button, .button, .menu__link, summary):focus-visible {
+  outline: 2px solid #357eb6;
+  outline-offset: 2px;
+}
+:is(.xcpcio-workspace, .xcpcio-actions-scope, .xcpcio-manage:not(.xcpcio-control)) summary {
+  width: fit-content; max-width: 100%; padding: .25em .6em; cursor: pointer;
+}
+.xcpcio-workspace aside .menu { padding: .5rem; }
+.xcpcio-workspace aside .menu__item { padding: .15rem; }
+.xcpcio-workspace aside .menu__link { display: block; width: 100%; padding: .45rem .7rem; text-align: left; line-height: 1.4; }
+:is(.xcpcio-workspace, .xcpcio-control) aside .menu__link { box-sizing: border-box; overflow-wrap: anywhere; }
+:is(.xcpcio-workspace, .xcpcio-actions-scope, .xcpcio-manage) :is(.xcpcio-detail-table, .xp-form-table) {
+  width: 100%; table-layout: auto;
+}
+:is(.xcpcio-workspace, .xcpcio-actions-scope, .xcpcio-manage) :is(.xcpcio-detail-table, .xp-form-table) :is(th, td) {
+  text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+:is(.xcpcio-detail-table, .xp-form-table) th[scope="row"] { width: 26%; }
+:is(.xcpcio-detail-table, .xp-form-table) :is(input, select, textarea) { max-width: 100%; }
+:is(.xcpcio-detail-table, .xp-form-table) label { margin-bottom: 0; }
+:is(.xcpcio-detail-table, .xp-form-table) td > label.checkbox { margin-inline-end: .8em; }
+.xcpcio-workspace .section__table-container, .xcpcio-manage:not(.xcpcio-control) .section__table-container { max-width: 100%; overflow-x: auto; }
+.xcpcio-workspace .data-table .button, .xcpcio-manage:not(.xcpcio-control) .data-table .button { margin: .15em .25em .15em 0; white-space: nowrap; }
+.xcpcio-workspace .xcpcio-actions, .xcpcio-actions-scope .xcpcio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4em; }
+@media (max-width: 599px) {
+  .row.xcpcio-workspace { display: flex; flex-direction: column; }
+  .row.xcpcio-workspace > aside.columns { order: -1; }
+  .xcpcio-workspace > aside .menu { display: flex; flex-wrap: wrap; }
+  .xcpcio-workspace > aside .menu__item { max-width: 100%; }
+  .xcpcio-workspace > aside .menu__seperator { flex-basis: 100%; }
+}
+
+/* One scroll area per sidebar, including its heading and return links. */
+@media (min-width: 600px) {
+  /* Shrinking the menu near the footer must not shrink the row itself. */
+  .row.xcpcio-with-sidebar { min-height: calc(100vh - 5rem); }
+  .row.xcpcio-with-sidebar > aside.columns {
+    position: sticky;
+    top: 4rem;
+    align-self: flex-start;
+    max-height: min(100vh - 5rem, var(--xc-sidebar-bottom, 100vh) - 4rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}
+
+/* Keep column names readable when the workbench is narrower than the table. */
+@media (max-width: 960px) {
+  :is(.xcpcio-workspace, .xcpcio-manage:not(.xcpcio-control)) :is(.section__table-container, .manage-scroll, .results-table, .ceremony-table) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  :is(.xcpcio-workspace, .xcpcio-manage:not(.xcpcio-control)) :is(.section__table-container, .manage-scroll, .results-table, .ceremony-table) > .data-table {
+    table-layout: auto;
+  }
+}
+
+:is(.xcpcio-workspace, .xcpcio-control) .xc-savebar {
+  position: sticky; bottom: 0; z-index: 3; background: #fff; border-top: 1px solid #8884;
+  box-shadow: 0 -3px 10px #0000000a;
+}
+.theme--dark :is(.xcpcio-workspace, .xcpcio-control) .xc-savebar { background: #323334; }
+:is(.xcpcio-workspace, .xcpcio-control) .xc-savebar .button { margin: 0; flex-shrink: 0; }
+:is(#record-panel, #control-recording) .xc-savebar { padding: .75rem .5rem; }
+:is(#xp-form, #team-photos, #resolver-form, #record-panel, #control-recording) :is(input, select, textarea, button, summary) { scroll-margin-block: 4rem 6rem; }
+:is(.xcpcio-workspace, .xcpcio-manage) .button.xc-danger {
+  color: #b83232; background: transparent; border: 1px solid currentColor;
+}
+.theme--dark :is(.xcpcio-workspace, .xcpcio-manage) .button.xc-danger { color: #ff9999; }
+:is(.xcpcio-workspace, .xcpcio-manage) .button.xc-danger:is(:hover,:focus-visible) { background: #bb30301a; }
+.xcpcio-workspace .xc-danger-zone { border-inline-start: 3px solid #c94343; }
+.xcpcio-workspace .xc-danger-zone .button { margin: .5rem .75rem .5rem 0; white-space: normal; }
+.xcpcio-workspace .button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }

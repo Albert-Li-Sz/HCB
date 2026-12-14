@@ -1,0 +1,115 @@
+{% set page_name = 'contest_xcpcio_plus_settings' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/enhanced.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">
+<div class="row xcpcio-workspace xp-page xp-settings" id="xp-settings"><div class="medium-9 columns">
+  <section class="section visible">
+    <div class="section__header"><h1 class="section__title">榜单规则与奖项</h1></div>
+    <div class="section__body"><p>{{ tdoc.title }}</p></div>
+    <footer class="section__footer xp-page-actions">
+      {% if boardEnabled %}<a class="button" href="{{ boardUrl }}">查看榜单</a>
+      <a class="button" href="{{ audienceUrl }}">观众视角</a>{% endif %}
+      <a class="button" href="{{ controlUrl }}#rules">返回工作台</a>
+      <a class="button" href="{{ contestUrl }}">返回比赛</a>
+      {% if resolverUrl %}<a class="button" href="{{ resolverUrl }}">滚榜预演与播放</a>{% endif %}
+      {% if screensUrl %}<a class="button" href="{{ screensUrl }}">大屏</a>{% endif %}
+    </footer>
+  </section>
+  <blockquote id="xp-saved" class="note" role="status" hidden>已保存</blockquote>
+  <blockquote id="xp-restored" class="warn xp-restored" role="status" hidden><span>已恢复上次未保存的设置。</span><button class="button" type="button" id="xp-discard">放弃并重新加载</button></blockquote>
+  <form method="post" id="xp-form">
+    <input type="hidden" name="config" id="xp-payload">
+    <section class="section visible" id="ranking" data-section-view="ranking">
+      <div class="section__header"><h2 class="section__title">奖项与排名规则</h2></div>
+      <div class="section__table-container"><table class="data-table xp-form-table"><tbody>
+        <tr><th scope="row"><label for="xp-tie-break">同分规则</label></th><td><select class="select" id="xp-tie-break">
+          <option value="hydro">Hydro 规则（罚时按秒）</option><option value="icpc">ICPC 区域赛规则（罚时按分钟，再比最后一题通过时间）</option><option value="ccpc">CCPC 规则（罚时按分钟，同题数同用时并列）</option>
+        </select></td></tr>
+        <tr><th scope="row"><label for="xp-medal-basis">奖牌名额</label></th><td><select class="select" id="xp-medal-basis">
+          <option value="count">固定数量</option><option value="ratio">按队伍比例（%）</option><option value="multiple">金牌比例，银铜为金牌倍数</option>
+        </select></td></tr>
+        <tr id="xp-medal-base-field"><th scope="row"><label for="xp-medal-base">比例的分母</label></th><td><select class="select" id="xp-medal-base">
+          <option value="solved">至少过一题的正式队</option><option value="submitted">至少提交一次的正式队</option><option value="registered">全部正式队</option>
+        </select></td></tr>
+        <tr id="xp-medal-rounding-field"><th scope="row"><label for="xp-medal-rounding">取整</label></th><td><select class="select" id="xp-medal-rounding">
+          <option value="tier">各档分别向上取整</option><option value="cumulative">累计向上取整（CCPC）</option>
+        </select></td></tr>
+        <tr><th scope="row">各档名额</th><td><div class="xp-medals" id="xp-default-medals">
+          {% for key, label in [['gold', '金牌'], ['silver', '银牌'], ['bronze', '铜牌']] %}
+          <label><span>{{ label }}</span><input class="textbox" aria-label="{{ label }}数量" data-medal="{{ key }}" type="number" min="0" max="100000" step="1" required></label>
+          {% endfor %}
+        </div></td></tr>
+      </tbody><tbody id="xp-default-award-options"></tbody></table></div>
+    </section>
+    <section class="section visible" id="freeze" data-section-view="freeze">
+      <div class="section__header"><h2 class="section__title">封榜与解封</h2></div>
+      <div class="section__table-container"><table class="data-table xp-form-table"><tbody>
+        <tr><th scope="row"><label for="xp-auto-unfreeze">结束后自动解封（分钟）</label></th><td><input class="textbox" id="xp-auto-unfreeze" type="number" min="0" step="1" placeholder="留空关闭" aria-describedby="xp-unfreeze-hint"><span id="xp-unfreeze-hint" class="xp-muted"></span></td></tr>
+        <tr><th scope="row"><label for="xp-unfreeze-policy">自动解封条件</label></th><td><select class="select" id="xp-unfreeze-policy" aria-describedby="xp-policy-hint"></select><span class="xp-muted" id="xp-policy-hint"></span></td></tr>
+      </tbody></table></div>
+      <footer class="section__footer xp-page-actions"><a class="button" href="{{ controlUrl }}#rules">查看封榜状态与手动解封</a></footer>
+    </section>
+    <section class="section visible" id="board-mode" data-section-view="board-mode">
+      <div class="section__header"><h2 class="section__title">CCPC 新榜单模式</h2></div>
+      <div class="section__table-container"><table class="data-table xp-form-table"><tbody>
+        <tr><th scope="row">题目显示</th><td><label class="checkbox"><input type="checkbox" id="xp-ccpc-board"><span>封榜前隐藏题号</span></label></td></tr>
+        <tr id="xp-ccpc-reveal"><th scope="row">题号公开门槛</th><td><div class="xp-inline-fields">
+          <label class="xp-field">过题达到<input class="textbox" id="xp-ccpc-reveal-value" type="number" min="1" step="1" required></label>
+          <label class="xp-field">单位<select class="select" id="xp-ccpc-reveal-basis"><option value="count">队</option><option value="percent">% 队伍（下取整）</option><option value="min">队或比例，取较小</option></select></label>
+          <label class="xp-field" id="xp-ccpc-reveal-percent-field">比例（%）<input class="textbox" id="xp-ccpc-reveal-percent" type="number" min="1" max="100" step="1" required></label>
+        </div></td></tr>
+        <tr><th scope="row">提交</th><td><label class="checkbox"><input type="checkbox" id="xp-ignore-after-accept"><span>过题后忽略再次提交</span></label></td></tr>
+      </tbody></table></div>
+    </section>
+    <section class="section visible" id="board-access" data-section-view="board-access">
+      <div class="section__header"><h2 class="section__title">公开与访问</h2></div>
+      <div class="section__table-container"><table class="data-table xp-form-table"><tbody>
+        <tr><th scope="row">默认榜单</th><td><label class="checkbox"><input type="checkbox" id="xp-replace-native" {% if not replacementEnabled %}disabled{% endif %}><span>替换 Hydro 原生榜单</span></label>
+          {% if not replacementEnabled %}<span class="supplementary">需启用插件配置 asDefault。</span>{% endif %}</td></tr>
+        <tr><th scope="row">观众权限</th><td><label class="checkbox"><input type="checkbox" id="xp-public-access"><span>公开榜单</span></label>
+          <label class="checkbox"><input type="checkbox" id="xp-show-identity"><span>向所有观众显示学校</span></label></td></tr>
+        <tr id="xp-public-url-wrap" hidden><th scope="row">公开地址</th><td><a class="button" id="xp-public-url" href="{{ publicUrl }}" target="_blank" rel="noopener">打开公开榜单</a> <button class="button" type="button" id="xp-copy-url">复制链接</button></td></tr>
+        <tr id="xp-public-disabled" hidden><th scope="row">公开地址</th><td>尚未公开。</td></tr>
+        <tr><th scope="row">CCS API</th><td><label class="checkbox"><input type="checkbox" id="xp-ccs-api"><span>开放 CCS API</span></label></td></tr>
+        <tr id="xp-ccs-url-wrap" hidden><th scope="row">接口地址</th><td><a class="button" id="xp-ccs-url" href="{{ ccsUrl }}" target="_blank" rel="noopener">打开 CCS API</a> <button class="button" type="button" id="xp-copy-ccs-url">复制链接</button></td></tr>
+        <tr id="xp-ccs-controls" hidden><th scope="row">最终结果</th><td><label class="checkbox"><input type="checkbox" id="xp-ccs-auto-finalize"><span>自动确认 CCS 最终结果</span></label>
+          <button class="button" type="button" id="xp-ccs-finalize">确认 CCS 最终结果</button><span id="xp-ccs-status" class="supplementary" role="status" aria-live="polite"></span></td></tr>
+      </tbody></table></div>
+    </section>
+    <section class="section visible" id="board-awards" data-section-view="board-awards">
+      <div class="section__header"><h2 class="section__title">各榜奖项</h2></div>
+      <div class="section__table-container"><table class="data-table xp-form-table"><thead><tr><th>榜单</th><th>奖项设置</th></tr></thead><tbody id="xp-board-awards"></tbody></table></div>
+    </section>
+    <section class="section visible" id="special-awards" data-section-view="special-awards">
+      <div class="section__header"><h2 class="section__title">特别奖</h2></div>
+      <div class="section__table-container" id="xp-no-specials" hidden><table class="data-table"><thead><tr><th>奖项</th><th>获奖方式</th></tr></thead><tbody><tr><td colspan="2">尚未设置特别奖。</td></tr></tbody></table></div>
+      <div id="xp-specials"></div>
+      <footer class="section__footer xp-page-actions"><button class="button" type="button" id="xp-add-special">＋ 添加特别奖</button></footer>
+    </section>
+    <section class="section visible" id="manual-boards" data-section-view="manual-boards">
+      <div class="section__header"><h2 class="section__title">手动分榜</h2></div>
+      <div class="section__table-container" id="xp-no-boards" hidden>
+        <table class="data-table">
+          <thead><tr><th>手动分榜</th><th>奖项设置</th></tr></thead>
+          <tbody><tr><td>尚未添加手动分榜。</td><td>新增分榜默认不发奖，请在「各榜奖项」中逐榜设置。</td></tr></tbody>
+        </table>
+      </div>
+      <div id="xp-boards"></div>
+      <footer class="section__footer xp-page-actions"><button class="button" type="button" id="xp-add">＋ 添加手动分榜</button><span class="xp-muted" id="xp-add-limit" hidden>最多 50 个新建手动分榜</span></footer>
+    </section>
+    <div class="section visible xc-savebar"><div class="section__body xp-savebar"><button class="button primary" type="submit">保存设置</button><span class="xp-muted" id="xp-save-hint" aria-live="polite">将保存全部分类的修改</span><button hidden class="button" type="button" id="xp-reload">重新加载</button></div></div>
+  </form>
+</div>
+<aside class="medium-3 columns">
+  <nav class="section side visible" aria-label="榜单配置分类" data-section-nav><ul class="menu">
+    {% for key, label in [['ranking', '奖项与排名规则'], ['board-awards', '各榜奖项'], ['special-awards', '特别奖'], ['manual-boards', '分榜管理'], ['freeze', '封榜与解封'], ['board-mode', 'CCPC 榜单模式'], ['board-access', '公开与访问']] %}
+    <li class="menu__item"><a class="menu__link" href="#{{ key }}">{{ label }}</a></li>
+    {% endfor %}
+  </ul></nav>
+</aside>
+</div>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="application/json" id="xp-data">{{ settingsJson | safe }}</script>
+<script type="module" src="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/settings.js"></script>
+{% endblock %}

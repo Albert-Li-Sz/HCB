@@ -1,0 +1,101 @@
+{% set page_name = 'contest_xcpcio_screens' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-screens.css">
+<div class="resolver-config" id="hydro-resolver-config"><div class="row xcpcio-workspace" id="hydro-screens">
+  <div class="columns">
+    <section class="section visible" id="screen-picker">
+      <div class="section__header screen-heading">
+        <div>
+          <h1 class="section__title">大屏画面与链接</h1>
+          <p class="supplementary" id="contest-title"></p>
+        </div>
+        <nav class="screen-actions" aria-label="比赛导航">
+          <a class="button" data-screen-icon="device" href="#screen-devices">大屏设备</a>
+          <a class="button" href="control#screens">返回工作台</a>
+          <a class="button" id="back-link">返回比赛</a>
+        </nav>
+        <div class="screen-tools">
+          <label class="screen-mobile-choice" for="screen-type">选择画面<select class="select" id="screen-type"></select></label>
+          <label for="locale">画面语言<select class="select" id="locale"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
+        </div>
+      </div>
+      <div class="section__body screen-picker-body">
+        <nav id="screen-menu" aria-label="选择画面"></nav>
+        <p id="message" class="resolver-error" role="alert" hidden></p>
+      </div>
+    </section>
+    <div id="screen-panel"></div>
+    <div class="screen-feedback" id="screen-feedback">
+      <span class="resolver-muted" id="save-status" role="status"></span>
+      <button class="button" type="button" id="retry-screen" hidden>重试保存</button>
+      <button class="button" type="button" id="reload-screen" hidden>重新加载</button>
+      <button class="button" type="button" id="fix-screen" hidden></button>
+    </div>
+    <section class="section visible" id="screen-devices">
+      <div class="section__header screen-heading">
+        <h2 class="section__title" data-screen-icon="device">大屏设备</h2>
+        <div class="screen-actions">
+          <a class="button" href="/xcpcio-screen" target="_blank" rel="noopener">打开配对页</a>
+          <button class="button primary" type="button" data-screen-icon="connect" id="screen-connect">连接大屏</button>
+        </div>
+      </div>
+      <div class="section__body">
+        <div id="device-list"></div>
+        <p class="resolver-muted device-empty">尚未连接大屏</p>
+        <p role="status" id="device-status"></p>
+      </div>
+    </section>
+    <section class="section visible xc-danger-zone">
+      <div class="section__body screen-heading">
+        <div>
+          <h2 class="section__title">全部大屏链接管理</h2>
+          <p>重新生成后，所有使用固定链接的大屏都需要更换地址。</p>
+          <span id="reset-status" role="status"></span>
+        </div>
+        <button type="button" class="button xc-danger" id="reset-token">作废并重新生成全部链接</button>
+      </div>
+    </section>
+  </div>
+  <dialog class="dialog withBg" id="device-dialog" aria-labelledby="device-dialog-title">
+    <form id="device-form" class="dialog__content">
+      <div class="dialog__body">
+        <h1 id="device-dialog-title">连接大屏</h1>
+        <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="设备连接设置"><tbody>
+          <tr><th scope="row"><label for="device-code">配对码</label></th><td><input id="device-code" class="textbox" name="code" autocomplete="off" maxlength="7" required></td></tr>
+        </tbody><tbody id="device-initial">
+          <tr><th scope="row"><label for="device-name">名称</label></th><td><input id="device-name" class="textbox" name="name" maxlength="80" required></td></tr>
+          <tr><th scope="row"><label for="device-type">初始画面</label></th><td><select id="device-type" class="select" name="type"></select></td></tr>
+          <tr><th scope="row"><label for="device-board">分榜</label></th><td><select id="device-board" class="select" name="boardId"></select></td></tr>
+        </tbody></table></div>
+        <p id="device-error" role="alert"></p>
+      </div>
+      <div class="dialog__action"><button class="button" type="button" id="device-cancel">取消</button><button class="button primary" type="submit">确认连接</button></div>
+    </form>
+  </dialog>
+  <dialog class="dialog withBg" id="device-thumb-dialog" aria-labelledby="device-thumb-title">
+    <form method="dialog" class="dialog__content">
+      <div class="screen-preview-header"><h1 id="device-thumb-title"></h1><div class="dialog__action"><button class="button">关闭</button></div></div>
+      <div class="dialog__body"><div id="device-thumb-large" class="device-thumb-large"></div></div>
+    </form>
+  </dialog>
+  <dialog class="dialog withBg" id="screen-preview" aria-labelledby="preview-title">
+    <form method="dialog" class="dialog__content">
+      <div class="screen-preview-header"><h1 id="preview-title"></h1><div class="dialog__action"><button class="button">关闭</button></div></div>
+      <div class="dialog__body"><iframe id="screen-preview-frame" title="大屏预览" allowfullscreen></iframe></div>
+    </form>
+  </dialog>
+  <dialog class="dialog withBg" id="reset-confirm" aria-labelledby="reset-title">
+    <form method="dialog" class="dialog__content">
+      <div class="dialog__body">
+        <h1 id="reset-title">作废全部大屏链接</h1>
+        <p>通过固定链接打开的大屏需要换用新链接。确定继续？</p>
+      </div>
+      <div class="dialog__action"><button class="button" value="cancel">取消</button><button class="button primary" value="confirm">作废并重新生成</button></div>
+    </form>
+  </dialog>
+</div></div>
+<script type="application/json" id="screens-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-screens.js"></script>
+{% endblock %}

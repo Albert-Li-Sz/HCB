@@ -1,0 +1,15 @@
+services:
+  reactions:
+    build: .
+    image: reactions-generator-hydro:1.4.3
+    restart: unless-stopped
+    secrets:
+      - hydro_media_env
+    volumes:
+      - ./out:/app/out
+    command:
+      - all
+      - --hydro-upload
+secrets:
+  hydro_media_env:
+    file: ./.env

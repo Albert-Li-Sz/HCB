@@ -1,0 +1,11 @@
+#clarification-desk [hidden] { display: none !important; }
+#clarification-desk .data-table { table-layout: auto; }
+#clarification-desk .data-table td { white-space: normal; overflow-wrap: anywhere; }
+#clarification-desk .data-table td:last-child { white-space: nowrap; overflow-wrap: normal; }
+#clarification-desk .data-table .button { white-space: nowrap; }
+#desk-queue .desk-preview { max-width: 25rem; }
+#clarification-desk .desk-summary > button { margin-top: .75rem; }
+#clarification-desk #desk-freeze-state { margin: .75rem 0; }
+#clarification-desk textarea.textbox { height: auto; resize: vertical; }
+#clarification-desk .richmedia { overflow-wrap: anywhere; overflow-x: auto; }
+#clarification-desk #desk-existing-reply, #clarification-desk #desk-reply { margin-top: 1rem; }

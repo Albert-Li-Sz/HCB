@@ -1,0 +1,54 @@
+{% set page_name = 'contest_xcpcio_monitor' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-monitor.css">
+<div class="row resolver-config xcpcio-workspace" id="hydro-resolver-config">
+  <div class="medium-9 columns" id="hydro-monitor">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">评测队列与监控</h1></div>
+      <div class="section__body">
+        <p><span id="contest-title"></span> <span id="updated" class="supplementary" role="status">加载中…</span></p>
+        <ul class="typo" id="alerts" aria-live="polite"></ul>
+        <div class="section__table-container"><table class="data-table" aria-label="评测概况"><thead><tr><th scope="col">项目</th><th scope="col">数值</th><th scope="col">统计范围</th></tr></thead><tbody id="cards"></tbody></table></div>
+      </div>
+    </section>
+    <section class="section visible" id="equipment" data-section-view="equipment">
+      <div class="section__header"><h2 class="section__title">评测机</h2></div>
+      <ul id="machines"></ul>
+    </section>
+    <section class="section visible" id="queue" data-section-view="queue">
+      <div class="section__header"><h2 class="section__title">正在评测</h2></div>
+      <div class="section__table-container"><table class="data-table"><thead><tr><th>评测机</th><th>提交</th><th>队伍</th><th>题目</th><th>语言</th><th>状态</th><th>测试点</th><th>已用时</th></tr></thead><tbody id="live"></tbody></table></div>
+    </section>
+    <section class="section visible" id="completed" data-section-view="completed">
+      <div class="section__header"><h2 class="section__title">最近完成</h2></div>
+      <div class="section__table-container"><table class="data-table"><thead><tr><th>完成于</th><th>评测机</th><th>提交</th><th>队伍</th><th>题目</th><th>语言</th><th>结果</th><th>评测用时</th><th>运行时间</th><th>内存</th></tr></thead><tbody id="finished"></tbody></table></div>
+    </section>
+    <section class="section visible" data-section-view="queue">
+      <div class="section__header"><h2 class="section__title">本场待评测提交</h2></div>
+      <div class="section__table-container"><table class="data-table"><thead><tr><th>提交</th><th>队伍</th><th>题目</th><th>语言</th><th>状态</th><th>已等待</th></tr></thead><tbody id="pending"></tbody></table></div>
+    </section>
+    <section class="section visible" id="errors" data-section-view="errors">
+      <div class="section__header"><h2 class="section__title">本场系统错误</h2></div>
+      <div class="section__table-container"><table class="data-table"><thead><tr><th>提交</th><th>队伍</th><th>题目</th><th>语言</th></tr></thead><tbody id="system-errors"></tbody></table></div>
+    </section>
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" aria-label="评测监控分类" data-section-nav>
+      <ul class="menu">
+        <li class="menu__item"><a class="menu__link" href="#equipment">评测机</a></li>
+        <li class="menu__item"><a class="menu__link" href="#queue">评测队列</a></li>
+        <li class="menu__item"><a class="menu__link" href="#completed">最近完成</a></li>
+        <li class="menu__item"><a class="menu__link" href="#errors">系统错误</a></li>
+        <li class="menu__seperator"></li>
+        <li class="menu__item"><a class="menu__link" href="control#jury">返回工作台</a></li>
+        <li class="menu__item"><a class="menu__link" id="back-link">返回比赛</a></li>
+      </ul>
+    </nav>
+  </aside>
+</div>
+<script type="application/json" id="monitor-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-monitor.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+{% endblock %}

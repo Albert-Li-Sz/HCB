@@ -1,0 +1,10 @@
+.ceremony-script .ceremony-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem 1rem; }
+.ceremony-script .ceremony-actions .button { margin:0; }
+.ceremony-script .ceremony-table { overflow-x:auto; }
+.ceremony-script .data-table { width:100%; }
+@media print {
+  .ceremony-script .ceremony-actions, .ceremony-script aside, .nav, .footer, header, footer { display:none !important; }
+  .ceremony-script > .columns { width:100%; }
+  .ceremony-script .ceremony-table { overflow:visible; }
+  .ceremony-script .ceremony-step { break-inside:avoid; }
+}

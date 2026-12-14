@@ -1,0 +1,45 @@
+{% set page_name = 'contest_xcpcio_presence' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-presence.css">
+<div class="row resolver-config xcpcio-workspace" id="hydro-resolver-config">
+  <div class="medium-9 columns" id="hydro-presence">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">机位签到与监控</h1></div>
+      <div class="section__body"><p><span id="contest-title"></span> <span class="supplementary" id="updated" role="status">加载中…</span></p><div class="section__table-container"><table class="data-table" aria-label="机位状态"><thead><tr><th scope="col">状态</th><th scope="col">队伍数</th></tr></thead><tbody id="counts"></tbody></table></div></div>
+    </section>
+    <div id="seats" data-section-view="seats"><div id="map"></div></div>
+    <section class="section visible" data-section-view="seats">
+      <div class="section__header"><h2 class="section__title">告警</h2></div>
+      <div class="section__table-container"><table class="data-table" aria-label="机位告警"><thead><tr><th scope="col">座位与队伍</th><th scope="col">告警</th><th scope="col">操作</th></tr></thead><tbody id="alerts"></tbody></table></div>
+      <div class="section__body"><button class="button" type="button" id="sound" aria-pressed="false">声音</button></div>
+    </section>
+    <section class="section visible" id="collection" data-section-view="collection">
+      <div class="section__header"><h2 class="section__title">IP 收集设置</h2></div>
+      <form class="section__body" id="collect-config">
+<div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="收集设置"><tbody>
+        <tr><th scope="row">IP 收集</th><td><label class="checkbox"><input type="checkbox" id="collect-enabled"> 开启 IP 收集</label></td></tr>
+        <tr><th scope="row"><label for="collect-networks">允许网段</label></th><td><input class="textbox" id="collect-networks" placeholder="192.168.1.0/24" maxlength="4096"></td></tr>
+      </tbody></table></div>
+        <p id="collect-status" class="supplementary" role="status"></p>
+        <div class="resolver-actions"><button class="button primary" type="submit">保存收集设置</button><a class="button" id="collect-link" target="_blank" rel="noreferrer" hidden>打开登记页</a></div>
+      </form>
+    </section>
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" aria-label="机位监控分类" data-section-nav>
+      <ul class="menu">
+        <li class="menu__item"><a class="menu__link" href="#seats">机位与告警</a></li>
+        <li class="menu__item"><a class="menu__link" href="#collection">收集机位 IP</a></li>
+        <li class="menu__seperator"></li>
+        <li class="menu__item"><a class="menu__link" href="control#venue">返回工作台</a></li>
+        <li class="menu__item"><a class="menu__link" id="back-link">返回比赛</a></li>
+      </ul>
+    </nav>
+  </aside>
+</div>
+<script type="application/json" id="presence-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-presence.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+{% endblock %}

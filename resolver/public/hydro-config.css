@@ -1,0 +1,102 @@
+@import "./hydro-ui.css";
+/* HydroXCPCIO configuration uses Hydro's own sections, forms and buttons. */
+#hydro-resolver-config [hidden] { display: none !important; }
+#hydro-resolver-config .resolver-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+#hydro-resolver-config .resolver-heading > div { min-width:0; }
+#hydro-resolver-config .resolver-heading .button { margin:0; flex:none; white-space:nowrap; }
+/* Hydro's own disabled buttons look almost the same as live ones; make the difference plain. */
+#hydro-resolver-config .button:disabled, #hydro-resolver-config .button[disabled] { opacity:.4; cursor:not-allowed; }
+#hydro-resolver-config .resolver-muted { color:inherit; opacity:.65; font-size:13px; line-height:1.6; }
+#hydro-resolver-config .resolver-fields { display:grid; gap:16px; margin-bottom:16px; }
+#hydro-resolver-config .resolver-two { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#hydro-resolver-config .resolver-three { grid-template-columns:repeat(3,minmax(0,1fr)); }
+#hydro-resolver-config .resolver-fields label { display:block; line-height:1.8; }
+#hydro-resolver-config .resolver-fields .select,
+#hydro-resolver-config .resolver-fields .textbox { width:100%; display:block; margin:4px 0 8px; }
+#hydro-resolver-config .resolver-checks { display:flex; flex-wrap:wrap; gap:16px 28px; }
+#hydro-resolver-config .resolver-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-bottom:16px; }
+#hydro-resolver-config .resolver-stats strong { display:block; font-size:24px; line-height:1.4; font-weight:500; }
+#hydro-resolver-config .resolver-stats span { font-size:13px; opacity:.65; }
+#hydro-resolver-config .resolver-notice { padding:10px 14px; border-left:3px solid #e3a836; background:#e3a83614; }
+#hydro-resolver-config .resolver-error,
+#hydro-resolver-config [data-state="error"] { color:#d74747; }
+#hydro-resolver-config .resolver-preview { width:100%; aspect-ratio:16/9; background:#000; }
+#hydro-resolver-config .resolver-preview canvas { display:block; width:100%; height:100%; object-fit:contain; }
+#hydro-resolver-config .resolver-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:16px; }
+#hydro-resolver-config .section__footer.resolver-actions { margin-top:0; }
+#hydro-resolver-config .resolver-actions .button { margin:0; }
+#hydro-resolver-config .resolver-session-table { overflow-x:auto; }
+#hydro-resolver-config.resolver-config .data-table { table-layout:auto; }
+#hydro-resolver-config .resolver-session-table .resolver-actions { flex-wrap:nowrap; margin:0; }
+#hydro-resolver-config .resolver-session-table .button { flex:none; white-space:nowrap; }
+#hydro-resolver-config .resolver-session { display:flex; align-items:center; gap:12px; padding:12px 0; }
+#hydro-resolver-config .resolver-session + .resolver-session { border-top:1px solid #8883; }
+#hydro-resolver-config .resolver-session-info { flex:1; min-width:0; }
+#hydro-resolver-config .resolver-session-info strong,
+#hydro-resolver-config .resolver-session-info small { display:block; line-height:1.7; }
+#hydro-resolver-config .resolver-session-info small { opacity:.65; }
+#hydro-resolver-config .resolver-session .button { margin:0; white-space:nowrap; }
+@media (max-width:640px) {
+  #hydro-resolver-config .resolver-fields { grid-template-columns:1fr; }
+  #hydro-resolver-config .resolver-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #hydro-resolver-config .resolver-session { flex-wrap:wrap; }
+  #hydro-resolver-config .resolver-session-info { flex-basis:100%; }
+}
+#hydro-resolver-config label.checkbox { display:inline-flex !important; align-items:center; gap:8px; margin-inline-end:1rem !important; }
+#hydro-resolver-config label.checkbox input { display:inline-block; margin:0 !important; flex:none; }
+#hydro-resolver-config dialog:not(.dialog) { border:0; padding:24px; max-width:calc(100vw - 32px); background:#fff; color:inherit; box-shadow:0 4px 24px #0003; }
+#hydro-resolver-config dialog:not(.dialog)::backdrop { background:#0008; }
+#hydro-resolver-config dialog:not(.dialog) h2 { font-size:18px; margin-bottom:16px; }
+.theme--dark #hydro-resolver-config dialog:not(.dialog) { background:#323334; color:#ddd; }
+/* Retain showModal(), focus trapping and Escape while using the installed Hydro dialog theme. */
+:where(#hydro-resolver-config) dialog.dialog {
+  inset: 0; margin: auto; padding: 0; width: fit-content; height: fit-content;
+  max-width: calc(100vw - 2rem); max-height: calc(100vh - 2rem);
+  opacity: 1; overflow: visible; border: 0; background: transparent; color: inherit;
+}
+#hydro-resolver-config dialog.dialog[open] { display: block; }
+#hydro-resolver-config dialog.dialog::backdrop { background: rgba(240,240,240,.6); }
+.theme--dark #hydro-resolver-config dialog.dialog::backdrop { background: rgba(31,31,31,.6); }
+#hydro-resolver-config dialog.dialog .dialog__content {
+  min-width: min(31.25rem, calc(100vw - 2rem)); max-width: min(56.25rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem); overflow: auto;
+}
+#hydro-resolver-config dialog.dialog .dialog__action { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+#hydro-resolver-config dialog.dialog .dialog__action .button { margin: 0; }
+#hydro-resolver-config dialog.dialog .dialog__action .manage-spacer { flex: 1; }
+#hydro-resolver-config :is(#screen-preview, #device-thumb-dialog) .dialog__content { max-width: none; min-width: 0; padding: 24px; }
+#hydro-resolver-config :is(#screen-preview, #device-thumb-dialog) .dialog__body { min-height: 0; margin: 0; }
+#hydro-resolver-config :is(#screen-preview, #device-thumb-dialog) .screen-preview-header { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+#hydro-resolver-config :is(#screen-preview, #device-thumb-dialog) .screen-preview-header h1 { font-size: 1.6rem; }
+
+#hydro-resolver-config .xc-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .45rem; }
+#hydro-resolver-config :is(button, input, select, textarea) { font-family: inherit; }
+@media (max-width: 600px) {
+    #hydro-resolver-config .resolver-heading { align-items: flex-start; flex-wrap: wrap; gap: .6rem; }
+    #hydro-resolver-config .xc-actions { justify-content: flex-start; }
+}
+
+.resolver-photo-teams { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 20rem),1fr)); gap:0 1rem; max-height:28rem; overflow:auto; }
+#team-photos .button:has(.resolver-file-input) { position:relative; }
+#team-photos .button:focus-within { outline:2px solid currentColor; outline-offset:2px; }
+.resolver-file-input { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+#hydro-resolver-config .resolver-photo-crop { display:block; max-width:100%; cursor:move; touch-action:none; }
+#hydro-resolver-config .resolver-photo-crop:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+#hydro-resolver-config .resolver-perspective { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr)); gap:0 1rem; margin-top:12px; }
+#hydro-resolver-config .resolver-perspective button[hidden] { display:none; }
+#hydro-resolver-config #perspective-search { width:100%; max-width:24rem; }
+
+#hydro-resolver-config .resolver-stats-table td { padding: .5rem; text-align: center; white-space: normal; }
+#hydro-resolver-config .resolver-stats-table strong { padding-inline-start: .5em; font-size: 1.1rem; }
+#hydro-resolver-config .resolver-photo-filter {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block-end: .8rem;
+}
+#hydro-resolver-config .resolver-photo-filter :is(input, label) { margin: 0; }
+#hydro-resolver-config #photo-search { width: min(100%, 21rem); }
+#hydro-resolver-config #preview-summary { flex: 1 1 12rem; overflow-wrap: anywhere; }
+#hydro-resolver-config #preview-status:not(:empty) { margin-bottom: .7rem; }
+@media (max-width: 760px) {
+  #hydro-resolver-config .resolver-stats-table tr { display: grid; grid-template-columns: 1fr 1fr; }
+  #hydro-resolver-config .resolver-stats-table td { font-size: .85rem; padding: .2rem; }
+  #hydro-resolver-config .resolver-stats-table tbody { display: block; }
+}

@@ -1,0 +1,127 @@
+{% set page_name = 'contest_xcpcio_clarification_desk' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/clarification-desk.css">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">
+<div class="row xcpcio-workspace" id="clarification-desk">
+
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">答疑与公告</h1></div>
+      <div class="section__body desk-summary">
+        <p><span id="desk-title"></span><span id="desk-viewer"></span> <span id="desk-status" class="supplementary" role="status">加载中…</span></p>
+        <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="答疑概况"><tbody>
+        <tr><th scope="row">待回复</th><td><strong id="desk-pending-count">—</strong></td></tr>
+        <tr><th scope="row">已回复</th><td><strong id="desk-answered-count">—</strong></td></tr>
+        <tr><th scope="row">平均响应时间</th><td><strong id="desk-response">—</strong></td></tr>
+      </tbody></table></div>
+        <button class="rounded button" id="desk-sound" aria-pressed="false" type="button">开启提示音</button>
+      </div>
+    </section>
+    <div id="desk-questions">
+      <section class="section visible">
+        <div class="section__header"><h2 class="section__title" id="desk-queue-title">待回复</h2></div>
+        <div class="section__table-container" id="desk-subject-label"><table class="data-table xcpcio-detail-table" aria-label="提问筛选"><tbody>
+          <tr><th scope="row"><label for="desk-subject">分类</label></th><td><select id="desk-subject" class="select"></select></td></tr>
+        </tbody></table></div>
+        <div class="section__table-container"><table class="data-table" aria-label="提问"><thead><tr><th scope="col">分类与队伍</th><th scope="col">提问</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody id="desk-queue"></tbody></table></div>
+      </section>
+      <section class="section visible" aria-label="提问详情">
+        <div class="section__header"><h2 id="desk-question-title" class="section__title">提问详情</h2></div>
+        <div class="section__body">
+          <p class="supplementary" id="desk-no-selection">请选择一条提问。</p>
+          <div id="desk-question-detail" hidden>
+            <p class="supplementary" id="desk-question-meta"></p>
+            <div class="typo richmedia" id="desk-question-text"></div>
+            <div id="desk-existing-reply" hidden>
+              <h3>裁判回复</h3>
+              <div class="typo richmedia" id="desk-existing-text"></div>
+            </div>
+            <form id="desk-reply" hidden>
+              <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="处理提问"><tbody>
+                <tr><th scope="row">认领</th><td><button class="button" type="button" id="desk-claim">标记处理中</button> <button class="button" type="button" id="desk-release" hidden>释放认领</button></td></tr>
+                <tr><th scope="row"><label for="desk-preset">套用回复模板</label></th><td><select class="select" id="desk-preset"></select></td></tr>
+                <tr><th scope="row"><label for="desk-reply-text">私下回复（Markdown）</label></th><td><textarea class="textbox" id="desk-reply-text" rows="4" maxlength="2000" required></textarea></td></tr>
+                <tr><th scope="row">公告</th><td><label><input type="checkbox" id="desk-public"> 同时向全体发布公告</label></td></tr>
+              </tbody><tbody id="desk-public-fields" hidden>
+                <tr><th scope="row"><label for="desk-public-text">公开公告内容</label></th><td><textarea class="textbox" id="desk-public-text" rows="3" maxlength="2000" aria-describedby="desk-public-hint"></textarea>
+                  <small class="supplementary" id="desk-public-hint">请省略队名和私下提问原文。</small></td></tr>
+                <tr id="desk-public-live-label" hidden><th scope="row">直播</th><td><label><input type="checkbox" id="desk-public-live"> 同时推送至直播滚动条（5 分钟）</label></td></tr>
+              </tbody></table></div>
+              <button class="rounded primary button" type="submit" id="desk-send">发送回复</button>
+              <span class="supplementary" id="desk-draft" hidden>本页已保留此提问的草稿</span>
+            </form>
+          </div>
+        </div>
+      </section>
+      <section class="section visible"><details class="section__body">
+        <summary>各分类的提问数</summary><div class="section__table-container"><table class="data-table" aria-label="提问统计"><thead><tr><th scope="col">分类</th><th scope="col">提问数</th></tr></thead><tbody id="desk-count-by-subject"></tbody></table></div>
+      </details></section>
+    </div>
+    <div id="desk-announcements" hidden>
+      {% if manager %}
+      <section class="section visible">
+        <div class="section__header"><h2 class="section__title">发布全体公告</h2></div>
+        <form id="desk-announcement-form" class="section__body">
+<div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="发布公告"><tbody>
+        <tr><th scope="row"><label for="desk-announcement-subject">公告分类</label></th><td><select class="select" id="desk-announcement-subject"></select></td></tr>
+        <tr><th scope="row"><label for="desk-announcement-preset">公告模板</label></th><td><select class="select" id="desk-announcement-preset"></select></td></tr>
+        <tr><th scope="row"><label for="desk-announcement-text">公告内容（Markdown）</label></th><td><textarea class="textbox" id="desk-announcement-text" rows="4" maxlength="2000" required></textarea></td></tr>
+        <tr id="desk-announcement-live-label" hidden><th scope="row">直播</th><td><label><input type="checkbox" id="desk-announcement-live"> 同时推送至直播滚动条（5 分钟）</label></td></tr>
+      </tbody></table></div>
+          <button class="rounded primary button" type="submit">向全体发布</button>
+        </form>
+      </section>
+      {% endif %}
+      <section class="section visible">
+        <div class="section__header"><h2 class="section__title">已发布公告</h2></div>
+        <div class="section__table-container"><table class="data-table" aria-label="已发布公告"><thead><tr><th scope="col">分类</th><th scope="col">发布时间</th><th scope="col">公告内容</th></tr></thead><tbody id="desk-announcement-history"></tbody></table></div>
+      </section>
+    </div>
+    {% if manager %}
+    <div id="desk-settings" hidden>
+      <section class="section visible">
+        <div class="section__header"><h2 class="section__title">回复模板与封榜提醒</h2></div>
+        <form id="desk-settings-form" class="section__body">
+          <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="答疑设置"><tbody>
+        <tr><th scope="row"><label for="desk-reply-templates">回复模板（每行一条）</label></th><td><textarea class="textbox" id="desk-reply-templates" rows="6" maxlength="5020"></textarea></td></tr>
+        <tr><th scope="row"><label for="desk-freeze-minutes">封榜前提醒（分钟）</label></th><td><input class="textbox" type="number" id="desk-freeze-minutes" min="0" max="120" required aria-describedby="desk-freeze-off"><small id="desk-freeze-off">0 为关闭</small></td></tr>
+      </tbody></table></div>
+          <p class="supplementary" id="desk-freeze-state"></p>
+          <button class="rounded primary button" type="submit">保存设置</button>
+        </form>
+      </section>
+      <section class="section visible">
+        <div class="section__header"><h2 class="section__title">答疑员链接</h2></div>
+        <form id="desk-links-form" class="section__body">
+<div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="委派答疑员"><tbody>
+        <tr><th scope="row"><label for="desk-link-name">名称</label></th><td><input class="textbox" id="desk-link-name" maxlength="60" required></td></tr>
+        <tr><th scope="row"><label for="desk-link-subject">负责题目</label></th><td><select class="select" id="desk-link-subject" required></select></td></tr>
+      </tbody></table></div>
+          <button class="rounded primary button" type="submit">生成答疑员链接</button>
+        </form>
+        <div class="section__table-container"><table class="data-table" aria-label="答疑员链接"><thead><tr><th scope="col">答疑员</th><th scope="col">负责题目</th><th scope="col">操作</th></tr></thead><tbody id="desk-link-list"></tbody></table></div>
+      </section>
+    </div>
+    {% endif %}
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" aria-label="答疑台视图">
+      <ul class="menu">
+        <li class="menu__item"><button class="menu__link active" type="button" data-desk-tab="pending" aria-pressed="true">待回复</button></li>
+        <li class="menu__item"><button class="menu__link" type="button" data-desk-tab="answered" aria-pressed="false">已回复</button></li>
+        <li class="menu__item"><button class="menu__link" type="button" data-desk-tab="announcements" aria-pressed="false">公告</button></li>
+        {% if manager %}<li class="menu__item"><button class="menu__link" type="button" data-desk-tab="settings" aria-pressed="false">设置</button></li>{% endif %}
+        <li class="menu__seperator"></li>
+        {% if manager %}
+        <li class="menu__item"><a class="menu__link" href="control#jury">返回工作台</a></li>
+        <li class="menu__item"><a class="menu__link" id="desk-native">原生答疑</a></li>
+        {% endif %}
+        <li class="menu__item"><a class="menu__link" id="desk-back">返回比赛</a></li>
+      </ul>
+    </nav>
+  </aside>
+</div>
+<script type="application/json" id="clarification-desk-runtime">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/clarification-desk.js"></script>
+{% endblock %}

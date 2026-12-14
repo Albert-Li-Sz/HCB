@@ -1,0 +1,110 @@
+.rx-tools,
+.rx-actions,
+.rx-fields {
+    display: flex;
+    gap: 0.65rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.rx-tools,
+.rx-actions,
+.rx-fields {
+    margin: 0.65rem 0;
+}
+.rx-fields label,
+.rx-tools label,
+.rx-editor label {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.9rem;
+}
+.rx-row {
+    display: grid;
+    grid-template-columns: minmax(11rem, 1.4fr) minmax(8rem, 1fr) auto;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.6rem 0.2rem;
+    border-bottom: 1px solid #dfe5ea;
+}
+.rx-row small {
+    display: block;
+    opacity: .75;
+}
+.rx-row button,
+.rx-row a {
+    margin: 0.12rem 0.22rem;
+}
+.rx-code {
+    white-space: pre-wrap;
+    word-break: break-all;
+    padding: 0.85rem;
+    background: transparent;
+    border-radius: 0.3rem;
+}
+.rx-error {
+    color: #ac2828;
+}
+#rx-status {
+    margin: 0.5rem 0;
+}
+.rx-table { overflow-x: auto; }
+.rx-table .data-table { table-layout: auto; }
+.rx-table small, #rx-root .data-table small { display: block; opacity: .75; }
+.rx-tools { align-items: end; }
+.rx-tools :is(.button, .select, .textbox), .rx-actions .button { margin: 0; }
+.rx-fields :is(.textbox, .select), .rx-editor :is(.textbox, .select) { max-width: 100%; }
+.rx-dialog {
+    max-width: min(840px, 94vw);
+    width: 100%;
+    box-sizing: border-box;
+    padding: 1rem;
+}
+.rx-dialog::backdrop {
+    background: #0a141ed6;
+}
+.rx-dialog video {
+    width: 100%;
+    max-height: 64vh;
+    background: #0d1620;
+}
+.rx-dialog .rx-actions {
+    justify-content: flex-end;
+}
+
+#rx-status:empty { display: none; }
+.rx-more summary { cursor: pointer; }
+.rx-empty { text-align: center; padding: 2.5rem 1rem; opacity: .8; }
+.rx-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin: 0 0 1rem; border-bottom: 1px solid #b2bfcb50; padding-bottom: 1rem; }
+.rx-metrics dt { font-size: .85em; opacity: .8; }
+.rx-metrics dd { margin: .2rem 0 0; font-size: 1.4em; }
+.rx-fields, .rx-editor-controls { display: grid; gap: 1rem; }
+.rx-fields { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+.rx-editor { display: grid; gap: clamp(1rem, 2.5vw, 2rem); grid-template-columns: minmax(15rem, .85fr) minmax(0, 1.35fr); align-items: start; }
+.rx-editor > * { min-width: 0; }
+.rx-editor input[type="file"] { max-width: 100%; }
+.rx-preview { display: grid; place-items: center; gap: .6rem; margin: 0; background: #858f9916; padding: 1.1rem; }
+.rx-frame { position: relative; background: white; overflow: hidden; box-shadow: 0 1px 8px #13243a22; }
+.rx-portrait { aspect-ratio: 9/16; width: min(100%, 27vh, 20rem); }
+.rx-landscape { aspect-ratio: 16/9; width: 100%; }
+.rx-frame video { display: block; width: 100%; height: 100%; }
+.rx-artwork { position: absolute; left: 0; top: 90%; width: 100%; height: 10%; object-fit: cover; background: white; }
+.rx-artwork[hidden] { display: none; }
+.rx-preview figcaption { display: flex; align-items: center; gap: 1rem; }
+.rx-editor-controls fieldset { min-width: 0; margin: 0; padding: .6rem 0 0; border: 0; border-top: 1px solid #b2bfcb60; }
+.rx-editor-controls legend { padding: 0 .6rem 0 0; font-weight: 600; }
+.rx-editor-controls fieldset > label { display: flex; margin: .5rem 0; }
+.rx-fields label.rx-check, .rx-editor label.rx-check, .rx-editor-controls .rx-check { display: inline-flex; flex-direction: row; align-items: center; gap: .5em; }
+.rx-editor button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 960px) {
+    .rx-editor { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+    .rx-row { grid-template-columns: 1fr; }
+    .rx-metrics { grid-template-columns: repeat(2, 1fr); }
+    .rx-tools { align-items: end; }
+}
+
+.rx-filter-fields label, .rx-filter-fields .select { display: block; width: 100%; }
+.reactions-page .section__footer { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.reactions-page .section__footer :is(.button, .rx-actions) { margin: 0; }

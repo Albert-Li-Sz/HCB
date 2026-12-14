@@ -1,0 +1,7 @@
+#hydro-presence .presence-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: .4rem; }
+#hydro-presence .presence-seat { display: grid; gap: .2rem; margin: 0; padding: .5rem; text-align: left; height: auto; white-space: normal; line-height: 1.4; overflow-wrap: anywhere; }
+#hydro-presence .menu__link { width: 100%; text-align: left; white-space: normal; }
+#hydro-presence .menu__link .supplementary { display: block; margin-top: .25rem; line-height: 1.4; }
+.presence-dialog { width: min(28rem, 94vw); }
+#hydro-presence #collect-config .textbox { max-width: 32rem; }
+#hydro-presence #collect-config [hidden] { display: none; }

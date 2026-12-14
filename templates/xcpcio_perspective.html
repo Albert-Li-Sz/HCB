@@ -1,0 +1,36 @@
+{% set page_name = 'contest_xcpcio_perspective' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
+<div class="row resolver-config xcpcio-workspace" id="hydro-resolver-config">
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <div class="section__header"><h1 class="section__title">选手视角</h1></div>
+      <div class="section__body"><p>{{ tdoc.title }}</p></div>
+    </section>
+    <section class="section visible">
+      <div class="section__header"><h2 class="section__title">选择队伍</h2></div>
+      <div class="section__body">
+        <label for="perspective-search">按队名、学校或 UID 查找</label>
+        <input class="textbox" type="search" id="perspective-search" autocomplete="off">
+      </div>
+      <form method="post" id="perspective-teams" class="section__body no-padding">
+        <table class="data-table"><thead><tr><th scope="col">队伍</th><th scope="col">学校</th><th scope="col">操作</th></tr></thead><tbody></tbody></table>
+        <p class="section__body supplementary" id="perspective-empty" role="status" hidden>没有匹配的队伍</p>
+      </form>
+    </section>
+  </div>
+  <aside class="medium-3 columns">
+      <nav class="section side visible" aria-label="比赛导航">
+        <div class="section__header"><h2 class="section__title">比赛导航</h2></div>
+        <ul class="menu">
+          <li class="menu__item"><a class="menu__link" href="{{ contestUrl }}/scoreboard/xcpcio-plus">增强榜</a></li>
+          <li class="menu__item"><a class="menu__link" href="{{ contestUrl }}/control#work">返回工作台</a></li>
+        <li class="menu__item"><a class="menu__link" href="{{ contestUrl }}">返回比赛</a></li>
+        </ul>
+      </nav>
+  </aside>
+</div>
+<script id="perspective-runtime" type="application/json">{{ runtimeJson | safe }}</script>
+<script type="module" src="{{ codeBase }}/js/hydro-perspective.js"></script>
+{% endblock %}

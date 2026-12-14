@@ -1,0 +1,108 @@
+{% set page_name = 'contest_resolver_play' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-play.css">
+<div class="row"><div class="medium-12 columns">
+  <section class="section visible"><div class="section__header resolver-page-heading"><h1 class="section__title">{{ tdoc.title }} · 滚榜</h1><div><button id="btn-cast" type="button" class="rounded button">投到观众屏</button> <a id="audience-link" class="rounded button" hidden target="_blank" rel="noopener">打开观众屏</a> {% if scriptUrl %}<a class="rounded button" href="{{ scriptUrl }}" target="_blank" rel="noopener">颁奖台本</a> {% endif %} <a class="rounded button" href="{{ configUrl }}">返回滚榜配置</a></div></div></section>
+  <section class="section visible is-loading" id="hydro-resolver-player" tabindex="-1">
+    <div id="resolver-rehearsal" class="warn resolver-rehearsal" hidden>仅供彩排</div>
+    <script id="resolver-runtime" type="application/json">{{ runtimeJson | safe }}</script>
+    <script>document.getElementById("resolver-rehearsal").hidden = !JSON.parse(document.getElementById("resolver-runtime").textContent).rehearsal;</script>
+    <div class="resolver-viewport"><div id="stage" aria-label="Resolver 滚榜画面">
+      <canvas id="screen" width="2560" height="1440"></canvas>
+    </div>
+
+    <div id="loading" class="overlay">
+      <div class="section visible section__body loader-card">
+
+        <div>
+          <h2 class="section__title">正在准备滚榜</h2>
+          <p>加载比赛数据与解析步骤…</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="error" class="overlay" hidden>
+      <div class="section visible section__body loader-card">
+
+        <div>
+          <h2 class="section__title">无法开始滚榜</h2>
+          <p id="error-message">滚榜会话不存在或服务器未启动。</p>
+          <a class="text-link" href="{{ configUrl }}">← 返回配置中心</a>
+        </div>
+      </div>
+    </div>
+
+    </div>
+    <div id="hud" class="section__body hud" hidden>
+      <div class="hud-left">
+
+        <span id="hud-contest" class="hud-title">Resolver</span>
+        <span id="hud-step" class="supplementary">准备中</span>
+      </div>
+      <div class="hud-right">
+        <span id="hud-connection" class="supplementary" role="status" aria-live="polite">进度已保存</span><span id="hud-media" class="supplementary" hidden></span>
+        <span id="hud-preview" class="supplementary" hidden>配置预览</span>
+        <span id="hud-speed" class="supplementary">手动</span>
+        <span id="hud-step-count" class="hud-count">0 / 0</span>
+      </div>
+      <progress id="progress-bar" value="0" max="1" aria-label="滚榜进度"></progress>
+    </div>
+
+    <div id="controls-wrap" class="section__body">
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+      <div id="controls" class="controls" role="toolbar" aria-label="滚榜控制">
+        <button id="btn-restart" disabled class="rounded button" type="button" title="回到开头（Home / 0，需确认）" aria-label="回到开头">回到开头</button>
+        <button id="btn-prev" disabled class="rounded button" type="button" title="上一步（双按右键 / ← / PageUp / R / B）" aria-label="上一步">上一步</button>
+        <button id="btn-next" disabled class="rounded button" type="button" title="下一步（点击 / → / PageDown / 空格）" aria-label="下一步">下一步</button>
+
+        <button id="btn-award" class="rounded button" type="button" title="推进到下一奖区（J）">下一奖区</button>
+        <button id="btn-fast" class="rounded button" type="button" hidden>暂停自动滚榜</button>
+        <button id="btn-help" class="rounded button" type="button" title="快捷键帮助 (?)" aria-label="快捷键帮助">快捷键帮助</button>
+        <button id="btn-display" class="rounded button" type="button" title="本机画面设置 (C)">画面设置</button><button id="btn-full" class="rounded button" type="button" title="全屏 (F)" aria-label="全屏">全屏</button>
+        <a id="btn-close" class="rounded button" href="{{ configUrl }}" title="返回配置中心" aria-label="返回配置中心">返回配置中心</a>
+      </div>
+    </div>
+
+    <div id="confirm" class="help-panel" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" hidden>
+      <div class="section visible section__body help-card">
+        <h2 class="section__title" id="confirm-title">确认操作</h2>
+        <p id="confirm-message"></p>
+        <div class="share-actions">
+          <button id="confirm-cancel" class="rounded button" type="button">取消</button>
+          <button id="confirm-ok" class="rounded primary button" type="button">确认</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="help" class="help-panel" hidden>
+      <div class="section visible section__body help-card">
+        <div class="help-head">
+          <h2 class="section__title">滚榜控制</h2>
+          <button id="help-close" class="rounded button" type="button" aria-label="关闭帮助">关闭帮助</button>
+        </div>
+        <dl>
+          <div><dt>点击画面 / 空格 / → / PageDown / Enter</dt><dd>下一步</dd></div>
+          <div><dt>右键 / ← / PageUp / R / B / Backspace</dt><dd>1.5 秒内双按回退</dd></div>
+          <div><dt>Shift + 空格</dt><dd>1.5 秒内双按回退</dd></div>
+          <div><dt>J</dt><dd>推进到下一奖区，再按立即到达</dd></div>
+          <div><dt>G / I</dt><dd>1.5 秒内双按前进或回退 10 队</dd></div>
+          <div><dt>Home / 0</dt><dd>回到开头（需确认）</dd></div>
+          <div><dt>End</dt><dd>跳到结尾，揭晓全部（需确认）</dd></div>
+          <div><dt>F</dt><dd>全屏</dd></div>
+          <div><dt>C</dt><dd>本机画面设置</dd></div>
+          <div><dt>? / H</dt><dd>快捷键帮助</dd></div>
+          <div><dt>Esc</dt><dd>暂停自动滚榜 / 退出全屏 / 关闭帮助</dd></div>
+        </dl>
+        <p class="supplementary">
+          键位与 ICPC Tools Resolver 一致：点击或空格前进，R / B 后退。回到开头和跳到结尾需在弹窗中点击确认。翻页器的按键不会触发确认。
+          自动滚榜、倍速和铜牌区转手动在配置页的“显示与节奏”中设置，可通过按钮或 Esc 暂停。全屏时控制栏闲置后自动隐藏，移动鼠标即可唤出。
+        </p>
+      </div>
+    </div>
+
+    <script type="module" src="{{ codeBase }}/js/display-settings.js"></script>
+    <script type="module" src="{{ codeBase }}/js/play.js"></script>
+  </section>
+</div></div>
+{% endblock %}

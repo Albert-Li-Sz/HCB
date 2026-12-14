@@ -1,0 +1,336 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+export async function testRelay(bin, origin, dir, freePort) {
+    const address = '127.0.0.1:' + await freePort(), url = 'http://' + address;
+    const key = randomBytes(32).toString('hex');
+    let child;
+    const status = async () => {
+        const r = await fetch(url + '/v1/status', { method: 'POST', headers: { Authorization: 'Bearer ' + key } });
+        assert.ok(r.ok);
+        return r.json();
+    };
+    const start = async () => {
+        child = spawn(resolve(bin), [], {
+            env: { PATH: process.env.PATH, HOME: dir, HCB_RELAY_ADDR: address, HCB_RELAY_UDP: ':0', HCB_RELAY_KEY: key,
+                HCB_RELAY_ORIGIN: origin, HCB_RELAY_LOOPBACK: '1', HCB_RELAY_DIR: resolve(dir, 'relay-data') },
+            stdio: ['ignore', 'ignore', 'inherit'],
+        });
+        for (let n = 0; n < 50 && child.exitCode === null; n++) {
+            if (await status().catch(() => null)) return;
+            await delay(100);
+        }
+        child.kill();
+        throw Error('relay failed to start');
+    };
+    const stop = async (signal = 'SIGTERM') => {
+        if (child && child.exitCode === null && !child.signalCode) {
+            const exit = once(child, 'exit');
+            child.kill(signal);
+            await exit;
+        }
+    };
+    await start();
+    process.env.HCB_RELAY_URL = url;
+    process.env.HCB_RELAY_KEY = key;
+    return { start, stop, status };
+}
+
+export async function verifyFanout(relay, context, base, manage) {
+    const extra = await context.newPage();
+    const playing = page => page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].some(v => v.videoWidth > 0 && v.currentTime > 0.1), null, { timeout: 30000 });
+    try {
+        await extra.goto(base + '/live/capture');
+        const row = extra.getByRole('table', { name: '采集设备列表' }).locator('tbody tr', { has: extra.locator('.manage-tag--ok') }).first();
+        await row.waitFor();
+        await extra.getByLabel('每组监考画面').selectOption('1');
+        await extra.getByRole('button', { name: '开始轮巡' }).click();
+        await extra.getByText(/第 1–1 路，共 1 路/).first().waitFor();
+        await extra.getByRole('button', { name: '下一组' }).click();
+        await extra.getByRole('button', { name: '停止轮巡' }).click();
+        await Promise.all([playing(manage), playing(extra)]);
+        let stats = await relay.status();
+        assert.equal(stats.publishers, 1);
+        assert.equal(stats.viewers, 2);
+        assert.ok(stats.ingress && stats.forwarded);
+        const began = Date.now();
+        await relay.stop('SIGKILL');
+        await delay(1000);
+        await relay.start();
+        for (let i = 0; i < 100; i++) {
+            stats = await relay.status();
+            if (stats.viewers === 2 && stats.ingress > 0) break;
+            await delay(400);
+        }
+        assert.equal(stats.viewers, 2);
+        assert.equal(stats.publishers, 1);
+        await Promise.all([playing(manage), playing(extra)]);
+        await Promise.all([manage, extra].map(page => page.waitForFunction(() => {
+            const v = document.querySelector('.capture-grid video');
+            if (!v) return false;
+            if (v.dataset.recoveryTime === undefined) v.dataset.recoveryTime = String(v.currentTime);
+            return v.currentTime > Number(v.dataset.recoveryTime) + 0.2;
+        })));
+        assert.ok(Date.now() - began < 30000, 'relay did not recover in 30 s');
+        console.log('SFU: one publisher and two decoded players restored after SIGKILL in', Date.now() - began, 'ms');
+    } finally { await extra.close(); }
+}
+
+export async function verifyMonitorOnly(context, base) {
+    const page = await context.newPage();
+    try {
+        await page.goto(base + '/live/capture');
+        await page.locator('#capture-network summary').click();
+        page.once('dialog', d => d.accept());
+        await page.getByLabel('仅监考，不录像、不公开直播').click();
+        await page.getByText('仅监考 · 禁止录像和公开画面', { exact: true }).waitFor();
+        const { settings, relay, versions } = await (await context.request.get(base + '/live/capture/data')).json();
+        assert.ok(settings.enabled && settings.monitorOnly && relay.online);
+        assert.equal(settings.recording.archive.enabled, false);
+        assert.equal(settings.recording.clips.enabled, false);
+        assert.equal(settings.screenDuringContest, false);
+        const director = await (await context.request.get(base + '/live/api/admin/capture')).json();
+        assert.equal(director.available, false);
+        assert.deepEqual(director.devices, []);
+        const response = await context.request.post(base + '/live/capture', {
+            data: { operation: 'settings', payload: JSON.stringify({ settings: { screenDuringContest: true }, versions }) },
+        });
+        assert.equal(response.status(), 400);
+        assert.match((await response.json()).error, /仅监考/);
+        await page.getByRole('button', { name: '开始轮巡' }).click();
+        await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].some(v => v.videoWidth && v.currentTime > 0));
+        for (const [width, height] of [[1440, 1030], [390, 844]]) {
+            await page.setViewportSize({ width, height });
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'proctor controls overflow at ' + width);
+            if (process.env.HCB_UI_CAPTURE_DIR) {
+                await page.screenshot({ path: resolve(process.env.HCB_UI_CAPTURE_DIR, 'proctor-' + width + '.png'), fullPage: true });
+            }
+        }
+        const test = await context.request.post(base + '/live/capture/tests', { data: { operation: 'start', payload: '{}' } });
+        assert.equal(test.status(), 403);
+        await page.getByLabel('仅监考，不录像、不公开直播').click();
+        await page.getByText('禁止公开画面', { exact: true }).waitFor();
+        assert.equal(await page.getByLabel('允许导播台和 OBS 使用采集画面').isChecked(), false);
+        assert.equal((await (await context.request.get(base + '/live/api/admin/capture')).json()).available, false);
+        console.log('Monitor-only mode: patrol decodes, director hidden, broadcast rejected, archive and clips off');
+    } finally { await page.close(); }
+}
+
+
+// Isolated preview only. This measures signaling, device state and list refreshes.
+// Real SRTP and disk I/O are measured separately by the Go load tests.
+export async function verifyScale(base) {
+    const { WebSocket } = await import('ws');
+    const count = Number(process.env.HCB_RELAY_TEAMS || 500);
+    assert.ok(Number.isSafeInteger(count) && count > 0 && count <= 2500);
+    const url = base + '/live/capture';
+    const devices = [];
+    const stats = async () => (await fetch(url + '/data', { signal: AbortSignal.timeout(10000) })).json();
+    const post = async (operation, args) => {
+        const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operation, payload: JSON.stringify(args) }), signal: AbortSignal.timeout(15000) });
+        assert.ok(response.ok, await response.text());
+    };
+    const data = await stats();
+    assert.ok(data.relay.online, 'set HCB_RELAY_TEST_BIN');
+    await post('settings', { settings: { enabled: true, monitorOnly: true }, versions: data.versions });
+    for (let i = 0; i < count; i += 32) {
+        await Promise.all(Array.from({ length: Math.min(32, count - i) }, (_, n) => post('create', { name: 'test', seat: 'bench-' + (i + n) })));
+    }
+    const roster = (await stats()).devices.filter(d => d.seat.startsWith('bench-'));
+    assert.equal(roster.length, count);
+    const connects = [], durations = [];
+    const p95 = a => Math.ceil(a.sort((x, y) => x - y)[Math.ceil(a.length * 0.95) - 1]);
+    const started = performance.now();
+    try {
+        for (let i = 0; i < count; i += 50) {
+            await Promise.all(roster.slice(i, i + 50).map(d => new Promise((resolve, reject) => {
+                const t = performance.now();
+                const ws = new WebSocket(new URL(d.url + '/ws', base).href.replace(/^http/, 'ws'));
+                devices.push(ws);
+                const timeout = setTimeout(() => reject(Error('device config timeout')), 15000);
+                ws.on('error', reject);
+                ws.on('close', () => { clearTimeout(timeout); reject(Error('device disconnected')); });
+                ws.on('message', raw => {
+                    if (raw.toString() === 'ping') return ws.send('pong');
+                    const msg = JSON.parse(String(raw));
+                    if (msg.type === 'config') {
+                        clearTimeout(timeout);
+                        if (!msg.monitorOnly || !msg.viaRelay) return reject(Error('wrong transport'));
+                        connects.push(performance.now() - t);
+                        resolve();
+                    }
+                    if (['config', 'requestStatus'].includes(msg.type)) ws.send(JSON.stringify({ type: 'status', streams: ['screen', 'webcam'], screen: '1920x1080' }));
+                });
+            })));
+        }
+        const setup = Math.round(performance.now() - started);
+        for (let n = 0; n < 20; n++) {
+            await delay(850);
+            const t = performance.now(), result = await stats();
+            durations.push(performance.now() - t);
+            assert.equal(result.devices.filter(d => d.online && d.seat.startsWith('bench-') && d.streams.length === 2).length, count);
+        }
+        const metrics = { devices: count, setupMs: setup, connectP95Ms: p95(connects), refreshP95Ms: p95(durations), polls: durations.length };
+        console.log('Signaling', metrics);
+        assert.ok(metrics.connectP95Ms <= 3000 && metrics.refreshP95Ms <= 1500, 'device signaling too slow');
+    } finally { devices.forEach(ws => ws.terminate()); }
+}
+
+
+// Measure the contestant-side RTP payload with the same Chrome synthetic camera
+// and the production CaptureViewer. No service API is used to synthesize bytes.
+export async function verifyUplink(browser, base, relay) {
+    const ctx = await browser.newContext();
+    const count = 12;
+    try {
+        const api = base + '/live/capture';
+        const get = async () => (await (await ctx.request.get(api + '/data')).json());
+        const saved = await ctx.request.post(api, { data: { operation: 'settings', payload: JSON.stringify({
+            settings: { enabled: true, webcam: true, webcamHeight: 360, webcamFps: 15, monitorOnly: true },
+            versions: (await get()).versions,
+        }) } });
+        assert.ok(saved.ok());
+        const device = await ctx.newPage();
+        await device.addInitScript(() => {
+            window.senderConnections = [];
+            window.RTCPeerConnection = class extends RTCPeerConnection {
+                constructor(...args) { super(...args); window.senderConnections.push(this); }
+            };
+        });
+        await device.goto(base + '/live-capture/me?as=1');
+        let active;
+        for (let n = 0; n < 70 && !active; n++) {
+            active = (await get()).devices.find(d => d.online && d.streams.includes('webcam'));
+            if (!active) await delay(200);
+        }
+        assert.ok(active, 'webcam not active');
+        const staff = await ctx.newPage();
+        await staff.goto(api);
+        await staff.evaluate(async ({ id, count, base }) => {
+            const url = performance.getEntriesByType('resource').find(r => r.name.includes('/hydro-capture-viewer.js'))?.name;
+            if (!url) throw Error('viewer module not loaded');
+            const { CaptureViewer } = await import(url);
+            const v = new CaptureViewer(base.replace(/^http/, 'ws') + '/live/ws/capture');
+            for (let n = 0; n < count; n++) {
+                const video = document.createElement('video');
+                video.muted = true;
+                video.autoplay = true;
+                video.className = 'bench-feed';
+                video.width = 130;
+                document.body.prepend(video);
+                v.watch(id, 'webcam', video);
+            }
+        }, { id: active.id, count, base });
+        await staff.waitForFunction(n => [...document.querySelectorAll('.bench-feed')].filter(v => v.videoWidth && v.currentTime > 2).length === n, count);
+        const read = () => device.evaluate(async () => {
+            const peers = window.senderConnections.filter(pc => pc.connectionState === 'connected');
+            let bytes = 0, frames = 0;
+            for (const pc of peers) (await pc.getStats()).forEach(s => {
+                if (s.type === 'outbound-rtp' && s.kind === 'video') { bytes += s.bytesSent; frames += s.framesEncoded; }
+            });
+            return { peers: peers.length, bytes, frames, at: performance.now() };
+        });
+        const start = await read();
+        await delay(10000);
+        const end = await read();
+        assert.equal(start.peers, relay ? 1 : count);
+        assert.equal(end.peers, start.peers);
+        const outputs = await staff.locator('.bench-feed').evaluateAll(vs => vs.map(v => [v.videoWidth, v.videoHeight, v.currentTime]));
+        assert.ok(outputs.length === count && outputs.every(([w, h, t]) => w && h && t >= 10));
+        if (relay) assert.equal((await relay.status()).viewers, count);
+        console.log('Uplink', JSON.stringify({ relay: !!relay, viewers: count, publishers: start.peers, bytes: end.bytes - start.bytes,
+            durationMs: Math.round(end.at - start.at), frameSize: outputs[0].slice(0, 2),
+            kbps: Math.round((end.bytes - start.bytes) * 8 / (end.at - start.at)), frames: end.frames - start.frames }));
+    } finally { await ctx.close(); }
+}
+
+
+export async function verifyObs(browser, base, relay) {
+    assert.ok(relay, 'set HCB_RELAY_TEST_BIN to the test binary');
+    const context = await browser.newContext();
+    try {
+        const url = base + '/live/capture';
+        const data = await (await context.request.get(url + '/data')).json();
+        const result = await context.request.post(url, { data: { operation: 'settings', payload: JSON.stringify({
+            settings: { enabled: true, screenDuringContest: true, allowBroadcast: true },
+            versions: data.versions,
+        }) } });
+        assert.ok(result.ok());
+        const director = await context.newPage();
+        const output = await context.newPage();
+        const device = await context.newPage();
+        await director.goto(base + '/live/admin/capture');
+        await output.goto(base + '/live-overlay/live0000000000000000000000000000000000000000000000');
+        await device.goto(base + '/live-capture/me?as=1');
+        await director.getByRole('button', { name: '上屏', exact: true }).first().click();
+        await output.waitForFunction(() => Array.from(document.querySelectorAll('video')).some(v => v.srcObject && v.videoWidth && v.currentTime > 1));
+        const stats = await relay.status();
+        assert.equal(stats.publishers, 1);
+        assert.ok(stats.ingress && stats.forwarded);
+        await verifyMonitorOnly(context, base);
+        await delay(5000);
+        await output.waitForFunction(() => !Array.from(document.querySelectorAll('video')).some(v =>
+            v.srcObject?.getTracks().some(t => t.readyState === 'live' && !t.muted)));
+        assert.equal((await relay.status()).viewers, 0);
+        assert.match(await device.locator('#capture-transport').innerText(), /视频经赛事中转服务传输/);
+        console.log('ICPC Live director: OBS decoded the relay track and lost access on revocation');
+    } finally { await context.close(); }
+}
+
+export async function verifyMonitorGrid(browser, base, relay) {
+    assert.ok(relay);
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    try {
+        const url = base + '/live/capture';
+        const get = async () => (await (await ctx.request.get(url + '/data')).json());
+        const post = async (operation, payload) => {
+            const response = await ctx.request.post(url, { data: { operation, payload: JSON.stringify(payload) } });
+            assert.equal(response.status(), 200, await response.text());
+        };
+        await post('settings', { settings: { enabled: true, monitorOnly: true, webcamHeight: 360, webcamFps: 5, screenHeight: 720, screenFps: 5 }, versions: (await get()).versions });
+        for (let i = 1; i <= 20; i++) await post('create', { name: 'A-' + String(i).padStart(2, '0'), seat: 'A-' + String(i).padStart(2, '0') });
+        const list = (await get()).devices;
+        assert.equal(list.length, 20);
+        for (let i = 0; i < 20; i += 4) {
+            await Promise.all(list.slice(i, i + 4).map(async d => {
+                const device = await ctx.newPage();
+                await device.goto(new URL(d.url, base).href);
+            }));
+        }
+        let ready = 0;
+        for (let i = 0; i < 50 && ready !== 20; i++) {
+            await delay(300);
+            ready = (await get()).devices.filter(d => d.online && d.streams.length === 2).length;
+        }
+        assert.equal(ready, 20);
+        const page = await ctx.newPage();
+        await page.goto(url);
+        await page.getByLabel('每组监考画面').selectOption('20');
+        await page.getByLabel('预览的画面').selectOption('webcam');
+        await page.getByRole('button', { name: '开始轮巡' }).click();
+        await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].filter(v => v.videoWidth && v.currentTime > 1).length === 20, null, { timeout: 45000 });
+        await page.getByRole('button', { name: '全屏监看' }).click();
+        await page.waitForFunction(() => !!document.fullscreenElement);
+        await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].filter(v => v.videoWidth && v.currentTime > 3).length === 20);
+        const layout = await page.locator('.capture-preview').evaluateAll(nodes => {
+            const all = nodes.map(n => n.getBoundingClientRect());
+            return [new Set(all.map(r => r.x)).size, new Set(all.map(r => r.y)).size, all.every(r => r.right <= innerWidth && r.bottom <= innerHeight)];
+        });
+        assert.deepEqual(layout, [5, 4, true]);
+        const counters = await relay.status();
+        assert.equal(counters.publishers, 20);
+        assert.equal(counters.viewers, 20);
+        if (process.env.HCB_UI_CAPTURE_DIR) await page.screenshot({ path: resolve(process.env.HCB_UI_CAPTURE_DIR, 'proctor-20.png') });
+        await page.evaluate(() => document.exitFullscreen());
+        await page.getByRole('button', { name: '全部关闭' }).click();
+        for (let i = 0; i < 40 && (await relay.status()).viewers; i++) await delay(200);
+        assert.equal((await relay.status()).publishers, 0);
+        console.log('20 browser devices with two sources each, 20 distinct decoded feeds on a 5 × 4 display, zero leaked publishers');
+    } finally { await ctx.close(); }
+}
+

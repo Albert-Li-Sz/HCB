@@ -1,0 +1,181 @@
+#hydro-screens {
+  --screen-title: #233446; --screen-text: #425364; --screen-muted: #667789;
+  --screen-line: #e1e7ed; --screen-border: #cfd9e2; --screen-subtle: #f5f8fb;
+  --screen-accent: #1668aa; --screen-selected: #e6f2ff;
+}
+.theme--dark #hydro-screens {
+  --screen-title: #f0f3f6; --screen-text: #d0d8e0; --screen-muted: #a4b1bf;
+  --screen-line: #ffffff21; --screen-border: #ffffff40; --screen-subtle: #ffffff0c;
+  --screen-accent: #90cbff; --screen-selected: #254964;
+}
+#hydro-screens .section { margin-bottom: 1rem; box-shadow: 0 2px 10px #1d37470d; }
+#hydro-screens :is(#screen-picker, #screen-panel, #screen-devices) { scroll-margin-top: 4rem; }
+#hydro-screens .screen-icon {
+  flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor;
+  stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+}
+#hydro-screens .screen-heading, #hydro-screens .screen-tools, #hydro-screens .screen-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
+}
+#hydro-screens .screen-heading { justify-content: space-between; gap: .75rem 1rem; }
+#hydro-screens .screen-heading > div { min-width: 0; }
+#hydro-screens #screen-picker .screen-heading > div:first-child { flex: 1 1 13rem; }
+#hydro-screens .screen-heading .section__title {
+  display: flex; align-items: center; gap: .5rem; margin: 0;
+  font-weight: 600; line-height: 1.4; color: var(--screen-title);
+}
+#hydro-screens h2.section__title { font-size: 1.125rem; }
+#hydro-screens .section__title .screen-icon { width: 1.25rem; height: 1.25rem; color: var(--screen-accent); }
+#hydro-screens #contest-title {
+  margin: .2rem 0 0; font-size: .8125rem; overflow-wrap: anywhere; text-wrap: balance; color: var(--screen-muted);
+}
+#hydro-screens :is(.screen-actions, .screen-link) .button, #hydro-screens #reset-token {
+  display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+  margin: 0; padding-inline: .875rem; border-radius: 4px;
+}
+#hydro-screens :is(.screen-actions, .screen-link) .button:not(.primary) {
+  color: var(--screen-text); background: transparent; border-color: var(--screen-border);
+}
+#hydro-screens #screen-picker nav .button:not(:first-child) { border-color: transparent; padding-inline: .5rem; }
+#hydro-screens :is(.screen-actions, .screen-link) .button:not(.primary):hover {
+  color: var(--screen-accent); background: var(--screen-subtle);
+}
+#hydro-screens .screen-actions .button.primary { color: #fff; background: #2075b9; border-color: #2075b9; }
+#hydro-screens .screen-actions .button.primary:hover { background: #165f9b; border-color: #165f9b; }
+#hydro-screens .screen-tools label {
+  display: flex; align-items: center; gap: .625rem; margin: 0; white-space: nowrap; color: var(--screen-muted);
+}
+#hydro-screens .screen-tools .select { width: auto; margin: 0; min-width: 6rem; border-radius: 4px; }
+#hydro-screens label.screen-mobile-choice { display: none; }
+.theme--dark #hydro-screens .select { color-scheme: dark; appearance: auto; background-image: none; padding-right: .25rem; }
+
+/* The nine common screens share two columns. All five groups start on the same row. */
+#hydro-screens .screen-picker-body { padding-top: .875rem; }
+#hydro-screens #screen-menu {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  border-top: 1px solid var(--screen-line); padding-top: .8rem;
+}
+#hydro-screens .screen-group { padding-inline: .55rem; min-width: 0; }
+#hydro-screens .screen-group + .screen-group { border-left: 1px solid var(--screen-line); }
+#hydro-screens .screen-group:first-child { grid-column: span 2; padding-left: 0; }
+#hydro-screens .screen-group:last-child { padding-right: 0; }
+#hydro-screens .screen-group strong {
+  display: block; margin: 0 0 .35rem .55rem; color: var(--screen-title); font-size: .875rem; line-height: 1.5;
+}
+#hydro-screens .screen-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px .5rem; }
+#hydro-screens .screen-group:first-child .screen-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#hydro-screens .screen-options .menu__link {
+  display: flex; align-items: center; gap: .5rem; padding: .375rem .55rem;
+  box-sizing: border-box; width: 100%; border: 0; border-radius: 4px; white-space: nowrap;
+  color: var(--screen-text); font-size: .875rem; line-height: 1.5;
+}
+#hydro-screens .menu__link .screen-icon { color: var(--screen-muted); }
+#hydro-screens .screen-options .menu__link:hover { color: var(--screen-accent); background: var(--screen-subtle); }
+#hydro-screens .screen-options .menu__link[aria-current] {
+  color: var(--screen-accent); background: var(--screen-selected); font-weight: 600;
+  box-shadow: inset 3px 0 var(--screen-accent);
+}
+#hydro-screens .menu__link:is([aria-current], :hover) .screen-icon { color: inherit; }
+
+#hydro-screens .screen-card .section__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding-top: .75rem; }
+#hydro-screens .screen-card .xcpcio-detail-table { table-layout: fixed; border: 0; }
+#hydro-screens .screen-card :is(tr, th, td) { background: transparent; border: 0; }
+#hydro-screens .screen-card tr { height: auto; border-top: 1px solid var(--screen-line); }
+#hydro-screens .screen-card :is(th, td) { padding: .75rem 0; }
+#hydro-screens .screen-card tr:last-child :is(th, td) { padding-bottom: 0; }
+#hydro-screens .screen-card th[scope="row"] { width: 8.5rem; color: var(--screen-text); }
+#hydro-screens .screen-card th label { color: inherit; font-size: inherit; margin: 0; }
+#hydro-screens .screen-card :is(.textbox, .select) { box-sizing: border-box; width: 100%; margin: 0; border-radius: 4px; }
+#hydro-screens .screen-card textarea.textbox { display: block; padding: .625rem; height: 5rem; min-height: 4.5rem; resize: vertical; }
+#hydro-screens .screen-link { display: flex; align-items: stretch; }
+#hydro-screens .screen-link .textbox {
+  min-width: 0; flex: 1; padding-inline: .625rem; border-radius: 4px 0 0 4px;
+  font: .8125rem var(--code-font-family, monospace); color: var(--screen-text);
+  background: var(--screen-subtle); border-color: var(--screen-border);
+}
+#hydro-screens .screen-link .textbox:focus { border-color: var(--screen-accent); }
+#hydro-screens .screen-link .button:not(.primary) {
+  flex: none; min-width: 8rem; border-radius: 0 4px 4px 0; border-left: 0; color: var(--screen-accent);
+}
+#hydro-screens .screen-link .button:focus-visible { outline-offset: -2px; }
+#hydro-screens .screen-poster-controls label { display: block; }
+#hydro-screens .screen-posters { display: flex; flex-wrap: wrap; gap: 12px; list-style: none; margin: .5em 0 0; }
+#hydro-screens .screen-posters li { display: grid; gap: 4px; width: 110px; }
+#hydro-screens .screen-posters img { width: 110px; height: 72px; object-fit: contain; background: #171e2a; }
+#hydro-screens .screen-posters button { margin: 0; }
+/* Leave room for the title, close button and margins above and below the 16:9 frame. */
+#hydro-screens #screen-preview { width: clamp(18rem, calc((100vh - 8rem) * 16 / 9 + 2rem), 1120px); }
+#hydro-screens #screen-preview .dialog__content { padding: 1rem; }
+#hydro-screens #screen-preview .screen-preview-header { margin-bottom: .75rem; }
+#hydro-screens #screen-preview #preview-title { margin: 0; color: var(--screen-title); font-size: 1.125rem; font-weight: 600; }
+#hydro-screens #screen-preview-frame { width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0; background: #000; display: block; }
+
+#device-list { display:grid; gap:.6rem; }
+.device-row { padding:.8rem 0; border-bottom:1px solid #8884; }
+.device-status { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
+.device-thumb { display:grid; place-items:center; width:176px; aspect-ratio:16/9; padding:0; border:0; overflow:hidden; background:#000; cursor:zoom-in; }
+.device-thumb img { display:block; max-width:100%; max-height:100%; object-fit:contain; }
+.device-thumb-html, .device-thumb-large .device-thumb-html { position:relative; display:block; overflow:hidden; background:#000; pointer-events:none; }
+.device-thumb-html iframe { position:absolute; left:0; top:0; border:0; transform-origin:0 0; }
+.device-thumb-large { display:grid; place-items:center; background:#000; }
+.device-thumb-large img { display:block; max-width:min(960px, calc(100vw - 96px)); }
+.device-remote { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem; }
+.device-remote .button { margin:0; min-width:2.6em; }
+.device-receipt { margin-left:.4rem; font-variant-numeric:tabular-nums; }
+.device-row .textbox, .device-row .select { width:auto; max-width:100%; margin:0; }
+.device-row .device-name { width:9em; }
+.device-row .device-scale { width:4.2em; }
+.device-row small { color:inherit; opacity:.75; }
+.device-row .device-online { color:#16744c; }
+.device-row .device-actions { display:flex; flex-wrap:wrap; gap:.25rem; }
+.device-row .device-actions .button { margin:0; }
+#device-dialog label { display:block; margin:.5em 0; }
+#device-dialog [hidden] { display:none; }
+
+#hydro-screens #device-status:empty, #hydro-screens .device-empty { margin: 0; }
+#hydro-screens #device-list:not([data-count="0"]) + .device-empty { display: none; }
+#hydro-screens .xc-danger-zone .section__title { font-size: 1rem; }
+#hydro-screens .xc-danger-zone p { margin: .3rem 0 0; font-size: .875rem; color: var(--screen-muted); }
+#hydro-screens #screen-devices .device-empty { color: var(--screen-muted); opacity: 1; }
+@media (max-width: 959px) {
+  #hydro-screens .screen-heading { column-gap: .625rem; }
+  #hydro-screens .screen-actions .button { padding-inline: .625rem; }
+  #hydro-screens .screen-group { padding-inline: .25rem; }
+  #hydro-screens .screen-group strong { margin-left: .375rem; }
+  #hydro-screens .screen-options .menu__link { gap: .3rem; padding-inline: .375rem; font-size: .8125rem; }
+  #hydro-screens .menu__link .screen-icon { width: .875rem; height: .875rem; }
+}
+@media (max-width: 799px), (max-height: 520px) {
+  #hydro-screens #screen-menu, #hydro-screens .screen-picker-body:has(#message[hidden]) { display: none; }
+  #hydro-screens #screen-picker .screen-heading { padding-bottom: .875rem; }
+  #hydro-screens .screen-tools { display: grid; grid-template-columns: minmax(0, 2fr) minmax(6.5rem, 1fr); width: 100%; }
+  #hydro-screens .screen-tools label { display: flex; }
+  #hydro-screens .screen-tools .select { flex: 1; min-width: 0; }
+}
+@media (max-width: 599px) {
+  #hydro-screens .section { margin-bottom: .625rem; }
+  #hydro-screens .screen-heading { row-gap: .625rem; }
+  #hydro-screens .screen-tools label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; font-size: 13px; }
+  #hydro-screens #contest-title { font-size: 12px; }
+  #hydro-screens h2.section__title { font-size: 16px; }
+  #hydro-screens .screen-tools .select { width: 100%; }
+  #hydro-screens :is(.screen-actions, .screen-link) .button, #hydro-screens .screen-tools .select,
+  #hydro-screens .screen-card :is(.select, input.textbox), #hydro-screens #reset-token { min-height: 42px; font-size: 13px; }
+  #hydro-screens .screen-card :is(th, textarea.textbox) { font-size: 14px; }
+  #hydro-screens .screen-actions { width: 100%; }
+  #hydro-screens .screen-actions .button { flex: 1; }
+  #hydro-screens #screen-picker nav .button { flex: 1 1 auto; padding-inline: .25rem; }
+  #hydro-screens .screen-card :is(tbody, tr, th, td) { display: block; width: 100%; padding: 0; }
+  #hydro-screens .screen-card th[scope="row"] { width: 100%; }
+  #hydro-screens .screen-card tr { padding-top: .625rem; border: 0; }
+  #hydro-screens .screen-card tr:first-child { border-top: 1px solid var(--screen-line); }
+  #hydro-screens .screen-card th label { margin-bottom: .375rem; }
+  #hydro-screens .screen-link .button:not(.primary) { padding-inline: .5rem; min-width: 100px; }
+  #hydro-screens #reset-token { width: 100%; }
+}
+
+#hydro-screens .screen-feedback { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+#hydro-screens .screen-feedback:has(#fix-screen:not([hidden])) { flex-basis: 100%; padding-block-start: .25rem; }
+#hydro-screens .screen-feedback:has(#fix-screen[hidden]):has(#save-status:empty) { display: none; }
+#hydro-screens #fix-screen { margin: 0; white-space: normal; }
+#hydro-screens #save-status[data-state="error"] { opacity: 1; }

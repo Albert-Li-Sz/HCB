@@ -1,0 +1,32 @@
+name: Verify ICPC Live distribution
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &live-files
+      - 'live/dist/**'
+      - 'live/frontend.patch'
+      - 'live/UPSTREAM.json'
+      - 'scripts/build-live.mjs'
+      - 'scripts/check-live-build.mjs'
+      - '.github/workflows/live-build.yml'
+  push:
+    branches: [main]
+    paths: *live-files
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm check:live

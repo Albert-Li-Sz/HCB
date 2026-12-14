@@ -1,0 +1,291 @@
+import { enabled as serviceEnabled, profileOf, featureNames } from './contest-features';
+import { featureStore } from './feature-store';
+import { checkRevision, contestFields, contestHistory, editReason, revisions } from './contest-ops';
+import type { ReviewState } from './contest-health';
+import { timeZone } from './time-zone';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+    ContestModel, type Context, Handler, NotFoundError, ObjectId, param, PERM, PRIV, type Tdoc, Types, ValidationError,
+} from 'hydrooj';
+import type { BoardData } from './board';
+import { type BalloonSettings } from './balloons';
+import { contestPhase, controlMedalCounts, patchBoard, presetChanges, presetIds, presetOf, presets, type PresetId } from './control';
+import { applyAutoUnfreeze } from './auto-unfreeze';
+import type { CaptureSettings } from './live/capture';
+import { resolverCodeBase } from './resolver-data';
+import { type BoardSettings, toScriptJson } from './settings';
+
+class ControlError extends Error {
+    constructor(message: string, public status = 400) { super(message); }
+}
+
+/**
+ * 比赛配置与工作台 (/contest/:tid/control): the board's rules, awards and access, the balloons, printing, the public
+ * screens and 解除封榜 on one page, each saved through its own module.
+ */
+export function applyControl(ctx: Context, dependencies: {
+    loadAwardData: (tdoc: Tdoc, settings: BoardSettings) => Promise<BoardData>;
+    loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
+    version: (settings: BoardSettings) => string | undefined;
+    updateSettings: (tdoc: Tdoc, mutate: (current: BoardSettings) => BoardSettings, uid: number,
+        expected?: string, reason?: string, base?: unknown) => Promise<BoardSettings>;
+    inspect(tdoc: Tdoc): Promise<ReviewState>;
+    health(tdoc: Tdoc): Promise<unknown>;
+    balloons: { get: (tdoc: Tdoc) => Promise<BalloonSettings>;
+        save: (tdoc: Tdoc, input: unknown, uid: number, base?: unknown, reason?: string) => Promise<BalloonSettings> };
+    capture: { get: (tdoc: Tdoc) => Promise<CaptureSettings>;
+        save: (tdoc: Tdoc, input: unknown, uid: number, base?: unknown, reason?: string) => Promise<CaptureSettings> } | null;
+    reactions?: { summary(tdoc: Tdoc): Promise<{ready: number; waiting: number; failed: number; publicEnabled: boolean}>;
+        setPublic(tdoc: Tdoc, enabled: boolean): Promise<unknown> };
+    live: boolean;
+}) {
+    const history = contestHistory(ctx);
+    const profiles = featureStore(ctx);
+    const recordUnlock = (tdoc: Tdoc, uid: number, reason: string) =>
+        history.write(tdoc, uid, '解除封榜', reason, { unlocked: false }, { unlocked: true });
+    applyAutoUnfreeze(ctx, dependencies.inspect, tdoc => recordUnlock(tdoc, 0, '满足自动解封条件'));
+    const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
+    const contestBase = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}`;
+
+    async function state(tdoc: Tdoc, systemAdmin: boolean, canVerdict: boolean, canBoard: boolean, canManage: boolean) {
+        const [board, balloons, capture, reactions] = await Promise.all([
+            dependencies.loadSettings(tdoc), dependencies.balloons.get(tdoc), dependencies.capture?.get(tdoc) ?? null,
+            dependencies.reactions?.summary(tdoc),
+        ]);
+        const base = contestBase(tdoc);
+        return {
+            services: await profiles.read(tdoc, canManage),
+            versions: {
+                board: revisions(board), balloons: revisions(balloons), capture: capture && revisions(capture),
+                print: revisions({ allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint }),
+                reactions: reactions && revisions({ publicEnabled: reactions.publicEnabled }),
+                unlock: revisions({ unlocked: !!tdoc.unlocked, lockAt: tdoc.lockAt, endAt: tdoc.endAt }),
+            },
+            fields: contestFields, canVerdict, systemAdmin,
+            contest: {
+                title: tdoc.title, beginAt: tdoc.beginAt, endAt: tdoc.endAt, lockAt: tdoc.lockAt || null, unlocked: !!tdoc.unlocked,
+                phase: contestPhase(tdoc, Date.now()), allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint,
+            },
+            preset: presetOf(board, balloons),
+            presets: presetIds.map((id) => ({ id, name: presets[id].name, changes: presetChanges(id, board, balloons) })),
+            board: {
+                tieBreak: board.tieBreak, ccpcBoard: board.ccpcBoard, ignoreAfterAccept: board.ignoreAfterAccept, autoUnfreezeMinutes: board.autoUnfreezeMinutes, unfreezePolicy: board.unfreezePolicy,
+                medalCounts: board.medalBasis === 'count' ? board.medals : controlMedalCounts(board, await dependencies.loadAwardData(tdoc, board)),
+                podiumCounts: board.podiumCounts,
+                medals: board.medals, medalBasis: board.medalBasis, medalBase: board.medalBase, medalRounding: board.medalRounding, medalFixed: board.medalFixed, honors: board.honors,
+                medalRanking: board.medalRanking, medalSameScore: board.medalSameScore, unofficialMedals: board.unofficialMedals,
+                podiumEnabled: board.podiumEnabled, podiumBasis: board.podiumBasis, podiumTie: board.podiumTie, podiumNames: board.podiumNames,
+                firstSolve: board.firstSolve, unofficialFirstSolve: board.unofficialFirstSolve,
+                schoolBoards: board.schoolBoards, participationBoards: board.participationBoards, manualBoards: board.manualBoards.length,
+                specialAwards: board.specialAwards.length,
+                publicAccess: board.publicAccess, showIdentity: board.showIdentity, ccsApi: board.ccsApi,
+            },
+            balloons: { enabled: balloons.enabled, afterFreeze: balloons.afterFreeze, encourageCount: balloons.encourageCount, first: balloons.first, teamColors: balloons.teamColors, tickets: balloons.tickets.enabled },
+            reactions,
+            capture: capture && { clips: capture.recording.clips.enabled, archive: capture.recording.archive.enabled, enabled: capture.enabled, screenDuringContest: capture.screenDuringContest, webcam: capture.webcam },
+            links: {
+                settings: `${base}/xcpcio-settings`, board: canBoard ? base + '/scoreboard/xcpcio-plus' : null, audience: canBoard ? base + '/xcpcio-audience' : null, publicBoard: board.publicAccess ? `${base}/xcpcio-public` : null,
+                results: `${base}/results`, perspective: `${base}/perspective`, jury: `${base}/jury`, resolver: `${base}/resolver`, screens: `${base}/screens`,
+                reactions: reactions ? base + '/reactions/manage' : null, balloons: `${base}/balloons`, live: dependencies.live ? `${base}/live` : null, capture: dependencies.capture ? `${base}/live/capture` : null,
+                presence: `${base}/presence`, monitor: `${base}/monitor`, overview: `${base}/overview`, desk: `${base}/clarification-desk`,
+                printers: systemAdmin ? '/manage/xcpcio-printers' : null,
+                judges: systemAdmin ? '/manage/xcpcio-judges' : null, seats: systemAdmin ? '/manage/xcpcio-users#seats' : null, edit: `${base}/edit`,
+            },
+        };
+    }
+
+    abstract class ControlBase extends Handler {
+        tdoc!: Tdoc;
+
+        @param('tid', Types.ObjectId)
+        async prepare(_domainId: string, tid: ObjectId) {
+            this.response.addHeader('Cache-Control', 'no-store');
+            const tdoc = await ContestModel.get(this.domain._id, tid);
+            if (!tdoc) throw new NotFoundError('Contest not found');
+            if (!this.user._id) throw new ControlError('请登录比赛管理账号', 403);
+            this.checkPriv(PRIV.PRIV_USER_PROFILE);
+            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (tdoc.rule !== 'acm') throw new ControlError('比赛配置仅支持 ACM 比赛');
+            this.tdoc = tdoc;
+        }
+
+        payload(input: string): Record<string, unknown> {
+            try {
+                const value = JSON.parse(input);
+                if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+            } catch { /* below */ }
+            throw new ControlError('请求格式无效');
+        }
+
+        input(raw: string, fallback = '工作台快捷设置') {
+            const { _versions, _reason, ...patch } = this.payload(raw);
+            if (_versions != null && (typeof _versions !== 'object' || Array.isArray(_versions))) throw new ControlError('无效的配置版本');
+            const versions = (_versions || {}) as Record<string, unknown>;
+            return { patch, versions, reason: editReason(_reason, fallback) };
+        }
+
+        async onerror(error: Parameters<Handler['onerror']>[0]) {
+            // The modules' own validation (settings, balloons, capture) speaks Chinese; Hydro's errors carry a code.
+            const hydro = typeof (error as { code?: unknown }).code === 'number';
+            if (error instanceof ValidationError || (error instanceof Error && !hydro)) {
+                this.response.status = (error as { status?: number }).status ?? 400;
+                const detail = (error as { params?: unknown[] }).params?.[1];
+                this.response.body = { error: typeof detail === 'string' && detail ? detail : error.message };
+                return;
+            }
+            return super.onerror(error);
+        }
+    }
+
+    class ControlHandler extends ControlBase {
+        async get() {
+            const base = `${contestBase(this.tdoc)}/control`;
+            this.response.template = 'xcpcio_control.html';
+            this.response.body = { tdoc: this.tdoc, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
+        }
+
+        @param('payload', Types.String)
+        async postFeatures(_domainId: string, input: string) {
+            const { patch, versions, reason } = this.input(input, '切换比赛功能');
+            const tdoc = this.tdoc;
+            const balloons = await dependencies.balloons.get(tdoc);
+            const updated = await profiles.apply(tdoc, patch, versions, balloons, enabled =>
+                dependencies.balloons.save(tdoc, { enabled }, this.user._id, versions.balloons, reason));
+            ctx.broadcast('xcpcio/features', tdoc.domainId + '/' + tdoc.docId);
+            const before = profileOf(tdoc);
+            await history.write(tdoc, this.user._id, '比赛类型与功能', reason,
+                { kind: before?.kind ?? 'legacy', ...before?.features }, { kind: updated.kind, ...updated.features });
+            ctx.broadcast('xcpcio/ccs-touch', tdoc.domainId + '/' + tdoc.docId);
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postFeaturePreset(_domainId: string, input: string) {
+            this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            const { patch, reason } = this.input(input, '维护域内功能预设');
+            try { await profiles.editPreset(this.tdoc.domainId, patch); }
+            catch (error) {
+                if ((error as { code?: number }).code === 11000) throw new ControlError('当前域已有同名预设', 409);
+                throw error;
+            }
+            await history.write(this.tdoc, this.user._id, '域内功能预设', reason, {}, { action: patch.action, name: patch.name });
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postBoard(_domainId: string, input: string) {
+            const { patch, versions, reason } = this.input(input);
+            await dependencies.updateSettings(this.tdoc, current => patchBoard(current, patch), this.user._id, undefined, reason, versions.board);
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postBalloons(_domainId: string, input: string) {
+            if (!serviceEnabled(this.tdoc, 'balloons')) throw new ControlError('本场比赛未启用' + featureNames.balloons, 404);
+            const { patch, versions, reason } = this.input(input);
+            await dependencies.balloons.save(this.tdoc, patch, this.user._id, versions.balloons, reason);
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postCapture(_domainId: string, input: string) {
+            if (!serviceEnabled(this.tdoc, 'capture')) throw new ControlError('本场比赛未启用' + featureNames.capture, 404);
+            if (!dependencies.capture) throw new ControlError('画面采集未启用', 404);
+            const { patch, versions, reason } = this.input(input);
+            await dependencies.capture.save(this.tdoc, patch, this.user._id, versions.capture, reason);
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postReactions(_domainId: string, input: string) {
+            if (!serviceEnabled(this.tdoc, 'reactions')) throw new ControlError('本场比赛未启用' + featureNames.reactions, 404);
+            const { patch: { enabled }, versions, reason } = this.input(input);
+            if (!dependencies.reactions || typeof enabled !== 'boolean') throw new ControlError('公开视频设置无效');
+            const before = { publicEnabled: (await dependencies.reactions.summary(this.tdoc)).publicEnabled };
+            checkRevision(before, versions.reactions);
+            await dependencies.reactions.setPublic(this.tdoc, enabled);
+            await history.write(this.tdoc, this.user._id, '反应视频', reason, before, { publicEnabled: enabled });
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postPrint(_domainId: string, input: string) {
+            if (!serviceEnabled(this.tdoc, 'print')) throw new ControlError('本场比赛未启用' + featureNames.print, 404);
+            const { patch: { allowPrint }, versions, reason } = this.input(input);
+            if (typeof allowPrint !== 'boolean') throw new ControlError('打印开关无效');
+            const before = { allowPrint: !!(this.tdoc as { allowPrint?: boolean }).allowPrint };
+            checkRevision(before, versions.print);
+            await ContestModel.edit(this.tdoc.domainId, this.tdoc.docId, { allowPrint } as Partial<Tdoc>);
+            await history.write(this.tdoc, this.user._id, '现场服务', reason, before, { allowPrint });
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postPreset(_domainId: string, input: string) {
+            const { patch, versions, reason } = this.input(input, '切换赛制');
+            const id = patch.id as PresetId;
+            if (!presetIds.includes(id)) throw new ControlError('未知的赛制');
+            const preset = presets[id];
+            const note = preset.name + ' · ' + reason;
+            const tdoc = this.tdoc, uid = this.user._id;
+            const [previous, balloons] = await Promise.all([dependencies.loadSettings(tdoc), dependencies.balloons.get(tdoc)]);
+            checkRevision(previous, versions.board);
+            checkRevision(balloons, versions.balloons);
+            const saved = await dependencies.updateSettings(tdoc, current => patchBoard(current, preset.board as Record<string, unknown>),
+                uid, dependencies.version(previous), note);
+            try {
+                await dependencies.balloons.save(tdoc, preset.balloons, uid, revisions(balloons), note);
+            } catch {
+                // Compensate only our write. Never overwrite a later administrator's settings.
+                const version = dependencies.version(saved);
+                try {
+                    if (!version) throw new Error('缺少版本');
+                    await dependencies.updateSettings(tdoc, () => previous, uid, version, '切换失败，回滚 ' + preset.name);
+                } catch {
+                    await history.write(tdoc, uid, '赛制回滚冲突', note, {}, {}, true);
+                    throw new ControlError('气球设置保存失败，榜单又有新修改，未覆盖新修改。请核对两处设置。', 409);
+                }
+                await history.write(tdoc, uid, '赛制切换已回滚', note, {}, {}, true);
+                throw new ControlError('气球设置保存失败，榜单设置已回滚。请核对后重试。', 409);
+            }
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String, true)
+        async postUnlock(_domainId: string, input = '{}') {
+            const { versions, reason } = this.input(input, '工作台手动解封');
+            checkRevision({ unlocked: !!this.tdoc.unlocked, lockAt: this.tdoc.lockAt, endAt: this.tdoc.endAt }, versions.unlock);
+            if (!this.tdoc.lockAt || this.tdoc.unlocked) throw new ControlError('榜单没有封榜或已经解除');
+            if (!ContestModel.isDone(this.tdoc)) throw new ControlError('比赛结束后才能解除封榜');
+            await ContestModel.unlockScoreboard(this.tdoc.domainId, this.tdoc.docId);
+            await recordUnlock(this.tdoc, this.user._id, reason);
+            this.response.body = { ok: true };
+        }
+    }
+
+    class HealthHandler extends ControlBase {
+        notUsage = true;
+        async get() { this.response.body = await dependencies.health(this.tdoc); }
+    }
+    class HistoryHandler extends ControlBase {
+        notUsage = true;
+        async get() { this.response.body = { entries: await history.list(this.tdoc) }; }
+    }
+
+    class ControlDataHandler extends ControlBase {
+        notUsage = true;
+
+        async get() {
+            this.response.type = 'application/json';
+            this.response.body = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
+                this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
+        }
+    }
+
+    ctx.Route('contest_xcpcio_control', '/contest/:tid/control', ControlHandler);
+    ctx.Route('contest_xcpcio_control_checks', '/contest/:tid/control/checks', HealthHandler);
+    ctx.Route('contest_xcpcio_control_history', '/contest/:tid/control/history', HistoryHandler);
+    ctx.Route('contest_xcpcio_control_data', '/contest/:tid/control/data', ControlDataHandler);
+    ctx.i18n.load('zh', { contest_xcpcio_control: '比赛配置与工作台' });
+}
