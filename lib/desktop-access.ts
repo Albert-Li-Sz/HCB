@@ -1,0 +1,95 @@
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+
+export const desktopId = (s: string) => createHash('sha256').update(s).digest('hex');
+export const desktopSecret = () => randomBytes(32).toString('hex');
+export const desktopCode = () => randomInt(10000000, 100000000).toString();
+export const isSecret = (s: unknown): s is string => typeof s === 'string' && /^[\da-f]{64}$/.test(s);
+export const requestTime = 3 * 60_000;
+export const shiftTime = 8 * 3600_000;
+
+// A workstation is never a general Hydro login. No wildcard access to /manage,
+// user credentials, print-worker pairing, arbitrary contests or the public API.
+const reads =
+    /^(?:control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
+const writes =
+    /^(?:control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/playback)?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+export function desktopRoute(path: string, method: string, lens: boolean) {
+    if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
+    const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
+    if (!match) return false;
+    if (lens)
+        return (
+            method === 'GET' &&
+            /^(?:live\/ws\/capture|live\/capture\/recordings\/media\/[\w-]+|reactions\/manage\/video\/[\w.~\-]+)$/.test(match[2])
+        );
+    return (method === 'GET' && reads.test(match[2])) || (method === 'POST' && writes.test(match[2]));
+}
+
+// The Hydro dispatcher invokes post<Operation> in addition to post().
+// Bind the body to the endpoint as well, including commands nested in payload.
+export function desktopMutation(path: string, body: Record<string, unknown>) {
+    if (!desktopRoute(path, 'POST', false)) return false;
+    const resource = path.split('/').slice(3).join('/');
+    const op = body.operation;
+    switch (resource) {
+        case 'control':
+            return op === 'features' || op === 'unlock';
+        case 'jury':
+            return op === 'hold' || op === 'release';
+        case 'balloons': {
+            if (op !== 'deliver' && op !== 'reprint') return false;
+            try {
+                const selected = JSON.parse(String(body.payload));
+                return !selected.all && Array.isArray(selected.ids) && selected.ids.length === 1;
+            } catch {
+                return false;
+            }
+        }
+        case 'screens':
+            return op === 'bind_resolver';
+        case 'live/capture/tests':
+            return op === 'storage';
+        case 'live/capture/recordings': {
+            if (op !== 'preview_delete' && op !== 'delete') return false;
+            try {
+                const selected = JSON.parse(String(body.payload));
+                return !selected.all && Number.isSafeInteger(selected.teamUid) && ['archive', 'reaction', 'clip'].includes(selected.kind);
+            } catch {
+                return false;
+            }
+        }
+    }
+    if (op !== undefined) return false;
+    if (resource === 'live/overlays') return body.action === 'identify' || body.action === 'reload';
+    if (resource === 'reactions/manage') return body.payload === undefined && ['hide', 'restore', 'retry'].includes(body.action as string);
+    if (resource === 'screens/devices' || resource === 'clarification-desk/data') {
+        if (typeof body.payload !== 'string') return false;
+        try {
+            const { action } = JSON.parse(body.payload);
+            return (
+                resource === 'screens/devices' ? ['identify', 'reload', 'key', 'edit', 'claim'] : ['announce', 'reply', 'claim', 'release']
+            ).includes(action);
+        } catch {
+            return false;
+        }
+    }
+    return true;
+}
+
+export interface DeskGrant {
+    _id: string;
+    domain: string;
+    code?: string;
+    uid?: number;
+    scope?: string;
+    expires: Date;
+    created: Date;
+    active?: boolean;
+    ip: string;
+    ticket?: string;
+    ticketUntil?: Date;
+}
+
+export function allowedGrant(grant: DeskGrant | null, domain: string, now: number) {
+    return !!(grant?.active && grant.uid && grant.domain === domain && grant.expires.getTime() > now);
+}

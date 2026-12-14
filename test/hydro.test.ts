@@ -79,7 +79,7 @@ function setup(saved = new Map<string, any>(), config: Record<string, unknown> =
     };
     const ctx: any = {
         db: { collection: (name: string) => (name === 'status' ? { find: () => ({ toArray: async () => state.judges }) }
-            : name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
+            : name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
             || name.startsWith('xcpcio.reactions.') || name.startsWith('xcpcio.results.') || name.startsWith('xcpcio.balloon.')
             || name === 'xcpcio.control.history' || name === 'xcpcio.presence' || name === 'iplogin' || name === 'user' || name === 'vuser' ? resolverDb.db.collection(name as any) : collection) },
         Route: (name: string, _path: string, handler: any) => { routes.set(name, handler); },
@@ -1243,8 +1243,16 @@ describe('Hydro Resolver routes', () => {
         const sid = creator.response.body.id;
         const metadata = app.resolverTables.get('xcpcio.resolver.sessions')!.get(sid)!;
         metadata.updatedAt = new Date(0);
-        const startup = app.hooks.mock.calls.find(([name]: string[]) => name === 'app/started')[1];
-        await startup();
+        const prune = vi.spyOn(ResolverSessions.prototype, 'prune');
+        try {
+            for (const [name, startup] of app.hooks.mock.calls) {
+                if (name === 'app/started') await startup();
+                if (prune.mock.calls.length) break;
+            }
+            expect(prune).toHaveBeenCalledWith(0);
+        } finally {
+            prune.mockRestore();
+        }
         expect(app.resolverTables.get('xcpcio.resolver.sessions')!.has(sid)).toBe(true);
         await admin.get();
         await admin.post('system', JSON.stringify({ baseVersion: JSON.parse(admin.response.body.settingsJson).baseVersion, ...saved, boardAwards: {} }));

@@ -1,0 +1,241 @@
+// Package desk keeps staff authorization in memory, separate from print pairing.
+// A single private pipe belongs to one UI process. No listener or ambient cookies.
+package desk
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type client struct {
+	http   *http.Client
+	base   string
+	secret string
+}
+type input struct {
+	Control string
+	Site    string
+	Domain  string
+	Path    string
+	Body    json.RawMessage
+}
+type response struct {
+	Data  json.RawMessage `json:"data,omitempty"`
+	Error string          `json:"error,omitempty"`
+	Code  int             `json:"code,omitempty"`
+}
+
+var domainPattern = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$`)
+var apiPath = regexp.MustCompile(`^/(?:contest/[0-9a-f]{24}/[a-zA-Z0-9_/-]+|hcb-desktop/contests)$`)
+var exportPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/results/export/(standings|awards|cdp|code)$`)
+
+func site(raw, domain string) (string, error) {
+	u, e := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	bad := errors.New("请输入 HTTPS 站点地址和 Hydro 域 ID，也可以粘贴 /d/域ID 地址")
+	if e != nil || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(u.Host, " \r\n\\") {
+		return "", bad
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) {
+		return "", bad
+	}
+	if strings.HasPrefix(u.Path, "/d/") {
+		domain = strings.TrimPrefix(u.Path, "/d/")
+	} else if u.Path != "" {
+		return "", bad
+	}
+	if !domainPattern.MatchString(domain) {
+		return "", bad
+	}
+	return u.Scheme + "://" + u.Host + "/d/" + domain, nil
+}
+func fail(message string, code int) response { return response{Error: message, Code: code} }
+func data(v any) response                    { b, _ := json.Marshal(v); return response{Data: b} }
+func (c *client) run(ctx context.Context, action string, in input) response {
+	p := in.Path
+	if action == "start" {
+		if c.secret != "" {
+			return fail("请先断开当前连接", 400)
+		}
+		base, e := site(in.Site, in.Domain)
+		if e != nil {
+			return fail(e.Error(), 400)
+		}
+		c.base = base
+		b := make([]byte, 32)
+		if _, e = rand.Read(b); e != nil {
+			return fail("无法生成设备密钥", 500)
+		}
+		c.secret = hex.EncodeToString(b)
+	}
+	if c.secret == "" {
+		return fail("请重新授权桌面端", 401)
+	}
+	switch action {
+	case "start", "poll", "end", "lens":
+		p = "/hcb-desktop/device"
+		in.Body, _ = json.Marshal(map[string]string{"action": action, "contest": in.Path})
+	case "api", "export":
+		u, e := url.ParseRequestURI(p)
+		if e != nil || u.Host != "" || u.Scheme != "" || u.RawPath != "" || !apiPath.MatchString(u.Path) || strings.Contains(u.Path, "//") || (exportPath.MatchString(u.Path) != (action == "export")) {
+			return fail("无效的赛事接口", 400)
+		}
+	default:
+		return fail("不支持此操作", 400)
+	}
+	if action == "end" {
+		defer func() { c.secret = ""; c.base = "" }()
+	}
+	method := "GET"
+	if len(in.Body) > 0 {
+		method = "POST"
+	}
+	req, e := http.NewRequestWithContext(ctx, method, c.base+p, bytes.NewReader(in.Body))
+	if e != nil {
+		return fail("请求地址错误", 400)
+	}
+	if in.Control != "" && strings.Contains(p, "/resolver/sessions/") {
+		req.Header.Set("X-Resolver-Control", in.Control)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-HCB-Desktop", c.secret)
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	req.Header.Set("Referer", c.base+"/hcb-desktop")
+	if method == "POST" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if action == "export" {
+		req.Header.Set("Accept", "*/*")
+	}
+	t := time.Now()
+	r, e := c.http.Do(req)
+	if e != nil {
+		return fail("连接失败，请检查站点、网络和 HTTPS 证书", 0)
+	}
+	defer r.Body.Close()
+	if r.StatusCode < 200 || r.StatusCode > 299 {
+		msg := map[int]string{401: "请重新授权", 403: "没有操作权限或授权已失效", 404: "未启用此功能或服务器版本过旧", 409: "状态已变化，刷新后再操作", 429: "操作频繁，请稍后重试"}[r.StatusCode]
+		var detail struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&detail) == nil {
+			if detail.Error == "" {
+				detail.Error = detail.Message
+			}
+			if len(detail.Error) > 0 && len(detail.Error) < 400 {
+				msg = detail.Error
+			}
+		}
+		if msg == "" {
+			msg = fmt.Sprintf("Hydro 请求失败（%d）", r.StatusCode)
+		}
+		return fail(msg, r.StatusCode)
+	}
+	if action == "export" {
+		return saveExport(r, exportPath.FindStringSubmatch(req.URL.Path[strings.Index(req.URL.Path, "/contest/"):])[1])
+	}
+	const max = 12 << 20
+	body, e := io.ReadAll(io.LimitReader(r.Body, max+1))
+	if e != nil || len(body) > max {
+		return fail("响应过大或传输中断，请重试", 0)
+	}
+	if len(body) == 0 && method == "POST" {
+		body = []byte("{}")
+	}
+	if !json.Valid(body) {
+		return fail("站点未返回 HCB 数据，请检查域和插件版本", 0)
+	}
+	if action == "start" {
+		var x map[string]any
+		if json.Unmarshal(body, &x) != nil || x == nil {
+			return fail("站点不支持桌面授权", 0)
+		}
+		code, ok := x["code"].(string)
+		if !ok || !regexp.MustCompile("^[0-9]{8}$").MatchString(code) {
+			return fail("站点不支持桌面授权", 0)
+		}
+		x["base"] = c.base
+		x["ms"] = time.Since(t).Milliseconds()
+		return data(x)
+	}
+	return response{Data: body}
+}
+
+func saveExport(r *http.Response, kind string) response {
+	ext := "csv"
+	if kind == "code" || kind == "cdp" {
+		ext = "zip"
+	}
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if (ext == "zip" && !strings.Contains(ct, "application/zip")) || (ext == "csv" && !strings.Contains(ct, "text/csv")) {
+		return fail("导出格式异常，已取消保存", 0)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fail("无法访问用户目录", 0)
+	}
+	dir := filepath.Join(home, "Downloads", "HCB")
+	if os.MkdirAll(dir, 0700) != nil {
+		return fail("无法创建下载目录", 0)
+	}
+	f, err := os.CreateTemp(dir, "HCB-"+kind+"-"+time.Now().Format("20060102-150405")+"-*.part")
+	if err != nil {
+		return fail("无法写入下载目录", 0)
+	}
+	defer os.Remove(f.Name())
+	n, err := io.Copy(f, r.Body)
+	closed := f.Close()
+	name := strings.TrimSuffix(f.Name(), ".part") + "." + ext
+	if err != nil || closed != nil || n == 0 || os.Rename(f.Name(), name) != nil {
+		return fail("导出未完成，请检查网络和磁盘空间", 0)
+	}
+	return data(map[string]any{"path": name, "size": n})
+}
+
+func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	c := client{http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	scan := bufio.NewScanner(in)
+	scan.Buffer(make([]byte, 8192), 2<<20)
+	enc := json.NewEncoder(out)
+	for scan.Scan() {
+		var cmd struct{ Action, Argument string }
+		var q input
+		if json.Unmarshal(scan.Bytes(), &cmd) != nil || json.Unmarshal([]byte(cmd.Argument), &q) != nil {
+			return errors.New("invalid message")
+		}
+		timeout := 20 * time.Second
+		if cmd.Action == "export" {
+			timeout = 15 * time.Minute
+		}
+		if cmd.Action == "api" && strings.HasSuffix(q.Path, "/live/capture/tests") {
+			timeout = 75 * time.Second
+		}
+		if cmd.Action == "end" {
+			timeout = 4 * time.Second
+		}
+		sub, cancel := context.WithTimeout(ctx, timeout)
+		r := c.run(sub, cmd.Action, q)
+		cancel()
+		if cmd.Action == "start" && r.Error != "" {
+			c.secret = ""
+		}
+		if err := enc.Encode(r); err != nil {
+			return err
+		}
+	}
+	return scan.Err()
+}

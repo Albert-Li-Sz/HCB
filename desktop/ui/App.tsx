@@ -6,7 +6,11 @@ import { Shell } from './src/shell'
 import trayIcon from './src/tray.png'
 
 function App() {
-  const s = createStore((action, arg) => Station.request(action, arg))
+  const s = createStore(
+    (action, arg) => Station.request(action, arg),
+    undefined,
+    (action, arg) => Station.request(action, arg),
+  )
   const win = currentWindow()
   const show = () => {
     win.show()
@@ -38,7 +42,13 @@ function App() {
           },
         },
         { type: 'separator' },
-        { label: '退出界面，保留打印服务', onSelect: () => Application.quit() },
+        {
+          label: '退出界面，保留打印服务',
+          onSelect: async () => {
+            if (s.d.base()) await s.d.disconnect()
+            Application.quit()
+          },
+        },
         {
           label: '停止后台并退出…',
           onSelect: () => {

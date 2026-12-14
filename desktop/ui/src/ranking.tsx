@@ -1,0 +1,353 @@
+import { computed, signal, Text, View } from 'nsh'
+import { displays } from 'nsh/desktop'
+import { Btn, body, Chip, cut, fill, H2, Panel, row, Small } from './kit'
+import { Field, Head, Line, Note, Pick, Stats, Table, type Props } from './parts'
+import { clock, rows, type RecordData } from './workspace'
+
+export function Ranking(props: Props) {
+  const s = props.s
+  const d = s.d,
+    v = d.data,
+    mode = signal('all')
+  function change(id: string, src = false) {
+    if (src) {
+      d.source.set(id)
+      d.board.set('all')
+    } else d.board.set(id)
+    void d.refresh()
+  }
+  function save(format: string, name: string) {
+    d.question(
+      '导出' + name,
+      (format === 'cdp' ? 'CDP 包可能含封榜后的真实判定。' : format === 'code' ? '包含选手源代码。' : '') +
+        '文件将保存在用户下载目录的 HCB 文件夹。',
+      () => void d.exportFile(format, mode()),
+    )
+  }
+  return (
+    <View style={{ gap: 14 }}>
+      <Head
+        title={s.area() === 'ranking' ? '实时榜单' : '成绩导出'}
+        hint={
+          d.source() === 'current'
+            ? '管理员成绩，可能包含封榜后判定。请勿直接投屏。'
+            : '正在查看已保存的成绩版本。'
+        }
+      >
+        <Chip label={v().isFinal ? '已结算' : '暂定'} ok={!!v().isFinal} />
+        <Btn
+          disabled={!d.feature(s.area() === 'ranking' ? 'results' : 'board')}
+          label={s.area() === 'ranking' ? '导出' : '查看榜单'}
+          press={() => s.go(s.area() === 'ranking' ? 'exports' : 'ranking')}
+        />
+      </Head>
+      <Pick
+        title="成绩来源"
+        id="source"
+        items={rows(v().options)}
+        value={d.source()}
+        set={(id) => change(id, true)}
+      />
+      <Pick title="榜单" id="board" items={rows(v().boards)} value={d.board()} set={(id) => change(id)} />
+      <Stats
+        items={[
+          ['参赛队伍', v().rows?.length],
+          ['奖项', v().awards?.length],
+          ['首位过题', v().rows?.[0]?.solved],
+        ]}
+      />
+      <If when={s.area() === 'ranking'}>
+        <Table items={rows(v().rows)} hint="搜索队名、学校或奖项" empty="还没有成绩">
+          {(team) => (
+            <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 11 }} class="border-b border-border">
+              <Text class="text-primary" style={{ ...body, width: 44 }}>
+                {team().rank > 0 ? '#' + team().rank : '★'}
+              </Text>
+              <View style={{ ...fill, gap: 3 }}>
+                <Text style={{ ...body, ...cut }} class="text-foreground">
+                  {team().name}
+                </Text>
+                <Small>{team().school || '—'}</Small>
+              </View>
+              <Small>
+                {[
+                  ...(team().trophies || []),
+                  ...(team().medals || []),
+                  ...(team().firsts || []),
+                  ...(team().specials || []),
+                ].join(' · ')}
+              </Small>
+              <Text class="text-primary" style={{ ...body, width: 64, textAlign: 'right' }}>
+                {team().solved + ' 题'}
+              </Text>
+              <Text class="text-muted-foreground" style={{ ...body, width: 95, textAlign: 'right' }}>
+                {team().penalty + ' 罚时'}
+              </Text>
+            </View>
+          )}
+        </Table>
+      </If>
+      <If when={s.area() === 'exports'}>
+        <Panel>
+          <Each
+            of={[
+              ['standings', '成绩 CSV'],
+              ['awards', '获奖名单 CSV'],
+              ['cdp', 'CDP 滚榜包'],
+            ]}
+          >
+            {(v) => (
+              <Line title={v()[1]}>
+                <Btn id={'save-' + v()[0]} label="保存" disabled={d.busy()} press={() => save(v()[0], v()[1])} />
+              </Line>
+            )}
+          </Each>
+        </Panel>
+        <If when={v().canArchive}>
+          <Pick
+            title="代码归档"
+            id="scope"
+            value={mode()}
+            items={[
+              { id: 'all', name: '全部提交' },
+              { id: 'accepted', name: '全部通过提交' },
+              { id: 'last', name: '每队每题最后一次通过' },
+            ]}
+            set={(v) => mode.set(v)}
+          />
+          <Btn label="按学校和队伍导出代码 ZIP" disabled={d.busy()} press={() => save('code', '代码归档')} />
+        </If>
+        <If when={d.file()}>
+          <Note text={'已保存到 ' + d.file()} />
+        </If>
+      </If>
+    </View>
+  )
+}
+export function Rolling(props: Props) {
+  const s = props.s
+  const d = s.d,
+    v = d.data
+  const rehearsal = signal(true),
+    minutes = signal('60'),
+    style = signal('ccpcoj2')
+  const pb = () => v().playback || {}
+  const config = () => v().config || {}
+  const move = (step: number) => {
+    const current = pb(),
+      index = v().actions?.[current.currentAction - 1 + step]
+    if (Number.isInteger(index))
+      void d.act(d.stage() + '/playback', { index, revision: current.revision }, '进度已同步')
+  }
+  function create() {
+    const freeze = config().contestFreezeAtSeconds == null
+    if (
+      freeze &&
+      (!/^\d+$/.test(minutes()) || Number(minutes()) <= 0 || Number(minutes()) * 60 > config().durationSeconds)
+    ) {
+      s.say('封榜分钟数须大于零且不超过赛程')
+      return
+    }
+    const text = JSON.stringify({
+      mode: 'board',
+      boardId: d.board(),
+      rehearsal: rehearsal(),
+      renderer: style(),
+      source: d.source() === 'current' ? '' : d.source(),
+      freezeMode: freeze ? 'custom' : 'contest',
+      freezeAtSeconds: freeze ? config().durationSeconds - Number(minutes()) * 60 : null,
+    })
+    d.question(
+      rehearsal() ? '创建彩排' : '创建正式滚榜',
+      '按所选成绩版本、分榜和封榜点生成固定会话。观众屏需要单独绑定。',
+      () => void d.perform(() => d.launch(text), '滚榜会话已创建'),
+    )
+  }
+  return (
+    <View style={{ gap: 15 }}>
+      <Head
+        title={s.area() === 'resolver' ? '滚榜控制' : '颁奖控制'}
+        hint={
+          d.session()
+            ? '与 Hydro 中的会话同步。发生进度冲突时请核对后再继续。'
+            : '载入已有会话，或先在滚榜控制中创建彩排。'
+        }
+      >
+        <If when={d.session()}>
+          <Btn
+            label="切换会话"
+            press={() => {
+              d.session.set('')
+              d.token.set('')
+              d.award.set(null)
+              void d.refresh()
+            }}
+          />
+        </If>
+      </Head>
+      <If when={!d.session()}>
+        <If when={s.area() === 'resolver' && config().boards}>
+          <Pick
+            title="滚榜范围"
+            id="roll-board"
+            value={d.board()}
+            items={rows(config().boards)}
+            set={(id) => d.board.set(id)}
+          />
+          <Pick
+            title="观众画面"
+            id="roll-style"
+            value={style()}
+            items={[
+              { id: 'ccpcoj2', name: 'CCPCOJ 二代' },
+              { id: 'ccpcoj', name: 'CCPCOJ 一代' },
+              { id: '2d', name: '经典 2D' },
+            ]}
+            set={(id) => style.set(id)}
+          />
+          <View style={row}>
+            <If when={config().contestFreezeAtSeconds == null}>
+              <Small>最后几分钟封榜</Small>
+              <Field width={75} id="freeze" value={minutes()} hint="分钟" set={(v) => minutes.set(v)} />
+            </If>
+            <View style={fill} />
+            <Btn label="彩排" primary={rehearsal()} press={() => rehearsal.set(true)} />
+            <Btn
+              label="正式"
+              primary={!rehearsal()}
+              disabled={!config().ended}
+              press={() => rehearsal.set(false)}
+            />
+            <Btn label="创建会话" disabled={d.busy()} press={create} />
+          </View>
+          <Small>
+            {d.source() === 'current' ? '使用当前成绩。可在成绩导出页切换快照。' : '已选用成绩快照 ' + d.source()}
+          </Small>
+        </If>
+        <Table items={rows(v().sessions)} empty="尚未创建滚榜会话">
+          {(x) => (
+            <Line
+              title={(x().config?.rehearsal ? '彩排 · ' : '正式 · ') + x().overview.title}
+              hint={clock(x().createdAt) + '   ·   ' + (x().overview.boardName || x().config.boardId)}
+            >
+              <Btn
+                label="载入"
+                id={'load-' + x().id}
+                press={() => void d.perform(() => d.openSession(x().id), '已载入会话')}
+              />
+            </Line>
+          )}
+        </Table>
+      </If>
+      <If when={d.session() && v().playback}>
+        <Panel>
+          <Line
+            title={'步骤 ' + pb().currentAction + ' / ' + pb().totalActions}
+            hint={rows(v().sessions).find((r) => r.id === d.session())?.overview?.title}
+          >
+            <Btn
+              id="back-step"
+              label="上一步"
+              disabled={d.busy() || pb().currentAction <= 1}
+              press={() => move(-1)}
+            />
+            <Btn
+              id="next-step"
+              label="下一步"
+              primary
+              disabled={d.busy() || pb().currentAction >= pb().totalActions}
+              press={() => move(1)}
+            />
+          </Line>
+          <View
+            style={{ height: 4, width: `${(100 * pb().currentAction) / pb().totalActions}%` }}
+            class="bg-primary"
+          />
+        </Panel>
+        <If when={s.area() === 'resolver'}>
+          <View style={row}>
+            <Btn
+              disabled={!d.feature('screens')}
+              label="绑定到滚榜观众屏"
+              press={() =>
+                d.question(
+                  '绑定观众屏',
+                  '使用滚榜画面的现场大屏会同步到当前会话。',
+                  () =>
+                    void d.act('screens', { operation: 'bind_resolver', sessionId: d.session() }, '观众屏已绑定'),
+                )
+              }
+            />
+            <Btn label="本机显示器输出" press={() => s.go('displays')} />
+            <Btn label="颁奖台本" press={() => s.go('ceremony')} />
+          </View>
+        </If>
+        <If when={s.area() === 'ceremony'}>
+          <Ceremony s={s} />
+        </If>
+      </If>
+    </View>
+  )
+}
+function Ceremony(props: Props) {
+  const s = props.s
+  const d = s.d,
+    pos = signal(0),
+    screen = signal('')
+  const winners = computed(() =>
+    rows(d.data().script?.segments).flatMap((t) =>
+      rows(t.teams).map((x) => ({ ...x, title: t.citation }) as RecordData),
+    ),
+  )
+  const current = () => winners()[pos()] || {}
+  const targets = () => displays().map((x) => ({ id: x.id, name: x.name + (x.primary ? ' · 主屏' : '') }))
+  const rise = () => {
+    const w = current()
+    d.award.set({
+      display: screen(),
+      title: w.title,
+      name: w.name,
+      school: w.school,
+      extras: (w.extras || []).join(' · '),
+    })
+  }
+  return (
+    <View style={{ gap: 14 }}>
+      <If when={winners().length}>
+        <Head title={current().title} hint={'候场  ' + (pos() + 1) + ' / ' + winners().length} />
+        <Panel>
+          <Line title={current().name} hint={[current().school, ...(current().extras || [])].join('   ')}>
+            <Btn label="上一队" disabled={!pos()} press={() => pos.set(pos() - 1)} />
+            <Btn label="下一队" disabled={pos() >= winners().length - 1} press={() => pos.set(pos() + 1)} />
+          </Line>
+        </Panel>
+        <Pick title="颁奖屏" id="award-display" items={targets()} value={screen()} set={(id) => screen.set(id)} />
+        <View style={row}>
+          <Btn
+            primary
+            label="公布到所选显示器"
+            disabled={
+              !screen() ||
+              !targets().some((x) => x.id === screen()) ||
+              d.projection().some((x) => x.display === screen())
+            }
+            press={() => d.question('公布获奖队伍', current().title + ' · ' + current().name, rise)}
+          />
+          <If when={d.award()}>
+            <Btn label="撤下颁奖画面" press={() => d.award.set(null)} />
+          </If>
+        </View>
+        <Table items={winners()} empty="无获奖记录">
+          {(x) => (
+            <Line title={x().title + ' · ' + x().name} hint={x().school}>
+              <Btn label="候场" press={() => pos.set(winners().indexOf(x()))} />
+            </Line>
+          )}
+        </Table>
+      </If>
+      <If when={!winners().length}>
+        <Note text="所选会话没有可颁发的奖项。" />
+      </If>
+    </View>
+  )
+}

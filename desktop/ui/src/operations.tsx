@@ -1,0 +1,537 @@
+import { computed, signal, Text, View } from 'nsh'
+import { displays } from 'nsh/desktop'
+import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
+import { Field, Head, Line, Note, Pick, Stats, Table, size, type Props } from './parts'
+import { clock, payload, rows, type RecordData } from './workspace'
+
+function Delivery(props: Props) {
+  const s = props.s
+  const d = s.d,
+    v = d.data,
+    finished = signal(false)
+  const items = computed(() => {
+    const teams = new Map(rows(v().teams).map((t) => [t.uid, t]))
+    const problems = new Map(rows(v().problems).map((t) => [t.pid, t]))
+    return rows(v().balloons)
+      .filter((b) => b.state === 'active' && !!b.delivered === finished())
+      .map((b) => {
+        const t = teams.get(b.uid),
+          p = problems.get(b.pid)
+        return {
+          ...b,
+          title: [t?.seat, t?.name, p?.label + ' 题', b.color?.name || p?.color?.name, b.first ? '一血' : '']
+            .filter(Boolean)
+            .join(' · '),
+        }
+      })
+  })
+  const act = (b: RecordData, reprint = false) => {
+    const text = reprint ? '补打小票' : b.delivered ? '撤销送达' : '确认送达'
+    d.question(
+      text,
+      b.title + (reprint ? '，将提交一张新的配送小票。' : ''),
+      () =>
+        void d.act(
+          'balloons',
+          payload(reprint ? 'reprint' : 'deliver', { ids: [b.id], undo: !!b.delivered }),
+          text + '已提交',
+        ),
+    )
+  }
+  return (
+    <View style={{ gap: 14 }}>
+      <Head title="气球配送" hint={v().enabled ? '核对座位、题号和颜色后再标记送达。' : '本场尚未开启气球配送。'}>
+        <Btn label="待配送" primary={!finished()} press={() => finished.set(false)} />
+        <Btn label="已送达" primary={finished()} press={() => finished.set(true)} />
+      </Head>
+      <Table items={items()} hint="按座位、队名、题号筛选" empty="当前分类没有配送任务">
+        {(b) => (
+          <Line
+            title={b().title}
+            hint={
+              (b().held ? '封榜暂缓 · ' : '') +
+              clock(b().at) +
+              (b().ticket?.printer ? ' · ' + b().ticket.printer : '')
+            }
+          >
+            <If when={v().tickets && !b().delivered && !b().held}>
+              <Btn label="补打" disabled={b().ticket?.status === 'printing'} press={() => act(b(), true)} />
+            </If>
+            <Btn
+              label={b().delivered ? '撤销送达' : '确认送达'}
+              disabled={!!b().held || !v().enabled}
+              primary={!b().delivered}
+              press={() => act(b())}
+            />
+          </Line>
+        )}
+      </Table>
+    </View>
+  )
+}
+function Presence(props: Props) {
+  const s = props.s
+  const v = s.d.data,
+    only = signal(false)
+  const seats = computed(() =>
+    rows(v().zones)
+      .flatMap((z) => rows(z.teams))
+      .filter((t) => !only() || t.state !== 'online' || t.alerts?.length),
+  )
+  return (
+    <View style={{ gap: 14 }}>
+      <Head title="机位监控">
+        <Btn label={only() ? '全部机位' : '只看异常'} press={() => only.set(!only())} />
+      </Head>
+      <Stats
+        items={[
+          ['机位', v().total],
+          ['赛前签到', v().checkedIn],
+          ['在线', v().counts?.online],
+          ['异常', v().alerts?.length],
+        ]}
+      />
+      <Table items={seats()} empty="没有匹配的机位" hint="按座位、IP 或队名查找">
+        {(x) => (
+          <Line
+            title={(x().seat || '未分配') + '   ' + x().name}
+            hint={[
+              x().ip,
+              x().browser?.name,
+              x().lastSeen ? clock(x().lastSeen) : '尚未上线',
+              ...(x().alerts || []).map((a: any) => a.text || a.message || a),
+            ].join('  ')}
+          >
+            <Chip
+              ok={x().state === 'online'}
+              label={x().state === 'online' ? '在线' : x().lastSeen ? '离线' : '未签到'}
+            />
+          </Line>
+        )}
+      </Table>
+    </View>
+  )
+}
+function Monitor(props: Props) {
+  const s = props.s
+  const v = s.d.data,
+    m = () => v().summary || {}
+  return (
+    <View style={{ gap: 14 }}>
+      <Head
+        title="评测监控"
+        hint={
+          '累计通过 ' + m().accepted + ' / ' + m().total + '    ·    最长等待 ' + m().oldestPendingSeconds + ' 秒'
+        }
+      >
+        <Btn label="处理异常" press={() => s.go('jury')} />
+      </Head>
+      <Stats
+        items={[
+          ['在线评测机', m().judgesOnline],
+          ['队列', m().queueLength],
+          ['待评测', m().pending],
+          ['系统错误', m().systemErrors],
+        ]}
+      />
+      <Each of={rows(v().alerts)}>{(a) => <Note warn text={a().text} />}</Each>
+      <H2>评测机</H2>
+      <Table items={rows(v().machines)} empty="没有评测机上报状态">
+        {(m) => (
+          <Line
+            title={m().name}
+            hint={
+              '正在评测 ' +
+              m().activeCount +
+              '   ·   并发 ' +
+              (m().concurrency ?? '—') +
+              '   ·   最近 5 分钟 ' +
+              m().judged5 +
+              ' 次'
+            }
+          >
+            <Chip
+              label={m().online ? (m().state === 'busy' ? '评测中' : '在线') : '离线'}
+              ok={m().online}
+              amber={!m().online}
+            />
+          </Line>
+        )}
+      </Table>
+      <H2>待评测与系统错误</H2>
+      <Table items={[...rows(v().systemErrors), ...rows(v().pending)]} empty="目前没有积压或系统错误">
+        {(x) => <Line title={[x().team, x().problem, x().lang].join(' · ')} hint={x().rid} />}
+      </Table>
+    </View>
+  )
+}
+function Questions(props: Props) {
+  const s = props.s
+  const d = s.d,
+    v = d.data,
+    chosen = signal(''),
+    msg = signal(''),
+    tab = signal('pending')
+  function send(action: string, id?: string) {
+    const text = msg().trim()
+    const target = rows(v().pending).find((r) => r.id === id)
+    const run = async () => {
+      if (
+        await d.act(
+          'clarification-desk/data',
+          payload('', { action, id, text, subject: 0 }),
+          action === 'reply' ? '已私下回复' : action === 'announce' ? '已发布公告' : '答疑状态已更新',
+        )
+      ) {
+        if (action === 'reply' || action === 'announce') {
+          chosen.set('')
+          msg.set('')
+        }
+      }
+    }
+    if (action === 'announce' || action === 'reply')
+      d.question(action === 'reply' ? '私下回复 ' + target?.team?.name : '向全场发布公告', text, () => void run())
+    else void run()
+  }
+  return (
+    <View style={{ gap: 14 }}>
+      <Head title="答疑与公告" hint={'待回复 ' + rows(v().pending).length + ' 条'}>
+        <Each
+          of={[
+            ['pending', '待回复'],
+            ['answered', '已回复'],
+            ['announcements', '公告'],
+          ]}
+        >
+          {(a) => (
+            <Btn
+              label={a()[1]}
+              primary={a()[0] === tab()}
+              press={() => {
+                tab.set(a()[0])
+                chosen.set('')
+                msg.set('')
+              }}
+            />
+          )}
+        </Each>
+      </Head>
+      <If when={tab() === 'announcements'}>
+        <View style={row}>
+          <Field id="notice" hint="输入全场公告" value={msg()} set={(v) => msg.set(v)} />
+          <Btn primary disabled={!msg().trim()} label="发布公告" press={() => send('announce')} />
+        </View>
+      </If>
+      <Table items={rows(v()[tab()])} empty="当前分类没有内容">
+        {(q) => (
+          <View style={{ gap: 6 }}>
+            <Line
+              title={q().text}
+              hint={[q().team?.seat, q().team?.name, q().label, clock(q().at), q().claim?.name, q().reply?.text]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              <If when={tab() === 'pending'}>
+                <Btn
+                  label={q().claim?.mine ? '释放' : '认领'}
+                  disabled={q().claim && !q().claim.mine}
+                  press={() => send(q().claim?.mine ? 'release' : 'claim', q().id)}
+                />
+                <Btn
+                  primary
+                  label="回复"
+                  disabled={q().claim && !q().claim.mine}
+                  press={() => {
+                    chosen.set(q().id)
+                    msg.set('')
+                  }}
+                />
+              </If>
+            </Line>
+            <If when={chosen() === q().id}>
+              <View style={{ ...row, padding: 10 }}>
+                <Field id="reply" hint="仅此队可见" value={msg()} set={(v) => msg.set(v)} />
+                <Btn label="发送" primary disabled={!msg().trim()} press={() => send('reply', q().id)} />
+              </View>
+            </If>
+          </View>
+        )}
+      </Table>
+    </View>
+  )
+}
+function Jury(props: Props) {
+  const s = props.s
+  const d = s.d,
+    v = d.data,
+    reason = signal(''),
+    pid = signal(''),
+    since = signal('0')
+  function change(hold?: RecordData) {
+    if (!reason().trim()) return
+    const sentence = hold ? '解除 ' + hold.label + ' 题的暂缓' : '暂缓公布所选题目'
+    d.question(
+      sentence,
+      reason(),
+      () =>
+        void d.perform(async () => {
+          await d.post(
+            'jury',
+            payload(hold ? 'release' : 'hold', {
+              pid: Number(pid()),
+              since: Number(since()),
+              reason: reason().trim(),
+              id: hold?.id,
+            }),
+          )
+          reason.set('')
+        }, '裁判操作已记录'),
+    )
+  }
+  return (
+    <View style={{ gap: 14 }}>
+      <Head title="异常处理" hint="暂缓只影响成绩公布，评测继续。每次操作都要填写原因。" />
+      <Pick
+        title="题目"
+        id="problem"
+        value={pid()}
+        items={rows(v().problems).map((r) => ({ id: String(r.pid), name: r.label + ' 题' }))}
+        set={(v) => pid.set(v)}
+      />
+      <View style={row}>
+        <Small>从开赛后第</Small>
+        <Field id="since" width={78} hint="0" value={since()} set={(v) => since.set(v)} />
+        <Small>秒起</Small>
+        <Field id="reason" hint="处理原因" value={reason()} set={(v) => reason.set(v)} />
+        <Btn
+          label="暂缓公布"
+          disabled={!pid() || !reason().trim() || !/^\d+$/.test(since())}
+          press={() => change()}
+        />
+      </View>
+      <Panel>
+        <Each of={rows(v().holds)} key={(v) => v.id}>
+          {(h) => (
+            <Line title={h().label + ' 题 · ' + h().reason} hint={h().operator + ' · ' + clock(h().at)}>
+              <Btn label="解除暂缓" disabled={!reason().trim()} press={() => change(h())} />
+            </Line>
+          )}
+        </Each>
+      </Panel>
+      <H2>操作记录</H2>
+      <Table items={rows(v().log).map((x, i) => ({ ...x, id: i }))} empty="没有操作记录">
+        {(l) => <Line title={l().text} hint={[l().reason, l().operator, clock(l().at)].join(' · ')} />}
+      </Table>
+      <H2>最近提交</H2>
+      <Table items={rows(v().submissions)} empty="没有提交">
+        {(v) => (
+          <Line title={v().team + ' · ' + v().label} hint={v().rid}>
+            <Small>{String(v().status)}</Small>
+          </Line>
+        )}
+      </Table>
+    </View>
+  )
+}
+export function Operations(props: Props) {
+  const s = props.s
+  return (
+    <View>
+      <If when={s.area() === 'balloons'}>
+        <Delivery s={s} />
+      </If>
+      <If when={s.area() === 'presence'}>
+        <Presence s={s} />
+      </If>
+      <If when={s.area() === 'monitor'}>
+        <Monitor s={s} />
+      </If>
+      <If when={s.area() === 'desk'}>
+        <Questions s={s} />
+      </If>
+      <If when={s.area() === 'jury'}>
+        <Jury s={s} />
+      </If>
+    </View>
+  )
+}
+export function Service(props: Props) {
+  const s = props.s
+  const d = s.d,
+    v = d.data,
+    r = () => v().relay || {},
+    probe = signal(''),
+    loading = () => d.busy() || d.loading()
+  const usage = () => rows(v().usage)
+  const label = (k: string) => (k === 'reaction' ? '反应视频' : k === 'archive' ? '全程留档' : '提交片段')
+  async function remove(item: RecordData) {
+    const args = { teamUid: item.teamUid, kind: item.kind }
+    let plan: RecordData = {}
+    if (
+      !(await d.perform(
+        async () => {
+          plan = await d.post('live/capture/recordings', payload('preview_delete', args))
+        },
+        '',
+        false,
+      ))
+    )
+      return
+    if (!plan.count || !plan.confirmation) {
+      s.say('没有可清理的文件')
+      return
+    }
+    d.question(
+      '永久清理队伍 ' + item.teamUid + ' 的' + label(item.kind),
+      '共 ' + plan.count + ' 个文件，' + size(plan.bytes) + '。本地文件与远端备份都会删除，操作无法撤销。',
+      () =>
+        void d.perform(async () => {
+          const result = await d.post(
+            'live/capture/recordings',
+            payload('delete', { ...args, confirmation: plan.confirmation }),
+          )
+          probe.set(
+            '已删除 ' +
+              result.deleted +
+              ' 个文件，失败 ' +
+              result.failed +
+              ' 个，跳过 ' +
+              result.skipped +
+              ' 个。',
+          )
+        }, '清理任务结束'),
+    )
+  }
+  return (
+    <View style={{ gap: 15 }}>
+      <If when={s.area() === 'relay'}>
+        <Head title="Relay 状态" hint="统计覆盖整个中转节点。">
+          <Chip
+            label={!r().enabled ? '本站未接入中转' : r().online ? '已连接' : r().missing ? '缺少配置' : '离线'}
+            ok={r().online}
+            amber={r().enabled && !r().online}
+          />
+        </Head>
+        <If when={r().enabled && !r().online}>
+          <Note warn text="中转不可用。已接入的比赛不会回退直连，请检查节点与站点配置。" />
+        </If>
+        <If when={r().online}>
+          <Stats
+            items={[
+              ['推流连接', r().publishers],
+              ['观看连接', r().viewers],
+              ['可用空间', size(r().free)],
+              ['远端备份', r().remote ? '开启' : '关闭'],
+            ]}
+          />
+          <Panel>
+            <Line
+              title="备份队列"
+              hint={
+                '待复制 ' +
+                r().pending +
+                ' · 失败 ' +
+                r().failed +
+                ' · 已复制 ' +
+                r().replicated +
+                ' · 已恢复 ' +
+                r().restored
+              }
+            />
+            <Line
+              title="传输统计"
+              hint={
+                '接收 ' +
+                size(r().ingress) +
+                ' · 转发 ' +
+                size(r().forwarded) +
+                ' · 保留空间 ' +
+                size(r().reserve)
+              }
+            />
+          </Panel>
+        </If>
+      </If>
+      <If when={s.area() === 'diagnosis'}>
+        <Head title="服务诊断" hint="重新读取工作台、赛前检查与本机设备。">
+          <Btn
+            label="重新诊断"
+            primary
+            disabled={loading()}
+            press={() => {
+              void d.refresh()
+              void s.send(s.offline() ? 'restart' : 'refresh')
+            }}
+          />
+        </Head>
+        <Panel>
+          <Line title={d.base()} hint={'最近一轮检查耗时 ' + d.latency() + ' ms · 授权至 ' + clock(d.expires())}>
+            <Chip label="已连接" ok />
+          </Line>
+          <Line title="本机打印后台" hint={s.view().worker || '独立服务'}>
+            <Chip label={s.status()} amber={s.offline()} />
+          </Line>
+          <Line
+            title="本机显示器"
+            hint={displays().length + ' 块 · 正在输出 ' + (d.projection().length + (d.award() ? 1 : 0)) + ' 路'}
+          />
+          <Line
+            title="比赛设备"
+            hint={
+              '评测机 ' +
+              (d.health().judges?.online ?? '—') +
+              '  ·  在线大屏 ' +
+              (d.health().screens?.online ?? '—') +
+              '  ·  采集设备 ' +
+              (d.health().capture?.online ?? '—')
+            }
+          >
+            <Btn label="查看告警" press={() => s.go('alerts')} />
+          </Line>
+        </Panel>
+      </If>
+      <If when={s.area() === 'storage'}>
+        <Head title="存储管理" hint="按本场比赛核对录像占用。远端备份位置由中转节点配置。">
+          <Btn
+            id="probe"
+            label="存储读写测试"
+            disabled={loading()}
+            press={() =>
+              void d.perform(async () => {
+                const { storage } = await d.post('live/capture/tests', { operation: 'storage' })
+                probe.set(
+                  clock(storage.at) +
+                    ' · 写入 ' +
+                    storage.writeMBps.toFixed(1) +
+                    ' MB/s · 读回 ' +
+                    storage.readMBps.toFixed(1) +
+                    ' MB/s',
+                )
+              }, '测试完成')
+            }
+          />
+        </Head>
+        <Stats
+          items={[
+            ['可用空间', size(v().freeBytes)],
+            ['预计留档', size(v().estimate?.storageBytes)],
+            ['当前用量', size(usage().reduce((n, x) => n + x.bytes, 0))],
+          ]}
+        />
+        <If when={probe()}>
+          <Note text={probe()} />
+        </If>
+        <Table items={usage()} empty="没有录像文件">
+          {(x) => (
+            <Line
+              title={'队伍 ' + x().teamUid + ' · ' + label(x().kind)}
+              hint={x().count + ' 个文件 · ' + size(x().bytes)}
+            >
+              <Btn label="预览清理" danger disabled={loading()} press={() => void remove(x())} />
+            </Line>
+          )}
+        </Table>
+      </If>
+    </View>
+  )
+}

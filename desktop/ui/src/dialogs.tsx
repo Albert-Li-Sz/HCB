@@ -6,34 +6,35 @@ import {
   Copy,
   Download,
   History,
-  LayoutDashboard,
   Pause,
   Play,
   Printer,
   RefreshCw,
   Search,
-  Settings2,
   Unplug,
 } from 'nsh-icon-lucide'
-import { labels, time, type Area, type Store } from './model'
+import { labels, time, type Store } from './model'
 import { Btn, body, cut, fill, H2, hover, row, Small, tint, Tool } from './kit'
 
-export const nav: { key: Area; title: string; icon: string }[] = [
-  { key: 'home', title: '工作台', icon: LayoutDashboard },
-  { key: 'devices', title: '打印机', icon: Printer },
-  { key: 'jobs', title: '任务', icon: History },
-  { key: 'settings', title: '设置', icon: Settings2 },
-]
+import { nav } from './navigation'
 export const mod = platform.os === 'macos' ? '⌘' : 'Ctrl + '
 function Palette(props: { s: Store }) {
   const s = props.s
   const find = signal(''),
     index = signal(0)
   const list = computed(() => {
-    const actions = nav.map((v, i) => ({ title: v.title, icon: v.icon, run: () => s.go(v.key), key: mod + (i + 1) }))
+    const actions: { title: string; icon: string; run: () => void; key: string }[] = []
     function add(title: string, icon: string, run: () => void, key = '') {
       actions.push({ title, icon, run, key })
     }
+    const shortcut = (id: string) => {
+      const i = s.shortcuts().findIndex((k) => k === id)
+      return i >= 0 ? mod + ((i + 1) % 10) : ''
+    }
+    add('首页', nav[0].icon, () => s.go('home'), shortcut('home'))
+    add('打印机', Printer, () => s.go('devices'), shortcut('devices'))
+    add('全部打印任务', History, () => s.go('jobs'), shortcut('jobs'))
+    add('设置', nav[9].icon, () => s.go('settings'), shortcut('settings'))
     add(
       '刷新设备状态',
       RefreshCw,
@@ -41,7 +42,7 @@ function Palette(props: { s: Store }) {
       mod + (platform.os === 'macos' ? '⇧R' : 'Shift + R'),
     )
     add('检查更新', Download, () => {
-      s.go('settings')
+      s.go('updates')
       void s.check()
     })
     if (!s.view().connected) {
@@ -53,6 +54,9 @@ function Palette(props: { s: Store }) {
       else if (s.canResume()) add('开始接单', Play, () => s.ask('resume'))
       if (s.view().demo) add('退出演练', Unplug, () => s.ask('disconnect'))
     }
+    for (const group of nav)
+      for (const tab of group.tabs)
+        add(group.title + '  /  ' + tab.name, group.icon, () => s.go(tab.id), shortcut(tab.id))
     const q = find().trim().toLowerCase()
     return actions.filter((a) => a.title.toLowerCase().includes(q))
   })
@@ -87,24 +91,24 @@ function Palette(props: { s: Store }) {
         />
         <Tool id="close" label="关闭" press={() => s.open('')} />
       </View>
-      <Each of={list()} key={(a) => a.title}>
+      <Each of={list().slice(Math.max(0, index() - 8), Math.max(9, index() + 1))} key={(a) => a.title}>
         {(item, i) => (
           <View
             role="button"
             testID={'cmd-' + item().title}
-            onPress={() => choose(i())}
+            onPress={() => choose(i() + Math.max(0, index() - 8))}
             class={hover}
             style={{
               ...row,
               paddingHorizontal: 12,
               height: 35,
               borderRadius: 6,
-              backgroundColor: i() === index() ? tint() : undefined,
+              backgroundColor: i() === Math.min(index(), 8) ? tint() : undefined,
             }}
           >
             <Icon
               icon={item().icon}
-              class={i() === index() ? 'text-primary' : 'text-secondary-foreground'}
+              class={i() === Math.min(index(), 8) ? 'text-primary' : 'text-secondary-foreground'}
               size={16}
             />
             <Text class="text-foreground" style={{ ...body, ...fill }}>

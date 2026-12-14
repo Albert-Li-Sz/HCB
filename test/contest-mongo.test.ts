@@ -81,8 +81,8 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         await db?.dropDatabase();
         await client?.close();
     });
-    it('loads the addon in Hydro CLI, defaults only ACM to training and migrates old boards once on simultaneous reads', async () => {
-        // Use Hydro's real loader, event dispatch and contest model, outside the mocks in this process.
+    // Use Hydro's real loader, event dispatch and contest model, outside the mocks in this process.
+    async function hydroTrial(script: string) {
         const home = await mkdtemp(join(tmpdir(), 'hcb-contest-test-'));
         try {
             const profile = join(home, '.hydro', 'profiles', 'trial');
@@ -95,6 +95,25 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             const createContests = `
                 const ctx = await new Promise(resolve => global.app.inject(['db', 'server'], c => { resolve(c); }));
                 if (ctx.db.db.databaseName !== process.env.TRIAL_DB) throw Error('Wrong test database');
+                ${script}
+                return 'HCB_TRIAL_COMPLETE';
+            `;
+            const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, 'cli', 'execute', createContests], {
+                cwd: home, timeout: 35000,
+                env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
+                    HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName },
+            });
+
+            expect(stdout + stderr).toContain('HCB_TRIAL_COMPLETE');
+        } finally {
+            await rm(home, { recursive: true, force: true });
+        }
+    }
+    it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
+        await hydroTrial(`await require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/desktop-hydro.cjs')(ctx);`);
+    }, 40000);
+    it('loads the addon in Hydro CLI, defaults only ACM to training and migrates old boards once on simultaneous reads', async () => {
+        await hydroTrial(`
                 const now = new Date(), end = new Date(+now + 3600000);
                 await ContestModel.add('trial', 'oi', '', 2, 'oi', now, end, [1]);
                 const tid = await ContestModel.add('trial', 'acm', '', 2, 'acm', now, end, [1]);
@@ -112,35 +131,25 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 ctx.server.withHandlerClass('SettingsHandler', handler => { settingsHandler = handler; });
                 const read = () => settingsHandler.prototype.get.call({ tdoc, response: {} });
                 await Promise.all([read(), read()]);
-                return 'CREATED_TRIAL_CONTESTS';
-            `;
-            const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, 'cli', 'execute', createContests], {
-                cwd: home, timeout: 30000,
-                env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
-                    HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName },
-            });
-            expect(stdout + stderr).toContain('CREATED_TRIAL_CONTESTS');
-            const documents = db.collection('document');
-            expect(await documents.findOne({ domainId: 'trial', rule: 'acm' })).toMatchObject({
-                allowPrint: false, xcpcioProfile: { ...builtIn('training'), revision: 1 },
-            });
-            const oi = await documents.findOne({ domainId: 'trial', rule: 'oi' });
-            expect(oi).toBeTruthy();
-            expect(oi).not.toHaveProperty('xcpcioProfile');
-            const migrated = await db.collection('xcpcio.enhanced.settings').findOne({});
-            expect(migrated).toMatchObject({ revision: 8, settings: {
-                manualOnly: true, participationBoards: false, schoolBoards: false,
-                boardAwards: { 'manual-legacy-official': { medals: { gold: 1 } } },
-            } });
-            expect(migrated.settings.manualBoards).toHaveLength(3);
-            expect(migrated.settings.manualBoards).toEqual(expect.arrayContaining([
-                expect.objectContaining({ id: 'legacy-official', teamIds: ['23'] }),
-                expect.objectContaining({ id: 'legacy-unofficial', teamIds: ['24'] }),
-                expect.objectContaining({ id: expect.stringMatching(/^legacy-school-/), teamIds: expect.arrayContaining(['23', '24']) }),
-            ]));
-        } finally {
-            await rm(home, { recursive: true, force: true });
-        }
+        `);
+        const documents = db.collection('document');
+        expect(await documents.findOne({ domainId: 'trial', rule: 'acm' })).toMatchObject({
+            allowPrint: false, xcpcioProfile: { ...builtIn('training'), revision: 1 },
+        });
+        const oi = await documents.findOne({ domainId: 'trial', rule: 'oi' });
+        expect(oi).toBeTruthy();
+        expect(oi).not.toHaveProperty('xcpcioProfile');
+        const migrated = await db.collection('xcpcio.enhanced.settings').findOne({});
+        expect(migrated).toMatchObject({ revision: 8, settings: {
+            manualOnly: true, participationBoards: false, schoolBoards: false,
+            boardAwards: { 'manual-legacy-official': { medals: { gold: 1 } } },
+        } });
+        expect(migrated.settings.manualBoards).toHaveLength(3);
+        expect(migrated.settings.manualBoards).toEqual(expect.arrayContaining([
+            expect.objectContaining({ id: 'legacy-official', teamIds: ['23'] }),
+            expect.objectContaining({ id: 'legacy-unofficial', teamIds: ['24'] }),
+            expect.objectContaining({ id: expect.stringMatching(/^legacy-school-/), teamIds: expect.arrayContaining(['23', '24']) }),
+        ]));
     }, 40000);
     function context() {
         const routes: any = {};

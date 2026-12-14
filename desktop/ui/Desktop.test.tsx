@@ -98,7 +98,7 @@ for (const [width, height] of [
       await app.press('id:toggle')
       expect(app.shows('开始接单')).toBe(true)
       await app.press('id:toggle')
-      await app.press('id:nav-devices')
+      await app.press('id:nav-onsite')
       await app.press('id:tab-receipt')
       expect(app.shows('id:sample-Laser A4 · 01')).toBe(false)
       await app.press('id:sample-Ticket 80 · 02')
@@ -134,3 +134,104 @@ test('command palette filtering and pairing help', async () => {
   await app.press('id:close')
   expect(app.shows('id:pair')).toBe(true)
 })
+
+import { defaultKeys, nav, rebindKeys, validKeys } from './src/navigation'
+import { groupFeeds, outputURL } from './src/workspace'
+
+test('36 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
+  const pages = nav.flatMap((g) => g.tabs.map((t) => t.id))
+  expect(nav.length).toBe(10)
+  const changed = rebindKeys(defaultKeys, 0, 'screens')
+  expect(validKeys(changed)).toBe(true)
+  expect(changed[6]).toBe('home')
+  expect(defaultKeys[0]).toBe('home')
+  expect(validKeys(['unknown', ...changed.slice(1)])).toBe(false)
+  expect(new Set(pages).size).toBe(36)
+  const id = 'a'.repeat(24),
+    origin = 'https://oj.example',
+    path = '/d/test/contest/' + id + '/screen/' + '0'.repeat(64) + '/resolver'
+  expect(outputURL(origin + '/d/test', id, path)).toBe(origin + path)
+  for (const bad of [
+    'https://another.example',
+    path + '/../../control',
+    path + '?next=abc',
+    path.replace('/test/', '/other/'),
+    '/d/test/contest/' + id + '/live',
+  ]) {
+    expect(outputURL(origin + '/d/test', id, bad)).toBe('')
+  }
+  const devices = Array.from({ length: 500 }, (_, i) => ({
+    id: String(i),
+    online: i !== 15,
+    seat: 'A-' + i,
+    streams: i === 40 ? ['screen'] : ['screen', 'webcam'],
+  }))
+  const first = groupFeeds(devices, 'webcam', 'a-', 0, 20),
+    last = groupFeeds(devices, 'webcam', 'A-', 24, 20)
+  expect(first.count).toBe(25)
+  expect(first.total).toBe(498)
+  expect(last.feeds.length).toBe(18)
+  expect(groupFeeds(devices, 'webcam', 'A-', 25, 20).feeds).toEqual(first.feeds)
+  expect(groupFeeds(devices, 'screen', 'B', 0, 4).total).toBe(0)
+})
+
+test('staff choose a contest, rank, step a rehearsal, review awards and cancel a sensitive action', async () => {
+  const app = await open('./EventHarness.tsx', { width: 1200, height: 790 })
+  const click = async (id: string) => {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await click('event-' + 'a'.repeat(24))
+  await app.waitFor('id:alerts')
+  await click('nav-ranking')
+  await app.waitFor('云帆')
+  await click('page-exports')
+  await click('save-cdp')
+  await click('cancel-action')
+  await click('page-resolver')
+  await click('load-show')
+  await click('next-step')
+  await app.waitFor('步骤 2 / 3')
+  await click('back-step')
+  await app.waitFor('步骤 1 / 3')
+  await click('page-ceremony')
+  await app.waitFor('id:award-display')
+  await click('nav-services')
+  await click('sign-out')
+  await click('do-action')
+  await app.waitFor('id:authorize')
+  expect(app.shows('id:sign-out')).toBe(false)
+}, 50000)
+
+test('small native window can reach the screen, director, monitoring, jury and service controls', async () => {
+  const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
+  const click = async (id: string) => {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await click('event-' + 'a'.repeat(24))
+  await app.waitFor('id:alerts')
+  await click('nav-screens')
+  await app.waitFor('id:screen-code')
+  await click('page-displays')
+  await app.waitFor('id:screen-kind')
+  await click('page-switcher')
+  await app.waitFor('礼堂主屏')
+  await click('nav-broadcast')
+  await click('page-director')
+  await app.waitFor('预览输出')
+  await click('page-obs')
+  await app.waitFor('复制浏览器源')
+  await click('nav-watch')
+  await click('page-patrol')
+  await app.waitFor('开始轮巡')
+  await click('nav-jury')
+  await click('page-jury')
+  await app.waitFor('id:reason')
+  await click('nav-services')
+  await click('page-storage')
+  await app.waitFor('id:probe')
+  await click('nav-settings')
+  await click('page-keys')
+  await app.waitFor('id:reset-keys')
+}, 50000)

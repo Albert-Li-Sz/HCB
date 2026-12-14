@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- An isolated WebRTC/media surface. No login, menus, control or management API. -->
+<html lang="zh"><meta name="referrer" content="no-referrer">
+<style>
+html,body{margin:0;height:100%;background:#0c1117;color:white;font:13px system-ui}
+body{display:grid;gap:2px;grid-auto-rows:minmax(0,1fr)}
+figure{position:relative;margin:0;min-height:0;min-width:0;background:#101b24;overflow:hidden}
+video{width:100%;height:100%;object-fit:contain}
+figcaption{position:absolute;bottom:4px;left:4px;background:#0009;padding:3px 6px}
+</style><body>
+<script type="module">
+import { CaptureViewer, socketUrl } from {{ modulePath | safe }};
+let viewer, base, active = [], replay;
+const send = (data) => window.nsh?.postMessage(JSON.stringify(data));
+function clear(){
+  for (const item of active) item.stop();
+  active=[]; viewer?.close(); viewer=null;
+  if(replay){replay.pause();replay.removeAttribute('src');replay.load();replay=null;}
+  document.body.replaceChildren();
+}
+function cell(label){
+  const f=document.createElement('figure'), v=document.createElement('video'), c=document.createElement('figcaption');
+  v.playsInline=true;v.autoplay=true;v.muted=true;c.textContent=label;f.append(v,c);document.body.append(f);
+  return {v,c};
+}
+window.addEventListener('message',async event=>{
+  if(event.origin && event.origin!=='null' && event.origin!==location.origin)return;
+  try{
+    const m=JSON.parse(event.data);
+    if(m.ticket && !base){
+      const r=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({ticket:m.ticket})});
+      if(!r.ok)throw Error();
+      const grant=await r.json();
+      base='/d/'+encodeURIComponent(grant.domain)+'/contest/'+grant.contest;
+      send({ready:true});return;
+    }
+    if(!base)return;
+    if(m.control){
+      if(!replay)return;
+      if(m.control==='play')await replay.play();
+      if(m.control==='pause')replay.pause();
+      if(m.control==='mute')replay.muted=!replay.muted;
+      if(Number.isFinite(m.seconds))replay.currentTime=Math.max(0,replay.currentTime+m.seconds);
+      return;
+    }
+    clear();
+    if(m.file){
+      if(!/^\/(?:live\/capture\/recordings\/media|reactions\/manage\/video)\/[\w.~\-]+$/.test(m.file))throw Error();
+      document.body.style.gridTemplateColumns='1fr';
+      replay=cell('').v;replay.src=base+m.file;
+      replay.onerror=()=>send({failure:true});
+      replay.ontimeupdate=()=>send({seconds:Math.floor(replay.currentTime),total:Math.floor(replay.duration)});
+    }else if (m.feeds?.length){
+      const streams=m.feeds.slice(0,20);
+      document.body.style.gridTemplateColumns='repeat('+Math.ceil(Math.sqrt(streams.length))+',minmax(0,1fr))';
+      viewer=new CaptureViewer(socketUrl(base+'/live/ws/capture'));
+      for(const item of streams){
+        const {v,c}=cell(item.name);
+        active.push(viewer.watch(item.id,item.stream,v,s=>{ c.textContent=item.name+(s?' · '+s:''); }));
+      }
+    }
+  }catch{send({failure:true});}
+});
+window.addEventListener('pagehide',clear);
+send({loaded:true});
+</script></body></html>

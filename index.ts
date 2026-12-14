@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import './lib/events';
+import { applyDesktop } from './lib/desktop-routes';
 import { builtIn, enabled, routeAllowed, routeFeature } from './lib/contest-features';
 import {
     type ConnectionHandler, ContestModel, Context, ForbiddenError, getAlphabeticId, Handler, NotFoundError, ObjectId,
@@ -499,6 +500,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const links = new ContestLinks<Tdoc>();
     applyResolver(ctx, { links, loadSettings, loadData, sessionDays: config.resolverSessionDays ?? 0 });
     const history = contestHistory(ctx);
+    applyDesktop(ctx);
     const monitor = applyMonitor(ctx);
     // 气球配送: its balloons feed the 气球配送图 screen, its tickets the print servers' receipt printers.
     // Links that work without a Hydro login register here, so they can be revoked after the contest.

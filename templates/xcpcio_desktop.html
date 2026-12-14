@@ -1,0 +1,36 @@
+{% extends "xcpcio_standalone.html" %}
+{% block title %}HCB Desktop · 设备授权{% endblock %}
+{% block content %}
+<main class="main"><div class="row"><div class="medium-7 medium-centered columns">
+  <section class="section visible">
+    <header class="section__header"><h1 class="section__title">授权 HCB Desktop</h1></header>
+    <div class="section__body">
+    {% if login %}
+      <p>请先使用管理比赛的账号登录 Hydro，再授权桌面端。</p>
+      <a class="button primary" href="{{ login }}">登录 Hydro</a>
+    {% else %}
+      {% if done == 'approved' %}<p role="status">已授权，请返回桌面端选择比赛。</p>
+      {% elif done == 'revoked' %}<p role="status">已撤销授权。</p>{% endif %}
+      <p>当前账号 <strong>{{ user }}</strong> · 域 <strong>{{ domain }}</strong></p>
+      <p>桌面端将在 8 小时内以你的权限管理本域赛事，包括裁判操作、导播、录像和导出。只输入自己电脑上显示的授权码，不要使用他人发来的号码。</p>
+      <form action="{{ page }}" method="post">
+        <input type="hidden" name="nonce" value="{{ nonce }}">
+        <label>桌面端的八位授权码<input type="text" name="code" required autocomplete="off" inputmode="numeric" maxlength="9" class="textbox"></label>
+        <button class="button primary" type="submit">确认授权这台电脑</button>
+      </form>
+    {% endif %}
+    </div>
+  </section>
+  {% if active.length %}<section class="section visible">
+    <header class="section__header"><h2 class="section__title">已授权的设备</h2></header>
+    {% for device in active %}
+    <form class="section__body" method="post" action="{{ page }}">
+      <input type="hidden" name="nonce" value="{{ nonce }}">
+      <input type="hidden" name="revoke" value="{{ device.id }}">
+      <button type="submit" class="button float-right">撤销授权</button>
+      <strong>{{ device.ip }}</strong><br><small>连接时间 {{ device.created }} · 到期 {{ device.expires }}</small>
+    </form>
+    {% endfor %}
+  </section>{% endif %}
+</div></div></main>
+{% endblock %}

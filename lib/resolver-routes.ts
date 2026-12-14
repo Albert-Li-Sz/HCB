@@ -223,7 +223,8 @@ export function applyResolver(ctx: Context, dependencies: {
         @param('config', Types.String)
         async post(_domainId: string, config: string) {
             const payload = await this.payload(config);
-            this.response.body = { version: payload.version, game: payload.game, overview: payload.overview, config: payload.config };
+            this.response.body = this.request?.headers?.['x-hcb-desktop'] ? { version: payload.version }
+                : { version: payload.version, game: payload.game, overview: payload.overview, config: payload.config };
         }
     }
 
@@ -269,7 +270,8 @@ export function applyResolver(ctx: Context, dependencies: {
 
     class ResolverPlaybackHandler extends ResolverHandler {
         async get() {
-            this.response.body = { playback: sessions.playback(this.controlledSession()) };
+            const session = this.controlledSession();
+            this.response.body = { playback: sessions.playback(session), ...(this.args?.desktop === '1' ? { actions: session.actions } : {}) };
         }
 
         @param('index', Types.Int)

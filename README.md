@@ -28,21 +28,25 @@
 
 插件直接读取 Hydro 的参赛名单和提交记录。你可以只为一场比赛开启公开榜单，也可以在工作台分配答疑任务、安排气球配送、管理场馆大屏，赛后再用同一份成绩滚榜和颁奖。
 
-## HCB v0.1.0
+## HCB v0.2.1 · 赛事工作台
+
+工作人员可以在系统浏览器登录 Hydro 并单独授权桌面端，选择比赛后使用十个原生工作区。打印配对与赛事授权各自独立。大屏、直播成片和视频复用现有渲染器。
 
 [下载安装包与校验文件][release] · [桌面端安装与更新](desktop/README.md) · [部署中转服务](docs/releases/v2.2.0.md)
 
 | 组件 | 运行位置 | 负责的工作 |
 | --- | --- | --- |
 | [HCB 插件](index.ts) | Hydro 站点，Web 和 Server 一起安装 | 管理比赛、队伍、权限、榜单、颁奖、打印队列和气球配送 |
-| [HCB Desktop](desktop/README.md) | 连接打印机的工作人员电脑 | NSH 原生工作台、A4 和气球小票、断线补报、托盘与应用内更新 |
+| [HCB Desktop](desktop/README.md) | 工作人员电脑 | 赛前检查、榜单与颁奖、大屏、导播、监考、裁判、打印和气球配送 |
 | [HCB Relay](video-relay/) | 使用中转时独立部署 | 分发视频、接收录像、本地回放和远端备份 |
 
-第一次体验可以打开 **HCB Desktop → 进入演练**。两台模拟设备会展示 A4 和小票的处理过程。连接真实队列时，请安装本次发布的 Hydro 插件并生成一次性配对码。HCB 和桌面端使用 0.1.0，Hydro 插件沿用独立版本号 2.2.0。
+**升级顺序**　先将 Hydro 插件更新到 **2.2.1**，再安装 HCB Desktop **0.2.1**，打开「连接比赛」。旧插件 2.2.0 不提供桌面赛事授权接口。已部署的 Relay 可以继续使用。
+
+只想体验打印时，打开 **HCB Desktop → 进入演练** 即可。连接真实打印队列时，请在 Hydro 打印服务器管理页生成一次性配对码。
 
 [桌面端构建、配对与故障处理](desktop/README.md) · [下一代系统设计](docs/next-generation/HCB-下一代办赛系统设计.md) · [API 与岗位分工思维导图](docs/next-generation/HCB-下一代办赛系统设计.xmind)
 
-## Hydro 插件 v2.2.0 与 Relay
+## Hydro 插件 v2.2.1 与 Relay
 
 选手机可以把屏幕和摄像头各发一路到独立中转服务，再由中转分发给监考员、导播台和 OBS。训练赛可以只开实时监考，按座位分组轮巡。选手停止共享或管理员收回授权后，对应画面会断开。
 
@@ -58,12 +62,12 @@
 
 ## 快速安装
 
-服务器需要 **Hydro 5.x** 和 **Node.js 22+**。用运行 Hydro 的系统账号登录，确认可以调用 `hydrooj`，然后下载并校验 [Hydro 插件 2.2.0 安装包][release]。想先体验界面，可以直接[在本地运行演示比赛](#开发与贡献)。
+服务器需要 **Hydro 5.x** 和 **Node.js 22+**。用运行 Hydro 的系统账号登录，确认可以调用 `hydrooj`，然后下载并校验 [Hydro 插件 2.2.1 安装包][release]。想先体验界面，可以直接[在本地运行演示比赛](#开发与贡献)。
 
 ```bash
-version=2.2.0
+version=2.2.1
 repo=https://github.com/Albert-Li-Sz/HCB
-url="$repo/releases/download/v0.1.0"
+url="$repo/releases/download/v0.2.1"
 pkg="hydro-scoreboard-xcpcio-plus-$version.tgz"
 
 dir=$(mktemp -d) && cd "$dir" &&
@@ -142,7 +146,7 @@ pnpm preview
 
 滚榜与大屏中源自 ICPC Tools 的部分适用 [ICPC Software License](licenses/ICPC-Software-License.txt)。商业或创收用途需获 ICPC Foundation 书面许可，基金会可书面撤销授权。使用者须公开源码，并在分发版本中附上该许可。
 
-[release]: https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.1.0
+[release]: https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.2.1
 [install]: https://albert-li-sz.github.io/Hydro-Contest-Better/#install
 [troubleshoot]: https://albert-li-sz.github.io/Hydro-Contest-Better/#troubleshoot
 [onsite]: https://albert-li-sz.github.io/Hydro-Contest-Better/#onsite

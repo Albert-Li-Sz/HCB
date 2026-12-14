@@ -185,6 +185,15 @@ export function applyResults(ctx: Context, dependencies: {
             const [options, earlier, later] = await Promise.all([
                 sources(tdoc), before ? this.readSource(before) : undefined, this.readSource(after),
             ]);
+            if (this.args?.desktop === '1') {
+                const result = resultBoard(later, board);
+                this.response.body = {
+                    options, boards: boardOptions(later).map(({ id, name }) => ({ id, name })),
+                    canArchive: this.canArchive(), rows: result.rows.map(({ cells: _cells, ...row }) => row),
+                    awards: result.awards, board: result.id, isFinal: settled(later),
+                };
+                return;
+            }
             this.response.template = 'xcpcio_results.html';
             this.response.body = resultsPage({
                 tdoc, canArchive: this.canArchive(), resolverEnabled: enabled(tdoc, 'resolver'), codeBase: resolverCodeBase(pkg.version), contestUrl: baseFor(tdoc), submissionsUrl: `/d/${encodeURIComponent(tdoc.domainId)}/record/`,
@@ -201,6 +210,25 @@ export function applyResults(ctx: Context, dependencies: {
             const id = resultKey(scopeFor(this.tdoc), `manual-${randomUUID()}`);
             await capture(this.tdoc, id, 'manual', { label, operator: this.user._id });
             this.response.redirect = `${baseFor(this.tdoc)}/results?${new URLSearchParams({ saved: '1', before: id })}`;
+        }
+    }
+
+    // The board and the export module can be switched on independently.
+    class DesktopBoardHandler extends Handler {
+        @param('tid', Types.ObjectId)
+        @param('board', Types.String, true)
+        async get(_domainId: string, tid: ObjectId, board = 'all') {
+            this.checkPriv(PRIV.PRIV_USER_PROFILE);
+            const tdoc = await ContestModel.get(this.domain._id, tid);
+            if (!tdoc || tdoc.rule !== 'acm' || !enabled(tdoc, 'board')) throw new NotFoundError('榜单未启用');
+            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            const data = await load(tdoc);
+            const result = resultBoard(data, board);
+            this.response.addHeader('Cache-Control', 'no-store');
+            this.response.body = {
+                options: [{ id: 'current', name: '当前成绩' }], boards: boardOptions(data).map(({ id, name }) => ({ id, name })),
+                rows: result.rows.map(({ cells: _cells, ...row }) => row), awards: result.awards, board: result.id, isFinal: settled(data),
+            };
         }
     }
 
@@ -244,6 +272,7 @@ export function applyResults(ctx: Context, dependencies: {
         }
     }
 
+    ctx.Route('contest_hcb_desktop_board', '/contest/:tid/desktop-board', DesktopBoardHandler);
     ctx.Route('contest_xcpcio_results', '/contest/:tid/results', ResultsHandler);
     ctx.Route('contest_xcpcio_results_export', '/contest/:tid/results/export/:format', ResultsExportHandler);
     ctx.i18n.load('zh', { contest_xcpcio_results: '成绩快照与导出' });

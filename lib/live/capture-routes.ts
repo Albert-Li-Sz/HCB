@@ -375,7 +375,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                     const team = doc.teamUid !== null ? teams.find((item) => item.uid === doc.teamUid) ?? { uid: doc.teamUid, name: teamName(doc.teamUid), seat: '' }
                         : bySeat.get(doc.seat.toLowerCase()) ?? null;
                     return {
-                        id: doc._id, name: doc.name, seat: doc.seat, teamUid: doc.teamUid, team, url: captureUrl(this.tdoc, doc),
+                        id: doc._id, name: doc.name, seat: doc.seat, teamUid: doc.teamUid, team,
+                        url: this.request?.headers?.['x-hcb-desktop'] ? undefined : captureUrl(this.tdoc, doc),
                         online: isCaptureOnline(doc, now), streams: isCaptureOnline(doc, now) ? doc.streams : [], lastSeen: doc.lastSeen, client: doc.client, recordingStatus: doc.recordingStatus,
                     };
                 }),

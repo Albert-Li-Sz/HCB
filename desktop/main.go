@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/Albert-Li-Sz/HCB/desktop/internal/agent"
+	"github.com/Albert-Li-Sz/HCB/desktop/internal/desk"
 	"github.com/Albert-Li-Sz/HCB/desktop/internal/station"
 )
 
@@ -32,6 +33,8 @@ func run() error {
 	switch os.Args[1] {
 	case "--service":
 		return agent.Serve(ctx, dir, station.Keyring{}, station.Native{})
+	case "--desk":
+		return desk.Serve(ctx, os.Stdin, os.Stdout)
 	case "--bridge":
 		return agent.Bridge(ctx, dir, os.Stdin, os.Stdout)
 	case "--status", "--stop-service":

@@ -51,7 +51,7 @@ fn executable() -> io::Result<PathBuf> {
 }
 
 impl Pipe {
-    fn spawn() -> io::Result<Self> {
+    fn spawn(mode: &str) -> io::Result<Self> {
         let mut cmd = Command::new(executable()?);
         #[cfg(windows)]
         {
@@ -59,7 +59,7 @@ impl Pipe {
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let mut child = cmd
-            .arg("--bridge")
+            .arg(mode)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -77,7 +77,7 @@ impl Pipe {
         self.input.flush()?;
         let mut line = String::new();
         Read::by_ref(&mut self.output)
-            .take(2 << 20)
+            .take(16 << 20)
             .read_line(&mut line)?;
         if !line.ends_with('\n') {
             return Err(io::ErrorKind::UnexpectedEof.into());
@@ -92,16 +92,26 @@ impl Drop for Pipe {
     }
 }
 
+static DESK: Mutex<Option<Pipe>> = Mutex::new(None);
 static PIPE: Mutex<Option<Pipe>> = Mutex::new(None);
 
 fn request(action: &str, arg: &str) -> io::Result<String> {
-    let mut pipe = PIPE.lock().map_err(|_| io::Error::other("unavailable"))?;
+    let is_desk = action.starts_with("desk.");
+    let mut pipe = (if is_desk { &DESK } else { &PIPE })
+        .lock()
+        .map_err(|_| io::Error::other("unavailable"))?;
     if pipe.is_none() {
-        *pipe = Some(Pipe::spawn()?);
+        *pipe = Some(Pipe::spawn(if is_desk { "--desk" } else { "--bridge" })?);
     }
-    let result = pipe.as_mut().unwrap().request(action, arg);
-    if result.is_err() || matches!(action, "stop" | "stopForUpgrade") {
+    let result = pipe
+        .as_mut()
+        .unwrap()
+        .request(action.strip_prefix("desk.").unwrap_or(action), arg);
+    if result.is_err() || matches!(action, "stop" | "stopForUpgrade" | "desk.end") {
         *pipe = None;
+        if action == "stopForUpgrade" {
+            *DESK.lock().map_err(|_| io::Error::other("unavailable"))? = None;
+        }
     }
     result
 }

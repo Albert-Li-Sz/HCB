@@ -1,0 +1,205 @@
+import { computed, signal, Text, View, type JSX } from 'nsh'
+import { Input } from 'nsh/base'
+import { body, Btn, cut, fill, H2, Panel, row, Small, tint } from './kit'
+import type { Store } from './model'
+import type { RecordData } from './workspace'
+export type Props = { s: Store }
+export function Head(p: { title: string; hint?: string; children?: JSX.Element }) {
+  return (
+    <View style={{ ...row, gap: 12 }}>
+      <View style={{ ...fill, gap: 5 }}>
+        <Text class="text-foreground" style={{ ...cut, fontSize: 20, fontWeight: 650 }}>
+          {p.title}
+        </Text>
+        <If when={p.hint}>
+          <Text class="text-muted-foreground" style={{ fontSize: 12, lineHeight: 18 }}>
+            {p.hint}
+          </Text>
+        </If>
+      </View>
+      {p.children}
+    </View>
+  )
+}
+export function Note(p: { text: string; warn?: boolean }) {
+  return (
+    <View style={{ backgroundColor: tint(), paddingHorizontal: 14, paddingVertical: 12, borderRadius: 8 }}>
+      <Text class={p.warn ? 'text-destructive' : 'text-primary'} style={{ fontSize: 13, lineHeight: 19 }}>
+        {p.text}
+      </Text>
+    </View>
+  )
+}
+export function Line(p: { title: string; hint?: string; children?: JSX.Element; warn?: boolean }) {
+  return (
+    <View class="border-b border-border" style={{ ...row, padding: 13, gap: 8 }}>
+      <View style={{ ...fill, gap: 4 }}>
+        <Text class={p.warn ? 'text-destructive' : 'text-foreground'} style={{ ...body, lineHeight: 19 }}>
+          {p.title}
+        </Text>
+        <If when={p.hint}>
+          <Text class="text-muted-foreground" style={{ fontSize: 12, lineHeight: 17 }}>
+            {p.hint}
+          </Text>
+        </If>
+      </View>
+      {p.children}
+    </View>
+  )
+}
+export function Stats(p: { items: [string, unknown][] }) {
+  return (
+    <Panel>
+      <View style={{ ...row, gap: 0 }}>
+        <Each of={p.items} key={(r) => r[0]}>
+          {(r) => (
+            <View style={{ ...fill, padding: 15, gap: 8 }}>
+              <Small>{r()[0]}</Small>
+              <Text class="text-foreground" style={{ ...cut, fontSize: 21, fontWeight: 600 }}>
+                {String(r()[1] ?? '—')}
+              </Text>
+            </View>
+          )}
+        </Each>
+      </View>
+    </Panel>
+  )
+}
+export function Field(p: {
+  id: string
+  hint: string
+  value: string
+  set: (value: string) => void
+  submit?: () => void
+  width?: number
+}) {
+  return (
+    <View
+      class="border border-border focus-within:border-primary"
+      style={{
+        ...row,
+        height: 36,
+        paddingHorizontal: 10,
+        borderRadius: 7,
+        flex: p.width ? undefined : 1,
+        width: p.width,
+        minWidth: 0,
+      }}
+    >
+      <Input
+        testID={p.id}
+        value={p.value}
+        placeholder={p.hint}
+        accessibilityLabel={p.hint}
+        class="text-foreground"
+        style={{ ...fill, height: 32, fontSize: 13 }}
+        onChange={(e) => p.set(e.value)}
+        onSubmit={() => p.submit?.()}
+      />
+    </View>
+  )
+}
+export function Pager(p: { at: number; next: boolean; set: (n: number) => void }) {
+  return (
+    <View style={{ ...row, justifyContent: 'flex-end' }}>
+      <Btn label="上一页" disabled={p.at <= 1} press={() => p.set(p.at - 1)} />
+      <Small>{'第 ' + p.at + ' 页'}</Small>
+      <Btn label="下一页" disabled={!p.next} press={() => p.set(p.at + 1)} />
+    </View>
+  )
+}
+export function Table(p: {
+  items: RecordData[]
+  empty: string
+  hint?: string
+  children: (item: () => RecordData, index: () => number) => JSX.Element
+}) {
+  const q = signal(''),
+    at = signal(1)
+  const filtered = computed(() => {
+    const needle = q().trim().toLowerCase()
+    return needle
+      ? p.items.filter((v) =>
+          String(v.search ?? JSON.stringify(v))
+            .toLowerCase()
+            .includes(needle),
+        )
+      : p.items
+  })
+  const n = () => Math.min(at(), Math.max(1, Math.ceil(filtered().length / 20)))
+  const visible = computed(() => filtered().slice((n() - 1) * 20, n() * 20))
+  return (
+    <View style={{ gap: 9 }}>
+      <If when={p.items.length > 0 || q()}>
+        <View style={row}>
+          <Field
+            id="filter"
+            value={q()}
+            hint={p.hint || '搜索列表'}
+            set={(v) => {
+              q.set(v)
+              at.set(1)
+            }}
+          />
+          <Small>{filtered().length + ' 项'}</Small>
+        </View>
+      </If>
+      <If when={!visible().length}>
+        <Note text={q() ? '没有匹配的记录' : p.empty} />
+      </If>
+      <If when={visible().length}>
+        <Panel>
+          <Each of={visible()} key={(v, i) => String(v.id ?? v.key ?? v.rid ?? i)}>
+            {(v, i) => p.children(v, i)}
+          </Each>
+        </Panel>
+      </If>
+      <If when={filtered().length > 20}>
+        <Pager at={n()} next={n() * 20 < filtered().length} set={(v) => at.set(v)} />
+      </If>
+    </View>
+  )
+}
+export function Pick(p: {
+  items: RecordData[]
+  value: string
+  set: (id: string) => void
+  title: string
+  id: string
+}) {
+  const open = signal(false)
+  const value = () => p.items.find((v) => v.id === p.value)?.name || p.title
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={row}>
+        <H2>{p.title}</H2>
+        <View style={fill}>
+          <Small>{value()}</Small>
+        </View>
+        <Btn id={p.id} label={open() ? '收起' : '切换'} press={() => open.set(!open())} />
+      </View>
+      <If when={open()}>
+        <Table items={p.items} empty="没有可选项">
+          {(v) => (
+            <Line title={v().name}>
+              <Btn
+                label={v().id === p.value ? '已选中' : '选择'}
+                press={() => {
+                  open.set(false)
+                  p.set(v().id)
+                }}
+              />
+            </Line>
+          )}
+        </Table>
+      </If>
+    </View>
+  )
+}
+export function size(n: number) {
+  return !Number.isFinite(n)
+    ? '—'
+    : n >= 1073741824
+      ? (n / 1073741824).toFixed(1) + ' GB'
+      : (n / 1048576).toFixed(1) + ' MB'
+}

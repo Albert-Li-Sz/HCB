@@ -2,7 +2,9 @@ import { batch, cleanup, computed, signal, Storage, setColorScheme } from 'nsh'
 import { Application } from 'nsh/desktop'
 import { checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate } from 'nsh/updater'
 
-export type Area = 'home' | 'devices' | 'jobs' | 'settings'
+import { workspace, type Request } from './workspace'
+import { defaultKeys, validKeys, type Page } from './navigation'
+export type Area = Page
 export type Filter = 'all' | 'document' | 'receipt' | 'pending'
 export type Action =
   | 'boot'
@@ -69,7 +71,16 @@ export const blank = (): Snapshot => ({
   jobs: [],
 })
 export type Transport = (action: Action, arg: string) => Promise<string>
-export type Popup = 'guide' | 'commands' | 'details' | 'sample' | 'stop' | 'disconnect' | 'install' | 'resume' | ''
+export type Popup =
+  | 'guide'
+  | 'commands'
+  | 'details'
+  | 'sample'
+  | 'stop'
+  | 'disconnect'
+  | 'install'
+  | 'resume'
+  | ''
 export const pending = (j: Job) => ['dispatching', 'review', 'report'].includes(j.state)
 export const usable = (d: Device) => d.enabled && ['idle', 'printing'].includes(d.status)
 export const labels: Record<Job['state'], string> = {
@@ -131,7 +142,11 @@ const nativeUpdates: Updates = {
   install: () => installAndRestart(),
 }
 
-export function createStore(transport: Transport, updateAPI = nativeUpdates) {
+export function createStore(
+  transport: Transport,
+  updateAPI = nativeUpdates,
+  network: Request = async () => JSON.stringify({ error: '无法连接 Hydro' }),
+) {
   const view = signal<Snapshot>(blank())
   const ready = signal(false),
     offline = signal(false),
@@ -149,9 +164,9 @@ export function createStore(transport: Transport, updateAPI = nativeUpdates) {
     autoCheck = signal(false)
   const version = (() => {
     try {
-      return shellInfo().version || '0.1.0'
+      return shellInfo().version || '0.2.1'
     } catch {
-      return '0.1.0'
+      return '0.2.1'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -190,19 +205,20 @@ export function createStore(transport: Transport, updateAPI = nativeUpdates) {
     target.set(name)
     modal.set(popup)
   }
+  const d = workspace(network, area, (next) => go(next), say)
   function go(next: Area, by: Filter = 'all') {
-    if (!view().connected && (next === 'jobs' || next === 'devices')) {
-      open('')
-      say('请先连接工作站，或进入演练体验该功能')
+    if (d.busy()) {
+      say('请等待当前操作完成')
       return
     }
     batch(() => {
       modal.set('')
       pairing.set('')
       query.set('')
-      filter.set(by)
+      filter.set(next === 'documents' ? 'document' : next === 'receipts' ? 'receipt' : by)
       area.set(next)
       error.set('')
+      d.navigate()
     })
   }
   async function send(action: Action, arg = ''): Promise<boolean> {
@@ -235,7 +251,10 @@ export function createStore(transport: Transport, updateAPI = nativeUpdates) {
       if (previous.connected !== next.connected || previous.demo !== next.demo) go('home')
       if (action === 'stopForUpgrade' || action === 'stop') suspended = true
       if (action === 'restart') suspended = false
-      if (action === 'stop') Application.quit()
+      if (action === 'stop') {
+        if (d.base()) await d.disconnect()
+        Application.quit()
+      }
       const messages: Partial<Record<Action, string>> = {
         pair: '配对成功，已暂停接单。请在 Hydro 中启用设备。',
         pause: '已暂停领取新任务',
@@ -309,11 +328,16 @@ export function createStore(transport: Transport, updateAPI = nativeUpdates) {
   }
   async function install() {
     if (stage() !== 'downloaded' || busy() || offline()) return
+    if (d.busy() || d.award() || d.projection().length) {
+      say('请等待赛事操作结束并停止本机投放，再安装更新')
+      return
+    }
     const blocker = blockUpdate(view())
     if (blocker) {
       say(blocker)
       return
     }
+    if (d.base()) await d.disconnect()
     stage.set('installing')
     if (!(await send('stopForUpgrade'))) {
       stage.set('downloaded')
@@ -327,7 +351,20 @@ export function createStore(transport: Transport, updateAPI = nativeUpdates) {
       updateMessage.set('安装未完成，已尝试恢复当前版本的后台。请重新检查更新。')
     }
   }
+  const shortcuts = signal<Page[]>(defaultKeys)
+  function saveShortcuts(value: Page[]) {
+    if (!validKeys(value)) return
+    shortcuts.set(value)
+    void Storage.setItem('hcb.shortcuts', JSON.stringify(value)).catch(() => say('快捷键已生效，无法保存到本机'))
+  }
   function start() {
+    void Storage.getItem('hcb.shortcuts')
+      .then((text) => {
+        const value = text && JSON.parse(text)
+        if (shortcuts() === defaultKeys && validKeys(value)) shortcuts.set(value)
+      })
+      .catch(() => {})
+    d.start()
     void send('boot')
     const poll = setInterval(() => {
       if (!suspended) void send('snapshot')
@@ -360,6 +397,9 @@ export function createStore(transport: Transport, updateAPI = nativeUpdates) {
     })
   }
   return {
+    d,
+    shortcuts,
+    saveShortcuts,
     view,
     ready,
     offline,

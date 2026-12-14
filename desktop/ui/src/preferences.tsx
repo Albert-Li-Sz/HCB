@@ -27,9 +27,16 @@ function Switch(p: { id: string; value: boolean; name: string; press: () => void
       accessibilityLabel={p.name}
       onPress={p.press}
       class={
-        (p.value ? 'bg-primary' : 'bg-accent') + ' focus-visible:ring-2 focus-visible:ring-primary hover:opacity-90'
+        (p.value ? 'bg-primary' : 'bg-accent') +
+        ' focus-visible:ring-2 focus-visible:ring-primary hover:opacity-90'
       }
-      style={{ height: 23, width: 41, borderRadius: 14, padding: 3, alignItems: p.value ? 'flex-end' : 'flex-start' }}
+      style={{
+        height: 23,
+        width: 41,
+        borderRadius: 14,
+        padding: 3,
+        alignItems: p.value ? 'flex-end' : 'flex-start',
+      }}
     >
       <View class="bg-card" style={{ height: 17, width: 17, borderRadius: 9 }} />
     </View>
@@ -124,73 +131,86 @@ export function Settings(props: { s: Store }) {
   const s = props.s
   return (
     <View style={{ gap: 16 }}>
-      <H2>通用</H2>
-      <Panel>
-        <View style={{ ...row, paddingHorizontal: 18, paddingVertical: 14 }}>
-          <View style={fill}>
-            <Text class="text-foreground" style={body}>
-              外观
-            </Text>
+      <If when={s.area() === 'settings' || s.area() === 'background'}>
+        <H2>{s.area() === 'settings' ? '外观' : '启动与后台'}</H2>
+        <Panel>
+          <If when={s.area() === 'settings'}>
+            <View style={{ ...row, paddingHorizontal: 18, paddingVertical: 14 }}>
+              <View style={fill}>
+                <Text class="text-foreground" style={body}>
+                  外观
+                </Text>
+              </View>
+              <View style={{ ...row, padding: 3, borderRadius: 8, gap: 2 }} class="bg-muted">
+                <Each of={schemes} key={(item) => item.key}>
+                  {(item) => (
+                    <View
+                      class={s.theme() === item().key ? 'bg-card' : 'hover:bg-accent'}
+                      testID={'theme-' + item().key}
+                      role="button"
+                      onPress={() => s.changeTheme(item().key)}
+                      style={{ ...row, borderRadius: 6, height: 29, paddingHorizontal: 11, gap: 5 }}
+                    >
+                      <Icon
+                        icon={item().icon}
+                        size={14}
+                        class={s.theme() === item().key ? 'text-primary' : 'text-muted-foreground'}
+                      />
+                      <Text
+                        style={body}
+                        class={s.theme() === item().key ? 'text-primary' : 'text-secondary-foreground'}
+                      >
+                        {item().label}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
+          </If>
+          <If when={s.area() === 'background'}>
+            <Line title="登录时启动" hint="登录系统后打开 HCB，保留上次的接单状态。">
+              <If when={s.startup() !== null}>
+                <Switch id="login" name="登录时启动" value={!!s.startup()} press={() => void s.toggleLogin()} />
+              </If>
+              <If when={s.startup() === null}>
+                <Small>系统暂不可用</Small>
+              </If>
+            </Line>
+          </If>
+        </Panel>
+      </If>
+      <If when={s.area() === 'updates' || s.area() === 'settings'}>
+        <H2>版本与更新</H2>
+        <Updates s={s} />
+      </If>
+      <If when={s.area() !== 'updates'}>
+        <H2>连接与服务</H2>
+        <Panel>
+          <View style={{ ...row, padding: 18 }}>
+            <View style={{ ...fill, gap: 5 }}>
+              <Text class="text-foreground" style={body}>
+                {s.view().name || '工作站'}
+              </Text>
+              <Small>{s.view().host || '尚未配对'}</Small>
+            </View>
+            <If when={s.view().connected}>
+              <Btn
+                id="disconnect"
+                icon={Unplug}
+                label={s.view().demo ? '退出演练' : '解除本机连接'}
+                press={() => s.ask('disconnect')}
+              />
+            </If>
+            <If when={!s.view().connected}>
+              <Btn id="connect" label="前往配对" press={() => s.go('devices')} />
+            </If>
           </View>
-          <View style={{ ...row, padding: 3, borderRadius: 8, gap: 2 }} class="bg-muted">
-            <Each of={schemes} key={(item) => item.key}>
-              {(item) => (
-                <View
-                  class={s.theme() === item().key ? 'bg-card' : 'hover:bg-accent'}
-                  testID={'theme-' + item().key}
-                  role="button"
-                  onPress={() => s.changeTheme(item().key)}
-                  style={{ ...row, borderRadius: 6, height: 29, paddingHorizontal: 11, gap: 5 }}
-                >
-                  <Icon
-                    icon={item().icon}
-                    size={14}
-                    class={s.theme() === item().key ? 'text-primary' : 'text-muted-foreground'}
-                  />
-                  <Text style={body} class={s.theme() === item().key ? 'text-primary' : 'text-secondary-foreground'}>
-                    {item().label}
-                  </Text>
-                </View>
-              )}
-            </Each>
-          </View>
-        </View>
-        <Line title="登录时启动" hint="登录系统后打开 HCB，保留上次的接单状态。">
-          <If when={s.startup() !== null}>
-            <Switch id="login" name="登录时启动" value={!!s.startup()} press={() => void s.toggleLogin()} />
-          </If>
-          <If when={s.startup() === null}>
-            <Small>系统暂不可用</Small>
-          </If>
-        </Line>
-      </Panel>
-      <H2>版本与更新</H2>
-      <Updates s={s} />
-      <H2>连接与服务</H2>
-      <Panel>
-        <View style={{ ...row, padding: 18 }}>
-          <View style={{ ...fill, gap: 5 }}>
-            <Text class="text-foreground" style={body}>
-              {s.view().name || '工作站'}
-            </Text>
-            <Small>{s.view().host || '尚未配对'}</Small>
-          </View>
-          <If when={s.view().connected}>
-            <Btn
-              id="disconnect"
-              icon={Unplug}
-              label={s.view().demo ? '退出演练' : '解除本机连接'}
-              press={() => s.ask('disconnect')}
-            />
-          </If>
-          <If when={!s.view().connected}>
-            <Btn id="connect" label="前往配对" press={() => s.go('home')} />
-          </If>
-        </View>
-        <Line title={s.view().worker || '打印服务'} hint="关闭窗口后，打印服务继续运行。停止后将不再接单。">
-          <Btn id="stop" danger icon={Power} label="停止后台并退出" press={() => s.ask('stop')} />
-        </Line>
-      </Panel>
+          <Line title={s.view().worker || '打印服务'} hint="关闭窗口后，打印服务继续运行。停止后将不再接单。">
+            <Btn id="stop" danger icon={Power} label="停止后台并退出" press={() => s.ask('stop')} />
+          </Line>
+        </Panel>
+      </If>
     </View>
   )
 }

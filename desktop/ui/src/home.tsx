@@ -41,13 +41,13 @@ export function Connect(props: { s: Store }) {
   }
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 28 }}>
-      <View style={{ width: 400, alignItems: 'center', gap: 9 }}>
+      <View style={{ width: '90%', maxWidth: 400, alignItems: 'center', gap: 9 }}>
         <Image src={brand} style={{ width: 70, height: 70 }} />
         <Text class="text-foreground" style={{ fontSize: 26, fontWeight: 700 }}>
-          HCB Desktop
+          打印工作站
         </Text>
         <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
-          连接 Hydro，接收赛场文档和气球小票
+          配对后可接收文档和气球小票
         </Text>
         <View style={{ alignSelf: 'stretch', gap: 12, marginTop: 20 }}>
           <View style={row}>
@@ -211,7 +211,13 @@ export function Devices(props: { s: Store }) {
           <H2>本机打印机</H2>
           <Small>在 Hydro 打印管理中分配用途并启用设备，刷新后生效。</Small>
         </View>
-        <Btn id="scan" icon={Printer} label="重新扫描" press={() => void s.send('refresh')} disabled={!!s.busy()} />
+        <Btn
+          id="scan"
+          icon={Printer}
+          label="重新扫描"
+          press={() => void s.send('refresh')}
+          disabled={!!s.busy()}
+        />
       </View>
       <Each of={items()} key={(d) => d.name}>
         {(d) => (
@@ -259,7 +265,9 @@ export function Devices(props: { s: Store }) {
         )}
       </Each>
       <If when={!items().length}>
-        <Empty label={s.view().devices.length ? '没有此类型的打印机' : '未找到设备，请检查系统打印队列后重新扫描'} />
+        <Empty
+          label={s.view().devices.length ? '没有此类型的打印机' : '未找到设备，请检查系统打印队列后重新扫描'}
+        />
       </If>
     </View>
   )
@@ -317,7 +325,10 @@ function SummaryBox(p: {
           {p.title}
         </Text>
       </View>
-      <Text class="text-foreground" style={{ fontWeight: 600, fontSize: 26, color: p.alert ? warn() : undefined }}>
+      <Text
+        class="text-foreground"
+        style={{ fontWeight: 600, fontSize: 26, color: p.alert ? warn() : undefined }}
+      >
         {p.value}
       </Text>
       <Small>{p.note}</Small>

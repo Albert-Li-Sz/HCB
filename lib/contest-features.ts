@@ -61,7 +61,7 @@ export function enabled(doc: unknown, feature: Feature) {
 }
 
 const routes: Record<string, Feature> = {
-    'xcpcio-audience': 'board', 'xcpcio-public': 'board', 'submit-client': 'submit', print: 'print',
+    'desktop-board': 'board', 'xcpcio-audience': 'board', 'xcpcio-public': 'board', 'submit-client': 'submit', print: 'print',
     balloons: 'balloons', 'balloon-desk': 'balloons', jury: 'jury', 'clarification-desk': 'desk',
     resolver: 'resolver', screens: 'screens', screen: 'screens', results: 'results', presence: 'presence',
     perspective: 'perspective', overview: 'overview', monitor: 'monitor', 'ip-collect': 'presence',

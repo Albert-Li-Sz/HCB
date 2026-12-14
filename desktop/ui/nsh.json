@@ -1,18 +1,19 @@
 {
   "name": "HCB Desktop",
   "id": "org.hcb.desktop",
-  "version": "0.1.0",
-  "build": 3,
+  "version": "0.2.1",
+  "build": 4,
   "rust": ".",
   "singleInstance": true,
   "capabilities": {
     "clipboard": true,
+    "webview": { "hosts": [], "runtimeOrigin": true },
     "statusBar": true,
     "application": true,
     "windows": true,
     "openUrl": {
       "schemes": [
-        "https"
+        "https", "http"
       ]
     }
   },

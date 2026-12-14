@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { allowedGrant, desktopCode, desktopId, desktopMutation, desktopRoute, desktopSecret, isSecret } from '../lib/desktop-access';
+import { routeAllowed, builtIn } from '../lib/contest-features';
+
+const root = '/contest/' + '1'.repeat(24) + '/';
+describe('desktop authorization boundary', () => {
+    it('keeps the device secret, short code and per-domain shift separate', () => {
+        const key = desktopSecret(),
+            code = desktopCode();
+        expect(isSecret(key)).toBe(true);
+        expect(isSecret(code)).toBe(false);
+        expect(isSecret('hcb-pair:' + key)).toBe(false);
+        expect(desktopId(key)).not.toBe(key);
+        expect(code).toMatch(/^\d{8}$/);
+        const grant = {
+            _id: desktopId(key),
+            created: new Date(0),
+            ip: '127.0.0.1',
+            uid: 7,
+            domain: 'training',
+            active: true,
+            expires: new Date(200),
+        };
+        expect(allowedGrant(grant, 'training', 199)).toBe(true);
+        expect(allowedGrant(grant, 'training', 200)).toBe(false);
+        expect(allowedGrant(grant, 'other', 1)).toBe(false);
+        expect(allowedGrant({ ...grant, active: false }, 'training', 1)).toBe(false);
+        expect(allowedGrant(null, 'training', 0)).toBe(false);
+    });
+
+    it('the media surface only receives stream and playback paths', () => {
+        for (const endpoint of ['live/ws/capture', 'reactions/manage/video/run~layout', 'live/capture/recordings/media/file-1']) {
+            expect(desktopRoute(root + endpoint, 'GET', true)).toBe(true);
+            expect(desktopRoute(root + endpoint, 'POST', true)).toBe(false);
+            expect(desktopRoute(root + endpoint, 'GET', false)).toBe(false);
+        }
+        for (const endpoint of ['control/data', 'results/export/code', 'screens', 'live/api/admin/queue', 'jury/data']) {
+            expect(desktopRoute(root + endpoint, 'GET', true)).toBe(false);
+            expect(desktopRoute(root + endpoint, 'GET', false)).toBe(true);
+        }
+        for (const endpoint of [
+            '/login',
+            '/manage/users',
+            '/hcb-desktop/device',
+            root + 'screens/../settings',
+            root + 'print',
+            root + 'live/api/admin/credentials',
+        ]) {
+            expect(desktopRoute(endpoint, 'GET', false)).toBe(false);
+        }
+    });
+
+    it('blocks other operations on a shared Hydro route', () => {
+        expect(desktopMutation(root + 'jury', { operation: 'hold' })).toBe(true);
+        expect(desktopMutation(root + 'jury', { operation: 'verdict' })).toBe(false);
+        expect(desktopMutation(root + 'control', { operation: 'features' })).toBe(true);
+        expect(desktopMutation(root + 'control', { operation: 'capture' })).toBe(false);
+        expect(desktopMutation(root + 'screens/devices', { payload: '{"action":"claim"}' })).toBe(true);
+        expect(desktopMutation(root + 'screens/devices', { payload: '{"action":"reset"}' })).toBe(false);
+        expect(desktopMutation(root + 'screens/devices', { payload: 'bad' })).toBe(false);
+        expect(desktopMutation(root + 'screens/devices', { payload: '{"action":"edit"}', operation: 'reset_token' })).toBe(false);
+        expect(desktopMutation(root + 'reactions/manage', { action: 'retry', payload: '{"action":"public"}' })).toBe(false);
+        expect(desktopMutation(root + 'live/capture/recordings', { operation: 'delete', payload: '{"all":true}' })).toBe(false);
+        expect(
+            desktopMutation(root + 'live/capture/recordings', { operation: 'preview_delete', payload: '{"kind":"clip","teamUid":5}' }),
+        ).toBe(true);
+        expect(desktopMutation(root + 'balloons', { operation: 'reprint', payload: '{"all":true}' })).toBe(false);
+        expect(desktopMutation(root + 'live/overlays', { action: 'reload' })).toBe(true);
+        expect(desktopMutation(root + 'live/overlays', { action: 'start' })).toBe(false);
+        expect(desktopMutation(root + 'live/api/admin/teamView/SINGLE/show_with_settings', {})).toBe(true);
+        expect(desktopMutation(root + 'live/api/admin/teamView/anything', {})).toBe(false);
+    });
+
+    it('does not require the export module for a live board', () => {
+        const profile = builtIn('training');
+        profile.features.results = false;
+        const doc = { xcpcioProfile: profile };
+        expect(routeAllowed(doc, 'desktop-board')).toBe(true);
+        expect(routeAllowed(doc, 'results')).toBe(false);
+        profile.features.board = false;
+        expect(routeAllowed(doc, 'desktop-board')).toBe(false);
+    });
+});
