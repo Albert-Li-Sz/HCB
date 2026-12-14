@@ -6,6 +6,8 @@
 
 ## 配置连接
 
+![HCB 媒体机连接与运行状态](https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.2.1/docs/images/media-worker/media-worker.png)
+
 进入部署目录，用文本编辑器创建 `.env`。将下面等号右侧替换成管理页复制的完整连接码，然后保存。Linux 和 macOS 上执行 `chmod 600 .env`。
 
 ```dotenv

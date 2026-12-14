@@ -259,7 +259,7 @@ function renderSettings() {
             fieldCells('摄像头帧率', choice('webcamFps', [[5, '5 帧'], [10, '10 帧'], [15, '15 帧'], [30, '30 帧']])),
             fieldCells('STUN / TURN（每行一个）', ice),
         ], '采集设置'),
-        el('a', { class: 'button', href: 'https://albert-li-sz.github.io/Hydro-Contest-Better/#stun', target: '_blank', rel: 'noopener noreferrer', text: 'STUN 部署教程' }),
+        el('a', { class: 'button', href: 'https://github.com/Albert-Li-Sz/HCB/blob/v0.2.1/docs/usage.md#部署和验证-stun', target: '_blank', rel: 'noopener noreferrer', text: 'STUN 部署教程' }),
         saved, retry, reload,
     );
 }

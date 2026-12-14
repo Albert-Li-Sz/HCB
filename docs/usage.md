@@ -916,7 +916,15 @@ Windows 可在 Docker Desktop 中运行同一 Compose 配置。赛场无法访�
 
 导播台的「榜单」可勾选「每行提交时间轴」，默认关闭。开启后每队榜单行会显示一条细时间轴，区分通过、首解、错误和封榜区间。一血标记遵循本场奖项设置，封榜期间的标记遵循观众可见范围。
 
-场馆使用 WebRTC 采集时，可在 Hydro 插件配置中启用内置 UDP STUN（默认 3478），或在比赛采集设备设置中填写独立服务器。教程含容器端口映射、场馆防火墙、coturn 配置和双端连通性检查。[STUN 部署教程](index.html#stun)
+### 部署和验证 STUN
+
+直连采集时，STUN 帮助选手机和导播机发现各自的网络地址。使用 HCB Relay 的比赛还要按[中转部署说明](relay.md)配置中转节点的 UDP 端口。
+
+1. 在 Hydro 启用直播和画面采集。内置 STUN 端口由 `liveCaptureStunPort` 设置，默认使用 UDP 3478，设为 0 即关闭。重启对应 Hydro 进程后，在 Linux 上用 `ss -lunp 'sport = :3478'` 查看监听状态。使用容器时映射 `3478:3478/udp`。
+2. 确保场馆网络到该端口可达。若站点域名只代理 HTTPS，可改用独立 STUN 服务器，在「采集设置」填写 `stun:实际主机名:3478`。
+3. 在选手机和导播机所在网络分别运行 `turnutils_stunclient -p 3478 服务器地址`。确认两端均收到地址和端口后，再用 HTTPS 打开比赛，授权采集并在导播台预览。
+
+内置和独立部署的详细示例见离线[图文手册](index.html#stun)。
 
 直播移植自 [ICPC Live v3.5.1](https://github.com/icpc/live-v3)（MIT）。原版是独立的 Java 服务，这里把后端改写为 Node.js，直接运行在 Hydro 进程中，读取 Hydro 的比赛数据，不需要另装 Java 或配置 CDS 数据源。前端（OBS 画面与导播台）沿用 ICPC Live 原版界面。
 
