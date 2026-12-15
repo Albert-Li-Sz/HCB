@@ -2,6 +2,7 @@ import base64
 import importlib.util
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import threading
@@ -38,6 +39,27 @@ def connection_code(base, **changes):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_desktop_control_is_private_and_eof_stops_the_worker(self):
+        read_end, write_end = os.pipe()
+        stop = threading.Event()
+        with os.fdopen(read_end, "rb") as source:
+            try:
+                with patch.object(worker.sys, "stdin", source):
+                    worker.monitor_desktop(stop)
+                self.assertFalse(stat.S_ISFIFO(os.fstat(source.fileno()).st_mode))
+                self.assertFalse(stop.is_set())
+            finally:
+                os.close(write_end)
+            self.assertTrue(stop.wait(3))
+
+    def test_media_processes_have_no_desktop_input(self):
+        with patch.object(subprocess, "run", return_value=Mock(returncode=0, stdout=b"ok")) as run:
+            self.assertEqual(media.run(["ffprobe", "input.mp4"]), b"ok")
+            worker.probe_encoder()
+            self.assertEqual(run.call_count, 2)
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
+
     def test_hardware_failure_retries_same_job_on_cpu_and_stays_on_cpu(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "_current_encoder", "apple"):
             out = Path(tmp) / "movie.mp4"

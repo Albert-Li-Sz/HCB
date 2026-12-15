@@ -136,7 +136,7 @@ pnpm desktop:dev
 | --- | --- |
 | `pnpm test:desktop` | Go 依赖、静态检查、NSH 类型和组件测试。启动本地 Hydro 预览，先检查网页管理只读，再经桌面通信管道、SQLite 和内存打印机验证 A4 和 ESC/POS。 |
 | `pnpm test:desktop:native` | 需要可用的桌面会话。测试平台原生窗口、正式入口、Rust 通信管道和使用临时目录的隔离服务。测试不会写入真实配对凭据或向真实打印机出纸。 |
-| `pnpm package:desktop` | 在当前平台编译 Go 与 NSH，检查两者版本，生成安装包、完整应用更新包和校验文件。macOS 会只读挂载 DMG，验证拖放入口、应用签名和打印服务文件。 |
+| `pnpm package:desktop` | 先用打包后的渲染器领取任务、合成双路视频、回传成片并正常退出。再编译 Go 与 NSH，检查版本，生成安装包、完整应用更新包和校验文件。macOS 会只读挂载 DMG，验证拖放入口、应用签名和打印服务文件。 |
 
 产物保存在 `dist/desktop/<版本>/`。Windows 界面需要 Windows x64 构建机。macOS 根据构建机架构生成对应版本。诊断时使用随包的 `hcb-worker`（Windows 为 `hcb-worker.exe`），可传 `--version`、`--status` 或 `--stop-service`。状态输出含任务标题，请避免公开。
 

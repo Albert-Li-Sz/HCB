@@ -377,6 +377,7 @@ def probe_encoder():
                 "null",
                 "-",
             ],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=20,
             check=False,
@@ -407,6 +408,29 @@ def render_auto(base, task, detail, work, output, encoder, **kwargs):
             return render(base, task, detail, Path(folder), output, "cpu", **kwargs)
 
 
+def monitor_desktop(stop):
+    # The first line is the grant. Only this monitor may read the pipe after
+    # that. A blocking read on Windows stdin can also block libraries that
+    # inspect the same CRT descriptor while loading an encoder.
+    source = sys.stdin.fileno()
+    control = os.dup(source)
+    try:
+        with open(os.devnull, "rb") as empty:
+            os.dup2(empty.fileno(), source)
+    except BaseException:
+        os.close(control)
+        raise
+
+    def wait_for_close():
+        try:
+            os.read(control, 1)
+        finally:
+            os.close(control)
+            stop.set()
+
+    threading.Thread(target=wait_for_close, daemon=True).start()
+
+
 def desktop():
     global _reporting, _current_encoder
     _reporting = True
@@ -430,11 +454,7 @@ def desktop():
         raise ValueError("Invalid contest")
     stop = threading.Event()
 
-    def monitor_parent():
-        sys.stdin.readline()
-        stop.set()
-
-    threading.Thread(target=monitor_parent, daemon=True).start()
+    monitor_desktop(stop)
     report("probe")
     try:
         _current_encoder = probe_encoder()

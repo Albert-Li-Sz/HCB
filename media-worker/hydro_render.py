@@ -26,7 +26,9 @@ if not FONT.exists():
 
 
 def run(command):
-    done = subprocess.run(command, check=False, capture_output=True, timeout=1200)
+    done = subprocess.run(
+        command, stdin=subprocess.DEVNULL, check=False, capture_output=True, timeout=1200
+    )
     if done.returncode:
         raise RuntimeError(done.stderr.decode(errors="replace")[-1400:])
     return done.stdout

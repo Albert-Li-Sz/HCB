@@ -16,7 +16,6 @@ if (!['windows', 'macos'].includes(platform) || !arch || (platform === 'windows'
 }
 const { version, name } = config
 const stem = 'HCB-Desktop-' + version + '-' + platform + '-' + (arch === 'arm64' ? 'aarch64' : arch)
-const bundled = buildWorker()
 const renderer = 'hcb-renderer' + (platform === 'windows' ? '.exe' : '')
 const rendererPath = path.join(desktop, 'build', 'worker', renderer)
 const localPython = path.join(
@@ -29,9 +28,13 @@ const upstream = path.join(desktop, '.tooling', 'reactions-upstream')
 run(process.env.HCB_PYTHON || (existsSync(localPython) ? localPython : 'python3'), [
   '../media-worker/package.py',
   '--output',
-  path.dirname(rendererPath),
+  dirs(path.dirname(rendererPath)),
   ...(existsSync(upstream) ? ['--checkout', upstream] : []),
 ])
+// Exercise the actual one-file executable with a live control pipe before
+// spending time on the native release build or creating any installer.
+run(process.execPath, ['scripts/check-renderer.mjs', rendererPath])
+const bundled = buildWorker()
 const packaging = path.join(desktop, 'packaging')
 const stage = path.join(desktop, 'build', 'staging', platform + '-' + arch)
 rmSync(stage, { recursive: true, force: true })

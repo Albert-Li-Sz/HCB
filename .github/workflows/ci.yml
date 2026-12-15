@@ -171,14 +171,9 @@ jobs:
       - run: cargo fmt --manifest-path desktop/ui/Cargo.toml -- --check
       - if: runner.os == 'macOS'
         run: pnpm install --frozen-lockfile
-      - name: Native components, pairing, SQLite and print recovery
-        if: runner.os == 'macOS'
-        run: pnpm test:desktop
-      - name: Check the Windows worker and NSH project
+      - name: Locate the Windows installer compiler
         if: runner.os == 'Windows'
         run: |
-          pnpm desktop:setup
-          go test -C desktop ./...
           if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
@@ -194,13 +189,19 @@ jobs:
           # Bundle the binaries themselves, not Chocolatey's command shims.
           $binary = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffmpeg.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($binary) { $binary.DirectoryName | Out-File $env:GITHUB_PATH -Encoding utf8 -Append }
-      - name: Package desktop and verify bundled worker
+      - name: Verify two-source rendering and package Desktop
         env:
           HCB_PYTHON: python
           PYTHONUTF8: "1"
         run: pnpm package:desktop
-      - name: Render and upload a leased two-source sample from the packaged executable
-        run: node desktop/scripts/check-renderer.mjs
+      - name: Native components, pairing, SQLite and print recovery
+        if: runner.os == 'macOS'
+        run: pnpm test:desktop
+      - name: Check the Windows worker and NSH project
+        if: runner.os == 'Windows'
+        run: |
+          pnpm desktop:setup
+          go test -C desktop ./...
       - name: Preserve installers and archives for offline release signing
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

@@ -21,6 +21,8 @@ const result = path.join(dir, 'result.mp4')
 let complete = false
 const reactionVideos = []
 const task = { runId, layoutId: 'sample', generation: 3, priority: 1 }
+const started = performance.now()
+const elapsed = () => Math.round(performance.now() - started) + 'ms'
 const server = createServer(async (req, res) => {
   try {
     assert.equal(req.headers['x-hcb-desktop'] === proof, true, 'missing scoped Desktop grant')
@@ -32,7 +34,10 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk)
     const data = Buffer.concat(chunks)
     const json = (value) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
-    if (files.has(p)) return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(files.get(p))
+    if (files.has(p)) {
+      console.log(elapsed(), 'serving', p)
+      return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(files.get(p))
+    }
     if (p === '/reactions/layouts.json')
       return json({ layouts: [{ id: 'sample', template: 'icpc-landscape' }], tasks: complete ? [] : [task] })
     if (p === '/reactions/worker') return json(JSON.parse(data.toString()).claim ? { lease } : { ok: true })
@@ -53,6 +58,7 @@ const server = createServer(async (req, res) => {
     assert.equal(url.searchParams.get('generation'), '3')
     assert.equal(complete, false)
     writeFileSync(result, data)
+    console.log(elapsed(), 'received leased result', data.length, 'bytes')
     complete = true
     json({ ok: true })
   } catch (e) {
@@ -102,13 +108,13 @@ try {
   proc.stderr.on('data', (b) => process.stderr.write(b.toString().replaceAll(proof, '[redacted]')))
   log.on('line', (line) => {
     const { status, encoder } = JSON.parse(line)
-    console.log(status, encoder || '')
+    console.log(elapsed(), status, encoder || '')
     events.push(status)
     if (status === 'complete' || status === 'retry') proc.stdin.end()
   })
   proc.stdin.write(JSON.stringify({ proof, base, out: dir }) + '\n')
-  const [code] = await closed
-  assert.equal(code, 0)
+  const [code, signal] = await closed
+  assert.equal(code, 0, 'Renderer exit ' + (signal ?? code) + ' after ' + elapsed() + ', events: ' + events.join(', '))
   assert.ok(complete && events.includes('complete'))
   const meta = JSON.parse(
     execFileSync('ffprobe', [
