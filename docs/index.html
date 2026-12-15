@@ -6,7 +6,7 @@
   <meta name="description" content="HCB 办赛手册。图解选手命令行、赛务工作台、场馆大屏和直播，附安装包与升级步骤。">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1b1b1f" media="(prefers-color-scheme: dark)">
-  <link rel="icon" href="./images/hcb.png" type="image/png">
+  <link rel="icon" href="./favicon.png" type="image/png" sizes="64x64">
   <script>try{const t=localStorage.getItem("hcb-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
   <title>HCB 操作手册</title>
   <link rel="stylesheet" href="./manual.css">
@@ -20,7 +20,7 @@
       <a class="brand" href="./index.html"><img class="brand-mark" src="./images/hcb.png" width="32" height="32" alt=""><span>HCB</span></a>
       <nav class="nav-links" aria-label="站点导航">
         <a href="./index.html" aria-current="page">操作手册</a>
-        <a href="./media-worker.html">媒体机</a>
+        <a href="./media-worker.html">桌面渲染</a>
         <a href="https://github.com/Albert-Li-Sz/HCB/releases">更新日志</a>
         <a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md">完整文档</a>
       </nav>
@@ -35,7 +35,7 @@
     <aside class="sidebar" id="sidebar">
       <nav class="sidebar-mobile-links" aria-label="站点导航">
         <a href="./index.html">操作手册</a>
-        <a href="./media-worker.html">媒体机教程</a>
+        <a href="./media-worker.html">桌面渲染教程</a>
         <a class="external" href="https://github.com/Albert-Li-Sz/HCB/releases">更新日志</a>
         <a class="external" href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md">完整使用文档</a>
       </nav>
@@ -51,7 +51,7 @@
           <p>赛前准备</p>
           <a href="#prepare">赛前配置</a>
           <a href="#audience">观众视角与选手视角</a>
-          <a href="#presence">机位签到与监控</a>
+          <a href="#presence">机位与在线状态</a>
         </div>
         <div class="sidebar-group">
           <p>比赛进行</p>
@@ -73,7 +73,7 @@
           <p>参考</p>
           <a href="#integration">CCS API 对接</a>
           <a href="#troubleshoot">故障排查</a>
-          <a href="./media-worker.html">媒体机与反应视频教程</a>
+          <a href="./media-worker.html">Reaction 渲染教程</a>
         </div>
       </nav>
     </aside>
@@ -84,7 +84,7 @@
         <a class="hero-badge" href="#release"><span>HCB</span>连接工作台</a>
         <h1><span class="name">HCB</span><br>比赛操作手册</h1>
         <p class="tagline">用 Hydro 插件配置比赛，用 HCB Desktop 管理现场。需要视频转发和集中录像时，再部署 HCB Relay。</p>
-        <p class="meta">适用于 HCB · 插件 2.2.2 · Hydro 5.x · Node.js 22+ · 截图使用演示比赛数据，点击配图可查看原图</p>
+        <p class="meta">适用于 HCB V0.4.0 · 插件 2.3.0 · Hydro 5.x · Node.js 22+ · 截图使用演示比赛数据，点击配图可查看原图</p>
         <div class="actions">
           <a class="btn btn-brand" href="#configuration">开始配置比赛</a>
           <a class="btn btn-alt" href="#install">安装与升级</a>
@@ -95,7 +95,7 @@
         <a class="feature" href="#configuration"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg></span><strong>赛制与奖项</strong><span>Hydro、ICPC 区域赛或 CCPC 规则，同分规则、奖牌名额与分榜一处配置。</span></a>
         <a class="feature" href="#screens"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><strong>现场大屏</strong><span>二十余种画面轮播，配对场馆屏幕后远程翻页、暂停并查看缩略图。</span></a>
         <a class="feature" href="#balloons"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15c3.3 0 6-3 6-6.5S15.3 2 12 2 6 4.9 6 8.5 8.7 15 12 15z"/><path d="M12 15l-1 2h2l-1-2zM12 17c0 2-2 2.5-2 5"/></svg></span><strong>气球与打印</strong><span>志愿者手机领取配送任务，新气球自动打小票；选手代码按座位打印。</span></a>
-        <a class="feature" href="#broadcast"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg></span><strong>直播与 OBS</strong><span>ICPC Live 导播台与透明背景画面，录制屏幕和摄像头，制作反应视频。</span></a>
+        <a class="feature" href="#broadcast"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg></span><strong>直播与 OBS</strong><span>Desktop 导播台与 ICPC Live 透明背景画面，录制屏幕和摄像头，制作反应视频。</span></a>
         <a class="feature" href="#resolver"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M6 17V10M11 17V5M16 17v-4M21 17V8"/></svg></span><strong>滚榜与颁奖</strong><span>带队伍照片的 Resolver 滚榜，奖区跳转和可打印的颁奖台本。</span></a>
         <a class="feature" href="#jury"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></span><strong>裁判操作</strong><span>暂缓公布结果、登记补时和查看改判记录。</span></a>
       </nav>
@@ -103,11 +103,11 @@
       <section id="start" aria-labelledby="start-heading">
         <h2 id="start-heading">入口与角色</h2>
         <dl class="entries">
-          <div><dt>系统管理员</dt><dd>安装和升级插件，在 Hydro 控制面板 <code>/manage</code> 管理用户、评测机和打印服务器。</dd></div>
+          <div><dt>系统管理员</dt><dd>安装插件，维护用户与评测机，按需要接入 HCB Relay。</dd></div>
           <div><dt>比赛管理员</dt><dd>比赛所有者或拥有「编辑比赛」权限的用户。在比赛侧边栏配置榜单、分榜与奖项，打开大屏、直播、监控和滚榜。</dd></div>
           <div><dt>选手</dt><dd>使用发放的队伍账号登录并报名比赛。如果本场启用录制，按提示选择整个屏幕并授权摄像头，保留采集窗口。<a href="./media-worker.html#record">开始采集</a></dd></div>
-          <div><dt>导播与媒体机维护</dt><dd>导播登录本场比赛打开直播控制台，媒体机维护人员通过 Docker Compose 启动独立渲染服务。<a href="./media-worker.html#install">媒体机安装</a></dd></div>
-          <div><dt>现场工作人员</dt><dd>在投屏电脑打开管理员发放的大屏链接，或将直播画面链接填入 OBS。需要操作导播台时，使用有比赛管理权限的 Hydro 账号登录。</dd></div>
+          <div><dt>导播与渲染员</dt><dd>在授权的 Desktop 选择视频源，控制 OBS 浏览器源并领取 <a href="./media-worker.html">Reaction 任务</a>。</dd></div>
+          <div><dt>现场工作人员</dt><dd>在投屏电脑打开管理员发放的大屏链接，或将直播画面链接填入 OBS。要操作导播台，请用本场有「导播与 OBS」权限的账号登录 Desktop。</dd></div>
         </dl>
         <figure class="guide-shot">
           <a href="./images/manual/roles.svg"><img src="./images/manual/roles.svg" width="840" height="282" loading="lazy" alt="系统管理员从控制面板进入，比赛管理员从比赛右侧菜单进入，现场工作人员打开分发的链接"></a>
@@ -117,8 +117,8 @@
 
       <section id="release" aria-labelledby="release-heading">
         <h2 id="release-heading">连接 HCB Desktop</h2>
-        <p>先安装或升级配套的 Hydro 插件，再在桌面端点「连接比赛」。填写站点与域，在系统浏览器登录，核对账号并输入桌面端的八位数字。配对打印机需单独生成一次性配对码。</p>
-        <p>macOS 使用 DMG，旧版退出后手动重装一次。新版默认每 12 小时最多检查一次稳定版，可在「版本与更新」切换预览版。收到提醒后可以稍后处理、跳过或下载，安装和重启需要再次确认。</p>
+        <p>先安装配套的 Hydro 插件。域 root 和域比赛管理员在「工作站与机位」逐场分配岗位。在 Desktop 打开「连接比赛」，填写站点与域，用浏览器确认本机的八位授权码。同一账号可以登录多台电脑，分别管理设备。</p>
+        <p>macOS 使用 DMG，V0.1.0 和 V0.2.1 用户请退出后手动重装一次。新版默认每 12 小时最多检查一次稳定版，可在「版本与更新」切换预览版。收到提醒后可以稍后处理、跳过或下载，安装和重启需要再次确认。</p>
         <figure class="guide-shot">
           <a href="./images/hcb-desktop.png"><img src="./images/hcb-desktop.png" width="2400" height="1580" loading="lazy" alt="HCB Desktop 赛事总览、设备状态和赛前检查"></a>
           <figcaption>桌面工作台使用演示数据。正式比赛前请核对设备和异常告警。</figcaption>
@@ -133,21 +133,21 @@
         <pre><code>curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install.sh -o hcb.sh
 bash hcb.sh</code></pre>
         <p><strong>升级会立即重启 Hydro。</strong>脚本不检查比赛状态。新版会先校验安装包，备份插件、注册信息和即将删除或迁移的记录。回滚只恢复插件文件和注册，不会覆盖新提交与成绩。</p>
-        <p>离线安装时从<a href="https://github.com/Albert-Li-Sz/HCB/releases/latest">发行页</a>将安装包和校验文件下载到同一目录，按实际版本替换以下文件名。本文对应当前源码。</p>
+        <p>离线安装时从<a href="https://github.com/Albert-Li-Sz/HCB/releases/latest">发行页</a>将安装包和校验文件下载到同一目录，按实际版本替换以下文件名。请同时核对<a href="./workstations.md">岗位权限和选手机安装步骤</a>。</p>
 
         <p><strong>从带获奖证书功能的早期版本升级</strong>　升级后首次启动 Hydro 时，插件会永久清除历届比赛的证书配置、签发记录和上传素材。需要留档时，请在升级前备份这三类数据。旧领取链接和验真二维码随功能移除而失效。</p>
 
         <h3>校验并解压</h3>
-        <pre><code>sha256sum -c hydro-scoreboard-xcpcio-plus-2.2.2.tgz.sha256 &amp;&amp;
-  mkdir -p hcb-2.2.2 &amp;&amp;
-  tar -xzf hydro-scoreboard-xcpcio-plus-2.2.2.tgz -C hcb-2.2.2</code></pre>
+        <pre><code>sha256sum -c hydro-scoreboard-xcpcio-plus-2.3.0.tgz.sha256 &amp;&amp;
+  mkdir -p hcb-2.3.0 &amp;&amp;
+  tar -xzf hydro-scoreboard-xcpcio-plus-2.3.0.tgz -C hcb-2.3.0</code></pre>
 
         <figure class="guide-shot">
           <a href="./images/manual/install-archive.svg"><img src="./images/manual/install-archive.svg" width="840" height="262" loading="lazy" alt="终端示例中的 SHA-256 校验显示 OK，解压后可找到 package/install.sh"></a>
           <figcaption>校验结果显示 OK 后再解压。进入新目录，确认 package 下有 install.sh。</figcaption>
         </figure>
         <h3>首次安装</h3>
-        <pre><code>bash hcb-2.2.2/package/install.sh install</code></pre>
+        <pre><code>bash hcb-2.3.0/package/install.sh install</code></pre>
         <p>脚本将插件复制到 <code>$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus</code>，执行 <code>hydrooj addon add</code>，然后重启 Hydro。</p>
         <figure class="guide-shot">
           <a href="./images/manual/install-choice.svg"><img src="./images/manual/install-choice.svg" width="840" height="298" loading="lazy" alt="首次安装选 install，已有安装从新包执行 upgrade，两种方式都要验证比赛入口"></a>
@@ -157,7 +157,7 @@ bash hcb.sh</code></pre>
           <summary>手动安装到新目录</summary>
           <pre><code>addon_dir="$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus"
 mkdir -p "$addon_dir"
-tar -xzf hydro-scoreboard-xcpcio-plus-2.2.2.tgz -C "$addon_dir" --strip-components=1
+tar -xzf hydro-scoreboard-xcpcio-plus-2.3.0.tgz -C "$addon_dir" --strip-components=1
 hydrooj addon add "$addon_dir"
 pm2 restart hydrooj</code></pre>
           <figure class="guide-shot">
@@ -167,7 +167,7 @@ pm2 restart hydrooj</code></pre>
         </details>
 
         <h3>已有安装时升级</h3>
-        <pre><code>bash hcb-2.2.2/package/install.sh upgrade
+        <pre><code>bash hcb-2.3.0/package/install.sh upgrade
 pm2 status hydrooj</code></pre>
         <p>在浏览器打开 Hydro 首页和一场 ACM 比赛，确认榜单、滚榜和大屏入口可用。自定义目录用 <code>--dir</code> 指向原安装位置，非默认 PM2 进程用 <code>--service</code>。无人值守升级直接执行 <code>bash hcb.sh upgrade</code>，重启后检查所有 PM2 实例。</p>
         <figure class="guide-shot">
@@ -206,7 +206,7 @@ pm2 status hydrooj</code></pre>
         <ol start="5">
           <li><strong>现场服务。</strong>开启气球或小票，设定封榜后是否暂缓配送，在「气球颜色与小票分单」配置具体颜色和打印规则。开启「允许选手打印」后，系统管理员可以从「打印设备与队列」连接现场打印客户端。「答疑分工与封榜提醒」用于维护回复模板及答疑员链接。</li>
           <li><strong>裁判工作。</strong>处理答疑、评测、暂缓公布和人工改判。</li>
-          <li><strong>直播与录制。</strong>开启画面采集，按需开启摄像头。从这里进入采集设备、设备试录、视频版式或媒体机连接。从「直播导播与 OBS」进入导播台。</li>
+          <li><strong>直播与录制。</strong>配置采集、试录和公开权限。导播、监考和回放在 Desktop，Reaction 也由 Desktop 领取任务并渲染。</li>
           <li><strong>录制与存储。</strong>分别设置提交片段和全程留档的屏幕、摄像头画质。填入赛场上行带宽后查看峰值上行占用率和各来源的存储占比，最后点击「保存录制设置」。采集页的「录制设置」读取同一份配置。详见<a href="./media-worker.html#screen-archive">双路留档与容量估算</a>。</li>
           <li><strong>大屏管理。</strong>配对设备、检查投屏状态或切换通知、倒计时及滚榜画面。</li>
           <li><strong>成绩与颁奖。</strong>赛后在「成绩快照与导出」保存、比较或导出结果，也可以直接<a href="#results">下载全场 CDP 滚榜包</a>。解除封榜按钮在比赛结束且榜单仍封榜时出现，执行后观众即可看到最终成绩。</li>
@@ -221,7 +221,7 @@ pm2 status hydrooj</code></pre>
       <section id="prepare" aria-labelledby="prepare-heading">
         <h2 id="prepare-heading">赛前配置</h2>
         <h3 id="onsite">导入现场名单</h3>
-        <p>在当前域的控制面板打开「Onsite 名单管理」，点「导入名单」选择 Onsite Toolkit JSON 文件或粘贴数组。点击「选择比赛（可多选）」展开并勾选本域比赛。点「预览导入」，核对每行的新建、更新或冲突结果，再点「确认导入」。更改勾选后请重新预览。按名单编号识别已有账号。</p>
+        <p>在当前域的控制面板打开「Onsite 名单管理」，点「导入名单」选择兼容 Onsite Toolkit 格式的 JSON 文件或粘贴数组。点击「选择比赛（可多选）」展开并勾选本域比赛。点「预览导入」，核对每行的新建、更新或冲突结果，再点「确认导入」。更改勾选后请重新预览。按名单编号识别已有账号。</p>
         <p>用登录名、学校、座位或 IP 搜索账号，点「修改」可调整队员、教练、座位、IP 登录地址和所选比赛的正式或打星资格。删除账号需管理员密码。</p>
         <h3 id="school-logos">管理学校校徽</h3>
         <p>在控制面板打开「校徽管理」，按学校或别名搜索。添加或修改时填写校名，可每行录入一个别名，选择 PNG、JPEG 或 WebP 图片。增强榜、大屏和滚榜使用同一套校徽。删除校徽会同时解除该校的别名匹配。</p>
@@ -251,20 +251,10 @@ pm2 status hydrooj</code></pre>
       </section>
 
       <section id="presence" aria-labelledby="presence-heading">
-        <h2 id="presence-heading">机位签到与监控</h2>
-        <p>系统管理员在「用户、队伍与座位 → 座位与 IP」可粘贴两列账号与座位号，或账号与 IP，列间用 Tab 分隔。选比赛后点覆盖统计可核对已录、未录和未匹配名单，已知网段时可仅填末段 IP，按 Enter 进入下一行。点「打印密码条」，在浏览器选择含「账号、口令」或「Account,Password」表头的 CSV/TSV，按本场队名、学校与座位打印带裁切线的 A4 密码条。口令只在本机读取。</p>
-        <p>比赛管理员在「收集机位 IP」填写允许的网段后，可将登记链接交给选手。选手在比赛机用本人的参赛账号登录 Hydro，确认当前账号后登记，页面显示队名。收集在开赛前十分钟截止。旧版自助登记的机位升级后需重新登记，已手工绑定的机位受到保护。插件的 <code>timeZone</code> 设置会场时区，默认 <code>Asia/Shanghai</code>。</p>
-        <p>在比赛侧边栏打开「机位签到与监控」。座位图按考场排列，每格显示一支队伍，状态文字标明在线、可能离线、离线或未登录。启用画面采集后，格内显示「采集中」「已连接未采集」或「未连接」。只要独立采集窗口持续共享屏幕，选手切换标签、最小化或关闭比赛页都保持「采集中」。</p>
-        <ol>
-          <li>开赛前让选手登录并打开比赛页面。页面顶部的「签到」显示已打开比赛页面的队伍数，还没签到的队伍标为「未签到」。</li>
-          <li>比赛进行中在「机位与告警」查看座位图下方的告警，包括两支队伍同一 IP（换座或共用电脑）、IP 与座位绑定不符、离线、未登录、10 分钟内换了 IP、画面采集未连接、浏览器过旧。点击告警表中的「查看机位」或座位格查看详情。</li>
-          <li>需要值守时点「声音」，出现新的同一 IP、IP 不符或离线告警会响铃。</li>
-        </ol>
-        <figure class="guide-shot">
-          <a href="./images/manual/presence-seat-map.jpg"><img src="./images/manual/presence-seat-map.jpg" width="1272" height="716" loading="lazy" alt="机位签到页按考场列出座位和采集状态，告警表标明涉及的机位与 IP"></a>
-          <figcaption>先看考场汇总，再按座位定位异常队伍。格内同时显示签到与采集状态。</figcaption>
-        </figure>
-        <p>IP 与座位的比对来自 onsite-toolkit 的 IP 登录。座位或 IP 绑定有误时，系统管理员在「用户、队伍与座位 → 座位与 IP」修正。</p>
+        <h2 id="presence-heading">机位与在线状态</h2>
+        <p>进入比赛工作台的「工作站与机位」，在「选手机位」按 UID、机房、座区、座位、IP、计算机名的顺序粘贴表格或导入 CSV。每场比赛可以独立选择手动、仅 IP 或混合登录。共用 IP 的机房使用手动或混合登录。</p>
+        <p>机位信息跟随本场参赛账号。组队赛一队一机，换机后在新电脑登录并确认接替。备用机可使用管理员签发的十分钟一次性机位码。全程无需签到，也无需 Onsite Toolkit。</p>
+        <p>授权后在 Desktop 的「现场服务 → 机位监控」查看在线情况。在「视频监考」查看实时屏幕和摄像头。只查看机位状态的岗位无法打开监考画面。</p>
       </section>
 
       <section id="clarifications" aria-labelledby="clarifications-heading">
@@ -337,41 +327,27 @@ pm2 status hydrooj</code></pre>
           <figcaption>点击表格中考场与题目交叉处的数量，即可筛出对应的配送任务。送到座位后，回到任务中标记送达。</figcaption>
         </figure>
         <h3>小票机模式</h3>
-        <ol>
-          <li>系统管理员在「打印设备与队列」把打印电脑上的热敏打印机的「类型」改为「小票机」，选纸宽 58 或 80 mm 和输出方式（一般选 ESC/POS），点「测试小票」确认。使用 HCB Desktop 或插件随附的打印客户端。</li>
-          <li>在气球配送的「设置」里设置每题的气球颜色和颜色名，勾选「开启小票打印」后保存。从 Hydro 导入颜色时，Hydro 中填写的名称会保留，常见英文颜色名译成中文。</li>
-          <li>按需添加分配规则：考场前缀加题目，对应一台或多台小票机，规则按顺序匹配。不设规则时，小票打印到负责该座位的打印服务器上的小票机。</li>
-          <li>每出现一个新气球就自动打印一张小票，上面有座位、题号与颜色、一血标记、队名和该队已通过的题。志愿者拿小票送气球，送达后标记。</li>
-        </ol>
-        <figure class="guide-shot">
-          <a href="./images/manual/balloons-receipt-routing.jpg"><img src="./images/manual/balloons-receipt-routing.jpg" width="705" height="387" loading="lazy" alt="小票分配规则提供考场前缀、题目筛选和小票机选择"></a>
-          <figcaption>示例给 A 考场设置分配规则。若页面提示没有可用小票机，先到打印服务器管理配置设备。</figcaption>
-        </figure>
+        <p>在 Desktop「现场服务 → 打印机管理」设置设备用途、纸宽与切纸，试打确认后开始接单。在「气球小票」按座区、题目选择打印设备，按列表从上往下匹配第一条规则。无可用设备时保留任务，等待工作人员人工接管。</p>
         <div class="callout"><strong>封榜期间的气球</strong><p>封榜后的气球默认显示为「封榜暂缓」。比赛结束后仍然暂缓，解除封榜后自动转为待配送并打印小票。若赛事允许封榜后照常发放，在设置中改为「继续发放」，现场就能从气球看出封榜后哪些队伍过题。</p></div>
       </section>
 
       <section id="broadcast" aria-labelledby="broadcast-heading">
         <h2 id="broadcast-heading">直播与 OBS</h2>
         <ol>
-          <li>进入比赛侧边栏的「直播导播与 OBS」，登录后打开「导播台」。导播台默认中文，右上角可切换为 English。用 <strong>控制台</strong> 切换画面（含给观众看的<strong>赛况总览</strong>），用 <strong>字幕</strong> 添加公告和字幕，用 <strong>榜单</strong> 切换分榜。在 <strong>队伍画面</strong> 或 <strong>画面采集</strong> 中单独上屏一支队伍时，可以选择底部栏。<a href="#single-team-bottom-bar">单队底部栏</a>需要队伍画面时，在侧边栏的「采集设备与录像」启用本场的画面采集（默认不启用，可设置只采集屏幕）。导播台的「画面采集」页可预览各队画面并一键上屏，默认使用屏幕。选手登录并打开比赛后会弹窗提示开启，点一下打开采集窗口并选择整个屏幕即可，无需启动参数；关闭窗口时会提醒，中断后比赛页面立即要求重新开启。取消「比赛中直播可用屏幕」后，屏幕在比赛结束后才进入直播；比赛设了封榜时，要等到解除封榜。</li>
-          <li>复制设置页的「直播画面」链接。在 OBS 添加「浏览器」来源，填写链接，宽高设为 <strong>1920 × 1080</strong>。需要隐藏状态条时，在链接末尾加 <code>?noStatus</code>。</li>
-          <li>控制台可单独开启首解快报、奖牌线追踪或单题战况，默认全部关闭。开启 CCPC 封榜前隐藏题号模式时，直播画面自动隐藏未公开槽位的字母题号、气球色、首解快报与单题战况，并在达到公开门槛或封榜后自动恢复。OBS 浏览器来源支持透明背景，可与比赛视频叠加。</li>
+          <li>管理员在 Hydro 配置直播与公开权限。导播在 Desktop 选择比赛，打开「直播导播 → 视频源」。</li>
+          <li>按队伍选择来源与画面位置，在「导播工作台」上屏或撤下榜单、评测队列、时钟、字幕等组件。</li>
+          <li>在「OBS 控制」复制浏览器源地址，添加到 OBS，画面大小建议 1920 × 1080。开播、停播和录制请在 OBS 中操作。</li>
         </ol>
-        <figure class="guide-shot"><a href="./images/manual/live-workspace.jpg"><img src="./images/manual/live-workspace.jpg" width="1272" height="716" loading="lazy" alt="OBS 直播画面分类列出画面地址、来源尺寸和自定义 CSS"></a><figcaption>在「导播台」点「打开导播台」。在「OBS 直播画面」复制链接，接入后到「直播画面客户端」核对连接状态。</figcaption></figure>
-        <figure class="guide-shot">
-          <a href="./images/manual/live-director.jpg"><img src="./images/manual/live-director.jpg" width="1265" height="712" loading="lazy" alt="ICPC Live 原版导播台的控制台和侧边导航"></a>
-          <figcaption>在原版导播台选择要上屏的组件。OBS 的浏览器来源使用设置页提供的直播画面链接。</figcaption>
-        </figure>
         <pre><code>body { background-color: transparent; margin: 0; overflow: hidden; }</code></pre>
         <figure class="guide-shot">
           <a href="./images/manual/obs-browser-source.jpg"><img src="./images/manual/obs-browser-source.jpg" width="705" height="286" loading="lazy" alt="OBS 设置表列出浏览器源尺寸和透明背景样式"></a>
           <figcaption>在 OBS 中添加浏览器来源后，把宽高填为 1920 × 1080，再按需复制自定义 CSS。</figcaption>
         </figure>
-        <p>字幕页的 <strong>Title</strong> 点「+」先新建一条空字幕，再点编辑选择 SVG 模板（内置 ICPC 下三分之一条模板，也可在「媒体文件」上传）并填写数据，保存后即可显示；未选模板时点显示会提示原因。<strong>Picture</strong> 和滚动条中的图片可填写完整网址、以 <code>/</code> 开头的站内路径，或直接填写「媒体文件」里的文件名，保存后自动换成文件地址。</p>
+        <p>上屏前先检查输出预览。选手可见的直播不应公开赛中代码。</p>
         <h3 id="relay">视频中转与实时监考</h3>
         <p>站点未接入 Relay 时可直连观看。接入后所有比赛经 Relay 分发，离线时等待重连。所有新录像、提交片段和试录都需要在线的 Relay，可异步备份到 S3、FTP 或 SMB。</p>
         <p>在已安装 Docker 和 Compose 的服务器运行 <code>bash install-relay.sh</code>。同机模式自动接入，分机模式在「系统管理 → HCB 视频中转」粘贴一次性 Token。</p>
-        <p>训练赛可在「采集设备与录像 → 画质与网络 → 采集设置」勾选「仅监考」，关闭录像和公开画面。按座位筛选后选择每组画面数量和间隔，点击「开始轮巡」。退出仅监考后，公开画面和录像需分别重新授权。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/relay.md">查看部署步骤和恢复演练</a></p>
+        <p>训练赛可在「采集设备与录像 → 画质与网络 → 采集设置」勾选「仅监考」，关闭录像和公开画面。在获授权的 Desktop 按座位筛选后选择每组画面数量和间隔，点击「开始轮巡」。退出仅监考后，公开画面和录像需分别重新授权。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/relay.md">查看部署步骤和恢复演练</a></p>
         <h3 id="stun">部署和验证 STUN</h3>
         <p>STUN 用于发现选手机和导播机的网络地址。以下示例假定场馆网段为 <code>192.168.10.0/24</code>，服务器为 <code>192.168.10.20</code>，部署时请替换成实际地址。</p>
         <ol>
@@ -391,11 +367,11 @@ no-dtls</code></pre>
         </details>
         <p>如果收不到映射地址，核对域名解析、UDP 端口映射、监听进程和防火墙。如果已有映射地址而视频仍无法直连，检查两端之间的网络隔离；需要中继时配置已启用认证的 TURN 服务，在同一设置中另起一行填写 <code>turn:主机:端口 用户名 密码</code>。<a href="https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf">coturn 官方配置</a> · <a href="https://www.rfc-editor.org/rfc/rfc8489.html">STUN 协议</a></p>
         <h3>查看和遥控 OBS 来源</h3>
-        <p>「直播画面客户端」列出每块在线画面的编号、尺寸、像素比和当前场景。用「识别」让画面显示编号，用「刷新」重新载入，随后在本行核对回执。在导播台的「榜单」勾选「每行提交时间轴」，可以在各队下方同时查看通过、首解、错误与封榜区间。</p>
+        <p>在 Desktop「OBS 控制」查看在线画面，识别来源并按需刷新。</p>
         <h3 id="single-team-bottom-bar">单队底部栏</h3>
-        <p>导播台「队伍画面」的单队区块和「画面采集」页都有底部栏开关，共三档，选择保存在本浏览器；「赛事分析」把队伍送上屏时沿用同一选择。在「队伍画面」切换时，正在播出的单队画面立即更新。</p>
+        <p>在 Desktop 选择队伍并上屏，在 OBS 核对单队画面与下方信息。</p>
         <dl class="entries">
-          <div><dt>校名队伍卡</dt><dd>校徽、校名、队名、队员与教练，右上角为座位号。教练和座位号来自 onsite-toolkit 导入的数据。未开启「向所有观众显示学校」时，卡片只显示队名，不显示学校、教练和座位。没有登记校徽的学校不显示占位图标。</dd></div>
+          <div><dt>校名队伍卡</dt><dd>校徽、校名、队名、队员与教练，右上角为座位号。座位优先使用本场机位表。未开启「向所有观众显示学校」时，卡片只显示队名，不显示学校、教练和座位。没有登记校徽的学校不显示占位图标。</dd></div>
           <div><dt>曲线时间线</dt><dd>在原有的提交时间线上叠加两条阶梯曲线：浅色面积是过题数，亮色折线是该队在正式队伍中的排名，右上角显示当前排名、最高排名和过题数。曲线只使用已公开的判题结果，封榜后的走势改为虚线并显示 ❄，不会泄露封榜后的提交。首次过题前不画排名；打星队伍只画过题数。</dd></div>
           <div><dt>不展示</dt><dd>只保留队伍画面和做题状态。</dd></div>
         </dl>
@@ -410,7 +386,7 @@ no-dtls</code></pre>
         <div class="callout"><strong>多队同时上屏</strong><p>双队对比、四分屏，或单队画面与分屏同时播出时，底部栏和成就图都会自动隐藏，避免多块画面互相遮挡。撤下其他队伍后，单队画面恢复原来的底部栏。</p></div>
         <h3>录制与反应视频</h3>
         <p>在「采集设备与录像 → 录制设置」勾选本场需要的提交片段或全程留档。新配置同时采集屏幕和摄像头，采集目标均为 1080p、30 fps。每路「高清留档」分别以 720p、24 fps、1.2 Mbps 为目标。机位依次尝试 H.265、AV1、H.264，三种均不可用时会提示。选定编码后先保存最多 2 秒的首段，随后每 60 秒分段，停止录制时保存尾段。在「录像」分别点开屏幕和摄像头时间轴，可核对各路实际编码、分辨率并回放。赛前请向选手告知保存期限与公开范围。<a href="./media-worker.html#screen-archive">双路留档设置与验证</a></p>
-        <p>在「反应视频与渲染 → 媒体机」为每台机器创建连接，把连接码写入该机的 <code>.env</code>，通过 Docker Compose 拉取镜像并启动。管理员可按版式合成视频，在导播台回放，或经审核后公开分享和大屏轮播。<a href="./media-worker.html">安装媒体机与制作反应视频（图文教程）</a></p>
+        <p>在 Desktop 的「直播导播 → Reaction」启用渲染。多台工作站可共同处理任务，优先使用硬件编码，失败时改用 CPU。参见<a href="./media-worker.html">桌面渲染教程</a>。</p>
         <figure class="guide-shot">
           <a href="./images/media-worker/layout-editor.png"><img src="./images/media-worker/layout-editor.png" width="870" height="517" loading="lazy" alt="竖屏成片预览与底部图样设置"></a>
           <figcaption>在「版式」查看两路视频与动态成绩卡的合成示例，或替换竖屏底部的图样。</figcaption>
@@ -420,48 +396,13 @@ no-dtls</code></pre>
 
       <section id="print" aria-labelledby="print-heading">
         <h2 id="print-heading">比赛打印</h2>
-        <h3 id="submit-client">选手命令行 submit</h3>
-        <p>选手可在比赛题目页下载 Linux、macOS 或 Windows 的 amd64 / arm64 安装包。解压并执行 <code>./submit install</code>（Windows 使用 <code>.\submit.exe install</code>）。安装包自带本站域地址，选手机须已通过 onsite-toolkit 绑定 IP。</p>
-        <p>点「常用命令」即可查看下图中的示例。桌面菜单在右侧，手机菜单在页首。用浏览器后退可回到下载列表。</p>
-        <figure class="guide-shot">
-          <a href="./images/manual/submit-commands.jpg"><img src="./images/manual/submit-commands.jpg" width="1200" height="433" loading="lazy" alt="选手命令行页右侧选中常用命令，左侧列出交题、查询和打印示例"></a>
-          <figcaption>从「常用命令」点「下载与安装」，可随时返回六个平台的安装包列表。</figcaption>
-        </figure>
-        <pre><code>submit info
-submit a.cpp
-submit solution.cpp -p B -l cpp
-submit status
-submit print a.cpp</code></pre>
-        <p>文件名和扩展名可提供题号和语言。同时参加多场比赛时，可用 <code>--tid 比赛编号</code> 指定交题、评测查询和打印的比赛。</p>
-        <ol>
-          <li>比赛开启「允许打印」。系统管理员在 <code>/manage</code> 进入「打印设备与队列」，添加打印电脑，选择服务的比赛和座位前缀。</li>
-          <li>使用 HCB Desktop 时，在 Hydro 选择「配对桌面端」，把 <code>hcb-pair:</code> 一次性配对码交给打印员，五分钟内完成配对。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/desktop/README.md#连接打印工作站">桌面端配对步骤</a></li>
-          <li>使用命令行客户端时，下载适合当前系统的程序，运行后粘贴 <code>hydro-print:</code> 连接信息。Linux 与 macOS 的系统打印依赖 CUPS。</li>
-          <li>连接后核对后台同步的打印机，启用所需设备并点「打印测试页」。也可先用 <code>--to-folder &lt;目录&gt;</code> 把打印请求保存为 PDF。</li>
-          <li>选手从该场比赛的「打印」页提交。工作人员按页眉上显示的座位和队伍分发。</li>
-        </ol>
-        <figure class="guide-shot">
-          <a href="./images/manual/print-server.jpg"><img src="./images/manual/print-server.jpg" width="560" height="627" loading="lazy" alt="打印服务器分工界面中选中指定比赛，并填写座位前缀 A-"></a>
-          <figcaption>在打印电脑的分工设置中勾选比赛，再填座位前缀。这里的 A- 对应 A 区。</figcaption>
-        </figure>
-        <details>
-          <summary>选择命令行打印客户端</summary>
-          <p>Windows 选 <code>windows-amd64.exe</code> 或 <code>windows-arm64.exe</code>，双击启动。macOS 的 Apple 芯片选 <code>darwin-arm64</code>，Intel 芯片选 <code>darwin-amd64</code>。Linux 按机器架构选 <code>linux-amd64</code> 或 <code>linux-arm64</code>。macOS 和 Linux 下载后用 <code>chmod +x</code> 添加执行权限。以下命令适用于 Linux x64。</p>
-          <pre><code>chmod +x hydro-print-client-linux-amd64
-./hydro-print-client-linux-amd64</code></pre>
-          <figure class="guide-shot">
-            <a href="./images/manual/print-clients.jpg"><img src="./images/manual/print-clients.jpg" width="705" height="395" loading="lazy" alt="打印客户端按操作系统与处理器架构分别提供下载文件"></a>
-            <figcaption>先选打印电脑的操作系统，再区分 amd64 与 arm64。</figcaption>
-          </figure>
-        </details>
-        <p><strong>小票机</strong>：在打印机的「类型」中选「小票机」后，它只打印气球配送小票（见「气球配送」），不再打印代码。选纸宽和输出方式：ESC/POS 指令适用于绝大多数热敏小票机，系统驱动适合其他打印机。</p>
-        <p>多场比赛同时进行时，让各打印服务器仅服务指定比赛。每场可配置一台无座位前缀的电脑处理未被认领或没有座位号的请求；都设了前缀时，这类请求由任意一台在线电脑打印。同一电脑的多台打印机按权重轮转。<a href="https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md#打印服务器管理">客户端下载、连接与打印分工</a></p>
-        <figure class="guide-shot">
-          <a href="./images/manual/print-queue.jpg"><img src="./images/manual/print-queue.jpg" width="705" height="972" loading="lazy" alt="最近的打印请求列出文件、座位和打印状态"></a>
-          <figcaption>选手提交后，在最近请求里核对座位、文件和任务状态。</figcaption>
-        </figure>
+        <h3 id="submit-client">HCB Agent 与 Submit</h3>
+        <p>从比赛题目页下载适配本机的完整安装包，解压后执行 <code>./hcb-agent install</code>，Windows 使用 <code>.\hcb-agent.exe install</code>。保留同目录下的配置文件。使用 <code>submit login</code> 只授权命令行，使用 <code>hcb-agent start</code> 还可报告在线状态和打开采集窗口。屏幕与摄像头共享需要选手确认。</p>
+        <p>用 <code>submit info</code> 核对比赛，<code>submit A.cpp</code> 提交，<code>submit status</code> 查看评测，<code>submit print A.cpp</code> 申请打印。</p>
+        <h3>连接打印电脑</h3>
+        <p>授权「文档打印」或「气球小票」后，在 Desktop「现场服务」接入本机。设置座位前缀，选择设备用途，试打后再开始接单。网页只提供状态。登录到期后已接入的设备继续值守，主动退出只停止本机。</p>
+        <p>打印机故障时，在备用设备手动接管未开印的任务。若出纸结果不明，先查看纸张和系统队列，再在 Desktop 中处理待核对记录。</p>
       </section>
-
       <section id="judging" aria-labelledby="judging-heading">
         <h2 id="judging-heading">评测机与调度</h2>
         <dl class="entries">
@@ -624,7 +565,7 @@ submit print a.cpp</code></pre>
               <summary>查看小票规则与设备提示</summary>
               <figure class="guide-shot">
                 <a href="./images/manual/balloons-receipt-routing.jpg"><img src="./images/manual/balloons-receipt-routing.jpg" width="705" height="387" loading="lazy" alt="配置按考场及题目分配小票时，页面提示还没有可用小票机"></a>
-                <figcaption>小票机需要先在打印服务器端启用，再回到这条分配规则检查目标设备。</figcaption>
+                <figcaption>小票机需要先在 Desktop 启用，再回到这条分配规则检查目标设备。</figcaption>
               </figure>
             </details>
           </dd></div>

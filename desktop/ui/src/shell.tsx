@@ -1,8 +1,9 @@
+import { StationPanel } from './station'
 import { Image, computed, keymap, Scroll, Text, View } from 'nsh'
 import { TitleBar } from 'nsh/base'
 import { Icon } from 'nsh-icon'
-import { CircleHelp, CloudOff, RefreshCw, Search } from 'nsh-icon-lucide'
-import { Chip, body, Btn, cut, fill, focus, hover, row, Small, Tool } from './kit'
+import { CircleHelp, CloudOff, RefreshCw, Search, ChevronsUpDown } from 'nsh-icon-lucide'
+import { Chip, body, Btn, cut, ease, fill, focus, hint, hover, row, Small, Tool } from './kit'
 import { time, type Area, type Filter, type Store } from './model'
 import { Connect, Devices, Home, Jobs } from './home'
 import { Settings } from './preferences'
@@ -13,37 +14,47 @@ import { Outputs } from './output'
 import { tint } from './kit'
 import brand from './brand.png'
 
+function slotKey(s: Store, id: Area) {
+  const i = s.shortcuts().indexOf(id)
+  return i === -1 ? '' : mod + ((i + 1) % 10)
+}
 function Rail(props: { s: Store }) {
   const s = props.s
+  const sections = computed(() =>
+    nav.map((g) => ({ ...g, tabs: g.tabs.filter((t) => s.d.allowed(t.id)) })).filter((g) => g.tabs.length),
+  )
   const group = computed(() => groupFor(s.area()))
   return (
-    <View style={{ width: 152, paddingHorizontal: 10, gap: 3, paddingTop: 4 }}>
-      <Each of={nav} key={(g) => g.key}>
+    <View style={{ width: 78, paddingHorizontal: 7, gap: 4, paddingTop: 4, paddingBottom: 4 }}>
+      <Each of={sections()} key={(g) => g.key}>
         {(g) => (
           <View style={{ marginTop: g().key === 'settings' ? 'auto' : 0 }}>
             <View
               testID={'nav-' + g().key}
               role="button"
               accessibilityLabel={g().title}
+              accessibilityState={{ selected: group().key === g().key }}
+              tooltip={hint(g().title, slotKey(s, g().tabs[0].id), 'right')}
               onPress={() => s.go(g().tabs[0].id)}
               style={{
-                ...row,
-                gap: 10,
-                paddingHorizontal: 12,
-                height: 41,
+                ...ease,
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+                height: 51,
                 borderRadius: 9,
                 backgroundColor: group().key === g().key ? tint() : undefined,
               }}
-              class={group().key === g().key ? focus : hover}
+              class={group().key === g().key ? focus : 'hover:bg-accent active:opacity-75' + focus}
             >
               <Icon
                 icon={g().icon}
-                size={17}
+                size={19}
                 class={group().key === g().key ? 'text-primary' : 'text-secondary-foreground'}
               />
               <Text
                 class={group().key === g().key ? 'text-primary' : 'text-secondary-foreground'}
-                style={{ ...body, fontWeight: group().key === g().key ? 600 : 500 }}
+                style={{ ...cut, fontSize: 11, fontWeight: group().key === g().key ? 600 : 500 }}
               >
                 {g().title}
               </Text>
@@ -53,7 +64,10 @@ function Rail(props: { s: Store }) {
                   (g().key === 'settings' && s.stage() === 'found')
                 }
               >
-                <View class="bg-primary" style={{ height: 6, width: 6, borderRadius: 3 }} />
+                <View
+                  class="bg-primary"
+                  style={{ position: 'absolute', right: 10, top: 7, height: 6, width: 6, borderRadius: 3 }}
+                />
               </If>
             </View>
           </View>
@@ -70,34 +84,39 @@ const filters: [Filter, string][] = [
 ]
 function Tabs(props: { s: Store }) {
   const s = props.s
-  const tabs = computed(() => groupFor(s.area()).tabs)
+  const tabs = computed(() => groupFor(s.area()).tabs.filter((t) => s.d.allowed(t.id)))
   return (
-    <View class="border-b border-border" style={{ ...row, paddingHorizontal: 15, height: 45, gap: 15 }}>
+    <View class="border-b border-border" style={{ ...row, paddingHorizontal: 16, height: 48, gap: 6 }}>
       <Each of={tabs()} key={(t) => t.id}>
         {(t) => (
           <View
             role="button"
             testID={'page-' + t().id}
-            style={{ height: 44, justifyContent: 'center' }}
+            accessibilityLabel={t().name}
+            accessibilityState={{ selected: s.area() === t().id }}
+            tooltip={hint(t().name, slotKey(s, t().id))}
+            class={s.area() === t().id ? focus : hover}
+            style={{
+              ...ease,
+              height: 32,
+              borderRadius: 7,
+              paddingHorizontal: 10,
+              justifyContent: 'center',
+              backgroundColor: s.area() === t().id ? tint() : undefined,
+            }}
             onPress={() => s.go(t().id)}
           >
             <Text
-              class={s.area() === t().id ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}
-              style={body}
+              class={s.area() === t().id ? 'text-primary' : 'text-secondary-foreground'}
+              style={{ ...body, fontWeight: s.area() === t().id ? 600 : 500 }}
             >
               {t().name}
             </Text>
-            <If when={s.area() === t().id}>
-              <View
-                class="bg-primary"
-                style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2 }}
-              />
-            </If>
           </View>
         )}
       </Each>
       <View style={fill} />
-      <If when={groupFor(s.area()).key === 'onsite'}>
+      <If when={groupFor(s.area()).key === 'onsite' && s.d.allowed('jobs')}>
         <Btn id="nav-jobs" label="全部任务" ghost press={() => s.go('jobs')} />
       </If>
       <If when={s.d.busy() || s.d.loading()}>
@@ -189,29 +208,50 @@ export function Shell(props: { s: Store }) {
             accessibilityLabel="跳转或执行操作"
             onPress={command}
             class={'bg-card border border-border ' + hover}
-            style={{ ...row, height: 30, width: '33%', maxWidth: 438, borderRadius: 8, paddingHorizontal: 10 }}
+            style={{
+              ...row,
+              height: 30,
+              width: '33%',
+              maxWidth: 438,
+              borderRadius: 8,
+              paddingHorizontal: 10,
+            }}
           >
             <Icon icon={Search} class="text-muted-foreground" size={14} />
             <View style={fill}>
               <Small>跳转或执行操作</Small>
             </View>
-            <Small>{mod + 'K'}</Small>
+            <View
+              class="bg-muted border border-border"
+              style={{ paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 }}
+            >
+              <Text class="text-secondary-foreground" style={{ fontSize: 11, fontWeight: 500 }}>
+                {mod + 'K'}
+              </Text>
+            </View>
           </View>
-          <View style={{ ...fill, ...row, justifyContent: 'flex-end', gap: 12 }}>
+          <View style={{ ...fill, ...row, justifyContent: 'flex-end', gap: 6 }}>
             <Btn
               ghost
               id="pick"
+              icon={ChevronsUpDown}
               label={s.d.user() ? '切换比赛' : '连接 Hydro'}
               press={() => s.go(s.d.user() ? 'events' : 'services')}
             />
-            <Chip
-              label={'打印' + s.status()}
-              ok={
-                s.view().online && s.view().enabled && !s.view().paused && !s.offline() && !!s.available().length
-              }
-              amber={s.offline()}
-            />
-            <Tool id="help" icon={CircleHelp} label="配对帮助" press={() => s.open('guide')} />
+            <If when={s.d.allowed('devices') || s.view().connected}>
+              <Chip
+                label={'打印' + s.status()}
+                ok={
+                  s.view().online &&
+                  s.view().enabled &&
+                  !s.view().paused &&
+                  !s.offline() &&
+                  !!s.available().length
+                }
+                amber={s.offline()}
+              />
+              <Tool id="help" icon={CircleHelp} label="配对帮助" press={() => s.open('guide')} />
+            </If>
           </View>
         </View>
       </TitleBar>
@@ -242,7 +282,7 @@ export function Shell(props: { s: Store }) {
             </View>
           </If>
           <If when={s.ready()}>
-            <If when={printPage(s.area()) && !s.view().connected}>
+            <If when={printPage(s.area()) && !s.view().connected && !s.d.owner()}>
               <Connect s={s} />
             </If>
             <If when={s.area() === 'home' && !s.d.user() && !s.view().connected}>
@@ -251,7 +291,7 @@ export function Shell(props: { s: Store }) {
             <If
               when={
                 (s.area() === 'home' && !s.d.user() && s.view().connected) ||
-                (printPage(s.area()) && s.view().connected) ||
+                (printPage(s.area()) && (s.view().connected || !!s.d.owner())) ||
                 ['settings', 'updates', 'background'].includes(s.area())
               }
             >
@@ -259,7 +299,10 @@ export function Shell(props: { s: Store }) {
                 <If when={s.area() === 'home'}>
                   <Home s={s} />
                 </If>
-                <If when={s.area() === 'devices'}>
+                <If when={printPage(s.area()) && s.d.owner() && !s.view().demo}>
+                  <StationPanel s={s} />
+                </If>
+                <If when={s.area() === 'devices' && s.view().connected}>
                   <PrintTabs s={s} />
                   <Devices s={s} />
                 </If>

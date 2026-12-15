@@ -1,3 +1,4 @@
+import { markDesk } from '../lib/workstations';
 import { buffer } from 'node:stream/consumers';
 import { Readable } from 'node:stream';
 import { TextWriter, Uint8ArrayReader, ZipReader } from '@zip.js/zip.js';
@@ -14,7 +15,14 @@ import { removeRetiredCertificates } from '../lib/retired-certificates';
 import { previewDatabase } from '../preview/resolver-memory-db';
 
 const state = vi.hoisted(() => ({ entries: [] as any[], users: {} as Record<number, any>, locked: false, ended: true, started: true, contest: null as any, director: null as any, records: [] as any[], judges: [] as any[] }));
-vi.mock('hydrooj', () => {
+vi.mock('hydrooj', async () => {
+    // Use Hydro's real @param wrapper so boolean conversion and validation are exercised.
+    const { createRequire } = await import('node:module');
+    const { pathToFileURL } = await import('node:url');
+    const pathMod = await import('node:path');
+    const req = createRequire(import.meta.url);
+    const fwPkg = createRequire(req.resolve('hydrooj/package.json')).resolve('@hydrooj/framework/package.json');
+    const { param: realParam } = await import(pathToFileURL(pathMod.join(pathMod.dirname(fwPkg), 'decorators.ts')).href);
     class ObjectId {
         constructor(public value: string) {}
         getTimestamp() { return new Date(Number.parseInt(`${this.value}`.slice(0, 8), 16) * 1000); }
@@ -32,11 +40,11 @@ vi.mock('hydrooj', () => {
     }
     class ConnectionHandler extends Handler {}
     const schema = () => new Proxy({}, { get: () => (..._args: any[]) => schema() });
-    const names = ['ACCEPTED', 'WRONG_ANSWER', 'COMPILING', 'WAITING', 'JUDGING', 'TIME_LIMIT_EXCEEDED', 'MEMORY_LIMIT_EXCEEDED', 'RUNTIME_ERROR', 'SYSTEM_ERROR', 'COMPILE_ERROR', 'FETCHED', 'OUTPUT_LIMIT_EXCEEDED', 'ETC', 'CANCELED', 'HACKED', 'FORMAT_ERROR', 'IGNORED'];
+    const names = ['ACCEPTED', 'WRONG_ANSWER', 'COMPILING', 'WAITING', 'JUDGING', 'TIME_LIMIT_EXCEEDED', 'MEMORY_LIMIT_EXCEEDED', 'RUNTIME_ERROR', 'SYSTEM_ERROR', 'COMPILE_ERROR', 'FETCHED', 'OUTPUT_LIMIT_EXCEEDED', 'ETC', 'CANCELED', 'HACKED', 'FORMAT_ERROR', 'IGNORED', 'HACK_SUCCESSFUL', 'HACK_UNSUCCESSFUL'];
     return {
         ObjectId, Handler, ConnectionHandler, Schema: { object: schema, boolean: schema, number: schema, string: schema, array: schema },
         requireSudo: () => {},
-        param: () => () => {},
+        param: realParam,
         Types: { ObjectId: [(value: any) => new ObjectId(value)], Boolean: [(value: unknown) => value === true || value === 'true'], String: [(value: unknown) => String(value)] },
         STATUS: Object.fromEntries(names.map((name, index) => [`STATUS_${name}`, index + 1])),
         PERM: { PERM_EDIT_CONTEST: 1n, PERM_VIEW_CONTEST_HIDDEN_SCOREBOARD: 2n, PERM_VIEW_USER_PRIVATE_INFO: 4n, PERM_VIEW_CONTEST: 8n, PERM_READ_RECORD_CODE: 16n },
@@ -196,6 +204,19 @@ describe('Hydro 数据与权限', () => {
         await expect(guest.prepare('system', state.contest.docId)).rejects.toThrow('Forbidden');
     });
 
+    it('机位监控：关闭 IP 收集时，enabled=false 能通过参数校验并保存', async () => {
+        state.ended = false;
+        state.entries = [{ uid: 3, attend: 1, journal: [] }];
+        state.users = { 3: { _id: 3, uname: 'a', displayName: '甲队' } };
+        const app = setup(); await app.init();
+        const handler = app.presence();
+        handler.user.own = () => true;
+        await handler.prepare('system', state.contest.docId);
+        // Invoke the decorated method the way Hydro's router does: one argument object.
+        await (handler.post as any)({ domainId: 'system', enabled: false, networks: '10.0.0.0/8' });
+        expect(handler.response.body).toMatchObject({ enabled: false, networks: ['10.0.0.0/8'] });
+    });
+
     it('评测监控：只有比赛管理员可看，按队伍统计组队比赛的提交，实时跟踪每台评测机', async () => {
         state.contest.allowTeam = true;
         const begin = state.contest.beginAt.getTime() / 1000;
@@ -301,6 +322,32 @@ describe('Hydro 数据与权限', () => {
         expect(admin.response.body.error).toContain('配对');
     });
 
+    it('只返回管理页所需的 Relay 指标，缺失值不冒充零，磁盘预留不足时提醒', async () => {
+        const app = setup(); await app.init();
+        const admin = app.route('manage_hcb_relay');
+        const { setRelayConnection } = await import('../lib/live/video-relay');
+        const url = 'https://node.example.org';
+        setRelayConnection({ url, backend: url, key: 'x'.repeat(64) });
+        const fetcher = vi.spyOn(global, 'fetch').mockResolvedValueOnce(Response.json({
+            publishers: 500, viewers: 0, forwarded: 1048576, free: 42, reserve: 50,
+            remote: true, pending: 5, secret: 'not-for-display', uploaded: 'not-for-display',
+        })).mockRejectedValueOnce(new Error('unavailable'));
+        try {
+            await admin.get();
+            const info = admin.response.body;
+            expect(info.online).toBe(true);
+            expect(info.metrics.streams.map((m: any) => m.value)).toEqual(['500', '0', '—', '1.0 MiB']);
+            expect(info.metrics.low).toBe(true);
+            expect(info.metrics.remote[0].value).toBe('5');
+            expect(JSON.stringify(info)).not.toContain('not-for-display');
+            await admin.get();
+            expect(admin.response.body).toMatchObject({ enabled: true, online: false, metrics: null });
+        } finally {
+            setRelayConnection();
+            fetcher.mockRestore();
+        }
+    });
+
     it('系统管理：用户配置排在“导入用户”下方，评测机控制保留，移除重测和计时补偿', async () => {
         const app = setup(); await app.init();
         expect(app.routeNames()).toEqual(expect.arrayContaining([
@@ -350,6 +397,26 @@ describe('Hydro 数据与权限', () => {
         state.contest.rule = 'oi';
         const oi = app.overview(); oi.user.own = () => true;
         await expect(oi.prepare('system', state.contest.docId)).rejects.toThrow('ACM');
+    });
+
+    it('赛况总览：评测结果按详细状态分组（ignored / hack / ETC 不再混进未通过或系统错误）', async () => {
+        state.ended = true;
+        const begin = state.contest.beginAt.getTime() / 1000;
+        state.entries = [{ uid: 1, unrank: false, journal: [
+            record(begin + 60, STATUS.STATUS_IGNORED), record(begin + 120, STATUS.STATUS_ETC, 2), record(begin + 180, STATUS.STATUS_HACK_SUCCESSFUL, 3),
+            record(begin + 240, STATUS.STATUS_ACCEPTED, 4),
+        ] }];
+        const app = setup(); await app.init();
+        const data = app.overview('_data'); data.user.hasPerm = () => true;
+        await data.prepare('system', state.contest.docId); await data.get();
+        const body = JSON.parse(data.response.body);
+        const count = (key: string) => body.verdicts.find((item: { key: string }) => item.key === key)?.count;
+        expect(count('ignored')).toBe(1);
+        expect(count('unknown')).toBe(1);
+        expect(count('hackOk')).toBe(1);
+        expect(count('ok')).toBe(1);
+        expect(count('rejected')).toBe(0);
+        expect(count('se')).toBe(0);
     });
     it('组队比赛：队伍用公开队名，队员显示显示名，单人参赛仍是一人一队', async () => {
         state.contest.allowTeam = true;
@@ -889,7 +956,7 @@ describe('Hydro Resolver routes', () => {
         const runtime = JSON.parse(admin.response.body.runtimeJson);
         const token = runtime.overlay.split('/').pop();
         expect(runtime.overlay).toBe(`${base}/live-overlay/${token}`);
-        expect(runtime.admin).toBe(`${base}/live/admin`);
+        expect(runtime.admin).toBeUndefined();
 
         const api = app.live('_admin_api'); api.user.own = () => true; api.user.uname = 'director';
         await api.prepare('system', tid());
@@ -938,6 +1005,7 @@ describe('Hydro Resolver routes', () => {
         expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'MainScreenSnapshot', widgets: [] }));
         const console_ = app.live('_admin_ws'); console_.user.own = () => true;
         console_.request.path = `/contest/${tid()}/live/ws/admin/adminActions`;
+        markDesk(console_,String(tid()),['director'],'fixture',async()=>true);
         await console_.prepare('system', tid());
 
         // Another Hydro process saved a change: this one applies it without saving it again.
@@ -1007,6 +1075,8 @@ describe('Hydro Resolver routes', () => {
         // The console previews through its own login: the same overlay data, no token involved.
         const preview = fresh.live('_preview_api'); preview.user.own = () => true;
         preview.request.path = `/contest/${tid()}/live/api/overlay/contestInfo`;
+        await expect(preview.get('system', tid())).rejects.toThrow('HCB Desktop');
+        markDesk(preview, String(tid()), ['director'], 'fixture', async()=>true);
         await preview.get('system', tid());
         expect(JSON.parse(preview.response.body).teams).toEqual([]);
         const guestPreview = fresh.live('_preview_api'); guestPreview.user._id = 0;
@@ -1018,6 +1088,8 @@ describe('Hydro Resolver routes', () => {
             const app = setup(); await app.init();
             const socket = app.live('_admin_ws'); socket.user.own = () => true;
             socket.request.path = `/contest/${tid()}/live/ws/admin/adminActions`;
+            await expect(socket.prepare('system',tid())).rejects.toThrow('HCB Desktop');
+            markDesk(socket, String(tid()), ['director'], 'fixture', async()=>true);
             await socket.prepare('system', tid());
             state.director = { own: () => true, hasPerm: () => false };
             await vi.advanceTimersByTimeAsync(60_000);
@@ -1194,7 +1266,7 @@ describe('Hydro Resolver routes', () => {
         await db.db.collection('xcpcio.live.capture.config' as never).updateOne({ _id: `system/${tdoc.docId}` } as never, { $set: { settings: { enabled: true } } } as never, { upsert: true });
         vi.useFakeTimers({ now: Date.now() + 10_000, toFake: ['Date'] });
         try {
-            expect(await run(tdoc, contestant)).toEqual({ url: `/d/system/contest/${tdoc.docId}/live-capture/me`, channel: `xcpcio-capture-${tdoc.docId}`, contest: '测试比赛', screenPublic: true, webcam: true });
+            expect(await run(tdoc, contestant)).toEqual({ agent: false, url: `/d/system/contest/${tdoc.docId}/live-capture/me`, channel: `xcpcio-capture-${tdoc.docId}`, contest: '测试比赛', screenPublic: true, webcam: true });
             // Contest staff, people who did not join, and a contest that is over get no prompt.
             expect(await run(tdoc, { ...contestant, own: () => true })).toBeUndefined();
             expect(await run({ ...tdoc, endAt: new Date(Date.now() - 1000) }, contestant)).toBeUndefined();
@@ -1467,7 +1539,9 @@ describe('闭幕式观众与设备路由', () => {
         const Balloons = routes.get('contest_xcpcio_balloons');
         const handler = new Balloons(); handler.user.own = () => true;
         await handler.prepare('system', state.contest.docId);
-        await handler.postReprint('system', JSON.stringify({ all: true }));
+        await expect(handler.postReprint('system', JSON.stringify({ all: true }))).rejects.toThrow('HCB Desktop');
+        markDesk(handler, String(state.contest.docId), ['balloons'], 'fixture', async()=>true);
+        await handler.postReprint('system', JSON.stringify({ ids: [openId, heldId] }));
         expect(handler.response.body).toEqual({ updated: 1 });
         await handler.postReprint('system', JSON.stringify({ ids: [heldId] }));
         expect(handler.response.body).toEqual({ updated: 0 });

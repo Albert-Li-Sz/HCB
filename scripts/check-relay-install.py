@@ -87,6 +87,8 @@ def smoke(tmp):
     assert patch == installer.caddy_patch(patch, domain, rules)
     assert not installer.caddy_patch(source + source, domain, rules)
     assert "/v1/pair" not in patch
+    assert "/relay-status.js /healthz" in patch and "handle_path /relay/*" in patch
+    assert "/healthz" not in installer.proxy_rules(False, "relay:8189", "control")
     other = installer.caddy_patch("", "media.example.org", installer.proxy_rules(False, "relay:8189"))
     subprocess.run(["docker", "run", "--rm", "-i", "caddy:2-alpine", "caddy", "validate",
                     "--adapter", "caddyfile", "--config", "-"], input=patch + other, text=True, check=True)

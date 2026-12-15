@@ -210,13 +210,7 @@ export function parseConnectionCode(code: string) {
     } catch { throw new PrintError('连接信息格式无效'); }
 }
 
-/**
- * Whether a print server takes a request: its contest is bound (or none are), and the team's seat
- * starts with one of the server's prefixes. A server without prefixes takes the seats no other
- * active server claims. When every active server for the contest has prefixes, a request whose
- * seat none of them claims (no seat imported, or a seat outside every range) goes to any of them,
- * so every request has somewhere to go.
- */
+// Offline stations still reserve their area. Only an operator can re-route a waiting job.
 export function serverTakes(
     server: Pick<PrintServerInput, 'contests' | 'seatPrefixes'> & { id: string },
     request: { contest: string; seat: string },
@@ -230,7 +224,5 @@ export function serverTakes(
         && candidate.seatPrefixes.some((prefix) => seat.startsWith(prefix.toLowerCase()));
     const rest = others.filter((other) => other.id !== server.id);
     if (!server.seatPrefixes.length) return !rest.some(claims);
-    if (claims(server)) return true;
-    // An orphan: nobody's range covers it and no catch-all server is there to take it.
-    return !rest.some((other) => claims(other) || (serves(other) && !other.seatPrefixes.length));
+    return claims(server);
 }

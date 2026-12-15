@@ -31,16 +31,34 @@ export function memberIds(tdoc: object, entries: TeamEntry[]) {
     return [...new Set(entries.flatMap((entry) => (isTeamEntry(entry) ? entry.members : [])))];
 }
 
-/** onsite-toolkit imports the seat into the corresponding user or virtual user document. */
-export async function loadSeats(db: Context['db'], uids: number[]) {
-    const distinct = [...new Set(uids)];
+/** Contest seats take priority over the historical site-level seat. */
+export async function loadSeats(
+    db: Context['db'], uids: number[], contest?: { domainId: string; docId: unknown },
+    venueSeats?: Promise<{ uid: number; seat: string }[]>,
+) {
+    const distinct = new Set(uids);
+    const result = new Map<number, string>();
+    if (!distinct.size) return result;
+    const configured = venueSeats ? await venueSeats : contest && (await db.collection('hcb.venues').findOne(
+        { _id: contest.domainId + '/' + contest.docId },
+        { projection: { 'seats.uid': 1, 'seats.seat': 1 } },
+    ))?.seats;
+    for (const row of configured || []) {
+        if (distinct.delete(row.uid)) result.set(row.uid, row.seat);
+    }
+    if (!distinct.size) return result;
     const read = (name: 'user' | 'vuser', ids: number[]) => ids.length
         ? db.collection(name).find({ _id: { $in: ids }, seat: { $exists: true } } as never)
             .project<{ _id: number; seat?: unknown }>({ _id: 1, seat: 1 }).toArray()
         : [];
-    const [users, teams] = await Promise.all([read('user', distinct.filter((uid) => uid > 0)), read('vuser', distinct.filter((uid) => uid < 0))]);
-    return new Map([...users, ...teams].flatMap(({ _id, seat }) => (typeof seat === 'string' || typeof seat === 'number'
-        ? [[_id, String(seat)] as const] : [])));
+    const missing = [...distinct];
+    const legacy = await Promise.all([read('user', missing.filter(uid => uid > 0)), read('vuser', missing.filter(uid => uid < 0))]);
+    for (const group of legacy) {
+        for (const { _id, seat } of group) {
+            if (distinct.has(_id) && (typeof seat === 'string' || typeof seat === 'number')) result.set(_id, String(seat));
+        }
+    }
+    return result;
 }
 
 /** Read the identity fields stored by onsite-toolkit on the account that entered the contest. */

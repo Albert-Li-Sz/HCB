@@ -61,7 +61,7 @@ func main(){z,e:=zip.OpenReader(os.Args[1]);if e!=nil{panic(e)};defer z.Close();
     delete env.HYDRO_SUBMIT_SERVER;
     assert.equal(JSON.parse(await readFile(path.join(temp, 'submit-server.json'), 'utf8')).server, base + domain);
     const options = { cwd: temp, env };
-    await execute(path.join(temp, binary), ['install'], options);
+    await execute(path.join(temp, binary.replace('submit','hcb-agent')), ['install'], options);
     const cli = async (...args) => (await execute(path.join(bin, binary), args, options)).stdout;
     assert.match(await cli('info'), /team01.*101/);
     await writeFile(path.join(temp, 'B.cpp'), 'int main() { return 0; }');

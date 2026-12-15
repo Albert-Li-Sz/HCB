@@ -111,7 +111,9 @@ export function ScreenDesk(props: Props) {
   return (
     <View style={{ gap: 14 }}>
       <Head
-        title={s.area() === 'displays' ? '本机显示器输出' : s.area() === 'switcher' ? '远程画面切换' : '大屏设备'}
+        title={
+          s.area() === 'displays' ? '本机显示器输出' : s.area() === 'switcher' ? '远程画面切换' : '大屏设备'
+        }
         hint="本机投放与远程配对独立操作。先选画面，再选择目标设备。"
       />
       <Pick title="输出画面" id="screen-kind" items={options()} value={kind()} set={(v) => kind.set(v)} />
@@ -155,7 +157,9 @@ export function ScreenDesk(props: Props) {
           set={(id) => board.set(id)}
         />
         <If when={s.area() === 'screens'}>
-          <Note text={'在大屏电脑打开 ' + d.base().split('/d/')[0] + '/xcpcio-screen，输入屏幕显示的配对码。'} />
+          <Note
+            text={'在大屏电脑打开 ' + d.base().split('/d/')[0] + '/xcpcio-screen，输入屏幕显示的配对码。'}
+          />
           <View style={row}>
             <Field id="screen-name" value={name()} hint="设备名称" set={(v) => name.set(v)} />
             <Field id="screen-code" value={code()} hint="配对码" set={(v) => code.set(v)} />
@@ -237,15 +241,77 @@ export function Broadcast(props: Props) {
   const d = s.d,
     v = d.data,
     preview = signal(false)
+  const positions = [
+    ['teamView/SINGLE', '单队全屏'],
+    ['teamPVP/PVP_TOP', '对战 · 上方'],
+    ['teamPVP/PVP_BOTTOM', '对战 · 下方'],
+    ['splitScreen/TOP_LEFT', '四分屏 · 左上'],
+    ['splitScreen/TOP_RIGHT', '四分屏 · 右上'],
+    ['splitScreen/BOTTOM_LEFT', '四分屏 · 左下'],
+    ['splitScreen/BOTTOM_RIGHT', '四分屏 · 右下'],
+  ].map(([id, name]) => ({ id, name }))
+  const onAirOnly = signal(false)
+  const livePositions = computed(() => positions.filter((p) => v().positions?.[p.id.split('/')[1]]?.shown))
+  const shown = computed(() => rows(v().widgets).filter((w) => w.shown))
+  const pairs = computed(() => {
+    const widgets = onAirOnly() ? shown() : rows(v().widgets)
+    return Array.from({ length: Math.ceil(widgets.length / 2) }, (_, i) => widgets.slice(i * 2, i * 2 + 2))
+  })
+  const lowerBar = signal('card')
+  const lowerOptions = [
+    { id: 'card', name: '校名与队伍卡' },
+    { id: 'timeline', name: '曲线时间线' },
+    { id: 'none', name: '不展示' },
+  ]
+  const selected = signal('teamView/SINGLE'),
+    content = signal(''),
+    ttl = signal('30'),
+    kind = signal('tickerMessage')
+  const types = [
+    { id: 'tickerMessage', name: '滚动字幕' },
+    { id: 'advertisement', name: '公告卡片' },
+    { id: 'picture', name: '赞助图片' },
+    { id: 'title', name: '标题模板' },
+  ]
   const src = () => picture(d, v().overlay)
+  const positionName = () => positions.find((p) => p.id === selected())?.name || ''
+  const putMessage = (show: boolean) => {
+    const text = content().trim(),
+      seconds = Number(ttl())
+    if (!text || !Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
+      s.say('请填写内容和 1 到 3600 秒的显示时长')
+      return
+    }
+    const body =
+      kind() === 'picture'
+        ? { url: text }
+        : kind() === 'title'
+          ? { preset: text, data: {} }
+          : kind() === 'tickerMessage'
+            ? { type: 'text', part: 'long', periodMs: seconds * 1000, text }
+            : { text }
+    const url = 'live/api/admin/' + kind() + (show ? '/create_and_show_with_ttl?ttl=' + seconds * 1000 : '')
+    const run = () => void d.act(url, body, show ? '已提交限时上屏' : '已保存预设')
+    if (show) d.question('限时上屏 ' + seconds + ' 秒', text, run)
+    else run()
+  }
   function onAir(device: RecordData, stream: string) {
     d.question(
       '切换直播画面',
-      device.teamName + ' · ' + (stream === 'screen' ? '屏幕' : '摄像头') + ' 将进入当前直播输出。',
+      positionName() +
+        '  ·  ' +
+        device.teamName +
+        ' · ' +
+        (stream === 'screen' ? '屏幕' : '摄像头') +
+        ' 将进入当前直播输出。',
       () =>
         void d.act(
-          'live/api/admin/teamView/SINGLE/show_with_settings',
-          { teamId: device.teamId, mediaTypes: [stream === 'screen' ? 'screen' : 'camera'], bottomBar: 'card' },
+          'live/api/admin/' + selected() + '/show_with_settings',
+          {
+            teamId: device.teamId,
+            mediaTypes: [stream === 'screen' ? 'screen' : 'camera'],
+            bottomBar: selected() === 'teamView/SINGLE' ? lowerBar() : 'none',
+          },
           '已提交上屏请求',
         ),
     )
@@ -261,16 +327,32 @@ export function Broadcast(props: Props) {
       <If when={s.area() === 'broadcast'}>
         <Head title="视频源" hint="仅向导播开放比赛已授权的画面。切换后请在导播台核对输出。">
           <Btn
-            label="撤下单队画面"
+            label="撤下当前位置"
             press={() =>
               d.question(
-                '撤下单队画面',
-                '将从当前输出中隐藏单队画面。',
-                () => void d.act('live/api/admin/teamView/hide', {}, '已撤下'),
+                '撤下当前位置',
+                '将隐藏 ' + positionName() + ' 的输出。',
+                () => void d.act('live/api/admin/' + selected() + '/hide', {}, '已撤下'),
               )
             }
           />
         </Head>
+        <Pick
+          id="camera-position"
+          title="输出位置"
+          items={positions}
+          value={selected()}
+          set={(x) => selected.set(x)}
+        />
+        <If when={selected() === 'teamView/SINGLE'}>
+          <Pick
+            id="camera-bar"
+            title="单队底部栏"
+            items={lowerOptions}
+            value={lowerBar()}
+            set={(x) => lowerBar.set(x)}
+          />
+        </If>
         <If when={!v().available}>
           <Note text="本场未授权直播使用采集画面，或正在仅监考。" />
         </If>
@@ -282,12 +364,12 @@ export function Broadcast(props: Props) {
             >
               <Btn
                 label="屏幕上屏"
-                disabled={!x().teamId || !v().screenOnAir || !x().streams?.includes('screen')}
+                disabled={!x().online || !x().teamId || !v().screenOnAir || !x().streams?.includes('screen')}
                 press={() => onAir(x(), 'screen')}
               />
               <Btn
                 label="摄像头上屏"
-                disabled={!x().teamId || !v().webcam || !x().streams?.includes('webcam')}
+                disabled={!x().online || !x().teamId || !v().webcam || !x().streams?.includes('webcam')}
                 press={() => onAir(x(), 'webcam')}
               />
             </Line>
@@ -324,7 +406,11 @@ export function Broadcast(props: Props) {
                     label={cmd()[1]}
                     disabled={!x().online}
                     press={() =>
-                      void d.act('live/overlays', { id: x().id, action: cmd()[0] }, '已发送' + cmd()[1] + '请求')
+                      void d.act(
+                        'live/overlays',
+                        { id: x().id, action: cmd()[0] },
+                        '已发送' + cmd()[1] + '请求',
+                      )
                     }
                   />
                 )}
@@ -334,7 +420,15 @@ export function Broadcast(props: Props) {
         </Table>
       </If>
       <If when={s.area() === 'director'}>
-        <Head title="导播工作台" hint="直接控制本场输出，画面由 ICPC Live 渲染。">
+        <Head
+          title="导播工作台"
+          hint={livePositions().length + ' 路画面 · ' + shown().length + ' 个组件已上屏 · 操作会同步到 OBS'}
+        >
+          <Btn
+            id="director-filter"
+            label={onAirOnly() ? '全部组件' : '只看已上屏'}
+            press={() => onAirOnly.set(!onAirOnly())}
+          />
           <Btn
             label={preview() ? '收起预览' : '预览输出'}
             disabled={!src()}
@@ -346,16 +440,99 @@ export function Broadcast(props: Props) {
             <OriginFrame url={src()} fail={() => s.say('无法载入直播输出')} />
           </View>
         </If>
-        <Panel>
-          <Each of={rows(v().widgets)} key={(w) => w.id}>
-            {(w) => (
-              <Line title={w().name}>
-                <Chip label={w().shown ? '已上屏' : '未显示'} ok={w().shown} />
-                <Btn primary={!w().shown} label={w().shown ? '撤下' : '上屏'} press={() => toggle(w())} />
-              </Line>
-            )}
-          </Each>
-        </Panel>
+        <If when={livePositions().length > 0}>
+          <Panel>
+            <Each of={livePositions()} key={(p) => p.id}>
+              {(p) => (
+                <Line
+                  title={p().name}
+                  hint={'队伍 ' + (v().positions?.[p().id.split('/')[1]]?.settings?.teamId || '')}
+                >
+                  <Chip label="播出中" ok />
+                  <Btn label="撤下" press={() => toggle({ ...p(), shown: true })} />
+                </Line>
+              )}
+            </Each>
+          </Panel>
+        </If>
+        <If when={pairs().length === 0}>
+          <Note text={onAirOnly() ? '暂无上屏组件。切回全部组件可选择上屏内容。' : '暂时没有可用组件。'} />
+        </If>
+        <If when={pairs().length > 0}>
+          <Panel>
+            <Each of={pairs()} key={(pair) => pair[0].id}>
+              {(pair) => (
+                <View style={{ ...row, gap: 0 }}>
+                  <Each of={pair()} key={(w) => w.id}>
+                    {(w, i) => (
+                      <View style={fill} class={i() ? 'border-l border-border' : ''}>
+                        <Line title={w().name}>
+                          <Chip label={w().shown ? '已上屏' : '未显示'} ok={w().shown} />
+                          <Btn
+                            id={'widget-' + w().id}
+                            label={w().shown ? '撤下' : '上屏'}
+                            disabled={d.busy()}
+                            press={() => toggle(w())}
+                          />
+                        </Line>
+                      </View>
+                    )}
+                  </Each>
+                  <If when={pair().length === 1}>
+                    <View style={fill} />
+                  </If>
+                </View>
+              )}
+            </Each>
+          </Panel>
+        </If>
+        <Head title="字幕与素材" hint="可先保存预设，也可按秒限时上屏。字幕需启用滚动字幕组件。" />
+        <Pick
+          title="素材类型"
+          id="material"
+          items={types}
+          value={kind()}
+          set={(x) => {
+            kind.set(x)
+            content.set('')
+          }}
+        />
+        <View style={row}>
+          <Field
+            id="onair-text"
+            hint={
+              kind() === 'picture'
+                ? '图片地址或已上传文件名'
+                : kind() === 'title'
+                  ? 'SVG 模板文件名'
+                  : '输入文字'
+            }
+            value={content()}
+            set={(x) => content.set(x)}
+          />
+          <Field id="onair-time" hint="秒" value={ttl()} set={(x) => ttl.set(x)} width={64} />
+          <Small>秒</Small>
+          <Btn label="存为预设" disabled={!content().trim()} press={() => putMessage(false)} />
+          <Btn label="限时上屏" primary disabled={!content().trim()} press={() => putMessage(true)} />
+        </View>
+        <Table items={rows(v().presets?.[kind()])} empty="此类素材还没有预设">
+          {(x) => (
+            <Line
+              title={
+                x().settings?.text ||
+                x().settings?.name ||
+                x().settings?.url ||
+                x().settings?.preset ||
+                String(x().id)
+              }
+            >
+              <Btn
+                label={x().shown ? '撤下' : '上屏'}
+                press={() => toggle({ id: kind() + '/' + x().id, name: '此预设', shown: x().shown })}
+              />
+            </Line>
+          )}
+        </Table>
       </If>
     </View>
   )
@@ -450,7 +627,9 @@ function Watch(props: Props) {
     <View style={{ gap: 12 }}>
       <Head
         title={s.area() === 'patrol' ? '自动轮巡' : '多路监看'}
-        hint={batch().total + ' 路可看 · 第 ' + ((group() % batch().count) + 1) + ' / ' + batch().count + ' 组'}
+        hint={
+          batch().total + ' 路可看 · 第 ' + ((group() % batch().count) + 1) + ' / ' + batch().count + ' 组'
+        }
       >
         <Btn
           id="monitor-play"
@@ -544,6 +723,23 @@ function Replay(props: Props) {
     v = d.data,
     selected = signal(''),
     reaction = () => s.area() === 'reactions'
+  const renderNames: Record<string, string> = {
+    probe: '正在检测编码器',
+    idle: '等待新任务',
+    rendering: '渲染中',
+    complete: '已回传成片',
+    retry: '连接中断，正在重试',
+    fallback: '已切换至 CPU',
+    failed: '渲染进程已退出，请检查连接和安装文件',
+    stopped: '已停止',
+  }
+  const encoders: Record<string, string> = {
+    cpu: 'CPU · x264',
+    apple: 'Apple VideoToolbox',
+    nvidia: 'NVIDIA NVENC',
+    qsv: 'Intel Quick Sync',
+    amd: 'AMD AMF',
+  }
   const items = computed(() => rows(reaction() ? v().videos : v().segments))
   const kind = () => (reaction() ? 'reactions/manage/video' : 'live/capture/recordings/media')
   const change = (x: RecordData, action: string, label: string) =>
@@ -557,13 +753,38 @@ function Replay(props: Props) {
       <Head
         title={reaction() ? 'Reaction' : '录像回放'}
         hint={
-          reaction() ? '按提交查看反应视频，重新生成仍由媒体机执行。' : '按队伍和时间查看归档，播放默认静音。'
+          reaction()
+            ? '使用本机渲染并回传。多个工作站可分担队列，硬件编码不可用时自动使用 CPU。'
+            : '按队伍和时间查看归档，播放默认静音。'
         }
       >
         <If when={selected()}>
           <Btn label="关闭回放" press={() => selected.set('')} />
         </If>
       </Head>
+      <If when={reaction()}>
+        <Panel>
+          <Line
+            title={'本机渲染  ·  ' + (renderNames[d.render().status] || '未启用')}
+            hint={[
+              encoders[d.render().encoder],
+              d.render().active ? '已领取 ' + (d.render().queue || 0) + ' 项' : '',
+              d.render().run,
+            ]
+              .filter(Boolean)
+              .join('  ·  ')}
+            warn={d.render().status === 'failed'}
+          >
+            <Btn
+              id="render-service"
+              primary={!d.render().active}
+              label={d.render().active ? '停止本机渲染' : '启用本机渲染'}
+              disabled={d.busy()}
+              press={() => void d.rendering(!d.render().active)}
+            />
+          </Line>
+        </Panel>
+      </If>
       <If when={selected()}>
         <Surface s={s} replay content={JSON.stringify({ file: '/' + kind() + '/' + selected() })} />
       </If>
@@ -598,7 +819,9 @@ function Replay(props: Props) {
             <If when={reaction()}>
               <Btn
                 label={x().hidden ? '恢复展示' : '隐藏'}
-                press={() => change(x(), x().hidden ? 'restore' : 'hide', x().hidden ? '恢复展示' : '隐藏成品')}
+                press={() =>
+                  change(x(), x().hidden ? 'restore' : 'hide', x().hidden ? '恢复展示' : '隐藏成品')
+                }
               />
               <If when={x().state === 'failed' || x().state === 'error'}>
                 <Btn label="重试" press={() => change(x(), 'retry', '重新合成')} />

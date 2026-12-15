@@ -1,3 +1,5 @@
+import { autoAccount, venueKey } from './workstations';
+import { agentSession, loginVenue } from './agent-session';
 import { enabled } from './contest-features';
 import type { Context, ContestStatusDoc, Handler as HydroHandler, Tdoc } from 'hydrooj';
 import type { ContestPrintHandler } from 'hydrooj/src/handler/contest';
@@ -16,6 +18,7 @@ const downloadPath = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/co
 
 export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loadJury: (tdoc: Tdoc) => Promise<JuryState | null>) {
     const { ContestModel, DocumentModel, Handler, NotFoundError, ObjectId, PERM, PRIV, ProblemModel, RecordModel, SettingModel, SystemModel, UserModel } = host;
+    const scoped = new WeakMap<object, {tid:string; team:number}>();
     async function participantContests(handler: HydroHandler): Promise<Entry[]> {
         const domain = handler.domain._id, uid = handler.user._id, now = new Date();
         const contests = await ContestModel.getMulti(domain, { beginAt: { $lte: now }, endAt: { $gt: now }, rule: { $ne: 'homework' } }).toArray();
@@ -24,12 +27,21 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
         const entries: Entry[] = [];
         for (const tdoc of contests) {
             if (!enabled(tdoc, 'submit')) continue;
+            const binding = scoped.get(handler);
+            if (binding && binding.tid !== String(tdoc.docId)) continue;
+            if (!binding) {
+                // The old IP client cannot represent a device once the venue or an active seat exists.
+                const key = domain + '/' + String(tdoc.docId);
+                if (await ctx.db.collection('hcb.venues').findOne({ _id:key }, { projection: { _id: 1 } })) continue;
+                const team = statuses.find(s => String(s.docId) === String(tdoc.docId) && (s.members?.includes(uid) || s.uid === uid));
+                if (team && await ctx.db.collection('hcb.machines').findOne({ _id:key + '/' + team.uid })) continue;
+            }
             if (!ContestModel.RULES[tdoc.rule] || ContestModel.RULES[tdoc.rule].hidden) continue;
             if (tdoc.assign?.length && !handler.user.own(tdoc) && !handler.user.hasPerm(PERM.PERM_VIEW_HIDDEN_CONTEST)
                 && !tdoc.assign.some(group => groups.includes(group))) continue;
             const enrolled = statuses.filter(s => String(s.docId) === String(tdoc.docId));
             const status = (tdoc.allowTeam && enrolled.find(s => s.members?.includes(uid))) || enrolled.find(s => s.uid === uid);
-            if (status?.attend && (!status.startAt || status.startAt <= now) && ContestModel.isOngoing(tdoc, status)) {
+            if (status?.attend && (!binding || binding.team === status.uid) && (!status.startAt || status.startAt <= now) && ContestModel.isOngoing(tdoc, status)) {
                 entries.push({ title: tdoc.title, tid: String(tdoc.docId), tdoc, status });
             }
         }
@@ -49,8 +61,35 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
             this.response.addHeader('Cache-Control', 'no-store');
             this.response.type = 'application/json';
             const ip = normalizeIp(this.request.ip);
-            const binding = await bindings.findOne<IpLoginDoc>({ _id: ip } as never, { projection: { uid: 1 } });
-            requireIpLogin(ip, this.session.ipLoggedIn, this.user._id, binding?.uid, this.request.headers);
+            const proof = this.request.headers['x-hcb-agent'];
+            if (proof) {
+                const auth = await agentSession(ctx,proof,this.domain._id,ip);
+                if (!auth?.uid || !auth.team || this.request.headers.cookie || this.request.headers.authorization)
+                    throw new SubmitError('授权已失效或机位已变更，请重新执行 submit login',403);
+                const account = await UserModel.getById(this.domain._id,auth.uid);
+                if (!account) throw new SubmitError('账号不可用',403);
+                this.user = await account.private();
+                scoped.set(this, {tid:auth.tid,team:auth.team});
+            } else {
+                const tid = String(this.request.headers['x-hcb-contest'] || '');
+                const venue = /^[a-f0-9]{24}$/.test(tid) && await loginVenue(ctx, venueKey(this.domain._id, tid), ip);
+                if (venue) {
+                    const uid = autoAccount(venue, ip, 0);
+                    const contest = uid && await ContestModel.get(this.domain._id, new ObjectId(tid));
+                    const actor = uid && await UserModel.getById(this.domain._id, uid);
+                    if (!actor || !uid || !contest || this.request.headers.cookie || this.request.headers.authorization
+                        || actor.own(contest) || actor.role === 'root' || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM))
+                        throw new SubmitError('当前机位不可自动登录，请执行 submit login',403);
+                    const active = await ctx.db.collection('hcb.machines').findOne({ key: venue._id, uid, ip });
+                    if (!active)
+                        throw new SubmitError('请先使用本机浏览器进入比赛，换机后请确认接替',403);
+                    this.user = await actor.private();
+                    scoped.set(this, { tid, team: active.team });
+                } else {
+                    const binding = await bindings.findOne<IpLoginDoc>({ _id: ip } as never, { projection: { uid: 1 } });
+                    requireIpLogin(ip, this.session.ipLoggedIn, this.user._id, binding?.uid, this.request.headers);
+                }
+            }
             if (this.request.headers.origin && this.request.headers.origin !== this.context.origin) throw new SubmitError('跨站请求被拒绝', 403);
             if (!this.user.hasPriv(PRIV.PRIV_VIEW_ALL_DOMAIN)) this.checkPerm(PERM.PERM_VIEW);
             this.checkPerm(PERM.PERM_VIEW_CONTEST);
@@ -160,9 +199,9 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                     let refererOrigin = this.context.origin;
                     try { if (this.request.headers.referer) refererOrigin = new URL(this.request.headers.referer).origin; } catch { /* use request origin */ }
                     const origin = workerOrigin(refererOrigin, SystemModel.get('server.url'), this.request.host, this.context.protocol);
-                    this.response.body = await submitDownload(platform, origin + domainPath);
+                    this.response.body = await submitDownload(platform, origin + domainPath, undefined, tid);
                     this.response.type = 'application/zip';
-                    this.response.disposition = `attachment; filename="submit-${platform.replace(/\.exe$/, '')}.zip"`;
+                    this.response.disposition = `attachment; filename="hcb-agent-${platform.replace(/\.exe$/, '')}.zip"`;
                 } catch (error) {
                     if (!(error instanceof SubmitError)) throw error;
                     this.response.status = error.status;
@@ -180,6 +219,6 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
     ctx.Route('contest_xcpcio_submit_download', '/contest/:tid/submit-client/:platform', SubmitDownloadHandler, PERM.PERM_VIEW_CONTEST);
     ctx.on('handler/after/ContestProblemList', (h: HydroHandler) => {
         const tdoc: Tdoc | undefined = h.response.body?.tdoc;
-        if (tdoc && tdoc.rule !== 'homework' && enabled(tdoc, 'submit')) h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
+        if (tdoc && tdoc.rule !== 'homework' && (enabled(tdoc, 'submit') || enabled(tdoc,'presence') || enabled(tdoc,'capture'))) h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
     });
 }

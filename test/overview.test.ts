@@ -17,6 +17,13 @@ describe('contest overview', () => {
         expect(contestOverview({ title: 't', beginAt: begin, endAt: at(300), lockAt: null, now: at(250), data: demoData() }).status).toBe('running');
     });
 
+    it('stops showing frozen once Hydro unlocks the contest, even though lockAt is kept', () => {
+        const unlocked = contestOverview({ title: 't', beginAt: begin, endAt: at(300), lockAt: at(240), unlocked: true, now: at(250), data: demoData() });
+        expect(unlocked.status).toBe('running');
+        expect(unlocked.lockAt).toBeNull();
+        expect(contestOverview({ title: 't', beginAt: begin, endAt: at(300), lockAt: at(240), unlocked: false, now: at(250), data: demoData() }).status).toBe('frozen');
+    });
+
     it('counts teams, schools, problems and runs, with rates in percent', () => {
         const data = demoData();
         data.teams.push({ team_id: '9', name: '未报学校', organization: '未填写学校', group: ['official'] });

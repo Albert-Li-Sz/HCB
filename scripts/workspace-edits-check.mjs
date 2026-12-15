@@ -357,7 +357,7 @@ async function media(page, base) {
     const publish = page.getByLabel('开启公开页');
     const previous = await publish.isChecked();
     await publish.click();
-    await page.locator('#rx-tabs a[href="#workers"]').click();
+    await page.locator('#rx-tabs a[href="#queue"]').click();
     await publish.waitFor({ state: 'hidden' });
     await page.locator('#rx-tabs a[href="#public"]').click();
     await page.getByText('有未保存的公开设置').waitFor();
@@ -410,6 +410,14 @@ async function operations(page, base, update) {
     await page.goto(base + '/control?phase=before');
     await page.locator('#control-nav [aria-current][href="#work"]').waitFor();
     await page.getByText('座位分配', { exact: true }).waitFor();
+    const pending = page.getByRole('button', { name: '只看待核对' });
+    if (await pending.isVisible()) {
+        const all = await page.locator('.control-probe').count();
+        await pending.click();
+        assert.equal(await page.locator('.control-probe:not(:has(.manage-tag--warn))').count(), 0);
+        await page.getByRole('button', { name: '显示全部' }).click();
+        assert.equal(await page.locator('.control-probe').count(), all);
+    }
     await page.getByRole('button', { name: '赛中检查' }).click();
     await page.getByText('未完成评测', { exact: true }).waitFor();
     await page.getByRole('button', { name: '赛后检查' }).click();

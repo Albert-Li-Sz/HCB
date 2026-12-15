@@ -321,6 +321,16 @@ export async function adminApi(hub: LiveHub, store: LiveStore, request: ApiReque
     };
 
     const [head, ...rest] = parts;
+    if (head === 'workstation' && method === 'GET' && !rest.length) {
+        // One coherent snapshot replaces sequential requests for individual widgets.
+        return json({
+            widgets: Object.fromEntries(Object.entries(hub.controllers).map(([k, c]) => [k, c.status()])),
+            positions: Object.fromEntries(Object.entries(hub.teamViews).map(([k, c]) => [k,c.status()])),
+            presets: { advertisement: hub.advertisement.status(), tickerMessage: hub.tickerMessage.status(),
+                picture: hub.picture.status(), title: hub.title.status() },
+            regions: hub.regions(), highlights: hub.analytics.list().slice(-50),
+        });
+    }
     if (['queue', 'statistics', 'ticker', 'fullScreenClock', 'teamLocator', 'overview', 'firstSolve', 'medalCutoff', 'problemFocus'].includes(head)) return single(hub.controllers[head], rest);
     if (head === 'scoreboard') {
         if (rest[0] === 'regions' && rest.length === 1 && method === 'GET') return json(hub.regions());

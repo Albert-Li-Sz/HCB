@@ -1,4 +1,5 @@
 import { computed, signal, Text, View, type JSX } from 'nsh'
+import { Icon } from 'nsh-icon'
 import { Input } from 'nsh/base'
 import { body, Btn, cut, fill, H2, Panel, row, Small, tint } from './kit'
 import type { Store } from './model'
@@ -47,15 +48,23 @@ export function Line(p: { title: string; hint?: string; children?: JSX.Element; 
     </View>
   )
 }
-export function Stats(p: { items: [string, unknown][] }) {
+export function Stats(p: { items: [string, unknown, string?][] }) {
   return (
     <Panel>
       <View style={{ ...row, gap: 0 }}>
         <Each of={p.items} key={(r) => r[0]}>
-          {(r) => (
-            <View style={{ ...fill, padding: 15, gap: 8 }}>
-              <Small>{r()[0]}</Small>
-              <Text class="text-foreground" style={{ ...cut, fontSize: 21, fontWeight: 600 }}>
+          {(r, index) => (
+            <View
+              style={{ ...fill, paddingHorizontal: 16, gap: 7, marginVertical: 14 }}
+              class={index() ? 'border-l border-border' : ''}
+            >
+              <View style={{ ...row, gap: 6 }}>
+                <If when={r()[2]}>
+                  <Icon icon={r()[2]!} size={15} class="text-primary" />
+                </If>
+                <Small>{r()[0]}</Small>
+              </View>
+              <Text class="text-foreground" style={{ ...cut, fontSize: 23, fontWeight: 600 }}>
                 {String(r()[1] ?? '—')}
               </Text>
             </View>

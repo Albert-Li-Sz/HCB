@@ -15,7 +15,7 @@ function showError(error) {
 
 $('contest-title').textContent = runtime.title;
 $('back-link').href = runtime.contestUrl;
-$('open-admin').href = absolute(`${runtime.admin}/controls`);
+
 showOverlay(runtime.overlay);
 
 $('copy-overlay').addEventListener('click', async () => {
@@ -50,9 +50,9 @@ $('reset-confirm').addEventListener('close', async () => {
     } finally { reset.disabled = false; }
 });
 
+// The browser lists connections only. Commands live in Desktop.
 const clientList = $('overlay-clients');
 const clientRows = new Map();
-const pendingRequests = new Set();
 const commandNames = { identify: '识别', reload: '刷新' };
 let latestList = 0;
 
@@ -83,7 +83,6 @@ function renderClient(row) {
     ].filter(Boolean).join(' · ');
     node.querySelector('[data-agent]').textContent = [row.ip, ua, version && `插件 v${version}`].filter(Boolean).join(' · ');
     node.querySelector('[data-receipt]').textContent = receipt(row);
-    for (const button of node.querySelectorAll('[data-action]')) button.disabled = !row.online || pendingRequests.has(row.id);
 }
 
 async function refreshClients() {
@@ -106,24 +105,6 @@ async function refreshClients() {
         status.textContent = `无法读取画面列表 · ${error.message}`;
     }
 }
-
-clientList.addEventListener('click', async event => {
-    const button = event.target.closest('[data-action]');
-    if (!button || button.disabled) return;
-    const node = button.closest('[data-id]');
-    const { id } = node.dataset;
-    pendingRequests.add(id);
-    for (const other of node.querySelectorAll('button')) other.disabled = true;
-    try {
-        const response = await fetch(runtime.base + '/overlays', {
-            method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify({ id, action: button.dataset.action }),
-        });
-        const result = await response.json();
-        if (!response.ok || !result.command) throw new Error(result.error?.message || result.error || `请求失败（${response.status}）`);
-    } catch (error) { showError(error); }
-    finally { pendingRequests.delete(id); await refreshClients(); }
-});
 
 async function pollClients() {
     if (!document.hidden) await refreshClients();

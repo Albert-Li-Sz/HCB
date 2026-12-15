@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>节点状态 - HCB Relay</title>
+<style>
+:root{--paper:#fff;--background:#f4f4f4;--ink:#333;--secondary:#666;--line:#e7e7e7;--blue:#247db9;--green:#228352;--red:#bd4339;--shadow:0 6px 22px #afc2c960}
+@media(prefers-color-scheme:dark){
+  :root{--paper:#323334;--background:#212121;--ink:#eee;--secondary:#bbb;--line:#515253;--blue:#91cef7;--green:#77daa3;--red:#ffa493;--shadow:0 6px 22px #0002}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--ink);font:15px/1.65 "Lato","PingFang SC","Microsoft YaHei",sans-serif}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+header,section{background:var(--paper);box-shadow:var(--shadow)}
+nav,main{max-width:1030px;margin:auto;padding:0 15px}
+nav,header strong,h1,.heading,.legend,footer,.state{display:flex;align-items:center;gap:10px}
+nav{height:46px;font-size:14px}
+header strong{font-size:17px;letter-spacing:.15px}
+nav a,.heading button,.legend span:last-child{margin-left:auto}
+svg{color:var(--blue)}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;margin:30px auto;align-items:start}
+section{padding:16px 18px 18px}
+h1,h2,p,dl,dd{margin:0}
+h1,h2{font-size:20px;line-height:1.5;font-weight:400}
+h2{font-size:18px}
+p,dt,footer,.legend{font-size:14px;color:var(--secondary)}
+button,.primary{font:inherit;cursor:pointer;line-height:32px;padding:0 14px;background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:3px;font-size:14px}
+button:hover{border-color:var(--blue);color:var(--blue)}
+button:disabled{opacity:.65;cursor:progress}
+.primary{display:inline-block;color:#fff;background:#277db4;border-color:transparent}
+.primary:hover{background:#206a9a;text-decoration:none}
+.state{margin:21px 0 15px;padding:13px 15px;background:color-mix(in srgb,currentColor 7%,transparent);color:var(--secondary);border-left:3px solid currentColor}
+.state::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
+[data-state="ok"]{color:var(--green)}
+[data-state="down"]{color:var(--red)}
+dl{display:grid;grid-template-columns:repeat(3,1fr);padding:8px 0 20px;font-variant-numeric:tabular-nums}
+dl div+div{border-left:1px solid var(--line);padding-left:20px}
+dd{font-size:21px;margin-top:2px}
+.legend{font-size:13px}
+#history{display:flex;gap:4px;height:28px;margin:8px 0 15px}
+#history span{flex:1;background:var(--line);border-radius:2px}
+#history span[data-state]{background:currentColor}
+footer{flex-wrap:wrap;border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+aside p{margin:10px 0 14px}
+aside section+section{margin-top:24px}
+aside p:last-child{margin-bottom:0}
+aside strong{font-weight:500}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);gap:14px;margin:15px auto}aside section+section{margin-top:14px}}
+@media(max-width:460px){nav,main{padding:0 10px}section{padding:14px}dl div+div{padding-left:10px}dd{font-size:17px}dt,.legend{font-size:12px}}
+</style>
+<script src="./relay-status.js" defer></script>
+</head>
+<body>
+<header><nav>
+  <strong><svg aria-hidden="true" width="25" height="25" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="13" cy="13" r="2.2" fill="currentColor"/><path d="M8.4 8a7 7 0 0 0 0 10M17.6 8a7 7 0 0 1 0 10M5 5a11.4 11.4 0 0 0 0 16M21 5a11.4 11.4 0 0 1 0 16"/></svg>HCB Relay</strong>
+  {{if .}}<a href="{{.}}">前往 Hydro 管理</a>{{end}}
+</nav></header>
+<main>
+  <section>
+    <div class="heading"><h1>视频中转节点</h1><button type="button" id="refresh">重新检查</button></div>
+    <div class="state" role="status" id="state">正在检查节点…</div>
+    <noscript>启用 JavaScript 后可自动检查节点，或直接查看 <a href="./healthz">健康检查结果</a>。</noscript>
+    <dl>
+      <div><dt>最近检查</dt><dd id="checked">—</dd></div>
+      <div><dt>请求耗时</dt><dd id="delay">—</dd></div>
+      <div><dt>检查成功</dt><dd id="success">—</dd></div>
+    </dl>
+    <div class="legend"><span>最近 20 次检查</span><span>最新 →</span></div>
+    <div id="history" role="img" aria-label="尚无检查记录"></div>
+    <p>每 15 秒检查一次，记录仅保留在当前页面。耗时表示浏览器访问节点的时间。</p>
+    <footer>此处只检查 HTTP 服务。视频传输和录像写入需要在比赛中单独测试。</footer>
+  </section>
+  <aside>
+    <section>
+      <h2>管理中转服务</h2>
+      <p>站点管理员可在 Hydro 查看推流、观看、磁盘空间和远端复制状态。</p>
+      {{if .}}<a class="primary" href="{{.}}">查看运行详情</a>{{else}}<p>登录 Hydro 后进入「系统管理」中的「HCB 视频中转」。</p>{{end}}
+    </section>
+    <section>
+      <h2>首次接入</h2>
+      <p><strong>同机部署</strong><br>安装脚本会自动接入。在 Hydro 中确认连接状态即可。</p>
+      <p><strong>分机部署</strong><br>在中转服务器生成一次性 Token，10 分钟内前往 Hydro 管理页完成配对。</p>
+    </section>
+  </aside>
+</main>
+</body>
+</html>

@@ -1,3 +1,4 @@
+import {streamFixture} from './desktop-surface-check.mjs';
 // UI smoke test: starts its own preview server and drives the pages in the system Chrome.
 // Every page is opened at phone and desktop widths in light and dark; script errors, failed
 // requests, horizontal overflow and stray "null"/"[object …]" text fail the run. Then the main
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { boardFilterCheck } from './board-filter-check.mjs';
 import { checkBoardDialogs, checkLiveDocument } from './client-ui-check.mjs';
-import { testRelay, verifyFanout, verifyMonitorOnly, verifyScale, verifyUplink, verifyObs, verifyMonitorGrid } from './check-video-relay.mjs';
+import { testRelay, verifyRelayPage, verifyFanout, verifyMonitorOnly, verifyScale, verifyUplink, verifyObs, verifyMonitorGrid } from './check-video-relay.mjs';
 import { recordingWorkflow, venueWorkflow } from './recording-workflow-check.mjs';
 import { captureContinuity } from './capture-continuity-check.mjs';
 import { closingCeremony } from './closing-ceremony-check.mjs';
@@ -59,7 +60,7 @@ function freePort() {
 
 async function startPreview(port, statePath) {
     const child = spawn(process.execPath, [path.join(root, 'node_modules/tsx/dist/cli.mjs'), 'scripts/preview.ts'], {
-        cwd: root, env: { ...process.env, XCPCIO_PREVIEW_PORT: String(port), XCPCIO_PREVIEW_STATE: statePath }, stdio: ['ignore', 'pipe', 'pipe'],
+        cwd: root, env: { ...process.env, HCB_UI_SMOKE:'1', XCPCIO_PREVIEW_PORT: String(port), XCPCIO_PREVIEW_STATE: statePath }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
     child.stdout.on('data', (chunk) => { output += chunk; });
@@ -306,7 +307,7 @@ async function workspaceNavigation(browser, base) {
         const tools = [
             'jury#holds', 'jury#verdicts', 'jury#log', 'clarification-desk#announcements', 'clarification-desk#settings',
             'screens#screen-message', 'perspective', 'balloons', 'live/capture', 'live/capture#tests',
-            'reactions', 'reactions/manage#public', 'reactions/manage#workers', 'reactions/manage/layouts',
+            'reactions', 'reactions/manage#public', 'reactions/manage#queue', 'reactions/manage/layouts',
         ];
         const domains = ['users', 'judges', 'onsite', 'logos', 'printers'];
         for (const path of [...tools.map(route => contest + '/' + route), ...domains.map(name => '/manage/xcpcio-' + name)]) {
@@ -657,8 +658,9 @@ async function configuration(context, base) {
     await bandwidth.fill(previous);
     await control.getByRole('button', { name: '保存录制设置' }).click();
     await category('直播与录制').click();
-    await control.getByRole('link', { name: '媒体机连接' }).click();
-    await control.getByRole('button', { name: '创建连接', exact: true }).waitFor();
+    await control.getByRole('link', { name: '渲染队列' }).click();
+    await control.getByText('队列状态', { exact: true }).first().waitFor();
+    check(where, !await control.getByRole('button', { name: '创建连接' }).count(), 'standalone render connection must be retired');
     await control.goBack();
     await category('赛制与计分').click();
     await control.getByRole('radiogroup', { name: '赛制', exact: true }).getByRole('radio', { name: 'CCPC', exact: true }).click();
@@ -731,16 +733,15 @@ async function interactions(browser, base) {
         where = 'capture preview';
         await manage.bringToFront();
         const row = manage.getByRole('table', { name: '采集设备列表' }).locator('tbody tr', { has: manage.locator('.manage-tag--ok') }).first();
-        // Pushed as well: well before the 20-second poll.
-        await row.waitFor({ timeout: 10000 }).catch(() => {});
-        check(where, (await row.count()) === 1, 'no online device in the table');
-        if (await row.count()) {
-            await row.getByRole('button', { name: '预览' }).click();
-            const playing = await manage.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].some((video) => video.videoWidth > 0),
-                null, { timeout: 20000 }).then(() => true, () => false);
-            check(where, playing, 'preview shows no video');
-            if (relayTest) await verifyFanout(relayTest, context, base + contest, manage);
-        }
+        await manage.reload();
+        await row.waitFor({ timeout: 10000 });
+        check(where, !(await manage.locator('.capture-grid,video').count()), 'Web configuration must not display live images');
+        check(where, (await manage.getByRole('button', { name: '开始轮巡' }).count())===0, 'patrol is Desktop only');
+        const screen = await context.newPage();
+        try {
+            await streamFixture(screen,base+contest);
+            if (relayTest) await verifyFanout(relayTest, context, base + contest, screen);
+        } finally { await screen.close(); }
         const contestantPage = await open(context, base, contest + '/problems?as=1', 'contestant heartbeat');
         const captureState = async () => {
             const r = await context.request.get(base + contest + '/live/api/admin/capture');
@@ -1068,6 +1069,7 @@ async function runClientPages() {
         args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen'],
     });
     // UI_SMOKE=interactions skips the page sweep while working on an interaction.
+    if (relayTest && (!mode || mode === 'relay-obs')) await verifyRelayPage(browser, relayTest, base);
     if (mode === 'relay-load') await verifyScale(base + contest);
     if (mode === 'relay-grid') await verifyMonitorGrid(browser, base + contest, relayTest);
     if (mode === 'relay-obs') await verifyObs(browser, base + contest, relayTest);

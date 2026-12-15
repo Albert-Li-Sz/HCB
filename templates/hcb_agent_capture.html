@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<title>HCB Agent · 画面采集</title></head><body><p id="status" role="status">正在验证本机的采集权限…</p>
+<script type="module">
+const ticket = location.hash.slice(1);
+history.replaceState(null, '', location.pathname);
+try {
+    if (!/^[a-f0-9]{64}$/.test(ticket)) throw Error();
+    const res = await fetch(location.pathname, {method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({ticket})});
+    if (!res.ok) throw Error();
+    const data = await res.json();
+    if (typeof data.path !== 'string' || !/^\/d\/[^/]+\/contest\/[a-f0-9]{24}\/live-capture\/me$/.test(data.path)) throw Error();
+    location.replace(data.path);
+} catch { document.getElementById('status').textContent = '采集窗口凭证已失效，请重新启动 HCB Agent。也可以在比赛页开启浏览器采集。'; }
+</script></body></html>

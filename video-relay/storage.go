@@ -21,6 +21,7 @@ import (
 )
 
 type storage struct {
+	seeks                                      seekCache
 	dir, remote, tool                          string
 	reserve                                    int64
 	reserved                                   atomic.Int64
@@ -66,6 +67,14 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 func atomicFile(path string, write func(io.Writer) error) error {
+	if err := writeRenamed(path, write); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// Caller must sync the parent directory after publishing all members of the transaction.
+func writeRenamed(path string, write func(io.Writer) error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".writing-")
 	if err != nil {
@@ -82,10 +91,7 @@ func atomicFile(path string, write func(io.Writer) error) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return syncDir(dir)
+	return os.Rename(tmp.Name(), path)
 }
 func marker(path, text string) error {
 	return atomicFile(path, func(w io.Writer) error { _, e := io.WriteString(w, text); return e })
@@ -110,6 +116,43 @@ func (s *storage) admit(n int64) bool {
 	}
 	return true
 }
+
+// Coalesce short network reads, including the already checked media header.
+// Limit retained buffers so a spike cannot pin one per device indefinitely.
+var uploadBuffers = make(chan *[128 << 10]byte, 64)
+
+func writeSegment(dst io.Writer, head []byte, src io.Reader, size int64) error {
+	var buf *[128 << 10]byte
+	select {
+	case buf = <-uploadBuffers:
+	default:
+		buf = new([128 << 10]byte)
+	}
+	defer func() {
+		select {
+		case uploadBuffers <- buf:
+		default:
+		}
+	}()
+	offset := copy(buf[:], head)
+	for size > 0 {
+		n := min(size, int64(len(buf)))
+		if _, err := io.ReadFull(src, buf[offset:n]); err != nil {
+			return err
+		}
+		written, err := dst.Write(buf[:n])
+		if err != nil {
+			return err
+		}
+		if int64(written) != n {
+			return io.ErrShortWrite
+		}
+		offset = 0
+		size -= n
+	}
+	return nil
+}
+
 func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
 	if g.Size < 12 || g.Size > 20<<20 || r.ContentLength != g.Size {
 		bad(w, 413, "分片大小不符")
@@ -133,7 +176,7 @@ func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
 		return
 	}
 	defer os.Remove(tmp.Name())
-	_, err = io.CopyN(io.MultiWriter(tmp, hash), io.MultiReader(bytes.NewReader(head[:]), r.Body), g.Size)
+	err = writeSegment(io.MultiWriter(tmp, hash), head[:], r.Body, g.Size)
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -151,7 +194,10 @@ func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
 		bad(w, 409, "已使用的分片凭证")
 		return
 	}
-	if marker(target+".sha", sum) != nil || os.Rename(tmp.Name(), target) != nil || syncDir(filepath.Dir(target)) != nil {
+	// Both files are fsynced before the single directory barrier. A missing
+	// checksum after a crash must always prevent sealing.
+	err = writeRenamed(target+".sha", func(w io.Writer) error { _, e := io.WriteString(w, sum); return e })
+	if err != nil || os.Rename(tmp.Name(), target) != nil || syncDir(filepath.Dir(target)) != nil {
 		bad(w, 507, "录像未保存")
 		return
 	}
@@ -172,12 +218,21 @@ func (s *storage) seal(g grant) error {
 		if e != nil || info.Size() != g.Size {
 			return errors.New("not staged")
 		}
-		sha, e := os.ReadFile(staged + ".sha")
-		if e != nil {
-			return e
-		}
-		if e = marker(dest+".sha", string(sha)); e != nil {
-			return e
+		// Keep the durable stage checksum until the archive move succeeds.
+		// Reuse its inode where supported. Retry and non-linking volumes
+		// use the atomic replacement path (including stale checksum files).
+		if e = os.Link(staged+".sha", dest+".sha"); e == nil {
+			if e = syncDir(filepath.Dir(dest)); e != nil {
+				return e
+			}
+		} else {
+			sha, err := os.ReadFile(staged + ".sha")
+			if err != nil {
+				return err
+			}
+			if err = marker(dest+".sha", string(sha)); err != nil {
+				return err
+			}
 		}
 		if e = os.Rename(staged, dest); e != nil {
 			return e
@@ -204,6 +259,7 @@ func (s *storage) enqueue(id, action string) error {
 }
 func (s *storage) erase(id string) error {
 	defer s.lock(id)()
+	s.seeks.forget(id)
 	path := s.file(id)
 	if s.remote != "" {
 		if err := s.enqueue(id, "delete"); err != nil {
@@ -284,24 +340,6 @@ func (s *storage) process(ctx context.Context, id string) error {
 	}
 	return drop(s.job(id))
 }
-func matchesFile(name string, g grant) bool {
-	f, err := os.Open(name)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() != g.Size {
-		return false
-	}
-	if g.Hash == "" {
-		return true
-	}
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	return err == nil && hex.EncodeToString(h.Sum(nil)) == g.Hash
-}
-
 func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	p := s.file(g.ID)
 	unlock := s.lock(g.ID)
@@ -312,7 +350,12 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	}
 	// A newly provisioned standby can recover even if the original disk,
 	// including its hashes, is gone. The hash in the grant comes from Hydro's DB.
-	missing := !matchesFile(p, g)
+	partial := r.Method == http.MethodGet && r.Header.Get("Range") != ""
+	file := s.openPlayback(g, partial)
+	missing := file == nil
+	if missing {
+		s.seeks.forget(g.ID)
+	}
 	clean := false
 	if missing && s.remote != "" && !exists(s.job(g.ID)) {
 		if len(g.Hash) == 64 {
@@ -326,8 +369,11 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 		defer s.reserved.Add(-g.Size)
 		if atomicFile(p, func(dst io.Writer) error { return s.readBack(r.Context(), g.ID, dst) }) == nil {
 			_ = marker(p+".synced", "ok")
-			missing = false
-			s.restored.Add(1)
+			file = s.openPlayback(g, partial)
+			missing = file == nil
+			if !missing {
+				s.restored.Add(1)
+			}
 		}
 	}
 	if missing {
@@ -339,23 +385,13 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 		}
 		return
 	}
-	file, e := os.Open(p)
 	unlock()
-	if e != nil {
-		bad(w, 404, "找不到录像")
-		return
-	}
-	defer file.Close()
-	info, e := file.Stat()
-	if e != nil || info.Size() != g.Size {
-		bad(w, 503, "录像不完整")
-		return
-	}
+	defer file.close()
 	w.Header().Set("Content-Type", g.Mime)
 	if r.URL.Query().Get("download") == "1" {
 		w.Header().Set("Content-Disposition", "attachment")
 	}
-	http.ServeContent(w, r, "", info.ModTime(), file)
+	http.ServeContent(w, r, "", file.info.ModTime(), file)
 }
 
 // A crash may occur after the data is durably renamed but before the copy
@@ -454,6 +490,7 @@ func (s *storage) worker(ctx context.Context) {
 		case <-slow.C:
 			s.maintain()
 		case <-fast.C:
+			s.seeks.expire(time.Now())
 			s.drain(ctx)
 		case <-s.notify:
 			if s.failed.Load() == 0 {

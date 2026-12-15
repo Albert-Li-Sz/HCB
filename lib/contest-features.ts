@@ -3,7 +3,7 @@ export const featureNames = {
     board: 'XCPCIO 榜单', resolver: '滚榜与颁奖', screens: '场馆大屏', results: '成绩快照与导出',
     archive: '比赛代码归档', overview: '赛况总览', monitor: '评测队列与监控', jury: '裁判操作',
     desk: '答疑与公告', perspective: '选手视角', submit: '命令行 Submit', print: '现场打印',
-    balloons: '气球配送', presence: '机位签到与监控', live: '直播导播与 OBS', capture: '实时画面采集',
+    balloons: '气球配送', presence: '机位与在线状态', live: '直播导播与 OBS', capture: '实时画面采集',
     reactions: 'Reaction', recording: '全程录制',
 };
 export type Feature = keyof typeof featureNames;
@@ -77,6 +77,7 @@ export function routeFeature(path: string): Feature | undefined {
 }
 
 export function routeAllowed(doc: unknown, path: string) {
+    if (/^submit-client(?:\/|$)/.test(path)) return enabled(doc,'submit') || enabled(doc,'presence') || enabled(doc,'capture');
     const feature = routeFeature(path);
     if (feature && !enabled(doc, feature)) return false;
     const screen = /^screen\/[^/]+\/([^/]+)/.exec(path)?.[1];

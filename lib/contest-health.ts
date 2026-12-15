@@ -33,7 +33,7 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
         probe(async () => {
             const entries = (await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
                 .project<TeamEntry & { attend?: number }>({ uid: 1, members: 1, attend: 1 }).toArray()).filter(team => !!team.attend);
-            const seats = await loadSeats(ctx.db, [...entries.map(team => team.uid), ...memberIds(tdoc, entries)]);
+            const seats = await loadSeats(ctx.db, [...entries.map(team => team.uid), ...memberIds(tdoc, entries)], tdoc);
             return { count: entries.length, missing: entries.filter(team => !seatOf(seats, team.uid, isTeamEntry(team) ? team.members : [])).length };
         }),
         probe(async () => {

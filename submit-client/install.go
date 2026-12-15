@@ -16,6 +16,7 @@ const configName = "submit-server.json"
 
 type config struct {
 	Server string `json:"server"`
+	Tid    string `json:"tid,omitempty"`
 }
 
 func configuredServer(explicit string) (string, error) {
@@ -220,7 +221,23 @@ func install(base, requested string, out io.Writer) error {
 			return err
 		}
 	}
-	raw, err := json.Marshal(config{Server: base})
+	agent := filepath.Join(dir, strings.Replace(binary, "submit", "hcb-agent", 1))
+	if previous, statErr := os.Stat(agent); statErr != nil || !os.SameFile(current, previous) {
+		if statErr == nil {
+			if _, e := os.Stat(configFile); e != nil {
+				return errors.New("安装目录包含其他 hcb-agent 程序")
+			}
+		}
+		src, e := os.Open(target)
+		if e != nil {
+			return e
+		}
+		defer src.Close()
+		if e = atomicCopy(agent, src, 0755); e != nil {
+			return e
+		}
+	}
+	raw, err := json.Marshal(config{Server: base, Tid: installedContest()})
 	if err != nil {
 		return err
 	}
@@ -228,9 +245,9 @@ func install(base, requested string, out io.Writer) error {
 		return err
 	}
 	if err := addUserPath(dir); err != nil {
-		return fmt.Errorf("已安装到 %s，添加到 PATH 失败：%w", dir, err)
+		return fmt.Errorf("HCB Agent 与 Submit 已安装到 %s，添加到 PATH 失败：%w", dir, err)
 	}
-	fmt.Fprintf(out, "已安装到 %s\n服务器：%s\n", target, base)
+	fmt.Fprintf(out, "HCB Agent 与 Submit 已安装到 %s\n服务器：%s\n", target, base)
 	if !inPath(dir) {
 		fmt.Fprintln(out, "重新打开终端后即可使用 submit。")
 	}

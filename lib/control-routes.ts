@@ -1,4 +1,5 @@
-import { enabled as serviceEnabled, profileOf, featureNames } from './contest-features';
+import { isDesk, deskGrant } from './workstations';
+import { enabled as serviceEnabled, profileOf, featureNames, featureState } from './contest-features';
 import { featureStore } from './feature-store';
 import { checkRevision, contestFields, contestHistory, editReason, revisions } from './contest-ops';
 import type { ReviewState } from './contest-health';
@@ -48,6 +49,13 @@ export function applyControl(ctx: Context, dependencies: {
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
     const contestBase = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}`;
 
+    function contestInfo(tdoc: Tdoc) {
+        return {
+            title: tdoc.title, beginAt: tdoc.beginAt, endAt: tdoc.endAt, lockAt: tdoc.lockAt || null, unlocked: !!tdoc.unlocked,
+            phase: contestPhase(tdoc, Date.now()), allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint,
+        };
+    }
+
     async function state(tdoc: Tdoc, systemAdmin: boolean, canVerdict: boolean, canBoard: boolean, canManage: boolean) {
         const [board, balloons, capture, reactions] = await Promise.all([
             dependencies.loadSettings(tdoc), dependencies.balloons.get(tdoc), dependencies.capture?.get(tdoc) ?? null,
@@ -63,10 +71,7 @@ export function applyControl(ctx: Context, dependencies: {
                 unlock: revisions({ unlocked: !!tdoc.unlocked, lockAt: tdoc.lockAt, endAt: tdoc.endAt }),
             },
             fields: contestFields, canVerdict, systemAdmin,
-            contest: {
-                title: tdoc.title, beginAt: tdoc.beginAt, endAt: tdoc.endAt, lockAt: tdoc.lockAt || null, unlocked: !!tdoc.unlocked,
-                phase: contestPhase(tdoc, Date.now()), allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint,
-            },
+            contest: contestInfo(tdoc),
             preset: presetOf(board, balloons),
             presets: presetIds.map((id) => ({ id, name: presets[id].name, changes: presetChanges(id, board, balloons) })),
             board: {
@@ -90,7 +95,7 @@ export function applyControl(ctx: Context, dependencies: {
                 reactions: reactions ? base + '/reactions/manage' : null, balloons: `${base}/balloons`, live: dependencies.live ? `${base}/live` : null, capture: dependencies.capture ? `${base}/live/capture` : null,
                 presence: `${base}/presence`, monitor: `${base}/monitor`, overview: `${base}/overview`, desk: `${base}/clarification-desk`,
                 printers: systemAdmin ? '/manage/xcpcio-printers' : null,
-                judges: systemAdmin ? '/manage/xcpcio-judges' : null, seats: systemAdmin ? '/manage/xcpcio-users#seats' : null, edit: `${base}/edit`,
+                judges: systemAdmin ? '/manage/xcpcio-judges' : null, seats: canManage ? base + '/workstations' : null, edit: `${base}/edit`,
             },
         };
     }
@@ -105,7 +110,7 @@ export function applyControl(ctx: Context, dependencies: {
             if (!tdoc) throw new NotFoundError('Contest not found');
             if (!this.user._id) throw new ControlError('请登录比赛管理账号', 403);
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             if (tdoc.rule !== 'acm') throw new ControlError('比赛配置仅支持 ACM 比赛');
             this.tdoc = tdoc;
         }
@@ -142,7 +147,7 @@ export function applyControl(ctx: Context, dependencies: {
         async get() {
             const base = `${contestBase(this.tdoc)}/control`;
             this.response.template = 'xcpcio_control.html';
-            this.response.body = { tdoc: this.tdoc, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
+            this.response.body = { tdoc: this.tdoc, workstations: this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) ? contestBase(this.tdoc) + '/workstations' : null, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
         }
 
         @param('payload', Types.String)
@@ -184,7 +189,9 @@ export function applyControl(ctx: Context, dependencies: {
         async postBalloons(_domainId: string, input: string) {
             if (!serviceEnabled(this.tdoc, 'balloons')) throw new ControlError('本场比赛未启用' + featureNames.balloons, 404);
             const { patch, versions, reason } = this.input(input);
-            await dependencies.balloons.save(this.tdoc, patch, this.user._id, versions.balloons, reason);
+            const { tickets, ...other } = patch as Partial<BalloonSettings>;
+            const toggle = typeof tickets?.enabled === 'boolean' ? { tickets: { enabled: tickets.enabled } } : {};
+            await dependencies.balloons.save(this.tdoc, { ...other, ...toggle }, this.user._id, versions.balloons, reason);
             this.response.body = { ok: true };
         }
 
@@ -278,8 +285,16 @@ export function applyControl(ctx: Context, dependencies: {
 
         async get() {
             this.response.type = 'application/json';
-            this.response.body = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
+            const grant = deskGrant(this);
+            if (grant && !grant.roles.includes('control')) {
+                // No standings, awards, history, media or domain preset queries for a station profile.
+                const { current } = featureState(profileOf(this.tdoc), [], false);
+                this.response.body = { contest: contestInfo(this.tdoc), services: { current }, jobs: grant.roles };
+                return;
+            }
+            const value = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
                 this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
+            this.response.body = { ...value, jobs: grant?.roles };
         }
     }
 

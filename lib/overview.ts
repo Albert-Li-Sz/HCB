@@ -4,12 +4,15 @@
  */
 import type { BoardData } from './board';
 import { alphabeticId } from './submit';
+import { compareSubmissions } from './submission-order';
 
 export interface OverviewInput {
     title: string;
     beginAt: number;
     endAt: number;
     lockAt: number | null;
+    /** Hydro unlocks by setting unlocked while keeping lockAt; that must not still read as frozen. */
+    unlocked?: boolean;
     now: number;
     data: BoardData;
     /** The board's first-solve eligibility: starred (打星) teams count only when allowed. */
@@ -75,13 +78,13 @@ export function contestOverview(input: OverviewInput) {
     const submissions = [...new Map(data.submissions.map((record) => [record.submission_id, record])).values()]
         .filter((record) => teamById.has(record.team_id) && record.timestamp >= 0 && record.timestamp < duration
             && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problemCount)
-        .sort((a, b) => a.timestamp - b.timestamp || a.submission_id.localeCompare(b.submission_id));
+        .sort(compareSubmissions);
     const accepted = submissions.filter((record) => record.status === 'CORRECT');
     const official = data.teams.filter((team) => !team.group.includes('unofficial'));
     const schoolOf = (teamId: string) => (teamById.get(teamId)?.organization || '').trim();
     const schools = new Set(data.teams.map((team) => schoolOf(team.team_id)).filter((name) => !unsetSchool(name)));
     const status = now < input.beginAt ? 'before' : now >= input.endAt ? 'ended'
-        : input.lockAt !== null && now >= input.lockAt ? 'frozen' : 'running';
+        : input.lockAt !== null && !input.unlocked && now >= input.lockAt ? 'frozen' : 'running';
     const rate = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 10 : 0);
     const elapsed = Math.max(0, Math.min(now, input.endAt) - input.beginAt);
 
@@ -207,7 +210,7 @@ export function contestOverview(input: OverviewInput) {
         serverTime: now,
         beginAt: input.beginAt,
         endAt: input.endAt,
-        lockAt: input.lockAt,
+        lockAt: input.unlocked ? null : input.lockAt,
         teams: data.teams.length,
         officialTeams: official.length,
         unofficialTeams: data.teams.length - official.length,

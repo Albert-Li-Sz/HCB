@@ -1,8 +1,8 @@
 {
   "name": "HCB Desktop",
   "id": "org.hcb.desktop",
-  "version": "0.3.0",
-  "build": 5,
+  "version": "0.4.0",
+  "build": 6,
   "rust": ".",
   "singleInstance": true,
   "capabilities": {
@@ -20,8 +20,8 @@
   "updater": {
     "github": "Albert-Li-Sz/HCB",
     "channels": {
-      "stable": "https://raw.githubusercontent.com/Albert-Li-Sz/HCB/desktop-updates/stable/latest.json",
-      "preview": "https://raw.githubusercontent.com/Albert-Li-Sz/HCB/desktop-updates/preview/latest.json"
+      "stable": "https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/.github/desktop-updates/stable/latest.json",
+      "preview": "https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/.github/desktop-updates/preview/latest.json"
     },
     "publicKey": "hHLB7NDoh1rJMboXEuer7/k3FZGqqOnENFtxwWEN4HE="
   },

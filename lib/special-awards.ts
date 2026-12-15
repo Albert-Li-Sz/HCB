@@ -10,6 +10,7 @@ import { SCHOOL_TAG } from './award-policy.mjs';
 import { compareStandings, sameStanding, scoreStandings, type StandingsCell, type StandingsRow } from '../resolver/public/js/standings.js';
 import { configuredAwards } from '../resolver/public/js/medals.js';
 import { honorsWinners } from '../resolver/public/js/honors.js';
+import { compareSubmissions } from './submission-order';
 
 export interface SpecialResult {
     id: string;
@@ -54,7 +55,7 @@ function standingsInput(data: BoardData, settings: Settings) {
     const records = [...new Map(data.submissions.map((record) => [record.submission_id, record])).values()]
         .filter((record) => known.has(record.team_id) && record.timestamp >= 0 && record.timestamp < duration
             && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < data.contest.problem_quantity)
-        .sort((a, b) => a.timestamp - b.timestamp || a.submission_id.localeCompare(b.submission_id));
+        .sort(compareSubmissions);
     for (const record of records) {
         const team = cells.get(record.team_id) || new Map();
         cells.set(record.team_id, team);

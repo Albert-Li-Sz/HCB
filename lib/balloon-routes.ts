@@ -1,4 +1,5 @@
-import { checkRevision, contestHistory } from './contest-ops';
+import { isDesk } from './workstations';
+import { checkRevision, contestHistory, revisions, RevisionConflict } from './contest-ops';
 import { notStarted } from './desktop-print';
 import { timeZone } from './time-zone';
 /**
@@ -58,7 +59,7 @@ interface BalloonDoc {
     state: 'active' | 'revoked';
     held: boolean;
     delivered: { at: Date; by: string } | null;
-    ticket: { status: TicketStatus; claim?: string; report?: { server: string; status: string }; server?: string; printer?: string; claimedAt?: Date; printedAt?: Date; attempts: number; error?: string; prints: number };
+    ticket: { manualServer?: string; status: TicketStatus; claim?: string; report?: { server: string; status: string }; server?: string; printer?: string; claimedAt?: Date; printedAt?: Date; attempts: number; error?: string; prints: number };
     createdAt: Date;
 }
 
@@ -193,7 +194,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             const entries = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
                 .project<TeamEntry & { unrank?: boolean }>({ uid: 1, members: 1, displayName: 1, unrank: 1 }).toArray();
             const uids = [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)];
-            const [users, seats] = await Promise.all([UserModel.getList(tdoc.domainId, uids), loadSeats(ctx.db, uids)]);
+            const [users, seats] = await Promise.all([UserModel.getList(tdoc.domainId, uids), loadSeats(ctx.db, uids, tdoc)]);
             const teams = new Map<number, { name: string; school: string; members: string[]; seat: string; unofficial: boolean }>();
             for (const entry of entries) {
                 const team = describeTeam(entry, users, true);
@@ -444,9 +445,12 @@ export function applyBalloons(ctx: Context, dependencies: {
                     after = balloon.seq;
                     if (!ticketReady(toStored(balloon))) continue;
                     const seat = context.teams.get(balloon.uid)?.seat || '';
-                    const target = pickTarget(String(balloon._id), ticketTargets(balloon, seat, doc._id, context.settings.tickets.rules, printers).printers);
+                    const manual = balloon.ticket.manualServer;
+                    const options = manual ? printers.filter(p => p.usable && p.server === manual && p.contests.includes(doc._id))
+                        : ticketTargets(balloon, seat, doc._id, context.settings.tickets.rules, printers).printers;
+                    const target = pickTarget(String(balloon._id), options);
                     if (!target || target.server !== serverId) continue;
-                    const claimed = await balloons.findOneAndUpdate({ _id: balloon._id, ...pending }, {
+                    const claimed = await balloons.findOneAndUpdate({ _id: balloon._id, ...pending, ...notStarted, 'ticket.manualServer': manual ?? null }, {
                         $set: { 'ticket.claim': String(new ObjectId()), 'ticket.status': 'printing', 'ticket.server': serverId, 'ticket.printer': target.printer, 'ticket.claimedAt': new Date(now) },
                         $unset: { 'ticket.report': '' },
                     }, { returnDocument: 'after' }) as BalloonDoc | null;
@@ -621,7 +625,7 @@ export function applyBalloons(ctx: Context, dependencies: {
         }
 
         async onerror(error: Parameters<Handler['onerror']>[0] | BalloonError) {
-            if (error instanceof BalloonError) {
+            if (error instanceof BalloonError || error instanceof RevisionConflict) {
                 this.response.status = error.status;
                 this.response.body = { error: error.message };
                 return;
@@ -639,7 +643,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             if (!tdoc) throw new NotFoundError('Contest not found');
             if (!this.user._id) throw new BalloonError('请登录比赛管理账号', 403);
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             if (tdoc.rule !== 'acm') throw new BalloonError('气球配送仅支持 ACM 比赛');
             this.tdoc = tdoc;
         }
@@ -664,7 +668,12 @@ export function applyBalloons(ctx: Context, dependencies: {
 
         @param('payload', Types.String)
         async postSettings(_domainId: string, input: string) {
-            this.response.body = { settings: await saveSettings(this.tdoc, this.payload(input).settings, this.user._id) };
+            const settings = this.payload(input).settings as Partial<BalloonSettings>;
+            // Web controls the feature switch only. Do not overwrite dispatch changes
+            // made by a Desktop while a browser has an older settings form open.
+            const { tickets, ...other } = settings || {};
+            const toggle = typeof tickets?.enabled === 'boolean' ? { tickets: { enabled: tickets.enabled } } : {};
+            this.response.body = { settings: await saveSettings(this.tdoc, { ...other, ...toggle }, this.user._id) };
         }
 
         @param('payload', Types.String)
@@ -674,6 +683,7 @@ export function applyBalloons(ctx: Context, dependencies: {
 
         @param('payload', Types.String)
         async postReprint(_domainId: string, input: string) {
+            if (!isDesk(this, this.tdoc, 'balloons')) throw new BalloonError('请在 HCB Desktop 补打', 403);
             this.response.body = await reprint(this.tdoc, this.payload(input));
         }
 
@@ -682,6 +692,32 @@ export function applyBalloons(ctx: Context, dependencies: {
             await loadDoc(key);
             const token = await resetToken(key);
             this.response.body = { deskUrl: `${contestBase(this.tdoc)}/balloon-desk/${token}` };
+        }
+    }
+
+    class TicketDispatch extends ManagerBase {
+        private async dispatch() {
+            if (!isDesk(this, this.tdoc, 'receipts')) throw new BalloonError('请使用获气球小票权限的 Desktop', 403);
+            const key = contestKey(this.tdoc);
+            const [doc, all] = await Promise.all([loadDoc(key), receiptPrinters(Date.now())]);
+            const current = settingsOf(doc, this.tdoc);
+            const printers = all.filter(p => p.contests.includes(key)).map(({ server, serverName, printer, usable }) =>
+                ({ server, serverName, printer, usable }));
+            return { tickets: current.tickets, versions: revisions(current), printers,
+                problems: this.tdoc.pids.map((pid, i) => ({ pid, label: getAlphabeticId(i) })) };
+        }
+        async get() { this.response.body = await this.dispatch(); }
+        async post() {
+            const { printers, problems } = await this.dispatch();
+            const { tickets, versions } = this.request.body;
+            if (!versions || !Array.isArray(tickets?.rules) || tickets.rules.length > 30) throw new BalloonError('请先读取最新的分单设置');
+            for (const rule of tickets.rules) {
+                if (!Array.isArray(rule?.printers) || rule.printers.length > 20 || !rule.printers.every((p: { server: string; printer: string }) =>
+                    printers.some(d => p?.server === d.server && p.printer === d.printer))) throw new BalloonError('请选择本场的小票机');
+                if (!Array.isArray(rule.problems) || !rule.problems.every((pid: number) => problems.some(p => p.pid === pid))) throw new BalloonError('题目已变更，请刷新分单规则');
+            }
+            const result = await saveSettings(this.tdoc, { tickets }, this.user._id, versions, 'Desktop 小票分单');
+            this.response.body = { tickets: result.tickets };
         }
     }
 
@@ -737,13 +773,6 @@ export function applyBalloons(ctx: Context, dependencies: {
             this.response.body = await deliver(this.tdoc, payload, `${by}（配送员链接）`, this.tdoc.owner);
         }
 
-        @param('payload', Types.String)
-        async postReprint(_domainId: string, input: string) {
-            await this.limitRate('xcpcio_balloon_desk', 60, 240);
-            const payload = this.payload(input);
-            if (payload.all === true) throw new BalloonError('配送员链接只能补打所选气球的小票', 403);
-            this.response.body = await reprint(this.tdoc, payload);
-        }
     }
 
     class BalloonDeskDataHandler extends DeskBase {
@@ -760,6 +789,7 @@ export function applyBalloons(ctx: Context, dependencies: {
     }
 
     ctx.Route('contest_xcpcio_balloons', '/contest/:tid/balloons', BalloonsHandler);
+    ctx.Route('hcb_ticket_dispatch', '/contest/:tid/balloons/dispatch', TicketDispatch);
     ctx.Route('contest_xcpcio_balloons_data', '/contest/:tid/balloons/data', BalloonsDataHandler);
     ctx.Route('contest_xcpcio_balloon_desk', '/contest/:tid/balloon-desk/:token', BalloonDeskHandler);
     ctx.Route('contest_xcpcio_balloon_desk_data', '/contest/:tid/balloon-desk/:token/data', BalloonDeskDataHandler);

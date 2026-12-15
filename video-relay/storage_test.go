@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,7 +22,7 @@ import (
 	"time"
 )
 
-func fixture(t *testing.T) *server {
+func fixture(t testing.TB) *server {
 	t.Helper()
 	s, err := newStorage(t.TempDir(), "", 1)
 	if err != nil {
@@ -167,6 +168,20 @@ func TestLoadRecordings(t *testing.T) {
 	defer srv.Close()
 	client := srv.Client()
 	client.Timeout = 30 * time.Second
+	// Bound loopback buffer growth in the load generator. On macOS 48 simultaneous
+	// multi-MiB sends can otherwise run the machine out of kernel network buffers.
+	transport := client.Transport.(*http.Transport)
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		if err := conn.(*net.TCPConn).SetWriteBuffer(256 << 10); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
 	teams := number("TEAMS", 500)
 	streams := teams * 2
 	data, g := sample()
@@ -203,7 +218,7 @@ func TestLoadRecordings(t *testing.T) {
 					res, e := client.Do(r)
 					if e != nil {
 						t.Error(e)
-						return
+						break
 					}
 					_, _ = io.Copy(io.Discard, res.Body)
 					res.Body.Close()

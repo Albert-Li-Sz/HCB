@@ -90,6 +90,8 @@ export class JudgeTracker {
     judges = new Map<string, TrackedJudge>();
     /** Tasks handed to judge daemons in this process: their results are not the built-in judge's. */
     private remoteRids = new Set<string>();
+    /** Built-in start times kept briefly after a FINAL record/change, until record/judge reports the result. */
+    private builtinStarts = new Map<string, { startedAt: number; at: number }>();
 
     constructor(private host: string, private now: () => number = Date.now) {}
 
@@ -145,9 +147,13 @@ export class JudgeTracker {
         const judge = this.builtin();
         const current = judge.active.find((item) => item.rid === task.rid);
         if (FINAL(status)) {
+            // Hydro broadcasts record/change before record/judge. Keep the start time so
+            // builtinFinish can still measure the task after the active entry is cleared.
+            if (current) this.builtinStarts.set(task.rid, { startedAt: current.startedAt, at: this.now() });
             judge.active = judge.active.filter((item) => item.rid !== task.rid);
             return;
         }
+        this.builtinStarts.delete(task.rid);
         if (current) Object.assign(current, { status, casesDone, progress });
         else judge.active.push({ ...task, startedAt: this.now(), status, casesDone, progress });
     }
@@ -159,7 +165,8 @@ export class JudgeTracker {
             return;
         }
         const judge = this.builtin();
-        const started = judge.active.find((item) => item.rid === task.rid)?.startedAt;
+        const started = judge.active.find((item) => item.rid === task.rid)?.startedAt ?? this.builtinStarts.get(task.rid)?.startedAt;
+        this.builtinStarts.delete(task.rid);
         judge.active = judge.active.filter((item) => item.rid !== task.rid);
         this.record(judge, task, result, started);
     }
@@ -177,6 +184,7 @@ export class JudgeTracker {
             judge.finishTimes = judge.finishTimes.filter((time) => now - time < 120_000);
             if (judge.kind === 'builtin') judge.active = judge.active.filter((task) => now - task.startedAt < ACTIVE_EXPIRE_MS);
         }
+        for (const [rid, entry] of this.builtinStarts) if (now - entry.at >= ACTIVE_EXPIRE_MS) this.builtinStarts.delete(rid);
         return structuredClone([...this.judges.values()]);
     }
 

@@ -53,7 +53,7 @@ channel?.addEventListener('message', (event) => {
     // Asked from a contest page that cannot reach this window; browsers may ignore it without a click here.
     else if (event.data?.type === 'focus') window.focus();
 });
-if (channel) setInterval(announce, 2000);
+function startAnnounce(){if(channel)setInterval(announce,2000);}
 
 function render() {
     const recording = !!state.screen || !!state.webcam;
@@ -344,6 +344,7 @@ function connect() {
     };
 }
 
+if(runtime.agent)document.title='HCB Agent · '+runtime.contest;
 if (runtime.window) document.body.classList.add('capture-window');
 render();
 if (blocked) {
@@ -366,10 +367,24 @@ if (blocked) {
     window.addEventListener('pagehide', () => {
         send({ type: 'record-status', closed: true });
         recorder?.destroy();
-        channel?.postMessage({ type: 'closed' });
+        if (recorder) channel?.postMessage({ type: 'closed' });
     });
-    import('./hydro-capture-recorder.js').then(({ CaptureRecorder }) => {
+    const launch=()=>import('./hydro-capture-recorder.js').then(({ CaptureRecorder }) => {
+        startAnnounce();
         recorder = new CaptureRecorder(recorderOptions);
         connect();
     }).catch((error) => setStatus('无法加载录制器：' + error.message, 'bad'));
+    if(runtime.channel && navigator.locks) {
+        navigator.locks.request(runtime.channel,{ifAvailable:true},async lock=>{
+            if(!lock){
+                $('start').disabled=true;
+                setStatus('本机已有本场采集窗口。请使用原窗口，关闭后刷新可重新开启。','warn');
+                channel?.close();
+                return;
+            }
+            const closing = new Promise(resolve=>window.addEventListener('pagehide',resolve,{once:true}));
+            await launch();
+            await closing;
+        });
+    }else void launch();
 }

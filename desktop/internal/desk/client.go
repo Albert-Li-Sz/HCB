@@ -22,9 +22,10 @@ import (
 )
 
 type client struct {
-	http   *http.Client
-	base   string
-	secret string
+	renderer renderer
+	http     *http.Client
+	base     string
+	secret   string
 }
 type input struct {
 	Control string
@@ -65,6 +66,18 @@ func site(raw, domain string) (string, error) {
 func fail(message string, code int) response { return response{Error: message, Code: code} }
 func data(v any) response                    { b, _ := json.Marshal(v); return response{Data: b} }
 func (c *client) run(ctx context.Context, action string, in input) response {
+	if action == "renderStart" || action == "renderStop" || action == "renderState" {
+		return c.rendering(ctx, action, in.Path)
+	}
+	if action == "expire" {
+		c.renderer.stop()
+		c.secret = ""
+		c.base = ""
+		return data(map[string]bool{"ok": true})
+	}
+	if action == "end" {
+		c.renderer.stop()
+	}
 	p := in.Path
 	if action == "start" {
 		if c.secret != "" {
@@ -208,6 +221,7 @@ func saveExport(r *http.Response, kind string) response {
 
 func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	c := client{http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	defer c.renderer.stop()
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 8192), 2<<20)
 	enc := json.NewEncoder(out)

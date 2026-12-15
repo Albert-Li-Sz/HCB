@@ -8,6 +8,7 @@ import type { BoardAwards, BoardSettings, MedalPool } from './settings';
 import { awardsFor, boardMedalCounts, medalCounts } from './settings';
 import type { ResolverBoard, ResolverConfig, ResolverContest, ResolverPayload } from './resolver-types';
 import { buildGame } from '../resolver/server/lib/engine.js';
+import { compareSubmissions } from './submission-order';
 import pkg from '../package.json';
 
 export const resolverAssetBase = '/hydro-resolver';
@@ -149,7 +150,7 @@ export function prepareResolver(
     const submissions = [...journal.values()].filter((record) => selectedIds.has(record.team_id)
         && record.timestamp >= 0 && record.timestamp < durationMs
         && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problems.length)
-        .sort((a, b) => a.timestamp - b.timestamp || a.submission_id.localeCompare(b.submission_id))
+        .sort(compareSubmissions)
         .map((record) => ({
             id: record.submission_id, teamId: record.team_id, problemId: String(record.problem_id), contestTime: record.timestamp,
             status: (record.status === 'CORRECT' ? 'solved' : pendingStatuses.has(record.status) ? 'pending' : 'failed') as 'solved' | 'pending' | 'failed',

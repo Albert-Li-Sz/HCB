@@ -1,11 +1,10 @@
-"""Hydro mode for the ICPC reactions-generator media machine."""
+"""Reaction renderer started by HCB Desktop over its private input pipe."""
 
 from __future__ import annotations
 
-import argparse
-import concurrent.futures
 import errno
 import hashlib
+import json
 import os
 import re
 import socket
@@ -41,9 +40,16 @@ def partition(key, count):
 
 
 def request(method, url, *, source=None, attempts=4, secret="", lease="", **kwargs):
-    headers = {"X-Hydro-Reaction-Template": "icpc-v1"}
+    headers = {
+        "X-Hydro-Reaction-Template": "icpc-v1",
+        "Referer": url,
+        "Accept": "application/json",
+    }
     if secret:
-        headers["Authorization"] = "Bearer " + secret
+        if "/reactions/desktop/" in url:
+            headers["X-HCB-Desktop"] = secret
+        else:
+            headers["Authorization"] = "Bearer " + secret
     if lease:
         headers["X-Hydro-Reaction-Lease"] = lease
     kwargs.update(headers=headers, allow_redirects=False)
@@ -116,7 +122,13 @@ def process_partition(
 
     def announce():
         current, lease = active or (None, "")
-        api("POST", endpoint + "/worker", json={**state, "current": current}, lease=lease, attempts=1)
+        api(
+            "POST",
+            endpoint + "/worker",
+            json={**state, "current": current},
+            lease=lease,
+            attempts=1,
+        )
 
     def heartbeats():
         while not stop.wait(15):
@@ -135,7 +147,12 @@ def process_partition(
         if not error.exists():
             error.write_text(message, encoding="utf-8")
         try:
-            api("POST", endpoint + "/error", lease=lease, json={"generation": generation, "error": message})
+            api(
+                "POST",
+                endpoint + "/error",
+                lease=lease,
+                json={"generation": generation, "error": message},
+            )
         except requests.RequestException as exc:
             print(safe_error(exc, connection), file=sys.stderr, flush=True)
             return False
@@ -157,9 +174,12 @@ def process_partition(
                 jobs.sort(key=lambda j: j["priority"])
                 active_keys = set()
                 state["queue"] = len(jobs)
+                report("idle", queue=len(jobs))
                 announce()
                 now_mono = time.monotonic()
                 for job in jobs:
+                    if shutdown.is_set():
+                        return
                     rid, lid = str(job["runId"]), str(job["layoutId"])
                     if not SAFE_ID.fullmatch(rid) or not SAFE_ID.fullmatch(lid):
                         raise ValueError("Invalid task ID")
@@ -183,14 +203,28 @@ def process_partition(
                     succeeded = False
                     lease = ""
                     try:
-                        claim = api("POST", endpoint + "/worker", json={**state, "current": current, "claim": True}, attempts=1)
+                        claim = api(
+                            "POST",
+                            endpoint + "/worker",
+                            json={**state, "current": current, "claim": True},
+                            attempts=1,
+                        )
                         lease = claim.json().get("lease")
-                        if not isinstance(lease, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}", lease):
-                            raise requests.RequestException("Upgrade the Hydro plugin to receive a task lease")
+                        if not isinstance(lease, str) or not re.fullmatch(
+                            r"[A-Za-z0-9_-]{32}", lease
+                        ):
+                            raise requests.RequestException(
+                                "Upgrade the Hydro plugin to receive a task lease"
+                            )
                         active = (current, lease)
+                        report("rendering", run=rid, queue=len(jobs))
                         if error.exists():
-                            message = safe_error(error.read_text(encoding="utf-8"), connection)
-                            if not report_failure(result, generation, lease, error, message):
+                            message = safe_error(
+                                error.read_text(encoding="utf-8"), connection
+                            )
+                            if not report_failure(
+                                result, generation, lease, error, message
+                            ):
                                 retry_after[key] = time.monotonic() + 60
                             continue
                         if not (output.exists() and marker.exists()):
@@ -207,7 +241,7 @@ def process_partition(
                             )
                             with tempfile.TemporaryDirectory(dir=folder) as temp:
                                 work = Path(temp)
-                                duration = render(
+                                duration = render_auto(
                                     base,
                                     {**job, "layout": layout},
                                     detail,
@@ -232,6 +266,7 @@ def process_partition(
                                 "codec": "h264",
                             },
                         )
+                        report("complete", run=rid, queue=len(jobs) - 1)
                         done.touch()
                         retry_after.pop(key, None)
                         retry_counts.pop(key, None)
@@ -247,19 +282,35 @@ def process_partition(
                             raise
                         count = retry_counts.get(key, 0) + 1
                         retry_counts[key] = count
-                        retry_after[key] = time.monotonic() + min(300, 15 * (2 ** min(count - 1, 4)))
+                        retry_after[key] = time.monotonic() + min(
+                            300, 15 * (2 ** min(count - 1, 4))
+                        )
                     except OSError as exc:
                         message = safe_error(exc, connection)
                         print(message, file=sys.stderr, flush=True)
                         if once:
                             raise
-                        if exc.errno in (errno.ENOSPC, errno.EDQUOT) or active and not report_failure(result, generation, lease, error, message):
+                        if (
+                            exc.errno in (errno.ENOSPC, errno.EDQUOT)
+                            or active
+                            and not report_failure(
+                                result, generation, lease, error, message
+                            )
+                        ):
                             retry_after[key] = time.monotonic() + 60
-                    except (RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+                    except (
+                        RuntimeError,
+                        ValueError,
+                        KeyError,
+                        TypeError,
+                        subprocess.TimeoutExpired,
+                    ) as exc:
                         if not active:
                             raise
                         message = safe_error(exc, connection)
-                        if not report_failure(result, generation, lease, error, message):
+                        if not report_failure(
+                            result, generation, lease, error, message
+                        ):
                             retry_after[key] = time.monotonic() + 60
                         if once:
                             raise
@@ -278,6 +329,7 @@ def process_partition(
             except (requests.RequestException, ValueError, OSError) as exc:
                 if once:
                     raise
+                report("retry", queue=0)
                 print(safe_error(exc, connection), file=sys.stderr, flush=True)
             shutdown.wait(poll)
     finally:
@@ -285,73 +337,119 @@ def process_partition(
         thread.join(timeout=1)
 
 
-def continuous(
-    base,
-    output_directory,
-    total_workers,
-    worker_id,
-    hardware,
-    poll_interval,
-    sound=True,
-    once=False,
-):
-    connection = load_connection(base)
-    if not 1 <= total_workers <= 128 or (
-        worker_id is not None and not 0 <= worker_id < total_workers
+_reporting = False
+_current_encoder = None
+
+
+def report(status, **details):
+    if _reporting:
+        print(
+            json.dumps({"status": status, "encoder": _current_encoder, **details}),
+            flush=True,
+        )
+
+
+def probe_encoder():
+    candidates = ["apple"] if sys.platform == "darwin" else ["nvidia", "qsv", "amd"]
+    for name in candidates:
+        codec = {
+            "apple": "h264_videotoolbox",
+            "nvidia": "h264_nvenc",
+            "qsv": "h264_qsv",
+            "amd": "h264_amf",
+        }[name]
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=640x360:r=25",
+                "-frames:v",
+                "2",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                codec,
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        if result.returncode == 0:
+            return name
+    return "cpu"
+
+
+def render_auto(base, task, detail, work, output, encoder, **kwargs):
+    global _current_encoder
+    if encoder != "auto":
+        return render(base, task, detail, work, output, encoder, **kwargs)
+    actual = _current_encoder or "cpu"
+    try:
+        return render(base, task, detail, work, output, actual, **kwargs)
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        if actual == "cpu" or not re.search(
+            r"nvenc|videotoolbox|\bqsv\b|h264_qsv|h264_amf|cuda|device (?:lost|failed)|opening (?:output )?encoder|hardware encoder",
+            str(error),
+            re.IGNORECASE,
+        ):
+            raise
+        _current_encoder = "cpu"
+        report("fallback", run=str(task.get("runId", "")))
+        output.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(dir=work) as folder:
+            return render(base, task, detail, Path(folder), output, "cpu", **kwargs)
+
+
+def desktop():
+    global _reporting, _current_encoder
+    _reporting = True
+    root = Path(getattr(sys, "_MEIPASS", HERE))
+    os.environ["PATH"] = str(root / "bin") + os.pathsep + os.environ.get("PATH", "")
+    os.chdir(root)
+    if hasattr(os, "nice"):
+        os.nice(8)
+    cfg = json.loads(sys.stdin.readline())
+    if cfg.get("check"):
+        for tool in ("ffmpeg", "ffprobe"):
+            subprocess.run([tool, "-version"], stdout=subprocess.DEVNULL, check=True)
+        report("ready", hardware=probe_encoder())
+        return
+    if not re.fullmatch("[a-f0-9]{64}", cfg["proof"]):
+        raise ValueError("Missing Desktop session")
+    if not re.fullmatch(
+        r"https?://[^/?#@]+/d/[\w.-]+/contest/[a-f0-9]{24}/reactions/desktop",
+        cfg["base"],
     ):
-        raise ValueError("Invalid worker count or worker ID")
-    parts = list(range(total_workers)) if worker_id is None else [worker_id]
-    shutdown = threading.Event()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(parts)) as pool:
-        futures = [
-            pool.submit(
-                process_partition,
-                connection,
-                output_directory,
-                i,
-                total_workers,
-                hardware,
-                poll_interval,
-                once,
-                sound,
-                shutdown,
-            )
-            for i in parts
-        ]
-        try:
-            for future in concurrent.futures.as_completed(futures):
-                future.result()
-        except Exception as exc:  # noqa: BLE001 - sanitize every exception crossing the worker boundary
-            raise RuntimeError(safe_error(exc, connection)) from None
-        finally:
-            shutdown.set()
+        raise ValueError("Invalid contest")
+    stop = threading.Event()
+
+    def monitor_parent():
+        sys.stdin.readline()
+        stop.set()
+
+    threading.Thread(target=monitor_parent, daemon=True).start()
+    report("probe")
+    try:
+        _current_encoder = probe_encoder()
+    except subprocess.TimeoutExpired:
+        _current_encoder = "cpu"
+    report("idle", queue=0)
+    process_partition(
+        Connection(cfg["base"], cfg["proof"]),
+        cfg["out"],
+        0,
+        1,
+        encoder="auto",
+        shutdown=stop,
+    )
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["all"])
-    parser.add_argument(
-        "url",
-        nargs="?",
-        help="Legacy contest URL; defaults to the media connection in .env",
-    )
-    parser.add_argument("--hydro-upload", action="store_true", required=True)
-    parser.add_argument("--total-workers", type=int, default=1)
-    parser.add_argument("--worker-id", type=int)
-    parser.add_argument(
-        "--hardware",
-        choices=["cpu", "nvidia", "apple", "qsv", "nvidia_full", "vaapi"],
-        default="cpu",
-    )
-    parser.add_argument("--output-directory", default="out")
-    parser.add_argument("--once", action="store_true")
-    opts = parser.parse_args()
-    continuous(
-        opts.url,
-        opts.output_directory,
-        opts.total_workers,
-        opts.worker_id,
-        opts.hardware,
-        3,
-        once=opts.once,
-    )
+    desktop()

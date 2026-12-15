@@ -138,13 +138,18 @@ describe('recording file boundaries', () => {
     it('uses the configured short-lived S3 user endpoint for playback and downloads', async () => {
         const sign = vi.fn(async () => 'https://objects.test/signed');
         const ctx = { storage: { status: async () => ({ type: 'S3' }), signDownloadLink: sign } } as unknown as Context;
-        const h = { request: { headers: { range: 'bytes=2-4' } }, response: {} } as unknown as Handler;
+        const h = { request: { headers: { range: 'bytes=2-4' } }, response: {addHeader: vi.fn()} } as unknown as Handler;
+        const upstream=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(new Uint8Array(3),
+            {status:206,headers:{'content-range':'bytes 2-4/1024'}}));
         const file = { path: 'xcpcio/recordings/domain/tid/clip/file.mp4', bytes: 1024, mime: 'video/mp4' };
         await serveRecordingMedia(ctx, h, file);
         expect(sign).toHaveBeenLastCalledWith(file.path, '', false, 'user');
-        expect(h.response.redirect).toBe('https://objects.test/signed');
+        expect(h.response.redirect).toBeUndefined();
+        expect(h.response.status).toBe(206);
+        expect(upstream).toHaveBeenCalledWith('https://objects.test/signed', { redirect:'error',headers:{Range:'bytes=2-4'} });
         await serveRecordingMedia(ctx, h, file, 'clip.mp4');
         expect(sign).toHaveBeenLastCalledWith(file.path, 'clip.mp4', false, 'user');
+        upstream.mockRestore();
     });
     it('preserves metadata for a retry when S3 reports a per-object batch deletion error', async () => {
         const segments = {

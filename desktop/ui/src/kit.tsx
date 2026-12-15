@@ -1,4 +1,5 @@
 import { colorScheme, setTheme, Text, View, type JSX } from 'nsh'
+import { Tooltip } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import { X } from 'nsh-icon-lucide'
 
@@ -47,6 +48,21 @@ export const mint = () => (dark() ? '#5AC7AD' : '#47B99E')
 export const warn = () => (dark() ? '#FDC67B' : '#9F550D')
 export const good = () => (dark() ? '#60D7AC' : '#0F805A')
 
+export const ease = { transitionProperty: 'background-color, opacity', transitionDuration: 120 } as const
+export function hint(label: string, key = '', side: 'bottom' | 'right' = 'bottom') {
+  return (
+    <Tooltip placement={side}>
+      <View
+        class="bg-foreground"
+        style={{ ...row, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6 }}
+      >
+        <Text class="text-background" style={{ fontSize: 12 }}>
+          {label + (key ? '    ' + key : '')}
+        </Text>
+      </View>
+    </Tooltip>
+  )
+}
 export function Btn(p: {
   id?: string
   label: string
@@ -64,6 +80,8 @@ export function Btn(p: {
       role="button"
       testID={p.id}
       accessibilityLabel={p.label}
+      accessibilityState={{ disabled: !!p.disabled }}
+      focusable={!p.disabled}
       onPress={() => {
         if (!p.disabled) p.press()
       }}
@@ -81,7 +99,8 @@ export function Btn(p: {
         paddingHorizontal: p.large ? 18 : 12,
         gap: 6,
         borderRadius: 7,
-        opacity: p.disabled ? 0.44 : 1,
+        ...ease,
+        opacity: p.disabled ? 0.5 : 1,
         flex: p.wide ? 1 : undefined,
       }}
     >
@@ -89,7 +108,13 @@ export function Btn(p: {
         <Icon
           icon={p.icon!}
           size={p.large ? 17 : 15}
-          class={p.primary ? 'text-primary-foreground' : p.danger ? 'text-destructive' : 'text-secondary-foreground'}
+          class={
+            p.primary
+              ? 'text-primary-foreground'
+              : p.danger
+                ? 'text-destructive'
+                : 'text-secondary-foreground'
+          }
         />
       </If>
       <Text
@@ -106,6 +131,7 @@ export function Tool(p: { id?: string; icon?: string; label: string; press: () =
     <View
       role="button"
       accessibilityLabel={p.label}
+      tooltip={hint(p.label)}
       testID={p.id}
       onPress={p.press}
       class={hover}

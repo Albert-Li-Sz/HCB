@@ -3,6 +3,7 @@ import { PassThrough, Readable, Writable } from 'node:stream';
 import { createRequire } from 'node:module';
 import { resultsCsv, type ResultBoard, type ResultsData } from './results';
 import type { BoardSubmission } from './board';
+import { compareSubmissions } from './submission-order';
 
 export const archiveModes = ['all', 'accepted', 'last'] as const;
 export type ArchiveMode = typeof archiveModes[number];
@@ -27,7 +28,7 @@ export function archiveRuns(source: ResultsData, result: ResultBoard, mode: Arch
         chosen.push({ ...run, problem_id: pid });
         seen.add(run.submission_id);
     }
-    chosen.sort((a, b) => a.timestamp - b.timestamp || a.submission_id.localeCompare(b.submission_id));
+    chosen.sort(compareSubmissions);
     if (mode !== 'last') return chosen;
     const last = new Map<string, BoardSubmission>();
     for (const run of chosen) last.set(run.team_id + '/' + run.problem_id, run);

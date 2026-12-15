@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hcb.png" width="76" height="76" alt="">
+  <a href="docs/images/hcb-capybara.png"><img src="docs/images/hcb.png" width="76" height="76" alt="HCB 水豚，戴着带有终端符号的橙色耳机"></a>
 </p>
 <h1 align="center">HCB</h1>
 <p align="center">在 Hydro 上办一场程序设计竞赛，从赛前检查到滚榜颁奖。</p>
@@ -24,21 +24,24 @@
 
 ## 我需要装什么
 
-**从 Hydro 插件开始。** 网页和服务端随插件一起安装。按现场需求添加 Desktop 和 Relay。
+**从 Hydro 插件开始。** 网页和服务端随插件一起安装。V0.4.0 配套 Hydro 插件 2.3.0。详见[多工作站办赛指南](docs/workstations.md)。
 
-| 你要做的事 | Hydro 插件 | [Desktop](desktop/README.md) | [Relay](docs/relay.md) |
-| --- | :---: | :---: | :---: |
-| 训练赛、实时榜单、滚榜颁奖、导出成绩 | 必需 | 可选 | — |
-| 本机多屏投放、A4 文档打印、气球小票 | 必需 | 推荐 | — |
-| 直播导播、OBS 浏览器源、仅监考 | 必需 | 可选 | 可选 |
-| 全程录像、Reaction 片段、设备试录 | 必需 | 可选 | 必需 |
+| 现场需求 | HCB Plugin | HCB Desktop | HCB Agent | HCB Relay |
+| --- | :---: | :---: | :---: | :---: |
+| 网页参赛、榜单、滚榜、成绩与代码导出 | 必需 | 可选 | 可选 | — |
+| 赛务人员多地登录、本机多屏、打印和小票 | 必需 | 必需 | — | — |
+| 机位表、按比赛设置登录方式 | 必需 | 可选 | 可选 | — |
+| Submit 命令行交题、查询和申请打印 | 必需 | 打印时需要 | 必需 | — |
+| 导播、OBS 源、实时监考与多路轮巡 | 必需 | 必需 | 可选 | 可选 |
+| 试录、全程录像或提交片段采集 | 必需 | 可选 | 可选 | 必需 |
+| 选手原片回放、Reaction 渲染 | 必需 | 必需 | 可选 | 新录制必需 |
 
 > [!IMPORTANT]
 > 站点接入 Relay 后，所有比赛的实时画面都经它转发。中断时等待重连。未接入时可以直连观看。公开直播和录制仍要分别授权。
 
 ## 快速安装
 
-> 首次安装请使用[最新稳定版](https://github.com/Albert-Li-Sz/HCB/releases/latest)。从旧版升级前，请先查看[兼容性变更](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.3.0)，尤其是录像和 macOS 安装方式的变化。
+> 从旧版升级时，先看 [V0.4.0 升级步骤](docs/workstations.md#从旧版升级)。打印机管理、导播、监考和录像回放需要 Desktop，选手使用 Submit 请安装 HCB Agent。
 
 ### 1. 在 Hydro 服务器安装插件
 
@@ -63,7 +66,9 @@ bash hcb.sh
 
 ### 3. 按需连接现场设备
 
-**[HCB Desktop](desktop/README.md)**　下载 [Windows x64 安装程序](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.3.0/HCB-Desktop-0.3.0-windows-x86_64-Setup.exe)或 [macOS Apple 芯片版 DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.3.0/HCB-Desktop-0.3.0-macos-aarch64.dmg)。打开「连接比赛」，在浏览器登录 Hydro 并授权。打印使用独立配对码，也可以先进入演练，试走打印流程。
+**[HCB Desktop](desktop/README.md)**　从[发行页](https://github.com/Albert-Li-Sz/HCB/releases)选择与插件配套的版本。工作站岗位由域 root 或域比赛管理员逐场分配。同一账号可以登录多台电脑。示例见[两个打印室、一间裁判室和一台导播机](docs/workstations.md)。
+
+**HCB Agent**　选手从本场题目页下载 Windows、Linux 或 macOS 安装包，执行一次安装即可使用采集程序和 Submit。只通过网页参赛时无需安装。
 
 **[HCB Relay](docs/relay.md)**　在已有 Docker 和 Compose 的服务器执行下面的命令。同机安装后自动连接。分机部署时，把生成的 Token 粘贴到 Hydro 的 **系统管理 → HCB 视频中转**。
 
@@ -75,7 +80,8 @@ bash install-relay.sh
 ## 如何升级
 
 - **插件**　运行 `bash hcb.sh upgrade`，备份后自动切换版本并检查每个 PM2 实例。回滚只恢复插件和注册，保留新提交与成绩。
-- **桌面端**　「设置 → 版本与更新」可检查稳定版或开启预览版。旧 Mac 客户端先用 DMG 重装一次。[安装与更新](desktop/README.md#日常操作与更新)
+- **桌面端**　「设置 → 版本与更新」可检查稳定版或开启预览版。Mac 上的 V0.1.0 和 V0.2.1 先用 DMG 重装一次。[安装与更新](desktop/README.md#日常操作与更新)
+- **选手端**　启用命令行交题的比赛，请从本场题目页下载 HCB Agent 并重新安装，执行 `submit info` 核对比赛和题目。
 - **中转**　保留安装目录、录像卷和密钥，按[部署与恢复说明](docs/relay.md)更新。首次接入后先用测试赛核对实时画面和录像回放。
 
 ## 开发与贡献

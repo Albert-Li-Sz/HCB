@@ -81,7 +81,7 @@ export function Connect(props: { s: Store }) {
               maxLength={8192}
               onChange={(e) => s.pairing.set(e.value)}
               onSubmit={pair}
-              placeholder="在 Hydro 打印管理中生成并粘贴"
+              placeholder="仅用于旧版站点的一次性配对码"
               class="text-foreground"
               style={{ ...fill, fontSize: 14, height: 36 }}
             />
@@ -209,7 +209,7 @@ export function Devices(props: { s: Store }) {
       <View style={row}>
         <View style={{ ...fill, gap: 6 }}>
           <H2>本机打印机</H2>
-          <Small>在 Hydro 打印管理中分配用途并启用设备，刷新后生效。</Small>
+          <Small>在本机选择设备用途，启用后先试打。</Small>
         </View>
         <Btn
           id="scan"
@@ -418,8 +418,8 @@ export function Home(props: { s: Store }) {
               {!s.view().online
                 ? '正在等待 Hydro 应答，恢复连接后可接单。'
                 : !s.view().enabled
-                  ? '请在 Hydro 打印管理中启用工作站。'
-                  : '尚无可用打印机，请检查系统设备，并在 Hydro 中启用。'}
+                  ? '请在本机打印机管理中重新接入。'
+                  : '请先检查系统打印机，再在本机启用设备。'}
             </Small>
           </View>
           <Btn ghost label="查看设备" press={() => s.go('devices')} />

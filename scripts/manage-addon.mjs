@@ -229,7 +229,8 @@ function pm2State(service) {
 }
 
 function verifyPm2Online(service, expected) {
-    for (let i = 0; i < 10; i++) {
+    // Hydro can take a while to boot on a busy server; only a crashed instance fails early.
+    for (let i = 0; i < 60; i++) {
         const states = pm2State(service);
         if (states.length === expected && states.every(status => status === 'online')) return;
         if (states.includes('errored')) break;

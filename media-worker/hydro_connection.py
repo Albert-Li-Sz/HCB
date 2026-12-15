@@ -98,7 +98,7 @@ def safe_error(exc, connection):
         message = message.replace(secret, "<redacted>")
     message = re.sub(r"hydro-reactions:[A-Za-z0-9_-]+", "<connection>", message)
     return re.sub(
-        r"([?&](?:sig|signature|token|x-amz-[a-z-]+)=)[^&\s]+",
+        r"([?&](?:sig|signature|token|ticket|expires|x-amz-[a-z-]+)=)[^&\s]+",
         r"\1<redacted>",
         message,
         flags=re.IGNORECASE,

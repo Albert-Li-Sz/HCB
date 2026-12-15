@@ -38,6 +38,21 @@ def connection_code(base, **changes):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_hardware_failure_retries_same_job_on_cpu_and_stays_on_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "_current_encoder", "apple"):
+            out = Path(tmp) / "movie.mp4"
+            out.write_bytes(b"incomplete")
+            with patch.object(worker, "render", side_effect=[RuntimeError("h264_videotoolbox device lost"), 123, 456]) as run:
+                args = ("https://example.test", {"runId": "42"}, {}, Path(tmp), out, "auto")
+                self.assertEqual(worker.render_auto(*args), 123)
+                self.assertFalse(out.exists())
+                self.assertEqual(worker.render_auto(*args), 456)
+                self.assertEqual([c.args[5] for c in run.call_args_list], ["apple", "cpu", "cpu"])
+            with patch.object(worker, "render", side_effect=RuntimeError("missing segment")) as invalid:
+                with self.assertRaisesRegex(RuntimeError,"missing segment"):
+                    worker.render_auto(*args)
+                self.assertEqual(invalid.call_count,1)
+
     def test_new_connection_file_and_legacy_environment(self):
         base = "https://hydro.example" + API_PATH
         code = connection_code(base)
@@ -88,10 +103,11 @@ class WorkerTests(unittest.TestCase):
         message = connection.safe_error(
             RuntimeError(
                 f"{code} {TEST_KEY} https://store/object?X-Amz-Signature=storage-secret"
+                " https://relay.example/v1/media?ticket=media-secret&expires=1700000000"
             ),
             connection.parse_connection(code),
         )
-        for secret in (code, TEST_KEY, "storage-secret"):
+        for secret in (code, TEST_KEY, "storage-secret", "media-secret", "1700000000"):
             self.assertNotIn(secret, message)
 
     def test_icpc_decoration_changes_only_the_footer(self):
@@ -132,12 +148,15 @@ class WorkerTests(unittest.TestCase):
                       "problem": {"letter": "A"}, "result": {"verdict": {"shortName": "AC", "isAccepted": True}},
                       "time": 60000, "judgedAtMs": 1500, "reactionVideos": streams}
             card = template.submission_card(detail, None, 15, 30)
-            for orientation in ("icpc-portrait", "icpc-landscape"):
-                working = folder / orientation
+            hardware = worker.probe_encoder()
+            encoders = ["cpu"] if hardware == "cpu" else ["cpu", hardware]
+            print("Testing full portrait and landscape composition on", encoders, flush=True)
+            for orientation, encoder in [(o, e) for o in ("icpc-portrait", "icpc-landscape") for e in encoders]:
+                working = folder / (orientation + "-" + encoder)
                 working.mkdir()
                 target = working / "result.mp4"
                 with patch.object(media, "download", side_effect=lambda _, url, dest, **kwargs: assets[url]):
-                    duration = media.render("http://localhost", {"layout": {"template": orientation}}, detail, working, target)
+                    duration = media.render("http://localhost", {"layout": {"template": orientation}}, detail, working, target, encoder)
                 self.assertEqual(duration, 1000)
                 layers = {item["kind"]: item for item in template.rectangles(orientation)}
                 for frame in (3, 24):
@@ -203,6 +222,7 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual((Path(root) / "b").read_bytes(), b"ok")
         finally:
             server.shutdown()
+            server.server_close()
 
     def test_R20_offline_failure_report_does_not_blacklist_a_pending_task(self):
         job = {"runId": "abc", "layoutId": "portrait", "generation": 1, "priority": 1}

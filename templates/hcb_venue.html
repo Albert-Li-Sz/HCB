@@ -1,0 +1,91 @@
+{% set page_name = 'contest_hcb_venue' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hcb-venue.css">
+<div class="row"><div class="columns">
+  <div class="hcb-venue" id="hcb-venue" data-base="{{ base }}">
+    <section class="section visible">
+      <div class="section__header hv-row">
+        <h1 class="section__title">工作站与机位</h1>
+        <a href="{{ base }}/control">返回比赛工作台</a>
+      </div>
+      <nav aria-label="工作站与机位">
+        <button type="button" aria-pressed="true" aria-controls="hv-staff" data-panel="staff">工作人员权限</button>
+        <button type="button" aria-pressed="false" aria-controls="hv-seats" data-panel="seats">选手机位</button>
+      </nav>
+    </section>
+    <div class="section visible hv-feedback">
+      <div class="section__body hv-row">
+        <span id="hv-status" role="status" aria-live="polite">正在读取比赛配置…</span>
+        <button id="hv-retry" type="button" class="button rounded" hidden>重新读取</button>
+      </div>
+    </div>
+    <div id="hv-staff" class="hv-layout">
+      <section class="section visible">
+        <div class="section__header hv-row"><h2 class="section__title">功能账号</h2><span class="supplementary" id="hv-count"></span></div>
+        <div class="section__body">
+          <p>同一账号可以登录多台 Desktop。域 root 自动拥有全部功能。</p>
+          <input type="search" class="textbox" id="hv-search" placeholder="按用户名或 UID 筛选" aria-label="筛选功能账号" hidden>
+          <div id="hv-members"></div>
+          <p id="hv-empty" role="status" hidden>没有匹配的账号，试试其他用户名或 UID。</p>
+        </div>
+      </section>
+      <form id="hv-edit" class="section visible">
+        <div class="section__header"><h2 id="hv-heading" class="section__title">分配岗位</h2></div>
+        <div class="section__body">
+          <label>Hydro 用户 UID<input class="textbox" name="uid" id="hv-uid" inputmode="numeric" required pattern="[0-9]+" placeholder="输入本域的用户编号"></label>
+          <div class="hv-row">
+            <span id="hv-legend">允许使用的功能 <span class="supplementary" id="hv-selected" aria-live="polite"></span></span>
+            <button type="button" class="hv-link" id="hv-clear">清空选择</button>
+          </div>
+          <div id="hv-jobs" role="group" aria-labelledby="hv-legend"></div>
+          <p class="supplementary">每个账号可兼任多个岗位，授权仅在本场比赛生效。</p>
+        </div>
+        <footer class="section__footer">
+          <button class="button primary rounded hv-primary" type="submit">保存权限</button>
+          <button class="button rounded" type="reset">新建授权</button>
+          <button type="button" id="hv-revoke" class="button rounded hv-danger" hidden>撤销权限</button>
+        </footer>
+      </form>
+    </div>
+    <div id="hv-seats" class="hv-layout" hidden>
+      <div>
+        <section class="section visible">
+          <div class="section__header"><h2 class="section__title">登录策略</h2></div>
+          <div class="section__body">
+            <div id="hv-policies" role="radiogroup" aria-label="选手登录策略">
+              <label><input type="radio" name="policy" value="manual">手动登录</label>
+              <label><input type="radio" name="policy" value="ip">仅 IP 自动登录</label>
+              <label><input type="radio" name="policy" value="mixed">混合登录</label>
+            </div>
+            <p id="hv-mode" class="supplementary" aria-live="polite"></p>
+            <p>机房、座区和座位跟随参赛账号。换机时，选手登录后需确认接替。</p>
+          </div>
+        </section>
+        <section class="section visible">
+          <div class="section__header"><h2 class="section__title">临时机位码</h2></div>
+          <div class="section__body">
+            <p>仅用于绑定电脑，10 分钟内有效。选手仍需登录。</p>
+            <label>已导入的 UID<input class="textbox" id="hv-codeuid" inputmode="numeric"></label>
+            <div class="hv-row"><button class="button rounded" type="button" id="hv-issue">生成机位码</button><output id="hv-code" aria-live="polite"></output></div>
+            <p><a href="{{ base }}/machine">选手机位确认入口</a></p>
+          </div>
+        </section>
+      </div>
+      <form id="hv-import" class="section visible">
+        <div class="section__header hv-row">
+          <h2 class="section__title">批量导入机位表</h2>
+          <a download="hcb-seats.csv" href="data:text/csv;charset=utf-8,%EF%BB%BFUID%2Croom%2Czone%2Cseat%2CIP%2Chost%0D%0A">下载 CSV 模板</a>
+        </div>
+        <div class="section__body">
+          <p>从表格粘贴或选择 UTF-8 CSV。保存将替换本场全部机位，其他比赛保持不变。</p>
+          <label>UID，机房，座区，座位，IP，计算机名<textarea class="textbox" spellcheck="false" rows="11" id="hv-rows" placeholder="1023,一号机房,A,A023,10.0.1.23,PC023"></textarea></label>
+          <input type="file" accept=".csv,.tsv,.txt" aria-label="选择机位表" id="hv-file">
+        </div>
+        <footer class="section__footer"><button class="button primary rounded hv-primary">保存机位与登录策略</button><span id="hv-total" class="supplementary"></span></footer>
+      </form>
+    </div>
+  </div>
+</div></div>
+<script type="module" src="{{ codeBase }}/js/hcb-venue.js"></script>
+{% endblock %}

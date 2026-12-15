@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 import { enabled } from './contest-features';
 import { randomUUID } from 'node:crypto';
 import {
@@ -158,12 +159,12 @@ export function applyResults(ctx: Context, dependencies: {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tdoc = await ContestModel.get(this.domain._id, tid);
             if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('成绩与导出仅支持 ACM 比赛');
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             this.tdoc = tdoc;
         }
 
         protected canArchive() {
-            return enabled(this.tdoc, 'archive') && this.user.hasPerm(PERM.PERM_VIEW_CONTEST)
+            return (this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)) && enabled(this.tdoc, 'archive') && this.user.hasPerm(PERM.PERM_VIEW_CONTEST)
                 && (this.user.own(this.tdoc) || (ContestModel.isDone(this.tdoc)
                     && (this.user.hasPriv(PRIV.PRIV_READ_RECORD_CODE) || this.user.hasPerm(PERM.PERM_READ_RECORD_CODE))))
                 && ContestModel.canShowRecord.call(this, this.tdoc, true);
@@ -221,7 +222,7 @@ export function applyResults(ctx: Context, dependencies: {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tdoc = await ContestModel.get(this.domain._id, tid);
             if (!tdoc || tdoc.rule !== 'acm' || !enabled(tdoc, 'board')) throw new NotFoundError('榜单未启用');
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             const data = await load(tdoc);
             const result = resultBoard(data, board);
             this.response.addHeader('Cache-Control', 'no-store');

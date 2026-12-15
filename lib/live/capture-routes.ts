@@ -1,3 +1,5 @@
+import { currentMachine, ownsMachine, isAgentWindow } from '../venue-routes';
+import { isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
 /**
  * 画面采集 in Hydro: the management page, the capture page each contestant computer opens, and
@@ -102,7 +104,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     }
 
     const rawSettings = async (contestKey: string) => savedSettings(await configs.findOne({ _id: contestKey }));
-    async function loadSettings(contestKey: string): Promise<CaptureSettings & { relayMissing?: boolean }> {
+    async function loadSettings(contestKey: string, contest?: Tdoc): Promise<CaptureSettings & { relayMissing?: boolean }> {
         const doc: CaptureConfigDoc | null = await configs.findOne({ _id: contestKey });
         const settings = savedSettings(doc);
         // Store transport outside editable settings and presets. Existing enabled
@@ -114,15 +116,35 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             if (!result.matchedCount) return defaultCaptureSettings();
         }
         const split = contestKey.lastIndexOf('/');
-        const tdoc = await ContestModel.get(contestKey.slice(0, split), new ObjectId(contestKey.slice(split + 1)));
+        const tdoc = contest ?? await ContestModel.get(contestKey.slice(0, split), new ObjectId(contestKey.slice(split + 1)));
         return tdoc ? effective(settings, tdoc) : defaultCaptureSettings();
     }
 
-    /** Each participant's seat (onsite-toolkit), a team without one sitting where its first seated member does. */
+    // Reuse ICU collators, not one new numeric collation context per sort comparison.
+    const compareSeat = new Intl.Collator('zh-CN', { numeric: true }).compare;
+    const compareName = new Intl.Collator('zh-CN').compare;
+    const byLocation = (a: { seat: string; name: string }, b: { seat: string; name: string }) =>
+        compareSeat(a.seat, b.seat) || compareName(a.name, b.name);
+
+    async function roster(tdoc: Tdoc) {
+        const entries = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
+            .project<TeamEntry>({ _id: 0, uid: 1, members: 1, displayName: 1 }).toArray();
+        const uids = entries.map(entry => entry.uid);
+        const missing = entries.filter(entry => !entry.displayName).map(entry => entry.uid);
+        const [mapped, users] = await Promise.all([
+            loadSeats(ctx.db, [...uids, ...memberIds(tdoc, entries)], tdoc),
+            UserModel.getList(tdoc.domainId, missing),
+        ]);
+        const seats = new Map(entries.map(e => [e.uid, seatOf(mapped, e.uid, isTeamEntry(e) ? e.members : [])]));
+        const names = new Map(entries.map(e => [e.uid, e.displayName || users[e.uid]?.displayName || users[e.uid]?.uname]));
+        return { seats, teamName: (uid: number) => names.get(uid) || `UID ${uid}` };
+    }
+
+    /** A team without a seat uses its first seated member's assignment. */
     async function teamSeats(tdoc: Tdoc) {
         const entries = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
             .project<TeamEntry>({ uid: 1, members: 1 }).toArray();
-        const seats = await loadSeats(ctx.db, [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)]);
+        const seats = await loadSeats(ctx.db, [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)], tdoc);
         return new Map(entries.map((entry) => [entry.uid, seatOf(seats, entry.uid, isTeamEntry(entry) ? entry.members : [])]));
     }
 
@@ -280,7 +302,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 tdoc: this.tdoc, codeBase: helpers.codeBase,
                 runtimeJson: toScriptJson({
                     base: `${base}/live/capture`, dataUrl: `${base}/live/capture/data`, contestUrl: base,
-                    viewerWs: `${base}/live/ws/capture`, title: this.tdoc.title,
+                    title: this.tdoc.title,
                 }),
             };
         }
@@ -368,24 +390,37 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         async get() {
             const contestKey = helpers.key(this.tdoc);
             const now = Date.now();
-            const [list, settings, seats] = await Promise.all([
-                devices.find({ contestKey }).toArray() as Promise<CaptureDevice[]>, loadSettings(contestKey), teamSeats(this.tdoc),
+            const view = isDesk(this, this.tdoc) ? this.request.query?.view : undefined;
+            const watch = view === 'watch' && isDesk(this, this.tdoc, 'watch');
+            const config = loadSettings(contestKey, this.tdoc);
+            const status = async () => (await config).relayMissing ? { enabled: true, online: false, missing: true } : relayStatus();
+            if (view === 'relay') {
+                this.response.body = { relay: await status() };
+                return;
+            }
+            const query = devices.find({ contestKey });
+            if (watch) query.project({ name: 1, seat: 1, teamUid: 1, lastSeen: 1, connection: 1, streams: 1 });
+            const [list, settings, { seats, teamName }, relayInfo] = await Promise.all([
+                query.toArray() as Promise<CaptureDevice[]>, config, roster(this.tdoc), watch ? undefined : status(),
             ]);
-            const uids = [...seats.keys()];
-            const users = await UserModel.getList(this.tdoc.domainId, uids);
-            const statuses = await ContestModel.getMultiStatus(this.tdoc.domainId, { docId: this.tdoc.docId }).project({ uid: 1, displayName: 1, unrank: 1 }).toArray() as unknown as { uid: number; displayName?: string; unrank?: boolean }[];
-            const names = new Map(statuses.map((entry) => [entry.uid, entry.displayName]));
-            const teamName = (uid: number) => names.get(uid) || users[uid]?.displayName || users[uid]?.uname || `UID ${uid}`;
-            const teams = uids.map((uid) => ({ uid, name: teamName(uid), seat: seats.get(uid) || '' }))
-                .sort((a, b) => a.seat.localeCompare(b.seat, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN'));
+            const teams = [...seats].map(([uid, seat]) => ({ uid, name: teamName(uid), seat })).sort(byLocation);
+            const byUid = new Map(teams.map(team => [team.uid, team]));
             const bySeat = new Map(teams.filter((team) => team.seat).map((team) => [team.seat.toLowerCase(), team]));
+            if (watch) {
+                // The native grid consumes just online sources. Never cache a roster across grants.
+                this.response.body = { devices: list.filter(doc => isCaptureOnline(doc, now)).sort(byLocation).map(doc => ({
+                    id: doc._id, seat: doc.seat, online: true, streams: doc.streams,
+                    name: doc.teamUid !== null ? teamName(doc.teamUid) : bySeat.get(doc.seat.toLowerCase())?.name || doc.name,
+                })) };
+                return;
+            }
             this.response.body = {
-                relay: settings.relayMissing ? { enabled: true, online: false, missing: true } : await relayStatus(),
+                relay: relayInfo,
                 allowRecordings: featureEnabled(this.tdoc, 'recording') || featureEnabled(this.tdoc, 'reactions'), settings, versions: revisions(settings), screenNow: streamAllowed('screen', 'overlay', settings, this.tdoc, now),
                 contest: { beginAt: this.tdoc.beginAt, endAt: this.tdoc.endAt },
                 teams,
-                devices: list.sort((a, b) => a.seat.localeCompare(b.seat, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN')).map((doc) => {
-                    const team = doc.teamUid !== null ? teams.find((item) => item.uid === doc.teamUid) ?? { uid: doc.teamUid, name: teamName(doc.teamUid), seat: '' }
+                devices: list.sort(byLocation).map((doc) => {
+                    const team = doc.teamUid !== null ? byUid.get(doc.teamUid) ?? { uid: doc.teamUid, name: teamName(doc.teamUid), seat: '' }
                         : bySeat.get(doc.seat.toLowerCase()) ?? null;
                     return {
                         id: doc._id, name: doc.name, seat: doc.seat, teamUid: doc.teamUid, team,
@@ -480,7 +515,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 const enabled = (await loadSettings(contestKey).catch(() => settings)).enabled;
                 if (!enabled) this.close(4005, '本场比赛已停用画面采集，重新启用后会自动连接');
                 else if (!await this.stillValid(current).catch(() => true)) this.close(4004, '采集链接已失效');
-            }, 60_000);
+            }, 15000);
             this.recheck.unref?.();
         }
 
@@ -547,12 +582,17 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             const doc = tdoc && /^[a-f\d]{24}$/i.test(id) ? await devices.findOne({ _id: id, contestKey: helpers.key(tdoc) }) as CaptureDevice | null : null;
             if (!tdoc || !doc || !captureSecretMatches(secret, doc.secret)) throw new CaptureError('采集链接无效或已重新生成，请向管理员获取新的链接', 404);
+            const team = await recording.teamFor(tdoc, doc, true);
+            if (team !== null && await currentMachine(ctx,tdoc,team)) throw new CaptureError('本队已绑定参赛电脑，请使用登录账号的采集窗口',403);
             this.secret = secret;
             await this.start(tdoc, doc);
         }
 
         async stillValid(doc: CaptureDevice | null) {
-            return !!doc && doc.secret === this.secret;
+            if (!doc || doc.secret !== this.secret) return false;
+            if (!this.recordingContest) return false;
+            const team = this.recordingTeam;
+            return team === null || !(await currentMachine(ctx,this.recordingContest,team));
         }
     }
 
@@ -574,7 +614,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         // Load only this single team's seat instead of scanning every participant in the contest.
         const entry = await ContestModel.getStatus(tdoc.domainId, tdoc.docId, teamUid) as TeamEntry | null;
         const memberUids = entry && isTeamEntry(entry) ? entry.members : [];
-        const seatMap = await loadSeats(ctx.db, [teamUid, ...memberUids]);
+        const seatMap = await loadSeats(ctx.db, [teamUid, ...memberUids], tdoc);
         const seat = seatOf(seatMap, teamUid, memberUids);
         if (seat) {
             const bySeat = await devices.findOne({ contestKey, teamUid: null, seat: new RegExp(`^${seat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }) as CaptureDevice | null;
@@ -601,6 +641,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         if (!tdoc || tdoc.rule !== 'acm') throw new CaptureError('比赛不存在', 404);
         const teamUid = await participation(tdoc, handler.user._id);
         if (teamUid === null) throw new CaptureError('只有本场比赛的参赛选手可以开启画面采集，请先登录并报名比赛', 403);
+        if (!await ownsMachine(ctx,handler,tdoc,teamUid)) throw new CaptureError('参赛电脑已变更，请在比赛页重新确认',403);
         return { tdoc, teamUid };
     }
 
@@ -621,7 +662,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 runtimeJson: toScriptJson({
                     ws: `${base}/live-capture/me/ws`, name: doc.name, seat: doc.seat, contest: tdoc.title,
                     // Tells the contest pages (BroadcastChannel) that this window is capturing.
-                    channel: `xcpcio-capture-${tdoc.docId}`, window: true,
+                    channel: `xcpcio-capture-${tdoc.docId}`, window: true, agent: isAgentWindow(this),
                 }),
             };
         }
@@ -637,6 +678,16 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         }
     }
 
+    class CaptureOwnStatus extends Handler {
+        @param('tid',Types.ObjectId)
+        async get(_domain:string,tid:ObjectId) {
+            const {tdoc,teamUid}=await contestantContext(this,tid);
+            const device=await devices.findOne({ contestKey:helpers.key(tdoc),recordingTeam:teamUid,connection:{$ne:null} }) as CaptureDevice|null;
+            this.response.addHeader('Cache-Control','private, no-store');
+            this.response.body={ streams:device && isCaptureOnline(device,Date.now()) ? device.streams : [] };
+        }
+    }
+    ctx.Route('hcb_agent_status','/contest/:tid/live-capture/me/status',CaptureOwnStatus);
     class CaptureOwnConnectionHandler extends DeviceConnectionHandler {
         noCheckPermView = true;
         teamUid = 0;
@@ -651,7 +702,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         }
 
         async stillValid(doc: CaptureDevice | null) {
-            return !!doc && await participation(this.tdoc, this.user._id) === this.teamUid
+            return !!doc && await ownsMachine(ctx, this, this.tdoc, this.teamUid) && await participation(this.tdoc, this.user._id) === this.teamUid
                 && await recording.teamFor(this.tdoc, doc, true) === this.teamUid;
         }
     }
@@ -678,8 +729,12 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             }
             const settings = await cached.value;
             if (!settings.enabled || !settings.prompt) return;
-            if (await participation(tdoc, handler.user._id) === null) return;
+            const team=await participation(tdoc, handler.user._id);
+            if(team===null)return;
+            const machine=await currentMachine(ctx,tdoc,team);
+            const outside=machine?.agentSeen && +machine.agentSeen>Date.now()-45000;
             handler.UiContext.xcpcioCapture = {
+                agent: !!outside,
                 url: `${helpers.contestBase(tdoc)}/live-capture/me`, channel: `xcpcio-capture-${tdoc.docId}`, contest: tdoc.title,
                 screenPublic: settings.allowBroadcast !== false && settings.screenDuringContest, webcam: settings.webcam, ...(settings.recording.clips.enabled || settings.recording.archive.enabled ? { recording: true } : {}),
             };
@@ -743,15 +798,15 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         @param('tid', Types.ObjectId)
         async prepare(_domainId: string, tid: ObjectId) {
             const tdoc = await helpers.checkAdmin(this, tid);
+            if (!isDesk(this, tdoc,'watch')) { this.close(4003, '请使用 HCB Desktop'); return; }
             if (this.closed) return;
             await this.start(tdoc, 'staff');
             if (this.closed) { await this.cleanup(); return; }
-            const { domainId, docId } = tdoc;
-            const uid = this.user._id;
+            // The Desktop grant hook also rechecks the account's per-contest roles.
             this.recheck = setInterval(async () => {
-                const [user, current] = await Promise.all([UserModel.getById(domainId, uid), ContestModel.get(domainId, docId)]).catch(() => [null, null]);
-                if (!user || !current || !(user.own(current) || user.hasPerm(PERM.PERM_EDIT_CONTEST))) this.close(4003, '比赛管理权限已撤销');
-            }, 60_000);
+                const current = await ContestModel.get(tdoc.domainId, tdoc.docId).catch(() => null);
+                if (!current || !featureEnabled(current, 'capture')) this.close(4003, '本场已关闭画面采集');
+            }, 15000);
             this.recheck.unref?.();
         }
     }
@@ -770,17 +825,15 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     async function directorStatus(tdoc: Tdoc) {
         const contestKey = helpers.key(tdoc);
         const now = Date.now();
-        const [settings, list, seats] = await Promise.all([loadSettings(contestKey), devices.find({ contestKey }).toArray() as Promise<CaptureDevice[]>, teamSeats(tdoc)]);
+        const [settings, list, { seats, teamName }] = await Promise.all([
+            loadSettings(contestKey, tdoc), devices.find({ contestKey }).toArray() as Promise<CaptureDevice[]>, roster(tdoc),
+        ]);
         if (settings.monitorOnly || settings.allowBroadcast === false || !featureEnabled(tdoc, 'live')) return { available: false, enabled: false, devices: [] };
-        const users = await UserModel.getList(tdoc.domainId, [...seats.keys()]);
-        const statuses = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId }).project({ uid: 1, displayName: 1 }).toArray() as unknown as { uid: number; displayName?: string }[];
-        const names = new Map(statuses.map((entry) => [entry.uid, entry.displayName]));
-        const teamName = (uid: number) => names.get(uid) || users[uid]?.displayName || users[uid]?.uname || `UID ${uid}`;
         const bySeat = new Map([...seats].filter(([, seat]) => seat).map(([uid, seat]) => [seat.toLowerCase(), uid]));
         return {
             available: true, enabled: settings.enabled, webcam: settings.webcam,
             screenOnAir: streamAllowed('screen', 'overlay', settings, tdoc, now),
-            devices: list.sort((a, b) => a.seat.localeCompare(b.seat, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN')).map((doc) => {
+            devices: list.sort(byLocation).map((doc) => {
                 const uid = doc.teamUid ?? bySeat.get(doc.seat.toLowerCase()) ?? null;
                 const online = isCaptureOnline(doc, now);
                 return {

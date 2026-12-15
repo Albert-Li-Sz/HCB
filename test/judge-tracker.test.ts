@@ -75,6 +75,19 @@ describe('judge tracking', () => {
         expect(tracker.snapshot().find((item) => item.kind === 'builtin')!.active).toEqual([]);
     });
 
+    it('keeps the start time when Hydro broadcasts a final record change before record/judge', () => {
+        let t = start;
+        const tracker = new JudgeTracker('hydro', () => t);
+        tracker.builtinChange(task('b1'), 21, 0, null);
+        t += 4000;
+        tracker.builtinChange(task('b1'), 1, 2, null); // FINAL record/change first
+        expect(tracker.snapshot()[0].active).toEqual([]);
+        tracker.builtinFinish(task('b1'), { status: 1, time: 20, memory: 1024 });
+        const [judge] = tracker.snapshot();
+        expect(judge.recent[0]).toMatchObject({ rid: 'b1', durationMs: 4000 });
+        expect(judge.minutes[0]).toMatchObject({ durationSum: 4000, durationCount: 1, durationMax: 4000 });
+    });
+
     it('merges processes: daemons per connection, the built-in judge per server', () => {
         const t = start;
         const a = new JudgeTracker('hydro', () => t);

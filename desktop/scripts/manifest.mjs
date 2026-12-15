@@ -8,6 +8,8 @@ import { config, desktop, dist, dirs, sha } from './tools.mjs'
 const frame = (bytes) => Buffer.concat([Buffer.from('nsh-updater-manifest\0'), bytes])
 const text = (file) => readFileSync(file, 'utf8').trim()
 const put = (file, data) => writeFileSync(file, data, { mode: 0o644 })
+export const releaseNotes = () => text(process.env.HCB_RELEASE_NOTES ||
+  path.join(desktop, '..', 'docs', 'releases', 'v' + config.version + '.md')).replace(/\r\n/g, '\n')
 
 // NSH 0.8.1 signs the framed, exact bytes with a raw Ed25519 seed. The older
 // GitHub feed and the new DMG clients require different, separately signed data.
@@ -73,7 +75,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const verifyOnly = process.argv.includes('--verify')
   if (!verifyOnly && (!key || !path.isAbsolute(key) || !path.relative(path.dirname(desktop), key).startsWith('..')))
     throw Error('Set HCB_UPDATE_KEY to a private .secret file outside the repository')
-  const notes = text(path.join(desktop, 'packaging', 'notes.md'))
-  const channel = manifests(config, dist, notes, verifyOnly ? undefined : text(key))
+  const channel = manifests(config, dist, releaseNotes(), verifyOnly ? undefined : text(key))
   console.log('Verified ' + channel + ' manifest and platform archives in ' + dist)
 }

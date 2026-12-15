@@ -1,8 +1,9 @@
 import { batch, cleanup, computed, openUrl, signal, Storage } from 'nsh'
-import { groupFor, needs, printPage, type Page } from './navigation'
+import { groupFor, landing, needs, permittedPage, printPage, type Page } from './navigation'
 
 export type RecordData = Record<string, any>
 export interface Contest {
+  jobs?: string[]
   id: string
   title: string
   count: number
@@ -32,13 +33,14 @@ export function outputURL(base: string, id: string, src: string) {
   return value
 }
 export function groupFeeds(devices: RecordData[], stream: string, prefix: string, group: number, limit: number) {
+  const normalized = prefix.trim().toLowerCase()
   const live = devices.filter(
     (x) =>
       x.online &&
       x.streams?.includes(stream) &&
       String(x.seat || '')
         .toLowerCase()
-        .startsWith(prefix.trim().toLowerCase()),
+        .startsWith(normalized),
   )
   const count = Math.max(1, Math.ceil(live.length / limit)),
     start = (group % count) * limit
@@ -67,6 +69,10 @@ export const broadcastWidgets = [
   ['fullScreenClock', '比赛时钟'],
   ['firstSolve', '首解'],
   ['ticker', '滚动字幕'],
+  ['teamLocator', '队伍位置'],
+  ['overview', '全场概览'],
+  ['medalCutoff', '奖牌线'],
+  ['problemFocus', '题目焦点'],
 ]
 
 export function workspace(
@@ -74,6 +80,7 @@ export function workspace(
   page: () => Page,
   go: (p: Page) => void,
   notify: (text: string) => void,
+  stopStation?: () => Promise<void>,
 ) {
   const site = signal(''),
     domain = signal('system'),
@@ -104,10 +111,13 @@ export function workspace(
     null,
   )
   const projection = signal<{ display: string; src: string; name: string }[]>([])
+  const render = signal<RecordData>({})
+  const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
+  const allowed = (p: Page) => permittedPage(p, roles())
   const feature = (k: string) => profile().services?.current?.features?.[k] !== false
   const blocked = computed(() => {
-    if ((page() === 'storage' || page() === 'replay') && !feature('recording') && !feature('reactions'))
-      return true
+    if (!allowed(page())) return true
+    if ((page() === 'storage' || page() === 'replay') && !feature('recording') && !feature('reactions')) return true
     const key = needs[page()]
     return !!key && profile().services?.current?.features?.[key] === false
   })
@@ -128,6 +138,8 @@ export function workspace(
   const reset = () =>
     batch(() => {
       clear()
+      if (render().active) void transport('desk.renderStop', '{}').catch(() => {})
+      render.set({})
       contest.set(null)
       profile.set({})
       health.set({})
@@ -155,7 +167,8 @@ export function workspace(
     const ans = JSON.parse(await transport('desk.' + action, JSON.stringify(input)))
     if (rev !== authId) throw Error('连接已切换')
     if (ans.error || ans.Error) {
-      if ((ans.code === 401 || (ans.code === 403 && action === 'poll')) && action !== 'end') void disconnect()
+      if ((ans.code === 401 || (ans.code === 403 && action === 'poll')) && action !== 'end' && action !== 'expire')
+        void disconnect('登录已过期，请重新连接', true)
       throw Error(ans.error || ans.Error)
     }
     if (ans.data === undefined) throw Error('无法读取桌面端接口，请检查插件版本')
@@ -194,11 +207,11 @@ export function workspace(
       error.set('无法打开系统浏览器，请复制下方地址手动打开。')
     }
   }
-  async function disconnect(reason = '') {
+  async function disconnect(reason = '', expired = false) {
     invalidate()
     go('services')
     try {
-      await rpc('end')
+      await Promise.all([rpc(expired ? 'expire' : 'end'), expired ? undefined : stopStation?.()])
     } catch {
       notify('本机已断开。可在浏览器授权页再次核对撤销状态。')
     }
@@ -207,7 +220,7 @@ export function workspace(
   async function checkAuth() {
     if (!base() || polling || busy()) return
     if (expires() <= Date.now()) {
-      void disconnect('授权已到期，请重新连接')
+      void disconnect('登录已过期，已接入的打印服务仍可值守。请重新连接。', true)
       return
     }
     polling = true
@@ -232,13 +245,13 @@ export function workspace(
   function select(item: Contest) {
     if (busy()) return
     if (item.id === owner()) {
-      go('home')
+      go(landing(item.jobs))
       return
     }
     const change = () => {
       reset()
       contest.set(item)
-      go('home')
+      go(landing(item.jobs))
     }
     if (projection().length || award())
       question('切换比赛', '将停止当前比赛的本机投屏和颁奖画面，再进入「' + item.title + '」。', change)
@@ -265,7 +278,7 @@ export function workspace(
         return get('control/history')
       case 'ranking':
       case 'exports':
-        if (p === 'ranking' && !feature('results')) {
+        if (p === 'ranking' && (!feature('results') || !allowed('exports'))) {
           source.set('current')
           return get('desktop-board?board=' + encodeURIComponent(board()))
         }
@@ -302,8 +315,9 @@ export function workspace(
         return get('clarification-desk/data')
       case 'watch':
       case 'patrol':
+        return get('live/capture/data?view=watch')
       case 'relay':
-        return get('live/capture/data')
+        return get('live/capture/data?view=relay')
       case 'replay':
       case 'storage':
         return get('live/capture/recordings/data?teamPage=' + recordingPage())
@@ -312,21 +326,27 @@ export function workspace(
       case 'obs':
         return { ...runtime(await get('live')), ...(await get('live/overlays')) }
       case 'director': {
-        const widgets: RecordData[] = []
-        for (const [id, name] of broadcastWidgets) {
-          const status = await get('live/api/admin/' + id)
-          widgets.push({ id, name, shown: status.shown })
-        }
-        return { widgets, ...runtime(await get('live')) }
+        const panel = await get('live/api/admin/workstation')
+        const widgets = broadcastWidgets.map(([id, name]) => ({ id, name, shown: !!panel.widgets?.[id]?.shown }))
+        return { ...panel, widgets, ...runtime(await get('live')) }
       }
+      case 'receipts': {
+        const [station, dispatch] = await Promise.all([get('station'), get('balloons/dispatch')])
+        return { ...station, dispatch }
+      }
+      case 'devices':
+      case 'documents':
+      case 'jobs':
+        return get('station')
       case 'reactions':
+        render.set(await rpc('renderState'))
         return get('reactions/manage/data?page=' + recordingPage())
       default:
         return {}
     }
   }
   async function refresh(background = false) {
-    if (printPage(page()) || groupFor(page()).key === 'settings' || page() === 'services') return
+    if (groupFor(page()).key === 'settings' || page() === 'services') return
     if (!user() || (!contest() && page() !== 'events') || busy() || (background && (loading() || decision())))
       return
     const p = page(),
@@ -343,6 +363,10 @@ export function workspace(
         const state = await get('control/data')
         if (gen !== seq) return
         profile.set(state)
+        if (!allowed(p)) {
+          go(landing(state.jobs))
+          return
+        }
         if (!feature('results') && source() !== 'current') {
           source.set('current')
           board.set('all')
@@ -389,7 +413,7 @@ export function workspace(
   function navigate() {
     clear()
     recordingPage.set(1)
-    if (user() && !printPage(page()) && page() !== 'services' && groupFor(page()).key !== 'settings') {
+    if (user() && (!printPage(page()) || owner()) && page() !== 'services' && groupFor(page()).key !== 'settings') {
       if (!owner() && page() !== 'events') {
         go('events')
         return
@@ -419,6 +443,13 @@ export function workspace(
     if (!ok && msg && seq === gen + Number(reload)) error.set(msg)
     return ok
   }
+  const rendering = (on: boolean) =>
+    perform(
+      async () => {
+        render.set(await rpc(on ? 'renderStart' : 'renderStop', { path: owner() }))
+      },
+      on ? '本机已开始接收 Reaction 任务' : '本机已停止接收任务',
+    )
   const act = (path: string, body: RecordData, text: string) => perform(() => post(path, body), text)
   async function exportFile(format: string, mode: string) {
     const path = route(
@@ -490,6 +521,10 @@ export function workspace(
               'broadcast',
               'reactions',
               'director',
+              'devices',
+              'documents',
+              'jobs',
+              'receipts',
             ].includes(p)
           ? 6
           : 0
@@ -498,7 +533,7 @@ export function workspace(
     cleanup(() => {
       clearInterval(timer)
       authId++
-      if (base()) void transport('desk.end', '{}').catch(() => {})
+      if (base()) void transport('desk.expire', '{}').catch(() => {})
     })
   }
   return {
@@ -539,6 +574,10 @@ export function workspace(
     checkAuth,
     refresh,
     blocked,
+    roles,
+    allowed,
+    render,
+    rendering,
     feature,
     navigate,
     start,

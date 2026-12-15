@@ -41,7 +41,24 @@ const control = {
   },
 }
 const routes: RecordData = {
-  '/hcb-desktop/contests': { contests: [contest] },
+  '/hcb-desktop/contests': {
+    contests: [contest, { ...contest, id: 'b'.repeat(24), title: '监考岗位演练', jobs: ['watch'] }],
+  },
+  'live/api/admin/workstation': {
+    widgets: { scoreboard: { shown: true }, queue: { shown: true } },
+    positions: { SINGLE: { shown: true, settings: { teamId: 'A07' } } },
+  },
+  'balloons/dispatch': {
+    versions: { tickets: 'rev' },
+    tickets: { enabled: true, solvedList: true, rules: [] },
+    problems: [
+      { pid: 1, label: 'A' },
+      { pid: 2, label: 'B' },
+    ],
+    printers: [{ server: 'demo', serverName: '东区', printer: 'Thermal', usable: true }],
+  },
+  station: { roles: ['documents', 'receipts'], waiting: [], review: [] },
+  'reactions/manage/data': { videos: [], paging: { pages: 1 } },
   'control/data': control,
   'control/checks': {
     roster: { count: 128, missing: 0 },
@@ -108,6 +125,12 @@ function TestApp() {
     async (action, arg) => {
       const p = JSON.parse(arg)
       const key = (p.path || '').replace('/contest/' + contest.id + '/', '').split('?')[0]
+      if (action === 'desk.renderState')
+        return JSON.stringify({ data: { status: 'idle', active: true, encoder: 'apple', queue: 0 } })
+      if (key.startsWith('/contest/' + 'b'.repeat(24))) {
+        const route = key.split('/').slice(3).join('/')
+        return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'] } })
+      }
       if (key === 'resolver/sessions/show/playback') {
         if (p.control !== 'fixture') return JSON.stringify({ error: '未获得滚榜控制权' })
         if (p.body) step = [0, 4, 8].indexOf(p.body.index)

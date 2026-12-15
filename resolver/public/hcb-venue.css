@@ -1,0 +1,107 @@
+.hcb-venue {
+    --hv-link: #247bb5;
+    --hv-line: #80808036;
+    --hv-hover: #5f9fd612;
+    --hv-picked: #5f9fd61f;
+    --hv-danger: #b83832;
+    line-height: 1.6;
+}
+:is(.theme--dark, [data-theme='dark']) .hcb-venue {
+    color-scheme: dark;
+    --hv-link: #90caf9;
+    --hv-danger: #ff9999;
+}
+.hcb-venue [hidden], .hcb-venue .hv-feedback:has(#hv-status:empty) { display: none !important; }
+.hcb-venue :is(.hv-row, footer, nav) { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.hcb-venue .hv-row { justify-content: space-between; }
+.hcb-venue .section__header .section__title, .hcb-venue .button { margin: 0; }
+.hcb-venue :is(.section__title, #hv-status, #hv-members) { overflow-wrap: anywhere; min-width: 0; }
+.hcb-venue .section__header a, .hcb-venue .hv-link { font-size: .875rem; color: var(--hv-link); }
+.hcb-venue :where(nav button, .hv-link, #hv-members button) {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-family: inherit;
+}
+.hcb-venue button:disabled { opacity: .55; cursor: progress; }
+.hcb-venue :focus-visible { outline: 2px solid var(--hv-link); outline-offset: 2px; }
+.hcb-venue nav { padding: .5rem .9375rem 0; gap: 1.25rem; }
+.hcb-venue nav button { border-bottom: 2px solid transparent; padding: .55rem 0; font-size: .9375rem; }
+.hcb-venue nav button[aria-pressed='true'] { border-color: currentColor; }
+.hcb-venue nav button:is(:hover, [aria-pressed='true']), .hcb-venue .hv-link { color: var(--hv-link); }
+.hcb-venue .hv-link:hover { text-decoration: underline; }
+.hcb-venue .hv-feedback {
+    position: sticky;
+    top: 3.25rem;
+    z-index: 5;
+    border-left: 3px solid #38a269;
+}
+.hcb-venue .hv-feedback > .section__body { padding-block: .65rem; }
+.hcb-venue .hv-feedback:has([data-error='true']) { border-color: var(--hv-danger); }
+.hcb-venue .hv-danger, .hcb-venue #hv-status[data-error='true'] { color: var(--hv-danger); }
+.hcb-venue .hv-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 0 1.875rem;
+    align-items: start;
+}
+.hcb-venue p { margin: .5rem 0 .8rem; font-size: .9rem; }
+.hcb-venue p:last-child { margin-bottom: 0; }
+.hcb-venue #hv-jobs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .25rem .5rem;
+    margin-top: .5rem;
+}
+.hcb-venue :is(#hv-policies, #hv-jobs) label {
+    display: flex;
+    gap: .5rem;
+    align-items: center;
+    margin: 0;
+    font-size: .9rem;
+    padding: .5rem;
+    cursor: pointer;
+}
+.hcb-venue :is(#hv-policies, #hv-jobs) label:hover, .hcb-venue #hv-members button:hover { background: var(--hv-hover); }
+.hcb-venue :is(#hv-policies, #hv-jobs) label:has(:checked), .hcb-venue #hv-members button[aria-pressed='true'] {
+    background: var(--hv-picked);
+    color: var(--hv-link);
+}
+.hcb-venue :is(.textbox, input[type='file']) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; margin: .35rem 0 .8rem; }
+.hcb-venue #hv-search { height: 2.25rem; }
+.hcb-venue :is(#hv-members small, .supplementary) { color: #646464; }
+:is(.theme--dark, [data-theme='dark']) .hcb-venue :is(#hv-members small, .supplementary) { color: #c5c5c5; }
+.hcb-venue textarea.textbox { font: .875rem/1.65 monospace; height: 18rem; resize: vertical; }
+.hcb-venue :is(input[type='checkbox'], input[type='radio']) {
+    accent-color: var(--hv-link);
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    flex-shrink: 0;
+}
+.hcb-venue #hv-members { max-height: 27rem; overflow: auto; }
+.hcb-venue #hv-members button {
+    display: grid;
+    gap: .2rem;
+    padding: .7rem;
+    text-align: left;
+    width: 100%;
+    border-top: 1px solid var(--hv-line);
+    line-height: 1.6;
+    font-size: .95rem;
+    overflow-wrap: anywhere;
+}
+.hcb-venue #hv-members button:focus-visible { outline-offset: -2px; }
+.hcb-venue #hv-members small { font-size: .8rem; }
+.hcb-venue #hv-revoke { margin-left: auto; }
+.hcb-venue output { font: bold 1.2rem monospace; letter-spacing: .1rem; }
+@media (max-width: 960px) {
+    .hcb-venue #hv-jobs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+    .hcb-venue .hv-layout { grid-template-columns: minmax(0, 1fr); }
+    .hcb-venue #hv-members { max-height: 12rem; }
+    .hcb-venue #hv-jobs label { padding: .6rem .35rem; font-size: .875rem; }
+    .hcb-venue #hv-revoke { margin-left: 0; }
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -45,8 +46,11 @@ type command struct {
 	IDs                 []string
 }
 
+const receiveMTU = 1500
+
 func newRouter(addr string, max int) (*router, error) {
 	var settings webrtc.SettingEngine
+	settings.SetReceiveMTU(receiveMTU)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	settings.SetICETimeouts(6*time.Second, 12*time.Second, 2*time.Second)
 	if ip := os.Getenv("HCB_RELAY_PUBLIC_IP"); ip != "" {
@@ -285,16 +289,21 @@ func (r *router) open(ctx context.Context, c command) (reply any, err error) {
 			if out == nil {
 				return
 			}
+			// Each track is read serially. WriteRTP consumes the payload
+			// synchronously, so the next read can reuse this track's buffer.
+			buf := make([]byte, receiveMTU)
+			var packet rtp.Packet
 			for {
-				packet, _, e := in.ReadRTP()
-				if e != nil {
+				n, _, e := in.Read(buf)
+				packet = rtp.Packet{}
+				if e != nil || packet.Unmarshal(buf[:n]) != nil {
 					return
 				}
 				size := uint64(packet.MarshalSize())
 				r.rx.Add(size)
 				packet.Extension = false
 				packet.Extensions = nil
-				if e = out.WriteRTP(packet); e == nil {
+				if e = out.WriteRTP(&packet); e == nil {
 					r.tx.Add(size * uint64(p.listeners.Load()))
 				}
 			}

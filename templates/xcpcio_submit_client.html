@@ -5,13 +5,13 @@
 <div class="row xcpcio-workspace">
   <div class="medium-9 columns">
     <section class="section visible">
-      <div class="section__header"><h1 class="section__title">选手命令行 submit</h1></div>
-      <div class="section__body"><p>在已绑定比赛账号的选手机上安装。</p></div>
+      <div class="section__header"><h1 class="section__title">HCB Agent 与 Submit</h1></div>
+      <div class="section__body"><p>完整安装机位程序和 Submit。只使用网页参赛时无需安装。</p></div>
     </section>
     <section class="section visible" id="install" data-section-view="install">
       <div class="section__header"><h2 class="section__title">下载安装包</h2></div>
       <div class="section__body typo">
-        <p>将两个文件解压到同一目录，在此目录执行 <code>./submit install</code>。Windows 使用 <code>.\submit.exe install</code>。</p>
+        <p>将两个文件解压到同一目录，在此目录执行 <code>./hcb-agent install</code>。Windows 使用 <code>.\hcb-agent.exe install</code>。</p>
       </div>
       <div class="section__table-container"><table class="data-table"><thead><tr><th scope="col">平台</th><th scope="col">安装包</th></tr></thead><tbody>
         {% for item in downloads %}<tr><th scope="row">{{ item.title }}</th><td><a class="button" href="{{ item.url }}" download aria-label="下载 {{ item.title }}">下载</a></td></tr>{% endfor %}
@@ -20,6 +20,9 @@
     <section class="section visible" id="commands" data-section-view="commands">
       <div class="section__header"><h2 class="section__title">比赛中使用</h2></div>
       <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="常用命令"><tbody>
+        <tr><th scope="row"><code>submit login</code></th><td>浏览器确认本场账号。只交题无需开启摄像头。</td></tr>
+        <tr><th scope="row"><code>hcb-agent start</code></th><td>启动机位报告，按本场设置打开共享窗口。</td></tr>
+        <tr><th scope="row"><code>submit logout</code></th><td>解除本机命令行授权。</td></tr>
         <tr><th scope="row"><code>submit info</code></th><td>确认本机账号、进行中的比赛和可用语言。</td></tr>
         <tr><th scope="row"><code>submit a.cpp</code></th><td>按文件名识别题号和语言。也可以执行 <code>submit solution.cpp -p B -l cpp</code>。</td></tr>
         <tr><th scope="row"><code>submit status</code></th><td>查看本队最近 10 次提交。</td></tr>

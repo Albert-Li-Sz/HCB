@@ -43,7 +43,7 @@ function entries(url, { live = true, capture = false, features = {} }) {
         item('clarification-desk', 'clarification-desk', 'comment--text', '答疑与公告'),
         group('赛场运行',
             item('overview', 'overview', 'pie-chart', '赛况总览'),
-            item('presence', 'presence', 'user--multiple', '机位签到与监控'),
+            item('presence', 'presence', 'user--multiple', '机位与在线状态'),
             item('monitor', 'monitor', 'stopwatch', '评测队列与监控'),
             item('jury', 'jury', 'edit', '裁判操作'),
             item('balloons', 'balloons', 'balloon', '气球配送与小票')),

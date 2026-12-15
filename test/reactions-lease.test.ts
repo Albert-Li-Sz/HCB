@@ -1,3 +1,4 @@
+import { markDesk } from '../lib/workstations';
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -33,8 +34,9 @@ async function setup() {
         const bearer = newPrintToken();
         if (id) connections.set(id, { _id: id, contestKey: key, revision: 1, tokenHash: hashToken(bearer) });
         async function call(route: 'worker' | 'result' | 'error', body: object, lease?: string) {
-            const Handler = routes.get('contest_xcpcio_reactions_' + (id ? 'connected_' : '') + route)!;
+            const Handler = routes.get('contest_xcpcio_reactions_connected_' + route)!;
             const handler = new Handler();
+            markDesk(handler,tid,['render'],id || 'a'.repeat(64),async () => !id || connections.get(id)?.revision === 1);
             handler.request = {
                 path: '/sample/' + route, body, query: { generation: 1, durationMs: 1000 }, files: { file: upload },
                 params: { ...(id ? { workerId: id } : { token: legacy }), rid, layoutId },
@@ -56,7 +58,7 @@ async function setup() {
 }
 
 describe('media task leases', () => {
-    it.each([true, false])('requires the current lease for every outcome (dedicated connection: %s)', async (dedicated) => {
+    it.each([true, false])('requires the current lease for every outcome (different Desktop sessions: %s)', async (dedicated) => {
         const { node, table, storage } = await setup();
         const first = node(dedicated ? '1'.repeat(24) : undefined), second = node('2'.repeat(24));
         const lease = await first.claim();

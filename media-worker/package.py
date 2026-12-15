@@ -1,10 +1,11 @@
-"""Build the separate media-machine source archive from a pinned upstream checkout."""
+"""Bundle the private renderer with Desktop. Only standard input carries the current grant."""
 
 import argparse
-import hashlib
 import io
+import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -46,7 +47,7 @@ def build(output, checkout):
         ]:
             shutil.copy2(HERE / name, pkg)
         shutil.copy2(HERE / "test_hydro_worker.py", source / "tests")
-        shutil.copy2(HERE / "docker-compose.yml", source / "docker-compose.yml")
+
         shutil.copy2(HERE / "LICENSE-upstream-MIT.txt", source / "LICENSE")
         (pkg / "fonts").mkdir()
         shutil.copy2(
@@ -78,54 +79,75 @@ def build(output, checkout):
                 '                label_font(f"{self.subtitle} {self.hashtag}", load_regular(10), 400),',
             )
         )
-        worker = pkg / "worker.py"
-        original = worker.read_text()
-        signature = "    poll_interval: float = 2.0,\n) -> None:"
-        entry = "    if total_workers <= 0 or ("
-        assert original.count(signature) == original.count(entry) == 1
-        required_url = "def continuous_build_submission(\n    url: str,"
-        assert original.count(required_url) == 1
-        original = original.replace(
-            "import ffmpeg",
-            "from typing import Annotated\n\nimport ffmpeg\nimport typer",
-        ).replace(
-            required_url,
-            "def continuous_build_submission(\n    url: Annotated[str | None, typer.Argument()] = None,",
+        # Run against this exact pinned renderer and its fonts, including real two-track encoding.
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tests",
+                "-p",
+                "test_hydro_worker.py",
+                "-v",
+            ],
+            cwd=source,
+            check=True,
         )
-        cli = pkg / "cli.py"
-        cli.write_text(
-            cli.read_text().replace(
-                "typer.Typer(no_args_is_help=True)",
-                "typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)",
-            )
+        binaries = []
+        for name in ("ffmpeg", "ffprobe"):
+            executable = shutil.which(name)
+            if not executable:
+                raise RuntimeError("Missing " + name)
+            binaries += [
+                "--add-binary",
+                str(Path(executable).resolve()) + os.pathsep + "bin",
+            ]
+        entry = source / "app.py"
+        entry.write_text(
+            "from reactions_generator.hydro_worker import desktop\ndesktop()\n"
         )
-        worker.write_text(
-            original.replace(
-                signature,
-                "    poll_interval: float = 2.0,\n    hydro_upload: bool = False,\n) -> None:",
-            ).replace(
-                entry,
-                "    if hydro_upload:\n        from reactions_generator.hydro_worker import continuous\n\n        continuous(url, output_directory, total_workers, worker_id, hardware, poll_interval, sound)\n        return\n"
-                + '    if not url:\n        raise ValueError("Supply a contest URL, or use --hydro-upload with .env")\n'
-                + entry,
-            )
+        data = []
+        for item, dest in [
+            (source / "fonts", "fonts"),
+            (pkg / "templates", "reactions_generator/templates"),
+            (pkg / "fonts", "reactions_generator/fonts"),
+            (source / "LICENSE", "licenses"),
+            (source / "example" / "success.mp3", "reactions_generator/example"),
+            (source / "example" / "fail.mp3", "reactions_generator/example"),
+        ]:
+            data.extend(["--add-data", str(item) + os.pathsep + dest])
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "PyInstaller",
+                "--clean",
+                "--noconfirm",
+                "--onefile",
+                "--distpath",
+                str(output.resolve()),
+                "--name",
+                "hcb-renderer",
+                "--log-level",
+                "WARN",
+                "--collect-submodules",
+                "ffmpeg",
+                "--collect-submodules",
+                "ffmpeg_core",
+                *binaries,
+                *data,
+                str(entry),
+            ],
+            check=True,
+            cwd=source,
         )
-        shutil.copy2(HERE.parent / "LICENSE", source / "LICENSE-Hydro-MIT.txt")
-        shutil.copy2(HERE.parent / "NOTICE", source / "NOTICE")
-        shutil.copy2(HERE / "README.md", source / "HYDRO.md")
-        (source / "README.md").write_text(
-            (source / "README.md").read_text()
-            + "\nHydro contest mode: see [HYDRO.md](HYDRO.md).\n"
-        )
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(output, "w:gz") as tar:
-            tar.add(source, arcname="reactions-generator-hydro")
-        print(output.name, hashlib.file_digest(output.open("rb"), "sha256").hexdigest())
 
 
 if __name__ == "__main__":
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("output", type=Path)
-    args.add_argument("--checkout", type=Path)
-    opt = args.parse_args()
-    build(opt.output, opt.checkout)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--checkout", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    build(args.output, args.checkout)

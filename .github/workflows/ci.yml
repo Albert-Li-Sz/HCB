@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore: ['.github/desktop-updates/**']
   pull_request:
 
 permissions:
@@ -59,7 +60,16 @@ jobs:
       - name: MongoDB and relay commit, cleanup and transport pinning
         run: |
           (cd video-relay && go build -mod=readonly -o "$RUNNER_TEMP/hcb-relay" .)
+          export CHROME_PATH="$(command -v google-chrome)"
+          export HCB_UI_CAPTURE_DIR="$RUNNER_TEMP/workstation-ui" HCB_PROFILE_SAMPLE=1
           HCB_RELAY_TEST_BIN="$RUNNER_TEMP/hcb-relay" pnpm exec vitest run test/contest-mongo.test.ts --reporter=verbose
+      - name: Save workstation layout checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workstation-ui
+          path: ${{ runner.temp }}/workstation-ui/*.png
+          if-no-files-found: warn
       - run: pnpm test:ccs:mongo
 
   clients:
@@ -110,6 +120,9 @@ jobs:
           pkg="$RUNNER_TEMP/pack/package"
           node --input-type=module -e "import { checkPackage } from './scripts/manage-addon.mjs'; checkPackage(process.argv[1])" "$pkg"
           node scripts/check-print-client.mjs "$pkg/public/hydro-print-client"
+          for file in video-relay/*.go video-relay/status.html video-relay/relay-status.js video-relay/Dockerfile video-relay/.dockerignore; do
+            cmp "$file" "$pkg/$file"
+          done
           for client in print-client submit-client; do
             for file in "$client"/dist/hydro-*; do
               cmp "$file" "$pkg/public/hydro-$client/${file##*/}"
@@ -169,8 +182,25 @@ jobs:
           if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r media-worker/requirements.txt
+      - if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
+      - if: runner.os == 'Windows'
+        run: |
+          if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          # Bundle the binaries themselves, not Chocolatey's command shims.
+          $binary = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffmpeg.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($binary) { $binary.DirectoryName | Out-File $env:GITHUB_PATH -Encoding utf8 -Append }
       - name: Package desktop and verify bundled worker
+        env:
+          HCB_PYTHON: python
+          PYTHONUTF8: "1"
         run: pnpm package:desktop
+      - name: Render and upload a leased two-source sample from the packaged executable
+        run: node desktop/scripts/check-renderer.mjs
       - name: Preserve installers and archives for offline release signing
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -186,8 +216,8 @@ jobs:
             dist/desktop/*/*.zip
             dist/desktop/*/SHA256SUMS-*.txt
 
-  media-worker:
-    name: Media Worker (Python)
+  desktop-renderer:
+    name: Desktop Reaction renderer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

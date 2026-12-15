@@ -188,3 +188,44 @@ export function rebindKeys(before: Page[], slot: number, key: Page) {
   keys[slot] = key
   return validKeys(keys) ? keys : before
 }
+
+const entitlement: Partial<Record<Page, string[]>> = {
+  home: ['overview'],
+  equipment: ['overview'],
+  alerts: ['overview'],
+  preflight: ['control'],
+  control: ['control'],
+  ranking: ['board', 'exports'],
+  resolver: ['resolver'],
+  ceremony: ['ceremony'],
+  exports: ['exports'],
+  screens: ['screens'],
+  displays: ['screens'],
+  switcher: ['screens'],
+  broadcast: ['director'],
+  director: ['director'],
+  obs: ['director'],
+  reactions: ['render'],
+  watch: ['watch'],
+  patrol: ['watch'],
+  replay: ['replay'],
+  devices: ['documents', 'receipts'],
+  jobs: ['documents', 'receipts'],
+  documents: ['documents'],
+  receipts: ['receipts'],
+  balloons: ['balloons'],
+  presence: ['presence'],
+  monitor: ['monitor'],
+  desk: ['desk'],
+  jury: ['jury'],
+  relay: ['storage'],
+  storage: ['storage'],
+  diagnosis: ['control'],
+}
+export function permittedPage(p: Page, jobs?: string[]) {
+  const allowed = entitlement[p]
+  return !jobs || !allowed || allowed.some((k) => jobs.includes(k))
+}
+export function landing(jobs?: string[]): Page {
+  return destinations.find((item) => entitlement[item.id] && permittedPage(item.id, jobs))?.id || 'events'
+}

@@ -20,7 +20,9 @@ test('updater keeps channels separate, including pending downloads', async () =>
       return { version: '0.4.0-beta.1', canInstall: true, shell: true, url: '' }
     },
     async download() {},
-    async install() { installs++ },
+    async install() {
+      installs++
+    },
   })
   expect(s.autoCheck()).toBe(true)
   expect(checkDue(100, 100 + 43199999)).toBe(false)
@@ -170,7 +172,7 @@ test('command palette filtering and pairing help', async () => {
   expect(app.shows('id:pair')).toBe(true)
 })
 
-import { defaultKeys, nav, rebindKeys, validKeys } from './src/navigation'
+import { defaultKeys, nav, rebindKeys, validKeys, permittedPage, landing } from './src/navigation'
 import { groupFeeds, outputURL } from './src/workspace'
 
 test('36 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
@@ -255,6 +257,13 @@ test('small native window can reach the screen, director, monitoring, jury and s
   await click('nav-broadcast')
   await click('page-director')
   await app.waitFor('预览输出')
+  await click('director-filter')
+  expect(app.shows('id:widget-statistics')).toBe(false)
+  await click('widget-scoreboard')
+  await app.waitFor('撤下实时榜单')
+  await click('cancel-action')
+  await click('director-filter')
+  await app.waitFor('id:widget-statistics')
   await click('page-obs')
   await app.waitFor('复制浏览器源')
   await click('nav-watch')
@@ -270,3 +279,65 @@ test('small native window can reach the screen, director, monitoring, jury and s
   await click('page-keys')
   await app.waitFor('id:reset-keys')
 }, 50000)
+
+test('empty search recovers and the dashboard opens the affected equipment', async () => {
+  const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
+  await app.type('id:find-contest', 'missing-event')
+  await app.waitFor('id:clear-contest')
+  await app.press('id:clear-contest')
+  await app.press('id:event-' + 'a'.repeat(24))
+  await app.waitFor('id:alerts')
+  await app.press('id:inspect-screens-大屏')
+  await app.waitFor('id:screen-code')
+})
+test('contest-specific navigation and station capabilities', () => {
+  expect(landing(['watch'])).toBe('watch')
+  expect(landing(['receipts'])).toBe('devices')
+  expect(permittedPage('documents', ['receipts'])).toBe(false)
+  expect(permittedPage('replay', ['storage'])).toBe(false)
+  expect(permittedPage('watch', ['director'])).toBe(false)
+  expect(permittedPage('resolver', ['ceremony'])).toBe(false)
+  expect(permittedPage('director', ['director'])).toBe(true)
+})
+test('restricted contest hides all unrelated panels and blocks shortcuts', async () => {
+  const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
+  await app.press('id:event-' + 'b'.repeat(24))
+  await app.waitFor('id:monitor-play')
+  expect(app.shows('id:nav-ranking')).toBe(false)
+  expect(app.shows('id:nav-broadcast')).toBe(false)
+  expect(app.shows('id:page-replay')).toBe(false)
+  await app.press('id:commands')
+  expect(app.shows('id:cmd-打印机')).toBe(false)
+  await app.type('id:search', '监考 轮巡')
+  await app.press('id:cmd-视频监考  /  自动轮巡')
+  await app.waitFor('id:seat')
+  await app.keyboard.press('mod+2')
+  expect(app.shows('id:monitor-play')).toBe(true)
+})
+test('rendering service and production controls fit the narrow workspace', async () => {
+  const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
+  await app.press('id:event-' + 'a'.repeat(24))
+  await app.waitFor('id:alerts')
+  await app.press('id:nav-broadcast')
+  await app.waitFor('id:camera-position')
+  await app.press('id:page-reactions')
+  await app.waitFor('id:render-service')
+  await app.waitFor('停止本机渲染')
+  await app.press('id:nav-onsite')
+  await app.waitFor('id:station-connect')
+})
+
+test('receipt routing needs a selected printer and supports problem filters', async () => {
+  const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
+  await app.press('id:event-' + 'a'.repeat(24))
+  await app.waitFor('id:alerts')
+  await app.press('id:nav-onsite')
+  await app.press('id:page-receipts')
+  await app.waitFor('id:dispatch-add')
+  await app.press('id:dispatch-add')
+  await app.press('id:dispatch-problem-1')
+  await app.press('id:dispatch-printer-Thermal')
+  await app.waitFor('已选')
+  await app.press('id:dispatch-save')
+  await app.waitFor('小票分单已保存')
+})

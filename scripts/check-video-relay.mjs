@@ -1,3 +1,4 @@
+import {streamFixture, command} from './desktop-surface-check.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
@@ -37,21 +38,50 @@ export async function testRelay(bin, origin, dir, freePort) {
     await start();
     process.env.HCB_RELAY_URL = url;
     process.env.HCB_RELAY_KEY = key;
-    return { start, stop, status };
+    return { start, stop, status, url };
+}
+
+// Only the liveness probe is public. Test with a clean browser context and
+// isolate a failed probe from the media connections in the rest of the suite.
+export async function verifyRelayPage(browser, relay, origin) {
+    const page = await browser.newPage();
+    const errors = [];
+    const requests = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('request', (req) => requests.push(new URL(req.url()).pathname));
+    try {
+        await page.goto(relay.url + '/');
+        const state = page.getByRole('status');
+        await page.locator('#state[data-state=ok]').waitFor();
+        assert.equal(await page.locator('aside a').getAttribute('href'), new URL('/manage/hcb-relay', origin).href);
+        for (const [width, colorScheme] of [[1440, 'light'], [375, 'dark']]) {
+            await page.emulateMedia({ colorScheme });
+            await page.setViewportSize({ width, height: 840 });
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            assert.ok(await state.isVisible());
+            if (process.env.HCB_UI_CAPTURE_DIR)
+                await page.screenshot({ path: resolve(process.env.HCB_UI_CAPTURE_DIR, 'relay-' + width + '.png'), fullPage: true });
+        }
+        await page.route(relay.url + '/healthz', (route) => route.abort(), { times: 1 });
+        const button = page.getByRole('button', { name: '重新检查' });
+        await button.click();
+        await page.locator('#state[data-state=down]').waitFor();
+        await button.click();
+        await page.locator('#state[data-state=ok]').waitFor();
+        assert.equal(await page.locator('#history [data-state=down]').count(), 1);
+        assert.ok(requests.every((path) => !path.startsWith('/v1/')));
+        assert.deepEqual(errors, []);
+        console.log('Relay Web: light, dark, public probes only, failure and recovery');
+    } finally {
+        await page.close();
+    }
 }
 
 export async function verifyFanout(relay, context, base, manage) {
     const extra = await context.newPage();
-    const playing = page => page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].some(v => v.videoWidth > 0 && v.currentTime > 0.1), null, { timeout: 30000 });
+    const playing = page => page.waitForFunction(() => [...document.querySelectorAll('figure video')].some(v => v.videoWidth > 0 && v.currentTime > 0.1), null, { timeout: 30000 });
     try {
-        await extra.goto(base + '/live/capture');
-        const row = extra.getByRole('table', { name: '采集设备列表' }).locator('tbody tr', { has: extra.locator('.manage-tag--ok') }).first();
-        await row.waitFor();
-        await extra.getByLabel('每组监考画面').selectOption('1');
-        await extra.getByRole('button', { name: '开始轮巡' }).click();
-        await extra.getByText(/第 1–1 路，共 1 路/).first().waitFor();
-        await extra.getByRole('button', { name: '下一组' }).click();
-        await extra.getByRole('button', { name: '停止轮巡' }).click();
+        await streamFixture(extra,base);
         await Promise.all([playing(manage), playing(extra)]);
         let stats = await relay.status();
         assert.equal(stats.publishers, 1);
@@ -70,7 +100,7 @@ export async function verifyFanout(relay, context, base, manage) {
         assert.equal(stats.publishers, 1);
         await Promise.all([playing(manage), playing(extra)]);
         await Promise.all([manage, extra].map(page => page.waitForFunction(() => {
-            const v = document.querySelector('.capture-grid video');
+            const v = document.querySelector('figure video');
             if (!v) return false;
             if (v.dataset.recoveryTime === undefined) v.dataset.recoveryTime = String(v.currentTime);
             return v.currentTime > Number(v.dataset.recoveryTime) + 0.2;
@@ -101,8 +131,8 @@ export async function verifyMonitorOnly(context, base) {
         });
         assert.equal(response.status(), 400);
         assert.match((await response.json()).error, /仅监考/);
-        await page.getByRole('button', { name: '开始轮巡' }).click();
-        await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].some(v => v.videoWidth && v.currentTime > 0));
+        await streamFixture(page,base);
+        await page.waitForFunction(() => [...document.querySelectorAll('figure video')].some(v => v.videoWidth && v.currentTime > 0));
         for (const [width, height] of [[1440, 1030], [390, 844]]) {
             await page.setViewportSize({ width, height });
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -113,6 +143,8 @@ export async function verifyMonitorOnly(context, base) {
         }
         const test = await context.request.post(base + '/live/capture/tests', { data: { operation: 'start', payload: '{}' } });
         assert.equal(test.status(), 403);
+        await page.goto(base + '/live/capture');
+        await page.locator('#capture-network summary').click();
         await page.getByLabel('仅监考，不录像、不公开直播').click();
         await page.getByText('禁止公开画面', { exact: true }).waitFor();
         assert.equal(await page.getByLabel('允许导播台和 OBS 使用采集画面').isChecked(), false);
@@ -309,15 +341,12 @@ export async function verifyMonitorGrid(browser, base, relay) {
         }
         assert.equal(ready, 20);
         const page = await ctx.newPage();
-        await page.goto(url);
-        await page.getByLabel('每组监考画面').selectOption('20');
-        await page.getByLabel('预览的画面').selectOption('webcam');
-        await page.getByRole('button', { name: '开始轮巡' }).click();
-        await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].filter(v => v.videoWidth && v.currentTime > 1).length === 20, null, { timeout: 45000 });
-        await page.getByRole('button', { name: '全屏监看' }).click();
+        await streamFixture(page,base,'webcam',20);
+        await page.waitForFunction(() => [...document.querySelectorAll('figure video')].filter(v => v.videoWidth && v.currentTime > 1).length === 20, null, { timeout: 45000 });
+        await page.evaluate(()=>document.body.requestFullscreen());
         await page.waitForFunction(() => !!document.fullscreenElement);
-        await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid video')].filter(v => v.videoWidth && v.currentTime > 3).length === 20);
-        const layout = await page.locator('.capture-preview').evaluateAll(nodes => {
+        await page.waitForFunction(() => [...document.querySelectorAll('figure video')].filter(v => v.videoWidth && v.currentTime > 3).length === 20);
+        const layout = await page.locator('figure').evaluateAll(nodes => {
             const all = nodes.map(n => n.getBoundingClientRect());
             return [new Set(all.map(r => r.x)).size, new Set(all.map(r => r.y)).size, all.every(r => r.right <= innerWidth && r.bottom <= innerHeight)];
         });
@@ -327,7 +356,7 @@ export async function verifyMonitorGrid(browser, base, relay) {
         assert.equal(counters.viewers, 20);
         if (process.env.HCB_UI_CAPTURE_DIR) await page.screenshot({ path: resolve(process.env.HCB_UI_CAPTURE_DIR, 'proctor-20.png') });
         await page.evaluate(() => document.exitFullscreen());
-        await page.getByRole('button', { name: '全部关闭' }).click();
+        await command(page,{feeds:[]});
         for (let i = 0; i < 40 && (await relay.status()).viewers; i++) await delay(200);
         assert.equal((await relay.status()).publishers, 0);
         console.log('20 browser devices with two sources each, 20 distinct decoded feeds on a 5 × 4 display, zero leaked publishers');

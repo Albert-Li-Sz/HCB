@@ -319,7 +319,9 @@ export class CaptureRecorder {
                     }
                 }
             }
-            const expired = evictedSegments(rows, this.now(), new Set(jobs.filter((j) => j.rid).map((j) => j.segment)), archiveLimit(this.settings?.archive, this.quota));
+            // Keep queued test segments until their upload finishes; archive eviction stays bounded by the cap.
+            const protectedIds = new Set(jobs.filter((j) => j.rid || rows.some((row) => row.id === j.segment && row.kind === 'test')).map((j) => j.segment));
+            const expired = evictedSegments(rows, this.now(), protectedIds, archiveLimit(this.settings?.archive, this.quota));
             for (const row of expired) {
                 const entries = [['segments', row.id], ['blobs', row.id], ...jobs.filter((j) => j.segment === row.id).map((j) => ['jobs', j.id])];
                 if (row.kind === 'archive') entries.push(this.gap(row, 'evicted'));

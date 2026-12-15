@@ -12,7 +12,10 @@ import (
 
 var version = "dev"
 
-const usage = `submit 文件 [-p 题号] [-l 语言] [--tid 比赛编号]
+const usage = `HCB Agent · 机位与命令行提交
+hcb-agent start [--tid 比赛编号]
+submit login [--tid 比赛编号] | submit logout
+submit 文件 [-p 题号] [-l 语言] [--tid 比赛编号]
 submit print 文件 [--tid 比赛编号]
 submit info | submit status [--tid 比赛编号]
 submit install [--server 比赛站点地址] [--dir 安装目录]`
@@ -25,7 +28,7 @@ func parseArgs(args []string) (options, error) {
 		return o, errors.New(usage)
 	}
 	switch args[0] {
-	case "info", "status", "print", "install":
+	case "info", "status", "print", "install", "start", "login", "logout":
 		o.action = args[0]
 		args = args[1:]
 	case "help", "-h", "--help":
@@ -86,6 +89,9 @@ func sourceFile(name string) (string, error) {
 }
 
 func run(args []string, out io.Writer) error {
+	if len(args) == 0 && strings.HasPrefix(filepath.Base(os.Args[0]), "hcb-agent") {
+		args = []string{"start"}
+	}
 	o, err := parseArgs(args)
 	if err != nil {
 		return err
@@ -106,6 +112,9 @@ func run(args []string, out io.Writer) error {
 		return install(base, o.dir, out)
 	}
 	api := newClient(base)
+	if o.action == "start" || o.action == "login" || o.action == "logout" {
+		return runAgent(api, o, out)
+	}
 	if o.action == "status" {
 		var result records
 		if err := api.request("status", o.tid, nil, &result); err != nil {

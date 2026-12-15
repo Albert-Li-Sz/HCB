@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 import { enabled } from './contest-features';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +11,6 @@ import { ManageError } from './manage/users';
 import { timeZone } from './time-zone';
 import { seatOf } from './print';
 import { resolverCodeBase } from './resolver-data';
-import { createSeatStore } from './seat-store';
 import { toScriptJson } from './settings';
 import { describeTeam, isTeamEntry, loadSeats, memberIds, type TeamEntry } from './teams';
 
@@ -33,7 +33,7 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
     const collection = applyIpCollection(ctx, links, codeBase);
     const records = ctx.db.collection('xcpcio.presence');
     const raw = (name: string): any => ctx.db.collection(name as never);
-    const seats = createSeatStore(ctx);
+
     ctx.on('app/started', async () => {
         await records.createIndex({ contest: 1 }).catch(() => null);
     });
@@ -152,21 +152,29 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
             .project<TeamEntry & { attend?: number }>({ uid: 1, members: 1, displayName: 1, attend: 1 }).toArray()).filter((entry) => !!entry.attend);
         const members = memberIds(tdoc, entries);
         const uids = [...entries.map((entry) => entry.uid), ...members];
-        const [users, seatMap, docs, mapped] = await Promise.all([
+        const venueRead = ctx.db.collection('hcb.venues').findOne({ _id: contestKey(tdoc) }, { projection: { seats: 1 } });
+        const [users, seatMap, docs, venue, machines] = await Promise.all([
             UserModel.getList(tdoc.domainId, uids),
-            loadSeats(ctx.db, uids),
+            loadSeats(ctx.db, uids, tdoc, venueRead.then(doc => doc?.seats ?? [])),
             records.find({ contest: contestKey(tdoc) }).toArray(),
-            seats.ipOwners(uids.filter((uid) => uid > 0)),
+            venueRead,
+            ctx.db.collection('hcb.machines').find({ key: contestKey(tdoc) }).toArray(),
         ]);
+        const assigned = new Map(venue?.seats.map(s => [s.uid,s]));
+        const active = new Map(machines.map(m => [m.team,m]));
         const seatOfTeam = new Map(entries.map((entry) => [entry.uid, seatOf(seatMap, entry.uid, isTeamEntry(entry) ? entry.members : [])]));
         const capture = await captureStatus(tdoc, seatOfTeam, now);
         const list: PresenceTeam[] = entries.flatMap((entry) => {
             const team = describeTeam(entry, users, false);
             if (!team) return [];
             const accounts = [entry.uid, ...isTeamEntry(entry) ? entry.members : []];
+            const device = active.get(entry.uid);
+            const seat = assigned.get(device?.uid || entry.uid) || accounts.map(uid => assigned.get(uid)).find(Boolean);
             return [{
-                uid: entry.uid, name: team.name, seat: seatOfTeam.get(entry.uid) || '', members: team.members || [],
-                mapped: [...new Set(accounts.flatMap((uid) => mapped.get(uid) || []))],
+                room: seat?.room, zone: seat?.zone, host: device?.host || seat?.host,
+                agentOnline: !!device?.agentSeen && now - +device.agentSeen < 45000,
+                uid: entry.uid, name: team.name, seat: seat?.seat || seatOfTeam.get(entry.uid) || '', members: team.members || [],
+                mapped: seat?.ip ? [seat.ip] : [],
                 capture: capture ? capture.get(entry.uid) ?? 'disconnected' : null,
             }];
         });
@@ -182,7 +190,7 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
             const tdoc = await ContestModel.get(domainId, tid);
             if (!tdoc) throw new NotFoundError('Contest not found');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             if (tdoc.rule !== 'acm') throw new NotFoundError('机位监控仅支持 ACM 比赛');
             this.tdoc = tdoc;
         }
@@ -197,13 +205,13 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
                 runtimeJson: toScriptJson({
                     dataUrl: `${base}/presence/data`, settingsUrl: `${base}/presence`, collect: await collection.summary(this.tdoc), timeZone: timeZone(), contestUrl: base, title: this.tdoc.title,
                     // 座位与 IP (system administrators): where seats and IP login are fixed.
-                    seatsUrl: this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) ? '/manage/xcpcio-users#seats' : null,
+                    seatsUrl: this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) ? contestBase(this.tdoc) + '/workstations' : null,
                     beginAt: this.tdoc.beginAt, endAt: this.tdoc.endAt, refreshMs: 5000,
                 }),
             };
         }
 
-        @param('enabled', (value: unknown) => Types.Boolean[0](value))
+        @param('enabled', [Types.Boolean[0], () => true])
         @param('networks', Types.String, true)
         async post(_domainId: string, enabled: boolean, networks = '') {
             try { this.response.body = await collection.save(this.tdoc, enabled, networks); }
@@ -236,5 +244,5 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
     ctx.Route('contest_xcpcio_presence', '/contest/:tid/presence', PresenceHandler);
     ctx.Route('contest_xcpcio_presence_data', '/contest/:tid/presence/data', PresenceDataHandler);
     ctx.Route('contest_xcpcio_presence_beat', '/contest/:tid/presence/beat', BeatHandler);
-    ctx.i18n.load('zh', { contest_xcpcio_presence: '机位签到与监控' });
+    ctx.i18n.load('zh', { contest_xcpcio_presence: '机位监控' });
 }

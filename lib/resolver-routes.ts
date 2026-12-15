@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 import { enabled, profileOf } from './contest-features';
 import { ResolverOpenings } from './resolver-opening';
 import { schoolLogos } from './school-logos';
@@ -95,10 +96,10 @@ export function applyResolver(ctx: Context, dependencies: {
             if (!tdoc) throw new NotFoundError('Contest not found');
             if (!this.user._id) throw new ResolverError('请登录比赛管理账号', 403);
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             if (tdoc.rule !== 'acm') throw new ResolverError('滚榜仅支持 ACM 比赛');
             this.tdoc = tdoc;
-            this.scope = { domainId: this.domain._id, contestId: String(tdoc.docId), ownerId: this.user._id };
+            this.scope = { domainId: this.domain._id, contestId: String(tdoc.docId), ownerId: isDesk(this, tdoc) ? 0 : this.user._id };
             this.base = `/d/${encodeURIComponent(this.domain._id)}/contest/${tdoc.docId}/resolver`;
             if (sid) this.resolverSession = this.openingPlayer
                 ? await sessions.header(this.scope, sid) : await sessions.get(this.scope, sid, this.deletingSession);

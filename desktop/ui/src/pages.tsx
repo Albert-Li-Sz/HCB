@@ -1,11 +1,29 @@
 import { Clipboard, computed, Scroll, Text, View } from 'nsh'
 import { Dialog } from 'nsh/base'
 import { Icon } from 'nsh-icon'
-import { ArrowRight, CalendarDays, Link2, ChevronRight } from 'nsh-icon-lucide'
-import { Btn, body, Chip, fill, H2, Panel, row, Small, tint } from './kit'
+import {
+  ArrowRight,
+  CalendarDays,
+  Link2,
+  ChevronRight,
+  ChartColumn,
+  Clock3,
+  Users,
+  Send,
+  CircleCheck,
+  Activity,
+  MonitorPlay,
+  PackageCheck,
+  Printer,
+  Settings2,
+  TriangleAlert,
+  Bell,
+  ListChecks,
+} from 'nsh-icon-lucide'
+import { Btn, body, Chip, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
 import { Field, Head, Line, Note, Pager, Pick, Stats, type Props } from './parts'
 import { Connect, Toggle } from './home'
-import { groupFor, defaultKeys, destinations, rebindKeys, type Page } from './navigation'
+import { groupFor, defaultKeys, destinations, needs, rebindKeys, type Page } from './navigation'
 import { mod } from './dialogs'
 import { clock, payload, rows, type Desk, type RecordData } from './workspace'
 import { Ranking, Rolling } from './ranking'
@@ -51,7 +69,14 @@ export function Confirm(props: Props) {
     <Dialog
       open
       class="bg-card border border-border"
-      style={{ width: 455, alignSelf: 'center', marginVertical: 'auto', padding: 22, gap: 16, borderRadius: 14 }}
+      style={{
+        width: 455,
+        alignSelf: 'center',
+        marginVertical: 'auto',
+        padding: 22,
+        gap: 16,
+        borderRadius: 14,
+      }}
       backdropStyle={{ backgroundColor: '#00000055' }}
       onOpenChange={(e) => {
         if (!e.open) d.decision.set(null)
@@ -137,7 +162,7 @@ function Connection(props: Props) {
               press={() =>
                 d.question(
                   '断开 Hydro 连接',
-                  '将关闭本机比赛输出窗口并撤销赛事授权。独立的打印服务继续运行。',
+                  '本机会停止打印、小票和渲染，并关闭输出窗口。其他已登录的电脑不受影响。',
                   () => void d.disconnect(),
                 )
               }
@@ -151,8 +176,11 @@ function Connection(props: Props) {
       </Panel>
       <H2>本机打印服务</H2>
       <Panel>
-        <Line title={s.view().name || '未配对工作站'} hint={s.view().host || '打印使用独立的配对码。'}>
-          <Btn label={s.view().connected ? '打印机管理' : '前往配对'} press={() => s.go('devices')} />
+        <Line
+          title={s.view().name || '未配对工作站'}
+          hint={s.view().host || '选择已获授权的比赛后，在本机接入打印服务。'}
+        >
+          <Btn label={s.view().connected ? '打印机管理' : '接入设备'} press={() => s.go('devices')} />
         </Line>
       </Panel>
     </View>
@@ -161,47 +189,63 @@ function Connection(props: Props) {
 function Events(props: Props) {
   const s = props.s
   const d = s.d
+  const matches = computed(() =>
+    d.list().filter((v) => (v.title + v.id).toLowerCase().includes(s.query().trim().toLowerCase())),
+  )
   return (
     <View style={{ gap: 14 }}>
       <Head title="比赛列表" hint={d.user() + ' · ' + d.base() + ' · 有权限管理的 ACM 比赛'}>
         <Btn label="管理授权" press={() => s.go('services')} />
       </Head>
       <View style={row}>
-        <Field id="find-contest" value={s.query()} set={(v) => s.query.set(v)} hint="搜索本页的比赛名称或编号" />
+        <Field
+          id="find-contest"
+          value={s.query()}
+          set={(v) => s.query.set(v)}
+          hint="搜索本页的比赛名称或编号"
+        />
       </View>
       <If when={!d.loading() && !d.list().length}>
         <Note text="没有找到可管理的比赛，请确认账号和域。" />
       </If>
-      <Panel>
-        <Each
-          of={d.list().filter((v) => (v.title + v.id).toLowerCase().includes(s.query().trim().toLowerCase()))}
-          key={(v) => v.id}
-        >
-          {(v) => (
-            <Line
-              title={v().title}
-              hint={clock(v().beginAt) + '  —  ' + clock(v().endAt) + '    ·    ' + (v().count ?? 0) + ' 支队伍'}
-            >
-              <Chip
-                label={
-                  Date.now() < +new Date(v().beginAt)
-                    ? '未开始'
-                    : Date.now() > +new Date(v().endAt)
-                      ? '已结束'
-                      : '进行中'
+      <If when={!d.loading() && d.list().length > 0 && matches().length === 0}>
+        <View style={{ padding: 32, gap: 14, alignItems: 'center' }}>
+          <Icon icon={CalendarDays} size={28} class="text-muted-foreground" />
+          <H2>本页没有匹配的比赛</H2>
+          <Btn id="clear-contest" label="清除搜索" press={() => s.query.set('')} />
+        </View>
+      </If>
+      <If when={matches().length > 0}>
+        <Panel>
+          <Each of={matches()} key={(v) => v.id}>
+            {(v) => (
+              <Line
+                title={v().title}
+                hint={
+                  clock(v().beginAt) + '  —  ' + clock(v().endAt) + '    ·    ' + (v().count ?? 0) + ' 支队伍'
                 }
-                ok={Date.now() >= +new Date(v().beginAt) && Date.now() <= +new Date(v().endAt)}
-              />
-              <Btn
-                id={'event-' + v().id}
-                label={v().id === d.owner() ? '当前比赛' : '进入'}
-                icon={ChevronRight}
-                press={() => d.select(v())}
-              />
-            </Line>
-          )}
-        </Each>
-      </Panel>
+              >
+                <Chip
+                  label={
+                    Date.now() < +new Date(v().beginAt)
+                      ? '未开始'
+                      : Date.now() > +new Date(v().endAt)
+                        ? '已结束'
+                        : '进行中'
+                  }
+                  ok={Date.now() >= +new Date(v().beginAt) && Date.now() <= +new Date(v().endAt)}
+                />
+                <Btn
+                  id={'event-' + v().id}
+                  label={v().id === d.owner() ? '当前比赛' : '进入'}
+                  icon={ChevronRight}
+                  press={() => d.select(v())}
+                />
+              </Line>
+            )}
+          </Each>
+        </Panel>
+      </If>
       <If when={d.more() || d.index() > 1}>
         <Pager
           at={d.index()}
@@ -264,73 +308,173 @@ export function checks(d: Desk) {
     )
   }
   if (v.contest && Date.now() > +new Date(v.contest.endAt))
-    add('赛后成绩快照', h.snapshots ? !!h.snapshots.afterEnd : undefined, (h.snapshots?.afterEnd ?? 0) + ' 份')
+    add(
+      '赛后成绩快照',
+      h.snapshots ? !!h.snapshots.afterEnd : undefined,
+      (h.snapshots?.afterEnd ?? 0) + ' 份',
+    )
   return values
 }
+const shortcuts: [Page, string, string][] = [
+  ['ranking', '实时榜单', ChartColumn],
+  ['screens', '查看大屏', MonitorPlay],
+  ['monitor', '评测监控', Activity],
+  ['balloons', '气球配送', PackageCheck],
+]
+const targets: Record<string, Page> = {
+  参赛名单: 'presence',
+  机位分配: 'presence',
+  评测机: 'monitor',
+  大屏: 'screens',
+  采集设备: 'watch',
+  打印机: 'devices',
+  评测与暂缓: 'jury',
+  录像连续性: 'replay',
+  存储测试: 'storage',
+  留档容量: 'storage',
+  赛后成绩快照: 'exports',
+}
+
 function Summary(props: Props) {
   const s = props.s
   const d = s.d,
     v = d.data,
     h = d.health,
-    alerts = computed(() => checks(d).filter((x) => x[2]))
-  const view = computed(() => (s.area() === 'alerts' ? alerts() : checks(d)))
+    all = computed(() => checks(d)),
+    alerts = computed(() => all().filter((x) => x[2]))
+  const available = (page: Page) => !!page && d.allowed(page) && (!needs[page] || d.feature(needs[page]!))
+  const links = computed(() => shortcuts.filter(([page]) => available(page)))
+  const view = computed(() => {
+    if (s.area() === 'alerts') return alerts()
+    if (s.area() === 'equipment')
+      return all().filter(([name]) =>
+        ['评测机', '大屏', '采集设备', '打印机', '存储测试', '留档容量'].includes(name),
+      )
+    return [...alerts(), ...all().filter((x) => !x[2])]
+  })
+  const compact = () => s.area() === 'home'
+  const percent = () => Math.round((100 * (all().length - alerts().length)) / Math.max(1, all().length))
   return (
     <View style={{ gap: 16 }}>
       <Head
         title={d.contest()?.title || '赛事总览'}
         hint={clock(d.contest()?.beginAt || '') + '  —  ' + clock(d.contest()?.endAt || '')}
       >
-        <Btn
-          id="alerts"
-          label={'需关注  ' + alerts().length}
-          danger={!!alerts().length}
-          press={() => s.go('alerts')}
-        />
-        <Btn primary label="现场控制" press={() => s.go('control')} />
+        <If when={d.allowed('alerts') && s.area() !== 'alerts'}>
+          <Btn id="alerts" icon={Bell} label={'需关注  ' + alerts().length} press={() => s.go('alerts')} />
+        </If>
+        <If when={d.allowed('control')}>
+          <Btn primary icon={Settings2} label="现场控制" press={() => s.go('control')} />
+        </If>
       </Head>
-      <If when={s.area() === 'home'}>
+      <If when={compact()}>
         <Stats
           items={[
-            ['参赛队伍', v().teams ?? h().roster?.count],
-            ['累计提交', v().submissions],
-            ['已通过', v().accepted],
-            ['待评测', v().pending ?? h().review?.pending],
+            ['参赛队伍', v().teams ?? h().roster?.count, Users],
+            ['累计提交', v().submissions, Send],
+            ['已通过', v().accepted, CircleCheck],
+            ['待评测', v().pending ?? h().review?.pending, Clock3],
           ]}
         />
-        <View style={row}>
-          <Btn wide label="实时榜单" press={() => s.go('ranking')} />
-          <Btn wide label="查看大屏" press={() => s.go('screens')} />
-          <Btn wide label="评测监控" press={() => s.go('monitor')} />
-          <Btn wide label="气球配送" press={() => s.go('balloons')} />
+        <If when={links().length}>
+          <View style={row}>
+            <Each of={links()} key={(link) => link[0]}>
+              {(link) => <Btn wide label={link()[1]} icon={link()[2]} press={() => s.go(link()[0])} />}
+            </Each>
+          </View>
+        </If>
+      </If>
+      <View style={{ flexDirection: 'row', gap: 16, alignItems: 'flex-start' }}>
+        <View style={{ ...fill, gap: 10 }}>
+          <View style={row}>
+            <Icon icon={ListChecks} size={17} class="text-secondary-foreground" />
+            <H2>{s.area() === 'alerts' ? '异常告警' : s.area() === 'equipment' ? '联网设备' : '比赛检查'}</H2>
+            <Small>{view().length + ' 项'}</Small>
+          </View>
+          <If when={!view().length}>
+            <Note text={s.area() === 'equipment' ? '暂无设备信息。' : '本次检查未发现异常。'} />
+          </If>
+          <If when={view().length}>
+            <Panel>
+              <Each of={view()} key={(x) => x[0]}>
+                {(x) => (
+                  <View
+                    class={'border-b border-border ' + (available(targets[x()[0]]) ? hover : '')}
+                    style={{ ...row, paddingHorizontal: 14, minHeight: 44, paddingVertical: 8 }}
+                    role={available(targets[x()[0]]) ? 'button' : undefined}
+                    focusable={available(targets[x()[0]])}
+                    testID={'inspect-' + targets[x()[0]] + '-' + x()[0]}
+                    accessibilityLabel={x()[0] + '，' + x()[1] + (x()[2] ? '，需核对' : '，正常')}
+                    onPress={available(targets[x()[0]]) ? () => s.go(targets[x()[0]]) : undefined}
+                  >
+                    <Text class="text-foreground" style={{ ...body, ...fill }}>
+                      {x()[0]}
+                    </Text>
+                    <Small>{x()[1]}</Small>
+                    <Chip label={x()[2] ? '需核对' : '正常'} amber={x()[2]} ok={!x()[2]} />
+                    <View style={{ width: 15 }}>
+                      <If when={available(targets[x()[0]])}>
+                        <Icon icon={ChevronRight} size={15} class="text-secondary-foreground" />
+                      </If>
+                    </View>
+                  </View>
+                )}
+              </Each>
+            </Panel>
+          </If>
         </View>
-      </If>
-      <If when={s.area() === 'home' || s.area() === 'equipment'}>
-        <Panel>
-          <Line
-            title={s.view().name || '本机打印工作站'}
-            hint={s.status() + '  ·  ' + s.view().devices.length + ' 台设备'}
-          >
-            <If when={s.view().connected}>
-              <Toggle s={s} />
+        <If when={compact()}>
+          <View style={{ width: '31%', gap: 10 }}>
+            <H2>现场状态</H2>
+            <Panel>
+              <View style={{ gap: 12, padding: 14 }}>
+                <View style={row}>
+                  <Icon
+                    icon={alerts().length ? TriangleAlert : CircleCheck}
+                    class="text-secondary-foreground"
+                    size={17}
+                  />
+                  <H2>{all().length - alerts().length + ' / ' + all().length + ' 项正常'}</H2>
+                </View>
+                <View style={{ height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: warn() }}>
+                  <View
+                    style={{ height: 6, width: (percent() + '%') as `${number}%`, backgroundColor: good() }}
+                  />
+                </View>
+                <Text class="text-secondary-foreground" style={{ fontSize: 12, lineHeight: 19 }}>
+                  {alerts().length
+                    ? '优先核对' +
+                      alerts()
+                        .map((x) => x[0])
+                        .join('、') +
+                      '。'
+                    : '本次检查未发现异常。'}
+                </Text>
+              </View>
+            </Panel>
+            <If when={d.allowed('devices')}>
+              <Panel>
+                <View style={{ padding: 14, gap: 10 }}>
+                  <View style={row}>
+                    <Icon icon={Printer} size={16} class="text-secondary-foreground" />
+                    <View style={fill}>
+                      <H2>{s.view().name || '本机打印工作站'}</H2>
+                    </View>
+                  </View>
+                  <Small>{s.status() + '  ·  ' + s.view().devices.length + ' 台设备'}</Small>
+                  <If when={s.view().connected}>
+                    <Toggle s={s} />
+                  </If>
+                  <Btn
+                    label={s.view().connected ? '管理打印机' : '接入打印机'}
+                    press={() => s.go('devices')}
+                  />
+                </View>
+              </Panel>
             </If>
-            <Btn label="管理" press={() => s.go('devices')} />
-          </Line>
-        </Panel>
-      </If>
-      <H2>{s.area() === 'alerts' ? '异常告警' : s.area() === 'equipment' ? '联网设备' : '比赛检查'}</H2>
-      <If when={!view().length}>
-        <Note text="本次检查未发现异常。" />
-      </If>
-      <Panel>
-        <Each of={view()} key={(x) => x[0]}>
-          {(x) => (
-            <Line title={x()[0]}>
-              <Small>{x()[1]}</Small>
-              <Chip label={x()[2] ? '需核对' : '正常'} amber={x()[2]} ok={!x()[2]} />
-            </Line>
-          )}
-        </Each>
-      </Panel>
+          </View>
+        </If>
+      </View>
     </View>
   )
 }
@@ -404,7 +548,9 @@ function Control(props: Props) {
             danger
             label="手动解封"
             disabled={
-              !v().contest?.lockAt || !!v().contest?.unlocked || Date.now() < +new Date(d.contest()?.endAt || '')
+              !v().contest?.lockAt ||
+              !!v().contest?.unlocked ||
+              Date.now() < +new Date(d.contest()?.endAt || '')
             }
             press={() =>
               d.question(
@@ -528,9 +674,11 @@ export function NativePage(props: Props) {
         </If>
         <If when={mode() === 'blocked'}>
           <Note text="这场比赛尚未启用此功能。请在现场控制中检查预设和授权。" />
-          <View style={row}>
-            <Btn label="现场控制" press={() => s.go('control')} />
-          </View>
+          <If when={d.allowed('control')}>
+            <View style={row}>
+              <Btn label="现场控制" press={() => s.go('control')} />
+            </View>
+          </If>
         </If>
         <If when={mode() === 'data' && !d.updated() && d.loading()}>
           <Small>正在读取比赛数据…</Small>

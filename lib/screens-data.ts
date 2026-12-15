@@ -7,6 +7,7 @@ import type { BoardData } from './board';
 import { resolverAssetBase } from './resolver-data';
 import { computeCells, normalizeContest } from '../resolver/server/lib/engine.js';
 import { memoryLimitMb, timeLimitMs } from './ccs/source';
+import { compareSubmissions } from './submission-order';
 
 export const screenTypes = [
     'scoreboard', 'leaders', 'tiles', 'first-solves', 'queue', 'clock', 'countdown', 'message', 'resolver',
@@ -301,7 +302,7 @@ export function screenData(data: BoardData, members: Set<string> | null, context
     const visible = [...new Map(data.submissions.map((record) => [record.submission_id, record])).values()]
         .filter((record) => ids.has(record.team_id) && record.timestamp >= 0 && record.timestamp < durationMs
             && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problems.length)
-        .sort((a, b) => a.timestamp - b.timestamp || a.submission_id.localeCompare(b.submission_id))
+        .sort(compareSubmissions)
         .map((record) => frozen && record.timestamp > durationMs - freezeMs ? { ...record, status: 'FROZEN' } : record);
     const submissions = visible.map((record) => {
             // The board already shows post-freeze results as FROZEN; they stay pending here.

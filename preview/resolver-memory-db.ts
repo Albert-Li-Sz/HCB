@@ -30,7 +30,13 @@ export function previewDatabase() {
                 condition && typeof condition === 'object' && item && typeof item === 'object' && matches(item, condition))));
         }
     };
-    const comparable = (value: unknown) => (value instanceof Date ? value.getTime() : value as any);
+    // Preview collections store textual ids. A Hydro handler may query those
+    // same ids through a BSON ObjectId in an $in list.
+    const comparable = (value: unknown) => {
+        if (value instanceof Date) return value.getTime();
+        if (value && typeof value === 'object' && value.constructor?.name === 'ObjectId') return String(value);
+        return value as any;
+    };
     const operators: Record<string, (actual: any, expected: any) => boolean> = {
         $exists: (actual, expected) => (actual !== undefined) === expected,
         $lt: (actual, expected) => actual !== undefined && comparable(actual) < comparable(expected),

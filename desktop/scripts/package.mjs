@@ -17,6 +17,21 @@ if (!['windows', 'macos'].includes(platform) || !arch || (platform === 'windows'
 const { version, name } = config
 const stem = 'HCB-Desktop-' + version + '-' + platform + '-' + (arch === 'arm64' ? 'aarch64' : arch)
 const bundled = buildWorker()
+const renderer = 'hcb-renderer' + (platform === 'windows' ? '.exe' : '')
+const rendererPath = path.join(desktop, 'build', 'worker', renderer)
+const localPython = path.join(
+  desktop,
+  '.tooling',
+  'renderer',
+  platform === 'windows' ? 'Scripts/python.exe' : 'bin/python',
+)
+const upstream = path.join(desktop, '.tooling', 'reactions-upstream')
+run(process.env.HCB_PYTHON || (existsSync(localPython) ? localPython : 'python3'), [
+  '../media-worker/package.py',
+  '--output',
+  path.dirname(rendererPath),
+  ...(existsSync(upstream) ? ['--checkout', upstream] : []),
+])
 const packaging = path.join(desktop, 'packaging')
 const stage = path.join(desktop, 'build', 'staging', platform + '-' + arch)
 rmSync(stage, { recursive: true, force: true })
@@ -38,11 +53,14 @@ function mac() {
   const app = path.join(out, bundle)
   const bin = path.join(app, 'Contents', 'MacOS', worker)
   copyFileSync(bundled, bin)
-  for (const file of [bin, app]) run('codesign', ['--force', '--sign', '-', '--timestamp=none', file])
+  const renderBin = path.join(path.dirname(bin), renderer)
+  copyFileSync(rendererPath, renderBin)
+  for (const file of [bin, renderBin, app]) run('codesign', ['--force', '--sign', '-', '--timestamp=none', file])
   run('codesign', ['--verify', '--strict', '--deep', app])
   const archive = path.join(dist, stem + '.tar.gz')
   run('tar', ['-czf', archive, '-C', out, bundle], desktop, { env: { ...process.env, COPYFILE_DISABLE: '1' } })
-  if (!read('tar', ['-tzf', archive]).includes('/MacOS/' + worker)) throw Error('Missing print worker')
+  const files = read('tar', ['-tzf', archive])
+  for (const file of [worker, renderer]) if (!files.includes('/MacOS/' + file)) throw Error('Missing ' + file)
   const payload = dirs(path.join(stage, 'payload'))
   run('ditto', [app, path.join(payload, bundle)])
   symlinkSync('/Applications', path.join(payload, 'Applications'))
@@ -55,7 +73,10 @@ function mac() {
     const installed = path.join(mount, bundle)
     run('codesign', ['--verify', '--deep', '--strict', installed])
     if (readlinkSync(path.join(mount, 'Applications')) !== '/Applications') throw Error('Invalid drop target')
-    if (sha(path.join(installed, 'Contents', 'MacOS', worker)) !== sha(bin)) throw Error('Unexpected worker in DMG')
+    for (const file of [bin, renderBin]) {
+      if (sha(path.join(installed, 'Contents', 'MacOS', path.basename(file))) !== sha(file))
+        throw Error('Unexpected worker in DMG')
+    }
   } finally {
     run('hdiutil', ['detach', mount])
   }
@@ -71,9 +92,11 @@ function windows() {
   const runner = readdirSync(app).find((f) => f.toLowerCase().endsWith('.exe'))
   if (!runner) throw Error('Missing native runner')
   copyFileSync(bundled, path.join(app, worker))
+  copyFileSync(rendererPath, path.join(app, renderer))
   const archive = path.join(dist, stem + '.zip')
   run('tar.exe', ['-a', '-cf', archive, '-C', out, directory.name])
-  if (!read('tar.exe', ['-tf', archive]).includes(worker)) throw Error('Missing print worker')
+  const files = read('tar.exe', ['-tf', archive])
+  for (const file of [worker, renderer]) if (!files.includes(file)) throw Error('Missing ' + file)
   const defaultIscc = path.join(
     process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
     'Inno Setup 6',

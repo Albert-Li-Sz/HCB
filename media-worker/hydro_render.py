@@ -61,6 +61,8 @@ def download(base, url, dest, limit=20 * 1024 * 1024, secret=""):
         tail,
     )
     headers = {"Authorization": "Bearer " + secret} if secret and protected else {}
+    if secret and protected and origin.path.endswith("/reactions/desktop"):
+        headers = {"X-HCB-Desktop": secret}
     for attempt in range(3):
         current_url = resolved
         current_headers = dict(headers)
@@ -526,6 +528,7 @@ def render(
     codecs = {
         "cpu": ["libx264", "-crf", "22", "-preset", "veryfast"],
         "apple": ["h264_videotoolbox", "-q:v", "65"],
+        "amd": ["h264_amf", "-quality", "balanced"],
         "nvidia": ["h264_nvenc", "-cq", "26", "-rc", "vbr", "-b:v", "0"],
         "qsv": ["h264_qsv", "-global_quality", "24"],
     }

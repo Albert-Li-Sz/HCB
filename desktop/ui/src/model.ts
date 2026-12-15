@@ -171,9 +171,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.3.0'
+      return shellInfo().version || '0.4.0'
     } catch {
-      return '0.3.0'
+      return '0.4.0'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -212,8 +212,14 @@ export function createStore(
     target.set(name)
     modal.set(popup)
   }
-  const d = workspace(network, area, (next) => go(next), say)
+  const d = workspace(network, area, (next) => go(next), say, async () => {
+    if (view().connected && !view().demo && !suspended) {
+      await send('pause')
+      if(!await send('disconnect')) throw Error('请在本机打印服务中确认停止接单')
+    }
+  })
   function go(next: Area, by: Filter = 'all') {
+    if (!d.allowed(next)) { say('当前账号未获此岗位权限'); return }
     if (d.busy()) {
       say('请等待当前操作完成')
       return
@@ -255,15 +261,15 @@ export function createStore(
       offline.set(false)
       lastResponse = response
       view.set(next)
-      if (previous.connected !== next.connected || previous.demo !== next.demo) go('home')
+      if (!d.user() && (previous.connected !== next.connected || previous.demo !== next.demo)) go('home')
       if (action === 'stopForUpgrade' || action === 'stop') suspended = true
       if (action === 'restart') suspended = false
       if (action === 'stop') {
-        if (d.base()) await d.disconnect()
+        if (d.base()) await d.disconnect('',true)
         Application.quit()
       }
       const messages: Partial<Record<Action, string>> = {
-        pair: '配对成功，已暂停接单。请在 Hydro 中启用设备。',
+        pair: '已接入，请选择设备用途并试打后开始接单。',
         pause: '已暂停领取新任务',
         resume: '开始接单',
         refresh: '设备状态已刷新',
@@ -388,7 +394,7 @@ export function createStore(
       return
     }
     stage.set('installing')
-    if (d.base()) await d.disconnect()
+    if (d.base()) await d.disconnect('',true)
     if (!(await send('stopForUpgrade'))) {
       stage.set('downloaded')
       return

@@ -1,24 +1,57 @@
 {% set page_name = 'manage_hcb_relay' %}
 {% extends "manage_base.html" %}
+{% macro stats(items) %}
+<dl class="relay-metrics">
+  {% for item in items %}<div><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>{% endfor %}
+</dl>
+{% endmacro %}
 {% block manage_content %}
-<div class="section">
-  <div class="section__header"><h1 class="section__title">HCB 视频中转</h1></div>
-  <div class="section__body typo">
-    {% if online %}
-      <p><strong>已连接</strong> · 所有比赛的实时视频都经过 Relay，录像仍需在每场比赛中单独授权。</p>
-    {% elif enabled %}
-      <p role="alert"><strong>连接异常</strong> · 正在等待 Relay 恢复，不会切换成直连。请检查中转服务或重新配对。</p>
-    {% else %}
-      <p><strong>未接入</strong> · 直播和监考可以直连。开启全程录像、Reaction 或试录前请先连接 Relay。</p>
-    {% endif %}
-    {% if error %}<p role="alert" class="text-red">{{ error|escape }}</p>{% endif %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-manage.css">
+<div id="hydro-resolver-config" class="xcpcio-manage hcb-relay">
+  <section class="section visible">
+    <div class="section__header">
+      <h1 class="section__title">HCB 视频中转</h1>
+      <a class="button rounded" href="{{ url('manage_hcb_relay') }}">刷新状态</a>
+    </div>
+    <div class="section__body">
+      {% if online %}
+        <p class="relay-state relay-ok"><strong>已连接</strong>全站实时视频经过 Relay。每场比赛需要单独授权录像。</p>
+        {{ stats(metrics.streams) }}
+        <p class="supplementary">连接数按当前会话统计。累计流量从本次中转服务启动时算起。</p>
+      {% elif enabled %}
+        <p role="alert" class="relay-state relay-error"><strong>连接异常</strong>正在等待 Relay 恢复，不会切换成直连。请检查中转服务或重新配对。</p>
+      {% else %}
+        <p class="relay-state"><strong>未接入</strong>直播和监考可以直连。开启全程录像、Reaction 或试录前请先连接 Relay。</p>
+      {% endif %}
+    </div>
+  </section>
+  {% if online %}
+  <section class="section visible">
+    <div class="section__header"><h2 class="section__title">录像存储</h2></div>
+    <div class="section__body">
+      {% if metrics.low %}<p role="alert" class="relay-state relay-error">磁盘剩余空间已达到预留阈值，请先释放空间再录制。</p>{% endif %}
+      {{ stats(metrics.storage) }}
+      {% if metrics.remote.length %}
+        <p>远端复制</p>
+        {{ stats(metrics.remote) }}
+      {% else %}
+        <p class="supplementary">当前仅保存在中转服务器本地，未配置远端复制。</p>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+  <section class="section visible">
+    <div class="section__header"><h2 class="section__title">{% if enabled %}重新配对{% else %}连接 Relay{% endif %}</h2></div>
     <form method="post" autocomplete="off">
-      <label>配对 Token
-        <input class="textbox" name="token" type="password" required maxlength="6005" autocomplete="new-password" placeholder="粘贴 Relay 生成的 hcb1.…">
-      </label>
-      <p class="supplementary">只粘贴来自自己服务器的 Token。有效期 10 分钟，只能用一次。配对会更新全站视频线路。</p>
-      <button type="submit" class="primary rounded button">{% if enabled %}重新连接{% else %}连接{% endif %}</button>
+      <div class="section__body">
+        {% if error %}<p role="alert" class="relay-state relay-error">{{ error|escape }}</p>{% endif %}
+        <label>配对 Token
+          <input class="textbox" name="token" type="password" required maxlength="6005" autocomplete="new-password" aria-describedby="relay-token-help" placeholder="粘贴中转服务器生成的 hcb1.…">
+        </label>
+        <p class="supplementary" id="relay-token-help">只使用自己服务器生成的 Token。有效期 10 分钟，只能用一次。配对会更新全站视频线路。</p>
+      </div>
+      <footer class="section__footer"><button type="submit" class="primary rounded button">{% if enabled %}重新连接{% else %}连接{% endif %}</button></footer>
     </form>
-  </div>
+  </section>
 </div>
 {% endblock %}

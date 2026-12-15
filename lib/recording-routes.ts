@@ -1,3 +1,5 @@
+import { currentMachine } from './venue-routes';
+import { isDesk } from './workstations';
 import { createHash } from 'node:crypto';
 import { Context, ContestModel, Handler, ObjectId, param, RecordModel, Tdoc, Types } from 'hydrooj';
 import { recordingTransfer, relayEnabled, uploadGrant } from './live/video-relay';
@@ -214,7 +216,9 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const tdoc = await ContestModel.get(domainId, tid);
             const doc = tdoc?.rule === 'acm' && id24.test(id) ? await hooks.devices.findOne({ contestKey: hooks.key(tdoc), _id: id }) : null;
             if (!doc || !captureSecretMatches(secret, doc.secret)) throw new RecordingError('采集链接无效', 404);
-            await this.upload(tdoc!, doc, await teamFor(tdoc!, doc, true));
+            const team = await teamFor(tdoc!,doc,true);
+            if (team !== null && await currentMachine(ctx,tdoc!,team)) throw new RecordingError('请使用当前参赛电脑上传',403);
+            await this.upload(tdoc!, doc, team);
         }
     }
     class OwnUpload extends Upload {
@@ -323,12 +327,13 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
                 const candidates = runs.get(g.teamUid + '/' + g.stream) || [];
                 return missingIntervals(g.from, g.to, candidates).map((r) => ({ ...g, ...r }));
             });
-            this.response.body = { ...p, presets, teamPage, teamLimit, teamPages, teamUids, clips, gaps: uncovered, freeBytes, usage: used, segments: segments.map((s: Segment) => ({ ...exclude(s, '_id'), id: s._id, url: `${base}/live/capture/recordings/media/${s._id}` })) };
+            this.response.body = { ...p, presets, teamPage, teamLimit, teamPages, teamUids, clips, gaps: uncovered, freeBytes, usage: used, segments: segments.map((s: Segment) => ({ ...exclude(s, '_id'), id: s._id, url: isDesk(this, this.tdoc, 'replay') ? `${base}/live/capture/recordings/media/${s._id}` : undefined })) };
         }
     }
     class Media extends Admin {
         @param('id', Types.String)
         async get(_domainId: string, id: string) {
+            if (!isDesk(this, this.tdoc, 'replay')) throw new RecordingError('请在获授权的 HCB Desktop 中回放', 403);
             const item = await store.segments.findOne({ contestKey: hooks.key(this.tdoc), _id: id, kind: { $ne: 'test' } });
             if (!item) throw new RecordingError('找不到录像段', 404);
             await serveRecordingMedia(ctx, this, item, this.args.download === '1' ? item.path.split('/').pop() : undefined);

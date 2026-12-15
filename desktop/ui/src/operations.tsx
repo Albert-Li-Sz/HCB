@@ -73,6 +73,15 @@ function Presence(props: Props) {
   const s = props.s
   const v = s.d.data,
     only = signal(false)
+  const alerts = computed(() => {
+    const descriptions = new Map<number, string[]>()
+    for (const item of rows(v().alerts)) {
+      let messages = descriptions.get(item.uid)
+      if (!messages) descriptions.set(item.uid, (messages = []))
+      messages.push(item.text)
+    }
+    return descriptions
+  })
   const seats = computed(() =>
     rows(v().zones)
       .flatMap((z) => rows(z.teams))
@@ -86,7 +95,7 @@ function Presence(props: Props) {
       <Stats
         items={[
           ['机位', v().total],
-          ['赛前签到', v().checkedIn],
+          ['Agent 在线', v().agents],
           ['在线', v().counts?.online],
           ['异常', v().alerts?.length],
         ]}
@@ -96,15 +105,18 @@ function Presence(props: Props) {
           <Line
             title={(x().seat || '未分配') + '   ' + x().name}
             hint={[
+              x().zone,
+              x().host,
+              x().agentOnline ? 'Agent 在线' : '',
               x().ip,
               x().browser?.name,
               x().lastSeen ? clock(x().lastSeen) : '尚未上线',
-              ...(x().alerts || []).map((a: any) => a.text || a.message || a),
-            ].join('  ')}
+              ...(alerts().get(x().uid) || (x().alerts || []).map((a: any) => a.text || a.message || a)),
+            ].filter(Boolean).join('  ')}
           >
             <Chip
               ok={x().state === 'online'}
-              label={x().state === 'online' ? '在线' : x().lastSeen ? '离线' : '未签到'}
+              label={x().state === 'online' ? '在线' : x().lastSeen ? '离线' : '未上线'}
             />
           </Line>
         )}

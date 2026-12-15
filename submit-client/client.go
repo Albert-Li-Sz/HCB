@@ -85,7 +85,13 @@ func (c *apiClient) request(action, tid string, data, out any) error {
 			return err
 		}
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "Hydro-submit/"+version)
+		if key := deviceKey(c.base); key != "" {
+			req.Header.Set("X-HCB-Agent", key)
+		} else if contest := installedContest(); contest != "" {
+			req.Header.Set("X-HCB-Contest", contest)
+		}
+		req.Header.Set("Referer", c.base+"/")
+		req.Header.Set("User-Agent", "HCB-Agent/"+version)
 		if data != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

@@ -8,7 +8,10 @@ describe('contest profiles', () => {
         const training = { xcpcioProfile: builtIn('training') };
         const onsite = { xcpcioProfile: builtIn('onsite') };
         const online = { xcpcioProfile: builtIn('online') };
-        for (const resource of ['balloons', 'submit-client', 'print', 'presence', 'screen/demo/balloons/data']) {
+        expect(routeAllowed(online,'submit-client')).toBe(true); // the Agent also handles capture
+        expect(routeAllowed(onsite,'submit-client')).toBe(true);
+        expect(routeAllowed(training,'submit-client')).toBe(false);
+        for (const resource of ['balloons', 'print', 'presence', 'screen/demo/balloons/data']) {
             expect(routeAllowed(onsite, resource)).toBe(true);
             expect(routeAllowed(online, resource)).toBe(false);
             expect(routeAllowed(training, resource)).toBe(false);

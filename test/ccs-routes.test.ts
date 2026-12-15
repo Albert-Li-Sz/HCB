@@ -411,6 +411,9 @@ describe('CCS writer and callbacks', () => {
                 'http://169.254.169.254/latest/meta-data/',
                 'http://10.0.0.5/internal',
                 'http://[::ffff:127.0.0.1]/hook',
+                'http://[::ffff:0:127.0.0.1]/hook',
+                'http://[64:ff9b:1::7f00:1]/hook',
+                'http://[2001:0:0:0:0:0:7f00:1]/hook',
                 'http://service.internal/hook',
             ]) {
                 expect((await register(bad)).status, bad).toBe(400);

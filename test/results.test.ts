@@ -64,6 +64,30 @@ describe('contest results and exports', () => {
         expect(resultBoard(source, 'all').awards.some((award) => award.id === 'first-101')).toBe(false);
     });
 
+    it('treats a lockAt outside the contest interval as no freeze when deciding finality', () => {
+        const source = fixture();
+        source.at = source.endAt + 1000;
+        source.unlocked = false;
+        source.lockAt = source.beginAt - 60_000;
+        expect(settled(source)).toBe(true);
+        source.lockAt = source.endAt;
+        expect(settled(source)).toBe(true);
+        source.lockAt = source.endAt - 60_000;
+        expect(settled(source)).toBe(false);
+        source.unlocked = true;
+        expect(settled(source)).toBe(true);
+    });
+
+    it('aggregates awards of automatic boards saved before manual boards existed', () => {
+        const source = fixture();
+        source.settings.participationBoards = true;
+        expect(source.settings.manualOnly).toBeFalsy();
+        const official = resultBoard(source, 'official');
+        expect(official.awards.length).toBeGreaterThan(0);
+        const all = awardList(source, resultBoard(source, 'all'));
+        expect(all.some((award) => award.boardId === 'official')).toBe(true);
+    });
+
     it('compares changed ranks, awards, status and score independently of contest problem order', () => {
         const old = fixture();
         const changed = fixture();

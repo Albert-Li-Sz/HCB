@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -184,7 +185,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             ProblemModel.getList(tdoc.domainId, tdoc.pids, true, false, ['docId', 'title'], true),
         ]);
         const uids = [...new Set([...owners, ...entries.map(({ uid }: TeamEntry) => uid), ...memberIds(tdoc, entries)])];
-        const [people, seats] = uids.length ? await Promise.all([UserModel.getList(tdoc.domainId, uids), loadSeats(ctx.db, uids)])
+        const [people, seats] = uids.length ? await Promise.all([UserModel.getList(tdoc.domainId, uids), loadSeats(ctx.db, uids, tdoc)])
             : [{}, new Map<number, string>()] as const;
         const teamOfUser = new Map<number, TeamEntry>();
         for (const entry of entries) {
@@ -411,7 +412,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
         @param('tid', Types.ObjectId)
         async prepare(_domainId: string, tid: ObjectId) {
             await this.load(tid);
-            if (!isManager(this, this.tdoc)) throw new ClarificationDeskError('请登录比赛管理账号', 403);
+            if (!isDesk(this, this.tdoc) && !isManager(this, this.tdoc)) throw new ClarificationDeskError('请登录比赛管理账号', 403);
             this.actor = { id: `user:${this.user._id}`, label: this.user.displayName || this.user.uname, pid: null };
         }
 

@@ -56,12 +56,12 @@ export function desktopClaims(collection: (name: string) => any) {
         return entries.flat().map(item => item.xcpcioGuard);
     }
 
-    async function resolve(id: string, decision: string, reason: string, operator: number) {
+    async function resolve(id: string, decision: string, reason: string, operator: number, scope: Record<string, unknown> = {}) {
         if (!['printed', 'retry', 'cancel'].includes(decision) || !reason.trim() || reason.length > 240) {
             throw new PrintError('请选择核对结果，填写 1 至 240 字说明');
         }
         const { db, selector, ticket } = locate(id);
-        const filter = { ...selector, 'xcpcioGuard.id': id, 'xcpcioGuard.at': { $lte: new Date(Date.now() - REVIEW_AFTER_MS) } };
+        const filter = { ...scope, ...selector, 'xcpcioGuard.id': id, 'xcpcioGuard.at': { $lte: new Date(Date.now() - REVIEW_AFTER_MS) } };
         const job = await db.findOne(filter, { projection: { xcpcioGuard: 1, contest: 1 } });
         if (!job) throw new PrintError('任务已处理或尚未到核对时间', 409);
         const now = new Date();

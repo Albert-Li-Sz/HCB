@@ -257,13 +257,18 @@ export async function liveOverlays(browser, base, contest) {
         await row.locator('[data-info]').filter({ hasText: '1920 × 1080' }).waitFor();
         const id = await row.getAttribute('data-id');
         const name = await row.locator('[data-name]').innerText();
-        await row.getByRole('button', { name: '识别画面' }).click();
+        assert.equal(await row.getByRole('button').count(),0);
+        const send = async action => {
+            const result=await settings.request.post(base+contest+'/live/overlays',{data:{id,action}});
+            assert.ok(result.ok(),await result.text());
+        };
+        await send('identify');
         const badge = output.locator('[data-hydro-identify]');
         await badge.waitFor();
         assert.equal(name, '画面 #' + await badge.innerText());
         await row.locator('[data-receipt]').filter({ hasText: '识别已确认' }).waitFor();
         const reloaded = output.waitForEvent('load');
-        await row.getByRole('button', { name: '刷新画面' }).click();
+        await send('reload');
         await reloaded;
         await row.locator('[data-receipt]').filter({ hasText: '刷新已确认' }).waitFor();
         assert.equal(await row.getAttribute('data-id'), id);

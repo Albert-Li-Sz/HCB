@@ -1,4 +1,6 @@
-import { ContestModel, type Context, ForbiddenError, Handler, PERM, PRIV, UserModel, ValidationError } from 'hydrooj';
+import { deskGrant, markDesk, permissions, requiredJobs, venueKey, type Venue } from './workstations';
+import { ObjectId } from 'hydrooj';
+import { ContestModel, type Context, ForbiddenError, Handler, PRIV, UserModel, ValidationError } from 'hydrooj';
 import {
     allowedGrant,
     desktopCode,
@@ -13,6 +15,7 @@ import {
 } from './desktop-access';
 import { resolverCodeBase } from './resolver-data';
 import { toScriptJson } from './settings';
+import { formatDateTime, zoneLabel } from './time-zone';
 import pkg from '../package.json';
 
 interface Lens {
@@ -25,6 +28,7 @@ interface Lens {
 }
 declare module 'hydrooj' {
     interface Collections {
+        'hcb.venues': Venue;
         'xcpcio.desktop.grants': DeskGrant;
         'xcpcio.desktop.lenses': Lens;
     }
@@ -39,12 +43,21 @@ export async function ensureDesktopIndexes(ctx: Context) {
         grants.createIndex({ code: 1 }, { sparse: true, unique: true }),
         grants.createIndex({ domain: 1, uid: 1, created: -1 }),
         lenses.createIndex({ owner: 1 }),
+        ctx.db.collection('hcb.venues').createIndex({ domain: 1, 'staff.uid': 1 }),
     ]);
 }
 
 export function applyDesktop(ctx: Context) {
     const grants = ctx.db.collection('xcpcio.desktop.grants');
     const lenses = ctx.db.collection('xcpcio.desktop.lenses');
+    const venues = ctx.db.collection('hcb.venues');
+    const stopStation = (grant: string) =>
+        ctx.db
+            .collection('xcpcio.print.servers' as never)
+            .updateMany(
+                { desktopGrant: grant } as never,
+                { $set: { enabled: false, tokenHash: '' }, $unset: { pairing: '' } } as never,
+            );
     const cookie = 'hcb_media';
     const auth = '/hcb-desktop';
     const valid = () => ({ $gt: new Date() });
@@ -76,10 +89,33 @@ export function applyDesktop(ctx: Context) {
         if (!grant || !allowedGrant(grant, domain, Date.now())) throw deny();
         const actor = await UserModel.getById(domain, grant.uid!, grant.scope);
         if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE)) throw deny();
+        const route = /^\/contest\/([0-9a-f]{24})\/(.+)$/.exec(path);
+        const permitted = async (user: typeof actor) => {
+            if (!route || !user) return [];
+            const doc =
+                user.role === 'root' ? null : await venues.findOne({ _id: venueKey(domain, route[1]) }, { projection: { staff: 1 } });
+            const roles = permissions(doc, user._id, user.role);
+            const needed = requiredJobs(route[2], method, h.request.body?.operation);
+            return roles.some((role) => needed.includes(role)) ? roles : [];
+        };
+        if (route) {
+            const roles = await permitted(actor);
+            if (!roles.length) throw new ForbiddenError('没有本场比赛的岗位权限');
+            markDesk(h, route[1], roles, id, async () => {
+                const live = await grants.findOne({ _id: id, domain, active: true, expires: valid() });
+                if (!live) return false;
+                const current = await UserModel.getById(domain, grant.uid!, grant.scope);
+                return !!current?.hasPriv(PRIV.PRIV_USER_PROFILE) && !!(await permitted(current)).length;
+            });
+        }
         h.user = await actor.private();
         if (transport === 'ws' && 'close' in h) {
             h.ctx.interval(async () => {
-                if (!(await grants.findOne({ _id: id, domain, active: true, expires: valid() }).catch(() => null)))
+                if (
+                    !(await deskGrant(h)
+                        ?.valid()
+                        .catch(() => false))
+                )
                     h.close(4003, '授权结束');
             }, 15000);
         }
@@ -111,7 +147,14 @@ export function applyDesktop(ctx: Context) {
                 nonce,
                 user: this.user.uname,
                 done: this.args.done,
-                active: active.map((d) => ({ id: d._id, ip: d.ip, created: d.created.toISOString(), expires: d.expires.toISOString() })),
+                active: active.map((d) => ({
+                    id: d._id,
+                    ip: d.ip,
+                    created: d.created.toISOString(),
+                    expires: d.expires.toISOString(),
+                    createdLabel: formatDateTime(d.created) + ' ' + zoneLabel(d.created),
+                    expiresLabel: formatDateTime(d.expires) + ' ' + zoneLabel(d.expires),
+                })),
             };
         }
         async post() {
@@ -125,7 +168,7 @@ export function applyDesktop(ctx: Context) {
             const page = '/d/' + encodeURIComponent(domain) + auth;
             if (isSecret(revoke)) {
                 const removed = await grants.deleteOne({ _id: revoke, domain, uid });
-                if (removed.deletedCount) await lenses.deleteMany({ owner: revoke });
+                if (removed.deletedCount) await Promise.all([lenses.deleteMany({ owner: revoke }), stopStation(revoke)]);
                 this.response.redirect = page + '?done=revoked';
                 return;
             }
@@ -168,10 +211,11 @@ export function applyDesktop(ctx: Context) {
                 this.response.body = { active: !!user, user: user ? user.uname : '', expires: doc.expires.getTime() };
             } else if (action === 'end') {
                 await grants.deleteOne({ _id, domain });
-                await lenses.deleteMany({ owner: _id, domain });
+                await Promise.all([lenses.deleteMany({ owner: _id, domain }), stopStation(_id)]);
                 this.response.body = { ok: true };
             } else if (action === 'lens' && /^[a-f\d]{24}$/.test(String(contest))) {
-                if (typeof contest !== 'string' || !(await grants.findOne({ _id, domain, expires: valid(), active: true }))) throw deny();
+                if (typeof contest !== 'string' || !(await grants.findOne({ _id, domain, expires: valid(), active: true })))
+                    throw deny();
                 await this.limitRate('hcb_desktop_lens', 60, 40);
                 const ticket = desktopSecret();
                 await lenses.insertOne({
@@ -188,12 +232,18 @@ export function applyDesktop(ctx: Context) {
     }
     class DesktopContestsHandler extends Handler {
         async get() {
+            if (!this.request.headers['x-hcb-desktop']) throw deny();
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             if (!this.user._id) throw deny();
             const page = Math.min(10000, Math.max(1, Number.parseInt(this.args.page, 10) || 1));
-            const access = this.user.hasPerm(PERM.PERM_EDIT_CONTEST)
-                ? {}
-                : { $or: [{ owner: this.user._id }, { maintainer: this.user._id }] };
+            const domain = this.domain._id,
+                uid = this.user._id;
+            const root = this.user.role === 'root';
+            const assigned = root
+                ? []
+                : await venues.find({ domain, 'staff.uid': uid }, { projection: { tid: 1, staff: 1 } }).toArray();
+            const byId = new Map(assigned.map((v) => [v.tid, v]));
+            const access = root ? {} : { docId: { $in: assigned.map((v) => new ObjectId(v.tid)) } };
             const list = await ContestModel.getMulti(this.domain._id, { rule: 'acm', ...access })
                 .sort({ beginAt: -1, docId: -1 })
                 .skip(50 * (page - 1))
@@ -205,8 +255,14 @@ export function applyDesktop(ctx: Context) {
                 more: list.length > 50,
                 contests: list
                     .slice(0, 50)
-                    .filter((t) => this.user.own(t) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST))
-                    .map((t) => ({ id: String(t.docId), title: t.title, beginAt: t.beginAt, endAt: t.endAt, count: t.attend })),
+                    .map((t) => ({
+                        id: String(t.docId),
+                        jobs: permissions(byId.get(String(t.docId)) ?? null, uid, this.user.role),
+                        title: t.title,
+                        beginAt: t.beginAt,
+                        endAt: t.endAt,
+                        count: t.attend,
+                    })),
             };
         }
     }

@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -227,7 +228,7 @@ export function applyMonitor(ctx: Context) {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             if (!tdoc) throw new NotFoundError('Contest not found');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             this.tdoc = tdoc;
         }
 

@@ -62,7 +62,7 @@ def origin(text):
 
 
 def proxy_rules(same, upstream, scope="both"):
-    media = "/v1/upload /v1/media"
+    media = "/ /relay-status.js /healthz /v1/upload /v1/media"
     control = "/v1/pair /v1/status /v1/control /v1/seal /v1/delete /v1/probe"
     routes = media if same or scope == "media" else control if scope == "control" else media + " " + control
     block = ("@hcbRelay path " + routes + "\nhandle @hcbRelay {\n\treverse_proxy " + upstream + "\n}")

@@ -13,7 +13,7 @@
     <section class="section visible" id="director" data-section-view="director">
       <div class="section__header"><h2 class="section__title">导播台</h2></div>
       <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="直播导播"><tbody>
-        <tr><th scope="row">ICPC Live</th><td><a class="button primary" id="open-admin" target="_blank" rel="noopener">打开导播台</a></td></tr>
+        <tr><th scope="row">ICPC Live</th><td>请在 HCB Desktop 的「直播导播」中管理视频源、导播台和 OBS 输出。</td></tr>
       </tbody></table></div>
     </section>
     <section class="section visible" id="obs" data-section-view="obs">
@@ -40,14 +40,14 @@
       <div class="section__header"><h2 class="section__title" id="overlay-clients-title">直播画面客户端</h2></div>
       <div class="section__body"><p class="supplementary" id="overlay-count"></p>
         <p class="resolver-muted" id="overlay-list-status" role="status">正在读取画面…</p>
-        <div class="section__table-container"><table class="data-table" aria-label="直播画面客户端"><thead><tr><th scope="col">画面</th><th scope="col">连接</th><th scope="col">浏览器</th><th scope="col">操作</th></tr></thead><tbody id="overlay-clients"></tbody></table></div>
+        <div class="section__table-container"><table class="data-table" aria-label="直播画面客户端"><thead><tr><th scope="col">画面</th><th scope="col">连接</th><th scope="col">浏览器</th><th scope="col">工作站回执</th></tr></thead><tbody id="overlay-clients"></tbody></table></div>
       </div>
     </section>
   <template id="overlay-client-row">
     <tr class="live-client">
       <th scope="row" data-name></th><td><span data-online></span><div class="supplementary" data-info></div></td>
       <td><details><summary>查看信息</summary><p data-agent></p></details></td>
-      <td><button type="button" class="button" data-action="identify">识别画面</button> <button type="button" class="button" data-action="reload">刷新画面</button><div role="status" data-receipt></div></td>
+      <td><div role="status" data-receipt></div></td>
     </tr>
   </template>
   <dialog class="dialog withBg" id="reset-confirm" aria-labelledby="reset-title">

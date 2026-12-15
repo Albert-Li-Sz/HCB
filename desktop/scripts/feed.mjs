@@ -2,14 +2,17 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { config, desktop, dist, sha } from './tools.mjs'
-import { manifests } from './manifest.mjs'
+import { config, dist, sha } from './tools.mjs'
+import { manifests, releaseNotes } from './manifest.mjs'
 
 const read = file => readFileSync(file, 'utf8')
 const version = config.version
-const channel = manifests(config, dist, read(path.join(desktop, 'packaging', 'notes.md')).trim())
+const channel = manifests(config, dist, releaseNotes())
 const files = ['latest.json', 'latest.json.sig']
-const branch = 'desktop-updates'
+// Desktop V0.3.0 reads the same signed channel files from the original branch.
+const compat = process.argv.includes('--compat')
+const branch = compat ? 'desktop-updates' : 'main'
+const prefix = compat ? '' : '.github/desktop-updates/'
 const repo = 'repos/' + config.updater.github + '/'
 const api = (route, data) => JSON.parse(execFileSync('gh', ['api', repo + route,
   ...(data ? ['--method', route.startsWith('git/refs/') ? 'PATCH' : 'POST', '--input', '-'] : [])],
@@ -18,6 +21,7 @@ const release = api('releases/tags/v' + version)
 assert.equal(release.draft, false)
 assert.equal(release.prerelease, channel === 'preview')
 assert.equal(release.name, 'V' + version)
+assert.equal(release.body.replace(/\r\n/g, '\n').trim(), JSON.parse(read(path.join(dist, channel, files[0]))).notes, 'Release notes differ')
 const assets = new Map(release.assets.map(asset => [asset.name, asset.digest]))
 const verify = name => assert.equal(assets.get(name), 'sha256:' + sha(path.join(dist, name)), name)
 const { platforms } = JSON.parse(read(path.join(dist, channel, files[0])))
@@ -29,26 +33,26 @@ for (const name of ['windows-x86_64', 'macos-aarch64']) {
 }
 if (channel === 'stable') files.forEach(verify)
 const tree = files.map(name => ({
-  path: channel + '/' + name, mode: '100644', type: 'blob', content: read(path.join(dist, channel, name)),
+  path: prefix + channel + '/' + name, mode: '100644', type: 'blob', content: read(path.join(dist, channel, name)),
 }))
 // Publish the manifest and signature together, preserving the other channel.
 // A concurrent release cannot be overwritten by a non-fast-forward update.
 const refs = api('git/matching-refs/heads/' + branch)
 const head = refs.find(ref => ref.ref === 'refs/heads/' + branch)?.object.sha
-const previous = head && api('git/commits/' + head).tree.sha
-const current = previous && api('git/trees/' + previous + '?recursive=true').tree.find(entry => entry.path === tree[0].path)
+assert.ok(head, 'Missing branch ' + branch)
+const previous = api('git/commits/' + head).tree.sha
+const current = api('git/trees/' + previous + '?recursive=true').tree.find(entry => entry.path === tree[0].path)
 if (current) {
   const manifest = JSON.parse(Buffer.from(api('git/blobs/' + current.sha).content, 'base64').toString())
   assert.ok(new Intl.Collator('en', { numeric: true }).compare(version, manifest.version) >= 0,
     'Refusing to move feed backwards')
 }
-console.log('Verified release assets for ' + channel + ' V' + version)
+console.log('Verified release assets for ' + channel + ' V' + version + ' on ' + branch)
 if (process.argv.includes('--publish')) {
   const snapshot = api('git/trees', { base_tree: previous, tree })
   const commit = api('git/commits', {
-    message: 'Update ' + channel + ' to V' + version, tree: snapshot.sha, parents: head ? [head] : [],
+    message: 'Update ' + channel + ' to V' + version, tree: snapshot.sha, parents: [head],
   })
-  if (head) api('git/refs/heads/' + branch, { sha: commit.sha, force: false })
-  else api('git/refs', { ref: 'refs/heads/' + branch, sha: commit.sha })
+  api('git/refs/heads/' + branch, { sha: commit.sha, force: false })
   console.log('Published signed feed', commit.sha)
 } else console.log('Dry run. Pass --publish to update the feed.')

@@ -490,7 +490,7 @@ export function ticketTargets(balloon: { pid: number }, seat: string, contest: s
     if (rule) {
         return { rule: rule.name, printers: usable.filter((printer) => rule.printers.some((ref) => ref.server === printer.server && ref.printer === printer.printer)) };
     }
-    const servers = [...new Map(usable.map((printer) => [printer.server, { id: printer.server, contests: printer.contests, seatPrefixes: printer.seatPrefixes }])).values()];
+    const servers = [...new Map(printers.map((printer) => [printer.server, { id: printer.server, contests: printer.contests, seatPrefixes: printer.seatPrefixes }])).values()];
     const taking = new Set(servers.filter((server) => serverTakes(server, { contest, seat }, servers)).map((server) => server.id));
     return { rule: null, printers: usable.filter((printer) => taking.has(printer.server)) };
 }

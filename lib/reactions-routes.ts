@@ -1,11 +1,12 @@
+import { deskGrant, isDesk } from './workstations';
 import { enabled as featureEnabled } from './contest-features';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { ContestModel, type Context, Handler, NotFoundError, ObjectId, param, PERM, PRIV, SystemModel, type Tdoc, Types } from 'hydrooj';
+import { ContestModel, type Context, Handler, NotFoundError, ObjectId, param, PERM, PRIV, type Tdoc, Types } from 'hydrooj';
 import type { ContestLinks } from './links';
 import { resolverCodeBase } from './resolver-data';
 import { toScriptJson } from './settings';
@@ -15,13 +16,10 @@ import { mediaLink } from './live/video-relay';
 import { serveRecordingMedia } from './recording-store';
 import { proxyReactionMedia } from './reaction-media';
 import { VERDICT_CHANGED } from './verdict-event';
-import { issueWorkerCode, workerApiPath, workerAuthorized, workerLeaseHash, workerLeaseMs, workerName, workerOrigin } from './reactions-connection';
-import { hashToken } from './print';
+import { workerLeaseHash, workerLeaseMs } from './reactions-connection';
 import { contestHistory } from './contest-ops';
 
 const maxVideo = 200 * 1024 ** 2;
-const safeEqual = (a: string, b: string) =>
-    Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const fileId = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{24}$/.test(s);
 const shortId = (s: unknown) => typeof s === 'string' && /^[\w-]{1,48}$/.test(s);
 const tokenExpired = () => new NotFoundError('链接不存在或已经失效');
@@ -40,11 +38,14 @@ async function readHeader(file: string, size: number) {
 export function applyReactions(ctx: Context, deps: ReactionDependencies & { links?: ContestLinks<Tdoc> }) {
     const store = createReactionStore(ctx, deps);
     const history = contestHistory(ctx);
-    const releaseLeases = (key: string, owner?: string | RegExp) => store.videos.updateMany(
-        { contestKey: key, state: 'rendering', ...(owner ? { workerOwner: owner } : {}) },
-        { $set: { state: 'waiting' }, $unset: { leaseHash: '', leaseAt: '' } },
-    );
     ctx.on('app/started', async () => {
+        // A restart must never reclaim work already assigned to another Desktop.
+        await Promise.all([
+            store.videos.updateMany({ state: 'rendering', workerOwner: { $not: /^desk\// } },
+                { $set: { state:'waiting' }, $unset:{ leaseHash:'',leaseAt:'',workerOwner:'' } }),
+            // Keep historical rows for an administrator-led rollback. No route accepts the old keys.
+            store.connections.updateMany({ revokedAt: { $exists: false } }, { $set: { revokedAt: new Date() } } as never),
+        ]);
         await Promise.all([
             store.videos.createIndex({ contestKey: 1, state: 1, priority: 1, createdAt: 1 }),
             store.videos.createIndex({ contestKey: 1, teamUid: 1 }),
@@ -85,29 +86,6 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
     ctx.on(VERDICT_CHANGED, (change) => reconcileFirstSolves({
         domainId: change.domainId, contest: change.contest ? new ObjectId(String(change.contest)) : null, pid: change.pid,
     }, true).catch((error) => console.warn('[xcpcio] 反应视频一血重算失败', error)));
-    deps.links?.add({
-        id: 'reaction-worker',
-        label: '反应视频媒体机',
-        async status(t) {
-            const key = contestKey(t);
-            const [d, count, last] = await Promise.all([
-                store.cfg(key),
-                store.connections.countDocuments({ contestKey: key }),
-                store.connections.findOne({ contestKey: key }, { sort: { issuedAt: -1 }, projection: { issuedAt: 1 } }),
-            ]);
-            const issued = Math.max(d.token && d.tokenAt ? +d.tokenAt : 0, last ? +last.issuedAt : 0);
-            return { count: count + (d.token ? 1 : 0), issuedAt: issued ? new Date(issued) : null };
-        },
-        async revoke(t) {
-            const key = contestKey(t);
-            const [old, current] = await Promise.all([
-                store.configs.updateOne({ _id: key, token: { $exists: true } }, { $unset: { token: '', tokenAt: '' } }),
-                store.connections.deleteMany({ contestKey: key }),
-            ]);
-            await releaseLeases(key);
-            return old.modifiedCount + current.deletedCount;
-        },
-    });
     deps.links?.add({
         id: 'reaction-public',
         label: '公开反应视频',
@@ -167,7 +145,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             await super.prepare(d, tid);
             if (!this.user._id) throw new ReactionError('请先登录比赛管理账号', 403);
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(this.tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, this.tdoc) && !this.user.own(this.tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
         }
         input() {
             const b = this.request.body || {};
@@ -193,34 +171,6 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
                     throw new ReactionError('CCPC 隐藏题号模式不能开启赛中公开');
                 await store.configs.updateOne({ _id: this.key }, { $set: { public: policy } }, { upsert: true });
                 await history.write(this.tdoc, this.user._id, '反应视频', '公开与下载权限设置', before, policy);
-            } else if (action === 'createConnection' || action === 'rotateConnection') {
-                const create = action === 'createConnection';
-                const id = create ? new ObjectId().toHexString() : b.id;
-                if (!fileId(id) || (!create && !Number.isSafeInteger(b.revision))) throw new ReactionError('媒体机编号或版本无效');
-                const now = new Date(),
-                    origin = workerOrigin(b.origin, SystemModel.get('server.url'), this.request.host, this.context.protocol);
-                const { code, tokenHash } = issueWorkerCode(origin, this.base, id);
-                const stamp = { tokenHash, issuedAt: now, issuedBy: this.user._id };
-                if (create) {
-                    await store.connections.insertOne({ _id: id, contestKey: this.key, name: workerName(b.name), revision: 1, ...stamp });
-                } else {
-                    const result = await store.connections.updateOne(
-                        { _id: id, contestKey: this.key, revision: b.revision },
-                        { $set: stamp, $inc: { revision: 1 } },
-                    );
-                    if (!result.matchedCount) throw new ReactionError('媒体机连接已经变更，请刷新后重试', 409);
-                    await releaseLeases(this.key, id + '/' + b.revision);
-                }
-                this.response.body = { id, code, revision: create ? 1 : b.revision + 1 };
-                return;
-            } else if (action === 'revokeConnection') {
-                if (!fileId(b.id) || !Number.isSafeInteger(b.revision)) throw new ReactionError('媒体机连接无效');
-                const result = await store.connections.deleteOne({ _id: b.id, contestKey: this.key, revision: b.revision });
-                if (!result.deletedCount) throw new ReactionError('媒体机连接已经变更，请刷新后重试', 409);
-                await releaseLeases(this.key, b.id + '/' + b.revision);
-            } else if (action === 'revokeLegacy') {
-                await store.configs.updateOne({ _id: this.key }, { $unset: { token: '', tokenAt: '' } });
-                await releaseLeases(this.key, /^legacy\//);
             } else if (action === 'layout') {
                 const history = await store.versions(this.key);
                 const old = store.latest(history).find(l => l.id === b.layout?.id);
@@ -301,23 +251,17 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             await store.sync(this.tdoc);
             const query = this.request.query;
             const listing = query.page ? await store.adminPage(this.tdoc, query) : null;
-            const [doc, layouts, videos, workers, clips, board, connections] = await Promise.all([
+            const [doc, layouts, videos, workers, clips, board] = await Promise.all([
                 store.cfg(this.key),
                 store.versions(this.key),
                 listing?.rows ?? store.videos.find({ contestKey: this.key }).sort({ priority: 1, createdAt: 1 }).toArray(),
                 store.workers.find({ contestKey: this.key }).sort({ lastSeen: -1 }).toArray(),
                 query.page && query.tab !== 'layouts' ? [] : store.clipList(this.key, { state: { $in: ['ready', 'partial'] } }),
                 deps.loadSettings(this.tdoc),
-                store.connections
-                    .find({ contestKey: this.key }, { projection: { _id: 1, name: 1, revision: 1, issuedAt: 1 } })
-                    .sort({ issuedAt: -1 })
-                    .toArray(),
             ]);
             this.response.body = {
                 config: store.policy(doc),
                 ...(listing ? { paging: listing.paging, stats: listing.stats } : {}),
-                connections: connections.map((c) => ({ id: c._id, name: c.name, revision: c.revision, issuedAt: c.issuedAt })),
-                legacyEnabled: !!doc.token,
                 layouts: store.latest(layouts),
                 workers,
                 ccpc: board.ccpcBoard.enabled,
@@ -347,7 +291,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
                         submittedAt: v.submittedAt,
                         url: v.state === 'ready' ? `${this.base}/manage/video/${videoId(v)}` : null,
                     })),
-                clips: clips.map((c) => ({
+                clips: (isDesk(this, this.tdoc, 'replay') ? clips : []).map((c) => ({
                     rid: c.rid,
                     teamUid: c.teamUid,
                     pid: c.pid,
@@ -462,85 +406,27 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             await serveAudienceMedia(this, v, videoId(v), !!this.request.query.download);
         }
     }
-    const sign = (token: string, scope: string, id: string, expires: number) =>
-        createHmac('sha256', token).update([scope, id, expires].join('/')).digest('hex');
-    class SignedFile extends ContestBase {
-        noCheckPermView = true;
-        async get() {
-            const { id, scope } = this.request.params,
-                expires = Number(this.request.query.expires),
-                signature = String(this.request.query.sig || '');
-            const doc = await store.cfg(this.key);
-            if (
-                !doc.token ||
-                !['segments', 'assets'].includes(scope) ||
-                !Number.isSafeInteger(expires) ||
-                expires < Date.now() ||
-                !safeEqual(signature, sign(doc.token, scope, id, expires))
-            )
-                throw tokenExpired();
-            const file =
-                scope === 'segments'
-                    ? (await store.mediaSegments(this.key, [id]))[0]
-                    : await store.assets.findOne({ _id: id, contestKey: this.key });
-            if (!file) throw tokenExpired();
-            await serveRecordingMedia(ctx, this, file);
-        }
-    }
     class Machine extends ContestBase {
         noCheckPermView = true;
-        legacySecret = '';
-        connectionId: string | null = null;
-        connectionRevision = 0;
-        get machineBase() {
-            return this.connectionId ? workerApiPath(this.base, this.connectionId) : this.base + '-api/' + this.legacySecret;
-        }
-        get leaseOwner() {
-            return this.connectionId ? this.connectionId + '/' + this.connectionRevision : 'legacy/' + hashToken(this.legacySecret);
-        }
+        get machineBase() { return this.base + '/desktop'; }
+        get connectionId() { return deskGrant(this)!.grant; }
+        get leaseOwner() { return 'desk/' + this.connectionId; }
         @param('tid', Types.ObjectId)
         async prepare(domain: string, tid: ObjectId) {
             await super.prepare(domain, tid);
-            const id = this.request.params.workerId;
-            if (id !== undefined) {
-                const doc = fileId(id) ? await store.connections.findOne({ _id: id, contestKey: this.key }) : null;
-                if (!doc || !workerAuthorized(this.request.headers.authorization, doc.tokenHash))
-                    throw new ReactionError('媒体机连接无效或已撤销', 401);
-                this.connectionId = doc._id;
-                this.connectionRevision = doc.revision;
-                return;
-            }
-            const doc = await store.cfg(this.key);
-            const token = String(this.request.params.token);
-            if (!doc.token || !safeEqual(token, doc.token)) throw tokenExpired();
-            this.legacySecret = doc.token;
+            if (!isDesk(this, this.tdoc, 'render')) throw new ReactionError('请在本场获授权的 Desktop 开启渲染',403);
         }
         async stillAuthorized() {
-            if (this.connectionId) {
-                const live = await store.connections.findOne(
-                    { _id: this.connectionId, contestKey: this.key, revision: this.connectionRevision },
-                    { projection: { _id: 1 } },
-                );
-                if (!live) throw new ReactionError('媒体机连接已更换或撤销', 401);
-            } else if ((await store.cfg(this.key)).token !== this.legacySecret) {
-                throw tokenExpired();
-            }
+            if (!await deskGrant(this)?.valid()) throw new ReactionError('本机渲染授权已失效',401);
         }
-        signed(scope: string, id: string) {
-            if (this.connectionId) return this.machineBase + '/files/' + scope + '/' + encodeURIComponent(id);
-            const expires = Date.now() + 15 * 60_000;
-            return (
-                this.base +
-                '/files/' +
-                scope +
-                '/' +
-                encodeURIComponent(id) +
-                '?expires=' +
-                expires +
-                '&sig=' +
-                sign(this.legacySecret, scope, id, expires)
-            );
+        async active(rid?:string) {
+            const query = { contestKey:this.key, workerOwner:this.leaseOwner, state:'rendering' as const,
+                leaseAt:{ $gte:Date.now()-workerLeaseMs }, ...(rid ? {rid}: {}) };
+            const job = await store.videos.findOne(query);
+            if (!job) throw tokenExpired();
+            return job;
         }
+        signed(scope:string,id:string) { return this.machineBase + '/files/' + scope + '/' + encodeURIComponent(id); }
         async serveFile(file: { path: string; bytes: number; mime: string }) {
             if (this.connectionId && file.path.startsWith('relay/')) {
                 await proxyReactionMedia(this, file.bytes, async () => mediaLink(file), undefined, file.mime);
@@ -568,6 +454,11 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
     class MachineFile extends Machine {
         async get() {
             const { scope, id } = this.request.params;
+            const job = await this.active();
+            if (scope === 'segments') {
+                const clip = (await store.clipList(this.key,{ rid:job.rid }))[0];
+                if (!clip || !Object.values(clip.streams).some(s => s.segments.includes(id))) throw tokenExpired();
+            } else if (![job.layout.artwork,job.layout.background.image,...job.layout.items.map(i=>i.props.image)].includes(id)) throw tokenExpired();
             const file =
                 scope === 'assets'
                     ? await store.assets.findOne({ _id: id, contestKey: this.key })
@@ -582,6 +473,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
         async get() {
             const { rid, stream } = this.request.params;
             if (!fileId(rid) || (stream !== 'screen' && stream !== 'webcam')) throw tokenExpired();
+            await this.active(rid);
             const clip = (await store.clipList(this.key, { rid, state: { $in: ['ready', 'partial'] } }))[0];
             const captured = clip?.streams[stream as 'screen' | 'webcam'];
             if (!captured) throw tokenExpired();
@@ -649,6 +541,8 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             }
             if (!['runs.json', 'fullRuns', 'fullRuns.json', 'contestInfo.json'].includes(name) || (name === 'fullRuns') !== !!rid)
                 throw tokenExpired();
+            if (!rid) throw tokenExpired();
+            await this.active(rid);
             const context = await store.context(this.tdoc),
                 { info } = context;
             if (name === 'contestInfo.json') {
@@ -737,7 +631,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
                     .trim()
                     .slice(0, 80),
                 partition = String(b.partition ?? '0').slice(0, 40);
-            if (!name) throw new ReactionError('媒体机名称不能为空');
+            if (!name) throw new ReactionError('渲染工作站名称不能为空');
             const item = b.current,
                 current =
                     item && fileId(item.runId) && shortId(item.layoutId) && Number.isInteger(item.generation)
@@ -771,7 +665,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
                     },
                     { $set: { state: 'rendering', worker: name, ...lease, leaseAt: now, updatedAt: now } },
                 );
-                if (!claimed.matchedCount) throw new ReactionError('任务已由其他媒体机领取、完成或更新', 409);
+                if (!claimed.matchedCount) throw new ReactionError('任务已由其他工作站领取、完成或更新', 409);
             }
             await store.videos.updateMany(
                 { contestKey: this.key, state: 'rendering', leaseAt: { $lt: now - workerLeaseMs } },
@@ -785,7 +679,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
                     $set: {
                         contestKey: this.key,
                         connectionId: this.connectionId,
-                        connectionRevision: this.connectionRevision,
+                        connectionRevision: 1,
                         name,
                         partition,
                         version: String(b.version || '').slice(0, 100),
@@ -913,8 +807,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             this.response.body = { ok: true };
         }
     }
-    const base = '/contest/:tid/reactions',
-        machine = base + '-api/:token/reactions';
+    const base = '/contest/:tid/reactions';
     ctx.Route('contest_xcpcio_reactions_manage', base + '/manage', ReactionsManageHandler);
     ctx.Route('contest_xcpcio_reactions_layouts', base + '/manage/layouts', ReactionsManageHandler);
     ctx.Route('contest_xcpcio_reactions_manage_data', base + '/manage/data', AdminData);
@@ -924,14 +817,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
     ctx.Route('contest_xcpcio_reactions_public', base, Public);
     ctx.Route('contest_xcpcio_reactions_data', base + '/data', PublicData);
     ctx.Route('contest_xcpcio_reactions_video', base + '/video/:id', PublicVideo);
-    ctx.Route('contest_xcpcio_reactions_file', base + '/files/:scope/:id', SignedFile);
-    ctx.Route('contest_xcpcio_reactions_worker', machine + '/worker', Worker);
-    ctx.Route('contest_xcpcio_reactions_result', machine + '/results/:rid/:layoutId', Result);
-    ctx.Route('contest_xcpcio_reactions_error', machine + '/results/:rid/:layoutId/error', Result);
-    ctx.Route('contest_xcpcio_reactions_source', base + '-api/:token/clips/:rid/:stream', SourceStream);
-    ctx.Route('contest_xcpcio_reactions_feed', machine + '/:feed', Feed);
-    ctx.Route('contest_xcpcio_reactions_run', machine + '/:feed/:rid', Feed);
-    const workerBase = base + '-api/workers/:workerId';
+    const workerBase = base + '/desktop';
     ctx.Route('contest_xcpcio_reactions_connected_worker', workerBase + '/reactions/worker', Worker);
     ctx.Route('contest_xcpcio_reactions_connected_result', workerBase + '/reactions/results/:rid/:layoutId', Result);
     ctx.Route('contest_xcpcio_reactions_connected_error', workerBase + '/reactions/results/:rid/:layoutId/error', Result);

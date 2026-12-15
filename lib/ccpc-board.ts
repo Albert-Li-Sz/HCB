@@ -5,12 +5,13 @@
  */
 import { type BoardData, UNSET_PROBLEM_COLOR } from './board';
 import type { BoardSettings, CcpcBoard } from './settings';
+import { compareSubmissions } from './submission-order';
 
 /** Without the submissions a team made to a problem after its first accepted run there. */
 export function dropAfterAccept(data: BoardData): BoardData {
     const solved = new Set<string>();
     const kept = new Set<BoardData['submissions'][number]>();
-    const ordered = [...data.submissions].sort((a, b) => a.timestamp - b.timestamp || a.submission_id.localeCompare(b.submission_id));
+    const ordered = [...data.submissions].sort(compareSubmissions);
     for (const run of ordered) {
         const key = `${run.team_id}/${run.problem_id}`;
         if (solved.has(key)) continue;

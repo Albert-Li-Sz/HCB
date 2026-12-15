@@ -83,7 +83,11 @@ export function checks(data, reload) {
         refresh.disabled = true;
         try { await reload(); } finally { refresh.disabled = false; }
     });
-    const wrap = el('div', {}, el('div', { class: 'control-row' }, ...tabs, refresh), summary, content);
+    let pendingOnly = false;
+    const filter = action('只看待核对', () => { pendingOnly = !pendingOnly; render(); });
+    filter.hidden = true;
+    const wrap = el('div', {}, el('div', { class: 'control-row control-stages' }, ...tabs, refresh),
+        el('div', { class: 'control-heading control-summary' }, summary, filter), content);
     function render() {
         tabs.forEach((tab, i) => {
             tab.classList.toggle('primary', i === stage);
@@ -93,7 +97,12 @@ export function checks(data, reload) {
         const rows = report(data, current, stage).sort((a, b) => Number(b.state === 'warn') - Number(a.state === 'warn'));
         const count = rows.filter(r => r.state === 'warn').length;
         summary.textContent = (count ? count + ' 项待核对' : '无待核对项') + ' · ' + formatTime(current.checkedAt);
-        content.replaceChildren(...rows.map(({ name, detail, state, href, label }) => el('div', { class: 'control-probe' },
+        if (!count) pendingOnly = false;
+        filter.hidden = !count;
+        filter.textContent = pendingOnly ? '显示全部' : '只看待核对';
+        filter.setAttribute('aria-pressed', String(pendingOnly));
+        const visible = pendingOnly ? rows.filter(r => r.state === 'warn') : rows;
+        content.replaceChildren(...visible.map(({ name, detail, state, href, label }) => el('div', { class: 'control-probe' },
             el('span', { class: 'manage-tag manage-tag--' + state, text: { ok: '正常', warn: '核对', off: '提示' }[state] }),
             el('div', {}, el('strong', { text: name }), muted(detail)),
             href ? el('a', { href, text: label, 'aria-label': label + name }) : null)));

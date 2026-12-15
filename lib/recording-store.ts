@@ -1,3 +1,4 @@
+import { proxyReactionMedia } from './reaction-media';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open, readdir, readFile, readlink, stat } from 'node:fs/promises';
@@ -21,14 +22,12 @@ export async function serveRecordingMedia(ctx: Context, handler: Handler, item: 
     if (item.path.startsWith('relay/')) {
         handler.response.addHeader('Cache-Control', 'private, no-store');
         handler.response.addHeader('Referrer-Policy', 'no-referrer');
-        handler.response.redirect = mediaLink(item, !!downloadName);
-        return;
+        return proxyReactionMedia(handler, item.bytes, async () => mediaLink(item, !!downloadName), downloadName, item.mime);
     }
     const service = ctx.storage;
     const info = await service.status();
     if (!('dir' in info) || typeof info.dir !== 'string') {
-        handler.response.redirect = await service.signDownloadLink(item.path, downloadName || '', false, 'user');
-        return;
+        return proxyReactionMedia(handler, item.bytes, () => service.signDownloadLink(item.path, downloadName || '', false, 'user'), downloadName, item.mime);
     }
     const root = resolve(info.dir);
     const path = resolve(root, item.path);

@@ -61,6 +61,12 @@ describe('采集页的录制缓存和上传顺序', () => {
         // At the HD preset 400 MiB is less than 30 minutes of footage, so all four stay.
         expect(evictedSegments(rows, now, new Set(['protected']), 675_000_000).map((r: {id: string}) => r.id).sort()).toEqual(['old', 'oldClip']);
     });
+    it('keeps a test segment while its upload job is queued, even after the normal test age', () => {
+        const now = 10_000_000;
+        const rows = [{ id: 't1', kind: 'test', endMs: now - 130_000, bytes: 10 }];
+        expect(evictedSegments(rows, now, new Set(['t1']))).toEqual([]);
+        expect(evictedSegments(rows, now, new Set()).map((r: { id: string }) => r.id)).toEqual(['t1']);
+    });
     it('离线留档按所设码率保留 30 分钟，至少 300 MiB，至多站点配额的一半', () => {
         const hd = { preset: 'archiveHd', height: 720, fps: 24, kbps: 1200 };
         expect(archiveLimit({ screen: hd, webcam: hd })).toBe(675_000_000);

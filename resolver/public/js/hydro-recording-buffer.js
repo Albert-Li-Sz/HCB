@@ -27,7 +27,7 @@ export function evictedSegments(rows, now, protectedIds, archiveCap = ARCHIVE_BY
             return row.endMs < now - ARCHIVE_AGE || archiveBytes > archiveCap;
         }
         if (row.kind === 'test') {
-            return row.endMs < now - TEST_AGE;
+            return !protectedIds.has(row.id) && row.endMs < now - TEST_AGE;
         }
         if (protectedIds.has(row.id)) return false;
         clipBytes += row.bytes;

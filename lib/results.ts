@@ -27,8 +27,11 @@ export const boardOptions = (source: ResultsData) => [
     ...Object.entries(enhanceBoard(source.data, source.settings).contest.group as Record<string, string>).map(([id, name]) => ({ id, name })),
 ];
 
-export const settled = (source: ResultsData) => resultsFinal(source.data, source.at >= source.endAt)
-    && (source.unlocked || source.lockAt === null || source.lockAt >= source.at);
+export const settled = (source: ResultsData) => {
+    const freezing = source.lockAt !== null && source.lockAt > source.beginAt && source.lockAt < source.endAt;
+    return resultsFinal(source.data, source.at >= source.endAt)
+        && (source.unlocked || !freezing || source.lockAt! >= source.at);
+};
 
 interface ResultProblem { id: number; label: string }
 interface ProblemCell { attempts: number; wrong: number; pending: number; solved: boolean; time: number | null }
@@ -174,6 +177,14 @@ export function awardList(source: ResultsData, selected: ResultBoard) {
     }));
     const awards = list(selected);
     if (selected.id === 'all') {
+        // Snapshots saved before manual boards were introduced can still carry awards for the
+        // automatic boards (participation, girls, school). Aggregate those alongside the main board.
+        if (!source.settings.manualOnly) {
+            for (const id of Object.keys(group)) {
+                if (id.startsWith('manual-') || !hasAwardRules(source.settings, id)) continue;
+                awards.push(...list(resultBoard(source, id, enhanced)));
+            }
+        }
         for (const manual of source.settings.manualBoards) {
             const id = 'manual-' + manual.id;
             if (!manual.teamIds.length || !hasAwardRules(source.settings, id)) continue;

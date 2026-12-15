@@ -1,16 +1,12 @@
 import { detailTable, fieldCells } from './hydro-workspace-table.js';
-// 画面采集 management: capture devices (one per seat), their links and status, settings, and a
-// preview of any device's screen or webcam for checking the setup before and during the contest.
+// Contest configuration and device health. Live pictures require an authorized Desktop.
 import {
     $, copyText, el, formatTime, get, input, notify, openDialog, post, runtime,
 } from './hydro-manage-common.js';
 import { mediaSection } from './hydro-media-section.js';
 import { installRecordingTabs } from './hydro-recordings.js';
-import { CaptureViewer, socketUrl } from './hydro-capture-viewer.js';
 
 const state = { devices: [], teams: [], settings: null, screenNow: false, contest: null, selected: new Set(), filter: 'all', seat: '', loadFailed: false };
-const previews = new Map();
-let viewer = null;
 const filterKey = `xcpcio-capture-filter:${runtime.base}`;
 try { Object.assign(state, JSON.parse(localStorage.getItem(filterKey)) || {}); } catch { /* per-browser convenience only */ }
 
@@ -21,23 +17,6 @@ const status = el('p', { class: 'resolver-muted', role: 'status', hidden: true }
 const switchBox = el('div', { class: 'capture-switch', role: 'status' });
 const settingsBox = el('div');
 const table = el('table', { class: 'data-table', 'aria-label': '采集设备列表' });
-const previewLimit = 20;
-const grid = el('div', { class: 'capture-grid' });
-const fullscreen = el('button', { class: 'button', type: 'button', text: '全屏监看', hidden: !document.fullscreenEnabled, onclick: async () => {
-    if (!previews.size) return notify(status, '请先打开预览或开始轮巡', true);
-    try { await grid.requestFullscreen(); }
-    catch { notify(status, '浏览器未允许全屏显示，请检查权限', true); }
-} });
-function updateGrid() {
-    const count = grid.childElementCount;
-    const cols = count <= 1 ? 1 : count <= 4 ? 2 : count <= 9 ? 3 : count <= 16 ? 4 : 5;
-    grid.style.setProperty('--preview-columns', cols);
-    grid.style.setProperty('--preview-rows', Math.ceil(count / cols) || 1);
-    if (!count && document.fullscreenElement === grid) queueMicrotask(() => {
-        if (!grid.childElementCount && document.fullscreenElement === grid) document.exitFullscreen().catch(() => {});
-    });
-    if (state.relay?.enabled) scheduleRefresh();
-}
 // The status counts are the filter: each says how many devices it shows.
 const filters = el('div', { class: 'manage-segments', role: 'group', 'aria-label': '按状态筛选' });
 const zones = el('datalist', { id: 'capture-zones' });
@@ -45,47 +24,6 @@ const seat = input({ type: 'search', placeholder: '座位前缀', list: 'capture
 seat.addEventListener('input', () => { state.seat = seat.value.trim(); remember(); renderTable(); });
 const deleteButton = el('button', { class: 'button manage-danger', type: 'button', onclick: () => removeSelected() });
 const exportButton = el('button', { class: 'button', type: 'button', text: '导出链接', onclick: () => exportLinks() });
-const previewStream = el('select', { class: 'select', 'aria-label': '预览的画面', style: 'width:auto;margin:0' });
-const previewButton = el('button', { class: 'button', type: 'button', text: '全部预览', onclick: () => previewAll(previewStream.value) });
-const patrolInterval = el('select', { class: 'select', 'aria-label': '轮巡间隔', style: 'width:auto;margin:0' },
-    ...[15, 30, 60, 120].map(n => new Option(n + ' 秒', String(n), false, n === 30)));
-const patrolSize = el('select', { class: 'select', 'aria-label': '每组监考画面', style: 'width:auto;margin:0' },
-    ...[1, 4, 9, 12, previewLimit].map(n => new Option(n + ' 路', String(n), false, n === 4)));
-const patrolState = el('span', { role: 'status', class: 'manage-small' });
-const nextPage = el('button', { type: 'button', class: 'button', text: '下一组', onclick: () => patrolPage() });
-let patrolTimer, patrolOffset = 0;
-const patrol = el('button', { type: 'button', class: 'button', text: '开始轮巡', onclick: () => {
-    if (patrolTimer) { stopPatrol(); return; }
-    patrol.textContent = '停止轮巡';
-    patrolOffset = 0;
-    patrolPage();
-    patrolTimer = setInterval(() => { if (!document.hidden && !$('manage-root').hidden) patrolPage(); }, Number(patrolInterval.value) * 1000);
-    patrolInterval.disabled = true;
-} });
-function stopPatrol() {
-    clearInterval(patrolTimer); patrolTimer = null;
-    patrol.textContent = '开始轮巡'; patrolInterval.disabled = false;
-    patrolState.textContent = '';
-}
-function patrolPage() {
-    const stream = previewStream.value;
-    const all = visibleDevices(), online = all.filter(d => d.online && d.streams.includes(stream));
-    if (patrolOffset >= online.length) patrolOffset = 0;
-    const batch = online.slice(patrolOffset, patrolOffset + Number(patrolSize.value));
-    const desired = new Set(batch.map(d => d.id));
-    for (const [id, tile] of previews) if (!desired.has(id) || tile.stream !== stream) closePreview(id, false);
-    for (const device of batch) if (!previews.has(device.id)) openPreview(device, stream, false);
-    const total = online.length;
-    patrolState.textContent = (total ? `第 ${patrolOffset + 1}–${patrolOffset + batch.length} 路，共 ${total} 路` : '没有可用画面')
-        + ` · 离线或未采集 ${all.length - total} 台`;
-    patrolOffset += batch.length;
-    renderTable();
-}
-for (const control of [previewStream, patrolSize]) control.addEventListener('change', () => {
-    patrolOffset = 0;
-    if (patrolTimer) patrolPage();
-});
-const closeButton = el('button', { class: 'button', type: 'button', text: '全部关闭', onclick: () => closeAll() });
 
 $('manage-root').replaceChildren(
     ...window.isSecureContext ? [] : [el('p', { class: 'manage-alert manage-alert--error', role: 'alert',
@@ -99,9 +37,7 @@ $('manage-root').replaceChildren(
         el('button', { class: 'button', type: 'button', text: '添加', onclick: () => deviceDialog(null) }),
         exportButton, deleteButton,
     ]),
-    mediaSection('实时监考', [
-        el('div', { class: 'manage-toolbar' }, previewStream, patrolSize, patrolInterval, patrol, nextPage, previewButton, closeButton, fullscreen),
-        patrolState, grid,
+    mediaSection('实时监考', [el('p', { text: '请在已授权的 HCB Desktop 中使用摄像头、屏幕监看和自动轮巡。' }),
     ]),
     mediaSection('画质与网络', [el('details', { id: 'capture-network' }, el('summary', { text: '采集设置' }), settingsBox)]),
 );
@@ -152,16 +88,7 @@ function renderActions() {
     deleteButton.textContent = count ? `删除 ${count} 台` : '删除';
     deleteButton.disabled = !count;
     exportButton.disabled = !visibleDevices().length;
-    const webcam = state.settings?.webcam !== false;
-    const current = previewStream.value || 'screen';
-    previewStream.replaceChildren(new Option('屏幕', 'screen'), ...webcam ? [new Option('摄像头', 'webcam')] : []);
-    previewStream.value = webcam || current === 'screen' ? current : 'screen';
-    previewButton.disabled = !visibleDevices().some((device) => device.online && device.streams.includes(previewStream.value));
-    closeButton.disabled = !previews.size && !patrolTimer;
-    nextPage.disabled = previewButton.disabled;
-    patrol.disabled = previewButton.disabled && !patrolTimer;
 }
-previewStream.addEventListener('change', renderActions);
 
 /** The contest's on/off switch: off by default, so nothing is captured until a manager decides to. */
 function renderSwitch() {
@@ -298,8 +225,6 @@ function renderTable() {
                 el('td', { class: 'manage-nowrap manage-small', text: formatTime(device.lastSeen) }),
                 el('td', { class: 'manage-small', text: device.client ? [device.client.ip, device.client.screen].filter(Boolean).join(' · ') : '—' }),
                 el('td', { class: 'col-actions manage-nowrap' },
-                    el('button', { class: 'button', type: 'button', text: previews.has(device.id) ? '关闭预览' : '预览', disabled: !device.online && !previews.has(device.id),
-                        onclick: () => (previews.has(device.id) ? closePreview(device.id) : openPreview(device, device.streams.includes(previewStream.value) ? previewStream.value : device.streams[0] || 'screen')) }),
                     el('button', { class: 'button', type: 'button', text: '复制链接', onclick: () => copyLink(device) }),
                     el('button', { class: 'button', type: 'button', text: '设置', onclick: () => deviceDialog(device) })),
             );
@@ -324,7 +249,6 @@ async function load() {
         state.versions = data.versions;
         for (const id of [...state.selected]) if (!state.devices.some((device) => device.id === id)) state.selected.delete(id);
         if (state.loadFailed) { notify(status, ''); state.loadFailed = false; }
-        if (!state.settings.enabled && previews.size) closeAll();
         renderSwitch();
         if (fresh) renderSettings();
         renderTable();
@@ -398,76 +322,14 @@ function removeSelected() {
         body: [el('p', { text: '这些选手机的采集页立即断开，链接失效。' })],
         submit: async () => {
             const result = await post('delete', { ids });
-            for (const id of ids) { closePreview(id); state.selected.delete(id); }
+            for (const id of ids) { state.selected.delete(id); }
             notify(status, `已删除 ${result.deleted} 台`);
             await load();
         },
     });
 }
 
-// ---------------------------------------------------------------- Preview
-
-function ensureViewer() {
-    viewer ||= new CaptureViewer(socketUrl(runtime.viewerWs));
-    return viewer;
-}
-
-function openPreview(device, stream, render = true) {
-    if (previews.has(device.id)) closePreview(device.id);
-    if (previews.size >= previewLimit) { notify(status, '同时最多预览 ' + previewLimit + ' 路，请先关闭一些', true); return; }
-    const video = el('video', { muted: true, autoplay: true, playsinline: true });
-    video.muted = true;
-    const stateLine = el('div', { class: 'capture-state', text: '正在连接…' });
-    const switcher = el('select', { class: 'select', 'aria-label': device.name + ' 的画面' },
-        ...['screen', ...state.settings.webcam ? ['webcam'] : []].map((value) => new Option(streamName[value], value, false, value === stream)));
-    switcher.addEventListener('change', () => openPreview(device, switcher.value));
-    const close = el('button', { class: 'button', type: 'button', text: '关闭', onclick: () => closePreview(device.id) });
-    const tile = el('div', { class: 'capture-preview' }, video, stateLine,
-        el('div', { class: 'capture-caption' }, el('span', { text: `${device.name}${device.team ? ` · ${device.team.name}` : ''}` }), el('span', {}, switcher, ' ', close)));
-    grid.append(tile);
-    updateGrid();
-    const handle = ensureViewer().watch(device.id, stream, video, (value) => {
-        stateLine.textContent = value === 'playing' ? '' : value === 'connecting' ? '正在连接…' : value;
-        stateLine.hidden = value === 'playing';
-        if (value === 'playing' && state.relay?.enabled) scheduleRefresh();
-    });
-    previews.set(device.id, { tile, handle, stream });
-    if (render) renderTable();
-}
-
-function closePreview(id, render = true) {
-    const preview = previews.get(id);
-    if (!preview) return;
-    preview.handle.stop();
-    preview.tile.remove();
-    previews.delete(id);
-    updateGrid();
-    if (render) renderTable();
-}
-
-function closeAll() {
-    stopPatrol();
-    for (const preview of previews.values()) { preview.handle.stop(); preview.tile.remove(); }
-    previews.clear();
-    updateGrid();
-    renderTable();
-}
-
-function previewAll(stream) {
-    const online = visibleDevices().filter((device) => device.online && device.streams.includes(stream));
-    closeAll();
-    for (const device of online.slice(0, previewLimit)) openPreview(device, stream, false);
-    renderTable();
-    if (online.length > previewLimit) notify(status, `同时最多预览 ${previewLimit} 路，已打开前 ${previewLimit} 台`);
-}
-
-window.addEventListener('beforeunload', () => { closeAll(); viewer?.close(); });
-// The list follows the devices as they change (pushed over the preview socket); the slow poll
-// catches devices that go silent without disconnecting.
-let pushed = 0;
 const refresh = () => { if (!document.hidden && !document.querySelector('dialog[open]')) load(); };
-function scheduleRefresh() { clearTimeout(pushed); pushed = setTimeout(refresh, 400); }
-ensureViewer().onDevices = scheduleRefresh;
 // A tab coming back reloads at once instead of waiting for the next poll.
 document.addEventListener('visibilitychange', refresh);
 installRecordingTabs(state, load);

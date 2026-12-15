@@ -52,39 +52,8 @@ function segmentDescription(segment) {
     return [codecLabels[q.codec], q.width && q.height ? q.width + ' × ' + q.height : ''].filter(Boolean).join(' · ');
 }
 
-function player(rows, start, end) {
-    const root = el('div', { class: 'record-player' });
-    const tracks = rows.slice().sort((a, b) => time(a.startAt) - time(b.startAt));
-    if (!tracks.length) return el('p', { text: '此路没有可播放的录像' });
-    const screen = el('video', { controls: true, playsinline: true, preload: 'metadata' });
-    const label = el('p', {}, '');
-    const download = el('a', { class: 'button', text: '下载当前段', download: '' });
-    let i = 0;
-    function show(next, autoplay = false, continueAt = start) {
-        if (next >= tracks.length) return;
-        const seg = tracks[i = next];
-        const url = new URL(seg.url, location.href);
-        screen.src = url.href;
-        url.searchParams.set('download', '1');
-        download.href = url.href;
-        const interval = formatTime(seg.startAt) + ' 至 ' + formatTime(seg.endAt) + '（' + (i + 1) + '/' + tracks.length + '）';
-        label.textContent = [interval, segmentDescription(seg)].filter(Boolean).join(' · ');
-        const offset = Math.max(0, (continueAt - time(seg.startAt)) / 1000);
-        screen.onloadedmetadata = () => { if (offset > 0 && Number.isFinite(offset)) screen.currentTime = offset; if (autoplay) screen.play().catch(() => {}); };
-    }
-    screen.addEventListener('ended', () => {
-        const until = time(tracks[i].endAt);
-        if (end && until >= end) return;
-        let next = i + 1;
-        while (next < tracks.length && time(tracks[next].endAt) <= until) next++;
-        show(next, true, until);
-    });
-    screen.addEventListener('timeupdate', () => {
-        if (end && time(tracks[i].startAt) + screen.currentTime * 1000 >= end) screen.pause();
-    });
-    show(0);
-    root.append(screen, label, toolbar(button('上一段', () => show(Math.max(0, i - 1))), button('下一段', () => show(i + 1)), download));
-    return root;
+function player(rows) {
+    return el('p', { text: rows.length ? rows.length + ' 段 · 请在 HCB Desktop 的录像回放中查看' : '没有可用的录像' });
 }
 
 function showRecordings(panel, state, data, query, reload) {
@@ -175,7 +144,7 @@ function showRecordings(panel, state, data, query, reload) {
     const page = !query.teamUid && totalPages > 1 ? toolbar(previous, el('span', { text: currentPage + ' / ' + totalPages + ' 页' }), next) : null;
     panel.replaceChildren(group('提交片段', detailTable([fieldCells('队伍', team), fieldCells('题目', pid), fieldCells('结果', verdict), fieldCells('状态', phase)], '录像筛选'),
         button('刷新', () => reload()), page, list),
-        group('留档时间轴', toolbar(el('span', { class: 'record-key' }, '有录像'), el('span', { class: 'record-key record-key--gap' }, '缺段'), helpTip('留档回看', '选择时间段可从该时刻播放。')), timeline),
+        group('留档时间轴', toolbar(el('span', { class: 'record-key' }, '有录像'), el('span', { class: 'record-key record-key--gap' }, '缺段'), helpTip('留档回看', '选择时间段可检查片段覆盖，回放请使用 HCB Desktop。')), timeline),
         group('存储用量', el('p', { text: '已用 ' + bytes(usage.reduce((s, r) => s + r.bytes, 0)) + (Number.isFinite(data.freeBytes) ? ' · 磁盘可用 ' + bytes(data.freeBytes) : '') }),
             table(['队伍', '类型', '文件数', '用量'], usage.map((r) => [teamName(state, r.teamUid), kinds[r.kind] || r.kind, String(r.count), bytes(r.bytes)]), '尚无录像文件')),
         group('清理录像', detailTable([fieldCells('类型', cleanKind), fieldCells('队伍', cleanTeam), fieldCells('起始时间', from), fieldCells('结束时间', to)], '清理范围'),

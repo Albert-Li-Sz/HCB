@@ -5,6 +5,7 @@ import type { BoardSettings } from '../settings';
 import { awardsFor, medalCounts, type MedalPool } from '../settings';
 import { resolverAssetBase } from '../resolver-data';
 import { alphabeticId } from '../submit';
+import { compareSubmissions } from '../submission-order';
 import type {
     AwardChain, ContestInfo, ContestStatus, GroupInfo, MediaType, OrganizationInfo, ProblemInfo, RunInfo, RunResult, TeamInfo, Verdict,
 } from './types';
@@ -224,7 +225,7 @@ export function buildRuns(source: LiveSource, info: ContestInfo): RunInfo[] {
     const records = [...new Map(data.submissions.map((record) => [record.submission_id, record])).values()]
         .filter((record) => known.has(record.team_id) && record.timestamp >= 0 && record.timestamp < info.contestLengthMs
             && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < info.problems.length)
-        .sort((a, b) => a.timestamp - b.timestamp || a.submission_id.localeCompare(b.submission_id));
+        .sort(compareSubmissions);
     const runs: RunInfo[] = records.map((record) => {
         const verdict = verdictFor(record.status);
         const result: RunResult = verdict

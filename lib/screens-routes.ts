@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 import { routeAllowed } from './contest-features';
 import { contestHistory } from './contest-ops';
 import { beforeContestBoard } from './ccpc-board';
@@ -145,7 +146,7 @@ export function applyScreens(ctx: Context, dependencies: {
     async function contestSeats(tdoc: Tdoc) {
         const entries = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
             .project<TeamEntry>({ uid: 1, members: 1 }).toArray();
-        const seats = await loadSeats(ctx.db, [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)]);
+        const seats = await loadSeats(ctx.db, [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)], tdoc);
         return new Map(entries.map((entry) => [String(entry.uid), seatOf(seats, entry.uid, isTeamEntry(entry) ? entry.members : [])]));
     }
 
@@ -173,7 +174,7 @@ export function applyScreens(ctx: Context, dependencies: {
             if (!tdoc) throw new NotFoundError('Contest not found');
             if (!this.user._id) throw new ScreenError('请登录比赛管理账号', 403);
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             if (tdoc.rule !== 'acm') throw new ScreenError('大屏仅支持 ACM 比赛');
             this.tdoc = tdoc;
         }
@@ -181,7 +182,7 @@ export function applyScreens(ctx: Context, dependencies: {
         async get() {
             const doc = (await loadDoc(this.tdoc, this.user._id))!;
             const { boards } = await source(this.tdoc);
-            const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: this.user._id };
+            const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: isDesk(this,this.tdoc) ? 0 : this.user._id };
             const base = contestBase(this.tdoc);
             this.response.template = 'xcpcio_screens.html';
             this.response.body = {
@@ -237,13 +238,13 @@ export function applyScreens(ctx: Context, dependencies: {
 
         async postResolverSessions() {
             const doc = (await loadDoc(this.tdoc, this.user._id))!;
-            const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: this.user._id };
+            const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: isDesk(this,this.tdoc) ? 0 : this.user._id };
             this.response.body = { sessions: await sessions.list(scope), sessionId: doc.config.items.resolver.sessionId };
         }
 
         @param('sessionId', Types.String)
         async postBindResolver(_domainId: string, sessionId: string) {
-            const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: this.user._id };
+            const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: isDesk(this,this.tdoc) ? 0 : this.user._id };
             await sessions.get(scope, sessionId);
             const doc = (await loadDoc(this.tdoc, this.user._id))!;
             await collection.updateOne({ _id: doc._id }, { $set: { 'config.items.resolver.sessionId': sessionId, updatedAt: new Date(), updatedBy: this.user._id } });

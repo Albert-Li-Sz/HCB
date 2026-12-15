@@ -1,34 +1,57 @@
 {% extends "xcpcio_standalone.html" %}
 {% block title %}HCB Desktop · 设备授权{% endblock %}
+{% block styles %}
+<style>
+  body { background: #edf0f2; }
+  .theme--dark body { background: #212121; }
+  .hcb-authorization { line-height: 1.7; padding-block: 3rem; overflow-wrap: anywhere; }
+  .hcb-authorization .section__title, .hcb-authorization .button { margin: 0; }
+  .hcb-authorization p { margin: 0 0 1rem; }
+  .hcb-authorization .textbox { margin: .4rem 0; width: 100%; font: 1.25rem/1.6 monospace; letter-spacing: .2em; height: auto; }
+  .hcb-authorization .auth-notice { padding: .65rem .9rem; border-left: 3px solid #5f9fd6; background: #5f9fd610; }
+  .hcb-authorization .auth-device { display: flex; align-items: center; gap: .75rem; justify-content: space-between; flex-wrap: wrap; }
+  .hcb-authorization .auth-device button.button { color: #b83832; }
+  .theme--dark .hcb-authorization .auth-device button.button { color: #ffaaa4; background: #242526; }
+  .hcb-authorization .auth-device button.button:hover { border-color: currentColor; }
+  .hcb-authorization .auth-device + .auth-device { border-top: 1px solid #8883; }
+  @media (max-width: 600px) { .hcb-authorization { padding-block: 1rem; } }
+</style>
+{% endblock %}
 {% block content %}
-<main class="main"><div class="row"><div class="medium-7 medium-centered columns">
+<main class="main hcb-authorization"><div class="row"><div class="medium-7 medium-centered columns">
   <section class="section visible">
     <header class="section__header"><h1 class="section__title">授权 HCB Desktop</h1></header>
-    <div class="section__body">
     {% if login %}
-      <p>请先使用管理比赛的账号登录 Hydro，再授权桌面端。</p>
-      <a class="button primary" href="{{ login }}">登录 Hydro</a>
+      <div class="section__body">
+        <p>请先使用本场比赛的工作人员账号登录 Hydro，再授权桌面端。</p>
+        <a class="button primary rounded" href="{{ login }}">登录 Hydro</a>
+      </div>
     {% else %}
-      {% if done == 'approved' %}<p role="status">已授权，请返回桌面端选择比赛。</p>
-      {% elif done == 'revoked' %}<p role="status">已撤销授权。</p>{% endif %}
-      <p>当前账号 <strong>{{ user }}</strong> · 域 <strong>{{ domain }}</strong></p>
-      <p>桌面端将在 8 小时内以你的权限管理本域赛事，包括裁判操作、导播、录像和导出。只输入自己电脑上显示的授权码，不要使用他人发来的号码。</p>
       <form action="{{ page }}" method="post">
-        <input type="hidden" name="nonce" value="{{ nonce }}">
-        <label>桌面端的八位授权码<input type="text" name="code" required autocomplete="off" inputmode="numeric" maxlength="9" class="textbox"></label>
-        <button class="button primary" type="submit">确认授权这台电脑</button>
+        <div class="section__body">
+          {% if done == 'approved' %}<p role="status" class="auth-notice">已授权，请返回桌面端选择比赛。</p>
+          {% elif done == 'revoked' %}<p role="status" class="auth-notice">已撤销授权。</p>{% endif %}
+          <p>当前账号 <strong>{{ user }}</strong> · 域 <strong>{{ domain }}</strong></p>
+          <p>授权有效期为 8 小时。这台电脑可使用本账号在各场比赛中获准的功能，包括裁判操作、导播、录像或导出。</p>
+          <input type="hidden" name="nonce" value="{{ nonce }}">
+          <label>桌面端的八位授权码
+            <input type="text" name="code" required autocomplete="off" inputmode="numeric" maxlength="9"
+              pattern="[0-9](?:[\s\-]?[0-9]){7}" title="请输入八位数字" aria-describedby="auth-help" class="textbox">
+          </label>
+          <small id="auth-help">只输入自己电脑上显示的授权码，不要使用他人发来的号码。</small>
+        </div>
+        <footer class="section__footer"><button class="button primary rounded" type="submit">确认授权这台电脑</button></footer>
       </form>
     {% endif %}
-    </div>
   </section>
   {% if active.length %}<section class="section visible">
     <header class="section__header"><h2 class="section__title">已授权的设备</h2></header>
     {% for device in active %}
-    <form class="section__body" method="post" action="{{ page }}">
+    <form class="section__body auth-device" method="post" action="{{ page }}">
       <input type="hidden" name="nonce" value="{{ nonce }}">
       <input type="hidden" name="revoke" value="{{ device.id }}">
-      <button type="submit" class="button float-right">撤销授权</button>
-      <strong>{{ device.ip }}</strong><br><small>连接时间 {{ device.created }} · 到期 {{ device.expires }}</small>
+      <div><strong>{{ device.ip }}</strong><br><small>连接时间 <time datetime="{{ device.created }}">{{ device.createdLabel }}</time><br>到期时间 <time datetime="{{ device.expires }}">{{ device.expiresLabel }}</time></small></div>
+      <button type="submit" class="button rounded" aria-label="撤销 {{ device.ip }} 的授权">撤销授权</button>
     </form>
     {% endfor %}
   </section>{% endif %}

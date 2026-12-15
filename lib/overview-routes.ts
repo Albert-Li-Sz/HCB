@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 import { timeZone } from './time-zone';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import { type BoardSettings, toScriptJson } from './settings';
  * Hydro login (contest managers), so it shows real-time numbers also while the board is frozen.
  */
 export function applyOverview(ctx: Context, dependencies: {
-    loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean) => Promise<BoardData>;
+    loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, results: boolean | 'live') => Promise<BoardData>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
 }) {
     const version = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version;
@@ -51,7 +52,7 @@ export function applyOverview(ctx: Context, dependencies: {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             if (!tdoc) throw new NotFoundError('Contest not found');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             if (tdoc.rule !== 'acm') throw new NotFoundError('赛况总览仅支持 ACM 比赛');
             this.tdoc = tdoc;
         }
@@ -80,10 +81,10 @@ export function applyOverview(ctx: Context, dependencies: {
             if (!entry) {
                 entry = {
                     expires: now + 2000,
-                    value: Promise.all([dependencies.loadData(tdoc, true, identity, true), system()]).then(([data, machines]) => ({
+                    value: Promise.all([dependencies.loadData(tdoc, true, identity, 'live'), system()]).then(([data, machines]) => ({
                         ...contestOverview({
                             title: tdoc.title, beginAt: tdoc.beginAt.getTime(), endAt: tdoc.endAt.getTime(),
-                            lockAt: tdoc.lockAt ? tdoc.lockAt.getTime() : null, now: Date.now(), data,
+                            lockAt: tdoc.lockAt ? tdoc.lockAt.getTime() : null, unlocked: !!tdoc.unlocked, now: Date.now(), data,
                             unofficialFirstSolve: settings.unofficialFirstSolve, tieBreak: settings.tieBreak,
                         }),
                         system: machines,

@@ -1,3 +1,5 @@
+import { ForbiddenError } from 'hydrooj';
+import { isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
 import { schoolLogos } from '../school-logos';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -190,7 +192,7 @@ export function applyLive(ctx: Context, dependencies: {
         };
         const entries = await (typeof cursor.project === 'function' ? cursor.project({ uid: 1, members: 1 }) : cursor).toArray();
         const [seatMap, coaches] = await Promise.all([
-            loadSeats(ctx.db, [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)]),
+            loadSeats(ctx.db, [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)], tdoc),
             loadCoaches(ctx.db, entries.map((entry) => entry.uid)),
         ]);
         const seats: Record<string, string> = Object.create(null);
@@ -314,7 +316,10 @@ export function applyLive(ctx: Context, dependencies: {
         if (!tdoc) throw new NotFoundError('Contest not found');
         // A guest gets Hydro's sign-in prompt.
         handler.checkPriv(PRIV.PRIV_USER_PROFILE);
-        if (!handler.user.own(tdoc)) handler.checkPerm(PERM.PERM_EDIT_CONTEST);
+        const route = (handler.context?.originalPath || handler.request?.path || '').split('/live/')[1] || '';
+        if (/^(?:admin|api|preview|ws)(?:\/|$)/.test(route) && !isDesk(handler, tdoc))
+            throw new ForbiddenError('直播导播和实时监看已移至 HCB Desktop');
+        if (!isDesk(handler, tdoc) && !handler.user.own(tdoc)) handler.checkPerm(PERM.PERM_EDIT_CONTEST);
         if (tdoc.rule !== 'acm') throw new NotFoundError('直播仅支持 ACM 比赛');
         return tdoc;
     }
@@ -390,7 +395,7 @@ export function applyLive(ctx: Context, dependencies: {
             this.response.template = 'xcpcio_live.html';
             this.response.body = {
                 tdoc: this.tdoc, codeBase,
-                runtimeJson: toScriptJson({ base: links.root, contestUrl: contestBase(this.tdoc), title: this.tdoc.title, overlay: links.overlay, admin: links.adminBase }),
+                runtimeJson: toScriptJson({ base: links.root, contestUrl: contestBase(this.tdoc), title: this.tdoc.title, overlay: links.overlay }),
             };
         }
 
@@ -411,6 +416,7 @@ export function applyLive(ctx: Context, dependencies: {
         @param('action', Types.String)
         @param('id', Types.String)
         async post(_domainId: string, action: string, id: string) {
+            if (!isDesk(this,this.tdoc,'director')) throw new ForbiddenError('请在 HCB Desktop 中操作 OBS 输出');
             try {
                 this.response.body = await overlayClients.command(key(this.tdoc), id, action);
             } catch (error) {

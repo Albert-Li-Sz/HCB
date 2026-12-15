@@ -25,6 +25,7 @@ function Switch(p: { id: string; value: boolean; name: string; press: () => void
       role="switch"
       testID={p.id}
       accessibilityLabel={p.name}
+      accessibilityState={{ checked: p.value }}
       onPress={p.press}
       class={
         (p.value ? 'bg-primary' : 'bg-accent') +
@@ -151,6 +152,7 @@ export function Settings(props: { s: Store }) {
                     <View
                       class={s.theme() === item().key ? 'bg-card' : 'hover:bg-accent'}
                       testID={'theme-' + item().key}
+                      accessibilityState={{ selected: s.theme() === item().key }}
                       role="button"
                       onPress={() => s.changeTheme(item().key)}
                       style={{ ...row, borderRadius: 6, height: 29, paddingHorizontal: 11, gap: 5 }}

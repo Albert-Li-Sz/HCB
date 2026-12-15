@@ -2,7 +2,7 @@ import { hashToken, newPrintToken, tokenMatches } from './print';
 import { ReactionError } from './reactions';
 
 export function workerName(value: unknown) {
-    if (typeof value !== 'string' || !value.trim() || value.trim().length > 80) throw new ReactionError('请填写 1 至 80 字的媒体机名称');
+    if (typeof value !== 'string' || !value.trim() || value.trim().length > 80) throw new ReactionError('请填写 1 至 80 字的渲染工作站名称');
     return value.trim();
 }
 
@@ -46,6 +46,6 @@ export const workerLeaseMs = 60_000;
 
 export function workerLeaseHash(value: unknown) {
     if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(value))
-        throw new ReactionError('缺少有效的任务租约，请更新媒体机后重新领取任务', 409);
+        throw new ReactionError('缺少有效的任务租约，请更新渲染工作站后重新领取任务', 409);
     return hashToken(value);
 }

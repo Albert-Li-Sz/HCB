@@ -12,7 +12,7 @@ addPage(new NamedPage('contest_problemlist', () => {
     const link = document.createElement('a');
     if (menu) link.className = 'menu__link';
     link.href = url;
-    link.textContent = '选手命令行 submit';
+    link.textContent = 'HCB Agent 与 Submit';
     entry.append(link);
     target.append(entry);
 }));

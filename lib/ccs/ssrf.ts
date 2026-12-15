@@ -94,15 +94,25 @@ export function isBlockedIp(raw: string): boolean {
     if (!g) return true;
     // :: (unspecified) and ::1 (loopback)
     if (g.slice(0, 7).every((x) => x === 0) && (g[7] === 0 || g[7] === 1)) return true;
-    // ::ffff:0:0/96 (IPv4-mapped) and ::ffff:0:0:0/96 (IPv4-translated) and 64:ff9b::/96 (NAT64)
+    // ::ffff:0:0/96 (IPv4-mapped) and ::/96 (IPv4-compatible)
     if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && (g[5] === 0xffff || g[5] === 0)) {
         const mapped = `${g[6] >>> 8}.${g[6] & 0xff}.${g[7] >>> 8}.${g[7] & 0xff}`;
         return isBlockedIpv4(mapped);
     }
-    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+    // ::ffff:0:0:0/96 (IPv4-translated): the IPv4 address sits after an extra zero group.
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
         const mapped = `${g[6] >>> 8}.${g[6] & 0xff}.${g[7] >>> 8}.${g[7] & 0xff}`;
         return isBlockedIpv4(mapped);
     }
+    // 64:ff9b::/96 (NAT64) embeds an IPv4 address; 64:ff9b:1::/48 is local-use NAT64.
+    if (g[0] === 0x0064 && g[1] === 0xff9b) {
+        if (g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+            const mapped = `${g[6] >>> 8}.${g[6] & 0xff}.${g[7] >>> 8}.${g[7] & 0xff}`;
+            return isBlockedIpv4(mapped);
+        }
+        return true;
+    }
+    if (g[0] === 0x2001 && g[1] === 0) return true; // 2001::/32 Teredo
     // 2002::/16 (6to4 embeds IPv4 in g[1..2])
     if (g[0] === 0x2002) {
         const mapped = `${g[1] >>> 8}.${g[1] & 0xff}.${g[2] >>> 8}.${g[2] & 0xff}`;

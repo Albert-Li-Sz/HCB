@@ -1,3 +1,4 @@
+import { isDesk } from './workstations';
 /**
  * 裁判操作 page: 暂缓公布 and 人工改判, each recorded with its reason and operator (lib/jury.ts).
  */
@@ -97,7 +98,7 @@ export function applyJuryRoutes(ctx: Context, dependencies: {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tdoc = await ContestModel.get(this.domain._id, tid);
             if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('裁判操作仅支持 ACM 比赛');
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             this.tdoc = tdoc;
         }
 

@@ -70,6 +70,10 @@ func bad(w http.ResponseWriter, status int, msg string) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if (r.URL.Path == "/" || r.URL.Path == "/relay-status.js") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		s.statusWeb(w, r)
+		return
+	}
 	if r.URL.Path == "/healthz" && r.Method == "GET" {
 		respond(w, 200, true)
 		return

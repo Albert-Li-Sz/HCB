@@ -132,7 +132,7 @@ function featurePanel({ services, contest, balloons }) {
         description.textContent = kinds[kind] + ' · 开启 ' + Object.values(flags).filter(Boolean).length + ' 项'
             + (changes.length ? ' · 将变更 ' + changes.map(k => names[k]).join('、') : '');
     }
-    const options = fields.map(([title, keys]) => group(title, row(...keys.map(key => {
+    const options = fields.map(([title, keys]) => group(title, el('div', { class: 'control-options' }, ...keys.map(key => {
         const label = check(names[key], current.features[key], on => {
             const parent = prerequisites[key];
             if (on && parent) boxes[parent].checked = true;
@@ -329,7 +329,7 @@ function venue({ balloons, contest, links }) {
                 balloons.afterFreeze === 'encourage' ? number('不足几个时继续发', balloons.encourageCount ?? 3, (encourageCount) => save('balloons', { encourageCount }), { min: 1, max: 20 }) : null),
             related(link('气球颜色与小票分单', links.balloons && links.balloons + '#settings'))),
         data.services.current.features.print && group('选手打印', row(check('允许选手打印', contest.allowPrint, (allowPrint) => save('print', { allowPrint }))), related(link('打印设备与队列', links.printers))),
-        links.presence && group('签到与座位', links.seats ? null : note('座位维护需要系统管理权限。'), related(link('机位签到与监控', links.presence), link('座位、登录与清理', links.seats))),
+        links.presence && group('机位与登录', links.seats ? null : note('机位表和岗位权限由域比赛管理员维护。'), related(link('机位监控', links.presence), link('工作站与机位', links.seats))),
     ];
 }
 
@@ -348,8 +348,8 @@ function media({ capture, reactions, links }) {
             }),
                 check('摄像头', capture.webcam, (webcam) => save('capture', { webcam }), { disabled: !capture.enabled })),
             related(link('采集设备与网络', links.capture && links.capture + '#network'), link('试录与压力测试', recording && links.capture && links.capture + '#tests'))) : null,
-        reactions ? group('反应视频', related(link('视频版式', links.reactions && links.reactions + '#layouts'), link('媒体机连接', links.reactions && links.reactions + '#workers'))) : null,
-        (links.live || recording) && group('直播与录像', related(link('直播导播与 OBS', links.live), link('录像回看', recording && links.capture && links.capture + '#recordings'),
+        reactions ? group('反应视频', related(link('视频版式', links.reactions && links.reactions + '#layouts'), link('渲染队列', links.reactions && links.reactions + '#queue'))) : null,
+        (links.live || recording) && group('直播与录像', related(link('直播设置与 OBS', links.live), link('录像状态', recording && links.capture && links.capture + '#recordings'),
             link('录制与存储', recording && '#recording'))),
     ];
 }
@@ -359,12 +359,11 @@ function work(state) {
     const { links, contest } = state;
     const stage = stageOf(contest.phase);
     const actions = [
-        () => [link('编辑比赛', links.edit), link('赛制与计分', '#rules'), link('机位签到', links.presence), link('观众视角', links.audience)],
+        () => [link('编辑比赛', links.edit), link('赛制与计分', '#rules'), link('机位监控', links.presence), link('观众视角', links.audience)],
         () => [link('评测监控', links.monitor), link('答疑与公告', links.desk), link('气球配送', links.balloons && links.balloons + '#deliver'), link('大屏管理', links.screens && '#screens')],
         () => [link('裁判操作', links.jury), link('成绩快照与导出', links.results), link('奖项核对', '#awards'), link('滚榜预演与播放', links.resolver)],
     ];
     return [
-        group('比赛类型', row(el('strong', { text: state.services.kinds[state.services.current.kind] }), link('配置比赛功能', '#features'))),
         group(['赛前准备', '赛中常用操作', '赛后常用操作'][stage], related(...actions[stage]())),
         group('赛事检查', checks(state, () => load())),
         group('比赛视图', related(link('赛况总览', links.overview), link('比赛榜单', links.board), link('观众视角', stage && links.audience),
@@ -423,6 +422,8 @@ function render() {
         else a.removeAttribute('aria-current');
     }
     $('control-phase').replaceChildren(contestBlock());
+    const { current: profile, kinds } = data.services;
+    $('control-kind').textContent = kinds[profile.kind] + ' · 已启用 ' + Object.values(flags).filter(Boolean).length + ' 项功能';
     const quick = ['rules', 'awards', 'access', 'venue', 'media'].includes(key);
     $('control-save-hint').hidden = !quick;
     savebar.hidden = !quick && status.hidden;

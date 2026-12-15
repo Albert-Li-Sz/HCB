@@ -41,6 +41,28 @@ export function installCapturePrompt(info) {
         document.body.append(notice);
         return () => notice.remove();
     }
+    if(info.agent) {
+        const status = document.createElement('button');
+        status.className='button';
+        status.type='button';
+        status.textContent='HCB Agent 在线 · 检查采集状态';
+        const check = async () => {
+            try {
+                const response=await fetch(info.url+'/status',{cache:'no-store',headers:{Accept:'application/json'}});
+                if(!response.ok)throw Error();
+                const value=await response.json();
+                const names=(value.streams || []).map(k=>k==='screen'?'屏幕':'摄像头');
+                status.textContent=names.length ? '● 正在采集 · '+names.join('、') : '未共享 · 开启浏览器采集';
+                status.disabled=!!names.length;
+            }catch { status.disabled=false; status.textContent='检查采集窗口或使用浏览器'; }
+        };
+        status.onclick=()=>window.open(info.url,info.channel,'popup=yes,width=620,height=780');
+        document.body.appendChild(status);
+        status.style.cssText='position:fixed;bottom:22px;right:24px;z-index:500;border-radius:18px';
+        void check();
+        const timer=setInterval(check,10000);
+        return ()=>{clearInterval(timer);status.remove()};
+    }
     const channel = 'BroadcastChannel' in window ? new BroadcastChannel(info.channel) : null;
     const laterKey = `${info.channel}:later`;
     const seenKey = `${info.channel}:seen`;

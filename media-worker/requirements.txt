@@ -1,0 +1,7 @@
+numpy==2.5.5
+pillow==13.0.0
+pyinstaller==6.22.3
+requests==2.34.2
+tqdm==4.70.1
+typed-ffmpeg==4.6.2
+typer==0.29.3

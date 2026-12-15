@@ -10,7 +10,7 @@ export function submitDownloads(base: string) {
 // Reuse the current site package per platform, including concurrent downloads from a room of teams.
 const cached = new Map<string, { key: string; result: Promise<Buffer> }>();
 
-export async function submitDownload(platform: string, baseURL: string, publicRoot = path.resolve(__dirname, '../public')) {
+export async function submitDownload(platform: string, baseURL: string, publicRoot = path.resolve(__dirname, '../public'), tid = '') {
     if (!Object.hasOwn(submitPlatforms, platform)) throw new SubmitError('没有这个平台的安装包', 404);
     const url = new URL(baseURL);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search) throw new SubmitError('比赛服务器地址无效');
@@ -19,12 +19,12 @@ export async function submitDownload(platform: string, baseURL: string, publicRo
         if (error.code === 'ENOENT') throw new SubmitError('此平台的命令行程序尚未构建', 503);
         throw error;
     });
-    const key = JSON.stringify([url.href, file, attributes.size, attributes.mtimeMs]);
+    const key = JSON.stringify([url.href, tid, file, attributes.size, attributes.mtimeMs]);
     const previous = cached.get(platform);
     if (previous?.key === key) return previous.result;
     const result = readFile(file).then(binary => writeZip([
-        { name: platform.endsWith('.exe') ? 'submit.exe' : 'submit', data: binary, mode: 0o755 },
-        { name: 'submit-server.json', data: Buffer.from(JSON.stringify({ server: url.href.replace(/\/$/, '') }) + '\n') },
+        { name: platform.endsWith('.exe') ? 'hcb-agent.exe' : 'hcb-agent', data: binary, mode: 0o755 },
+        { name: 'submit-server.json', data: Buffer.from(JSON.stringify({ tid, server: url.href.replace(/\/$/, '') }) + '\n') },
     ]));
     cached.set(platform, { key, result });
     try { return await result; } catch (error) {

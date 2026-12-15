@@ -1,3 +1,4 @@
+import {surface, command} from './desktop-surface-check.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -13,31 +14,37 @@ async function until(label, probe, timeout = 30000) {
 
 const streams = ['screen', 'webcam'];
 
-// Exercise the manager's real media elements. A decoded frame verifies the media behind each URL.
-async function playDialog(manage, context) {
-    const videos = manage.locator('dialog video');
-    await until('dialog did not expose both recordings', async () => (await videos.count()) === 2);
-    const urls = [];
-    for (const video of await videos.all()) {
-        const src = await video.getAttribute('src');
-        const range = await context.request.get(src, { headers: { Range: 'bytes=0-31' } });
-        assert.equal(range.status(), 206);
-        assert.equal((await range.body()).length, 32);
-        await video.evaluate(async (v) => {
-            v.muted = true;
-            const firstFrame = new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error('no decoded video frame')), 10000);
-                v.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(); });
-            });
-            await Promise.all([v.play(), firstFrame]);
-            v.pause();
-            if (!v.videoWidth || !v.videoHeight) throw new Error('video has no output dimensions');
-        });
-        urls.push(src);
-    }
-    assert.notEqual(urls[0], urls[1]);
-    await manage.getByRole('button', { name: '完成', exact: true }).click();
-    return urls;
+// The Web dialog shows coverage only. Decode both tracks in the Desktop picture layer.
+async function playDialog(manage, context, rows) {
+    assert.equal(await manage.locator('dialog video').count(),0);
+    await manage.getByRole('button',{name:'完成',exact:true}).click();
+    const player=await context.newPage();
+    const base=manage.url().split('/live/capture')[0];
+    const urls=[];
+    try {
+        await surface(player,base);
+        for(const row of rows) {
+            const url = new URL(row.url,base);
+            urls.push(url.href);
+            const range=await context.request.get(url.href,{headers:{Range:'bytes=0-31'}});
+            assert.equal(range.status(),206);
+            assert.equal((await range.body()).length,32);
+            const file=url.pathname.slice(new URL(base).pathname.length);
+            await command(player,{file});
+            await player.waitForFunction(path=>{
+                const current=document.querySelector('video');
+                return current?.currentSrc.endsWith(path) && current.videoWidth && current.videoHeight && current.currentTime>0;
+            },file,{timeout:15000});
+        }
+        assert.equal(new Set(urls).size,2);
+        return urls;
+    } finally {await player.close();}
+}
+
+async function firstPair(context,url,submission) {
+    const data=await (await context.request.get(url+'/recordings/data')).json();
+    const clip=submission || data.clips.find(c=>c.state==='ready');
+    return streams.map(stream=>data.segments.find(x=>x.id===clip.streams[stream].segments[0] || x._id===clip.streams[stream].segments[0]));
 }
 
 async function recoverArchive(manage, device, context, url) {
@@ -116,13 +123,15 @@ async function recoverArchive(manage, device, context, url) {
         const segment = lane.locator('.record-segment').nth(1);
         await segment.focus();
         await segment.press('Enter');
-        const urls = await playDialog(manage, context);
+        const urls = await playDialog(manage, context, uploaded);
         for (const row of uploaded) assert.ok(urls.includes(new URL(row.url, url).href));
     } finally { await offline(false); await network.detach(); }
 }
 
 async function screenSurvivesWebcamFailure(context, url, mode, uid) {
-    const device = await context.newPage();
+    // Different contestants do not share a browser profile, storage or a Web Lock.
+    const computer = await context.browser().newContext();
+    const device = await computer.newPage();
     try {
         await device.addInitScript((fault) => {
             if (fault === 'missing') {
@@ -152,7 +161,7 @@ async function screenSurvivesWebcamFailure(context, url, mode, uid) {
         const sample = await context.request.get(new URL(rows[0].url, url).href);
         assert.equal((await sample.body()).length, rows[0].bytes);
         console.log('Screen archive persisted with synthetic webcam fault', mode, rows[0].quality.codec);
-    } finally { await device.close(); }
+    } finally { await computer.close(); }
 }
 
 
@@ -160,6 +169,12 @@ async function screenSurvivesWebcamFailure(context, url, mode, uid) {
 // real MediaRecorder / IndexedDB, multipart HTTP, reports, Range playback and cleanup.
 export async function recordingWorkflow(manage, device, context, base, contest) {
     const url = base + contest + '/live/capture';
+    const duplicate = await context.newPage();
+    try {
+        await duplicate.goto(device.url());
+        await duplicate.locator('#status').filter({hasText:'本机已有本场采集窗口'}).waitFor({timeout:5000});
+        assert.ok(await duplicate.locator('#start').isDisabled());
+    } finally { await duplicate.close(); }
     // Screen and camera permissions finish independently. This test measures both sources.
     for (const stream of streams) {
         await device.locator('#' + stream + '-state').filter({ hasText: '正在采集' }).waitFor({ timeout: 15000 });
@@ -179,7 +194,7 @@ export async function recordingWorkflow(manage, device, context, base, contest) 
     await manage.getByLabel('状态', { exact: true }).selectOption('ready');
     const view = manage.getByRole('button', { name: '查看', exact: true }).first();
     await view.click();
-    const [src] = await playDialog(manage, context);
+    const [src] = await playDialog(manage, context, await firstPair(context,url));
     await manage.getByRole('tab', { name: '测试', exact: true }).click();
     let report;
     const deadline = Date.now() + 85000;
@@ -211,7 +226,7 @@ export async function recordingWorkflow(manage, device, context, base, contest) 
     });
     await manage.getByRole('button', { name: '刷新', exact: true }).click();
     await manage.locator('button[data-rid="' + clip.rid + '"]').click();
-    const urls = await playDialog(manage, context);
+    const urls = await playDialog(manage, context, await firstPair(context,url,clip));
     for (const stream of streams) assert.ok(urls.some((value) => clip.streams[stream].segments.some((id) => value.endsWith('/' + id))), 'unexpected ' + stream + ' clip');
     console.log('Uploaded judged clip', clip.state, clip.streams.screen.segments.length, clip.streams.webcam.segments.length);
     await recoverArchive(manage, device, context, url);

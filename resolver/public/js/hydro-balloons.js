@@ -76,7 +76,6 @@ async function act(name, payload, done) {
     } catch (error) { notify(status, error.message, true); }
 }
 const deliver = (ids, undo = false) => act('deliver', { ids, undo, by: view.by }, (result) => `${undo ? '已撤销送达' : '已标记送达'} ${result.updated} 个气球`);
-const reprint = (payload) => act('reprint', payload, (result) => `已加入打印队列 ${result.updated} 张小票`);
 
 // ---------------------------------------------------------------- Delivery view
 
@@ -220,7 +219,6 @@ function renderList() {
         return [
             state === 'pending' || state === 'held' ? el('button', { class: 'button primary', type: 'button', text: '送达', onclick: () => deliver([balloon.id]) }) : null,
             state === 'delivered' ? el('button', { class: 'button', type: 'button', text: '撤销送达', onclick: () => deliver([balloon.id], true) }) : null,
-            data.tickets && balloon.state === 'active' && !balloon.held && !balloon.delivered ? el('button', { class: 'button', type: 'button', text: '补打', title: '再打印一张小票', onclick: () => reprint({ ids: [balloon.id] }) }) : null,
         ];
     };
     const ticket = (balloon) => (balloon.ticket.status === 'none' ? el('span', { class: 'manage-dim', text: '—' })
@@ -240,7 +238,7 @@ function renderList() {
             el('div', { class: 'manage-toolbar' },
                 el('span', { class: 'resolver-muted', text: `共 ${rows.length} 个${selected.length ? `，已选 ${selected.length} 个` : ''}` }), el('span', { class: 'manage-spacer' }),
                 el('button', { class: 'button', type: 'button', text: '所选标记送达', disabled: !selected.length, onclick: () => deliver(selected.map((balloon) => balloon.id)) }),
-                data.tickets ? el('button', { class: 'button', type: 'button', text: '补打所选小票', disabled: !selected.length, onclick: () => reprint({ ids: selected.map((balloon) => balloon.id) }) }) : null),
+                null),
             el('div', { class: 'section__table-container' }, el('table', { class: 'data-table balloon-table' },
                 el('thead', {}, el('tr', {}, el('th', { class: 'col-check' }, all), ...['编号', '通过时间', '座位', '队伍', '题目', '状态'].map((text) => el('th', { text })),
                     data.tickets ? el('th', { text: '小票' }) : null, el('th', { class: 'col-actions', text: '' }))),
@@ -431,87 +429,9 @@ function renderSettings() {
             el('thead', {}, el('tr', {}, ...['题目', '标题', '颜色', '名称', 'Hydro 颜色'].map((text) => el('th', { text })), el('th', { class: 'col-actions', text: '' }))),
             el('tbody', {}, ...colorRows))));
 
-    // Tickets
-    const printers = data.printers;
-    const printerLabel = (printer) => `${printer.serverName} · ${printer.printer}`;
-    const printerState = (printer) => (printer.usable ? tag('可用', 'manage-tag--ok') : !printer.online ? tag('离线', 'manage-tag--bad')
-        : !printer.capable ? tag('客户端需更新', 'manage-tag--warn', '请在这台电脑上运行与插件同一发布页的打印客户端') : tag(printer.status === 'missing' ? '未找到' : '不可用', 'manage-tag--warn'));
-    const check = (label, checked, onchange) => {
-        const box = el('input', { type: 'checkbox', checked });
-        box.addEventListener('change', () => { onchange(box.checked); markDirty(); });
-        return el('label', { class: 'checkbox' }, box, el('span', { text: label }));
-    };
-    const knownZones = [...new Set(data.teams.map((team) => team.zone).filter(Boolean))].sort(naturally.compare);
-    const ruleCards = draft.tickets.rules.map((rule, index) => {
-        const name = el('input', { class: 'textbox', value: rule.name, maxlength: 40, 'aria-label': '规则名称' });
-        name.addEventListener('input', () => { rule.name = name.value; markDirty(); });
-        const zones = el('input', { class: 'textbox', value: rule.zones.join(' '), placeholder: '所有考场', 'aria-label': '考场前缀' });
-        zones.addEventListener('input', () => { rule.zones = zones.value.split(/[\s,，;；]+/).filter(Boolean); markDirty(); });
-        const zoneHints = knownZones.length ? el('div', { class: 'balloon-hints' }, el('span', { class: 'manage-dim manage-small', text: '已导入的考场：' }),
-            ...knownZones.map((zone) => el('button', { type: 'button', class: 'button', text: zone, onclick: () => {
-                if (!rule.zones.includes(zone)) { rule.zones.push(zone); zones.value = rule.zones.join(' '); markDirty(); }
-            } }))) : null;
-        const problems = el('div', { class: 'balloon-hints' }, el('span', { class: 'manage-dim manage-small', text: '题目（不选 = 所有题目）：' }),
-            ...data.problems.map((problem) => {
-                const on = rule.problems.includes(problem.pid);
-                return el('button', { type: 'button', class: `button${on ? ' primary' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick: () => {
-                    rule.problems = on ? rule.problems.filter((pid) => pid !== problem.pid) : [...rule.problems, problem.pid];
-                    markDirty(); renderSettings();
-                } }, pill(problem, null));
-            }));
-        const targets = el('div', { class: 'balloon-printer-picks' }, ...printers.length ? printers.map((printer) => {
-            const on = rule.printers.some((ref) => ref.server === printer.server && ref.printer === printer.printer);
-            const box = el('input', { type: 'checkbox', checked: on });
-            box.addEventListener('change', () => {
-                rule.printers = box.checked ? [...rule.printers, { server: printer.server, printer: printer.printer }]
-                    : rule.printers.filter((ref) => !(ref.server === printer.server && ref.printer === printer.printer));
-                markDirty();
-            });
-            return el('label', { class: 'checkbox' }, box, el('span', { text: printerLabel(printer) }), printerState(printer));
-        }) : [el('span', { class: 'manage-dim', text: '还没有小票机' })]);
-        const missing = rule.printers.filter((ref) => !printers.some((printer) => printer.server === ref.server && printer.printer === ref.printer));
-        const move = (delta) => {
-            const rules = draft.tickets.rules;
-            const target = index + delta;
-            if (target < 0 || target >= rules.length) return;
-            [rules[index], rules[target]] = [rules[target], rules[index]];
-            markDirty(); renderSettings();
-        };
-        return el('div', { class: 'section__list__item balloon-rule' },
-            el('div', { class: 'manage-toolbar' }, el('b', { text: `规则 ${index + 1}` }), name, el('span', { class: 'manage-spacer' }),
-                el('button', { class: 'button', type: 'button', text: '上移', disabled: index === 0, onclick: () => move(-1) }),
-                el('button', { class: 'button', type: 'button', text: '下移', disabled: index === draft.tickets.rules.length - 1, onclick: () => move(1) }),
-                el('button', { class: 'button manage-danger', type: 'button', text: '删除', onclick: () => { draft.tickets.rules.splice(index, 1); markDirty(); renderSettings(); } })),
-            el('label', {}, '考场前缀（座位号以这些开头）', zones), zoneHints, problems,
-            el('div', {}, el('b', { class: 'manage-small', text: '打印到（选多台时按气球分摊）' }), targets),
-            missing.length ? el('p', { class: 'record-status--text progress', text: `有 ${missing.length} 台已选的小票机已不存在或不再是小票机：${missing.map((ref) => ref.printer).join('、')}` }) : null);
-    });
     const tickets = section('小票打印',
-        data.gbk ? null : el('p', { class: 'record-status--text progress', text: '当前 Node.js 不支持 GBK 编码，ESC/POS 小票中的中文会打印为问号。请使用带完整 ICU 的官方 Node.js，或把小票机设为“系统驱动”输出。' }),
-        el('div', { class: 'resolver-checks' },
-            check('开启小票打印：每出现一个新气球，自动在分配的小票机上打印一张配送小票', draft.tickets.enabled, (value) => { draft.tickets.enabled = value; }),
-            check('小票上列出该队已通过的全部题目', draft.tickets.solvedList, (value) => { draft.tickets.solvedList = value; }),
-            check('小票上显示队员', draft.tickets.members, (value) => { draft.tickets.members = value; })),
-        el('h4', { text: '小票机' }),
-        printers.length ? el('div', { class: 'section__table-container' }, el('table', { class: 'data-table' },
-            el('thead', {}, el('tr', {}, ...['打印服务器', '小票机', '状态', '纸张与输出', '服务座位'].map((text) => el('th', { text })))),
-            el('tbody', {}, ...printers.map((printer) => el('tr', {},
-                el('td', { text: printer.serverName }), el('td', { text: printer.printer }), el('td', {}, printerState(printer)),
-                el('td', { text: `${printer.config.width} mm · ${printer.config.mode === 'escpos' ? 'ESC/POS' : '系统驱动'}${printer.config.cut ? ' · 切纸' : ''}` }),
-                el('td', { text: printer.seatPrefixes.length ? printer.seatPrefixes.map((prefix) => `${prefix}*`).join(' ') : '其他座位' })))))) :
-            el('p', { class: 'record-status--text progress', text: '暂无小票机。请在打印服务器管理中设置打印机类型。' }),
-            el('a', { class: 'button', href: runtime.printersUrl, text: '管理打印服务器' }),
-        el('h4', { text: '分配方案' }),
-        ...ruleCards,
-        el('div', { class: 'manage-toolbar' },
-            el('button', { class: 'button', type: 'button', text: '＋ 添加规则', onclick: () => {
-                draft.tickets.rules.push({ id: `rule-${Date.now().toString(36)}`, name: `规则 ${draft.tickets.rules.length + 1}`, zones: [], problems: [], printers: [] });
-                markDirty(); renderSettings();
-            } }),
-            el('span', { class: 'manage-spacer' }),
-            el('button', { class: 'button', type: 'button', text: '为未送达的气球补打小票', disabled: !data.tickets, title: data.tickets ? '' : '保存开启小票打印后可用',
-                onclick: () => openDialog({ title: '补打小票', confirm: '补打', body: [el('p', { text: '为所有还没有小票或打印失败、且尚未送达的气球打印小票。' })],
-                    submit: async () => { const result = await post('reprint', { all: true }); notify(status, `已加入打印队列 ${result.updated} 张小票`); await refresh(true); } }) })));
+        el('p', { text: data.tickets ? '已开启气球小票。' : '气球小票未开启。' }),
+        el('p', { class: 'supplementary', text: '在 HCB Desktop 的「现场服务 → 气球小票」设置打印内容、座区和题目分配。' }));
 
     root.replaceChildren(status, basics, colors, tickets, el('div', { class: 'section visible xc-savebar' },
         el('div', { class: 'section__body resolver-actions' }, saveButton, discard, saveHint)));

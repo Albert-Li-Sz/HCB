@@ -31,24 +31,25 @@ function Palette(props: { s: Store }) {
       const i = s.shortcuts().findIndex((k) => k === id)
       return i >= 0 ? mod + ((i + 1) % 10) : ''
     }
-    add('首页', nav[0].icon, () => s.go('home'), shortcut('home'))
-    add('打印机', Printer, () => s.go('devices'), shortcut('devices'))
-    add('全部打印任务', History, () => s.go('jobs'), shortcut('jobs'))
+    if (s.d.allowed('home')) add('首页', nav[0].icon, () => s.go('home'), shortcut('home'))
+    if (s.d.allowed('devices')) add('打印机', Printer, () => s.go('devices'), shortcut('devices'))
+    if (s.d.allowed('jobs')) add('全部打印任务', History, () => s.go('jobs'), shortcut('jobs'))
     add('设置', nav[9].icon, () => s.go('settings'), shortcut('settings'))
-    add(
-      '刷新设备状态',
-      RefreshCw,
-      () => void s.send(s.offline() ? 'restart' : 'refresh'),
-      mod + (platform.os === 'macos' ? '⇧R' : 'Shift + R'),
-    )
+    if (s.d.allowed('devices'))
+      add(
+        '刷新设备状态',
+        RefreshCw,
+        () => void s.send(s.offline() ? 'restart' : 'refresh'),
+        mod + (platform.os === 'macos' ? '⇧R' : 'Shift + R'),
+      )
     add('检查更新', Download, () => {
       s.go('updates')
       void s.check()
     })
-    if (!s.view().connected) {
-      add('如何获取配对码', CircleHelp, () => s.open('guide'))
+    if (s.d.allowed('devices') && !s.view().connected) {
+      add('如何接入打印工作站', CircleHelp, () => s.open('guide'))
       add('进入演练', Play, () => void s.send('demo'))
-    } else {
+    } else if (s.d.allowed('jobs')) {
       add('查看待处理任务', History, () => s.go('jobs', 'pending'))
       if (!s.view().paused) add('暂停接单', Pause, () => void s.send('pause'))
       else if (s.canResume()) add('开始接单', Play, () => s.ask('resume'))
@@ -56,9 +57,10 @@ function Palette(props: { s: Store }) {
     }
     for (const group of nav)
       for (const tab of group.tabs)
-        add(group.title + '  /  ' + tab.name, group.icon, () => s.go(tab.id), shortcut(tab.id))
-    const q = find().trim().toLowerCase()
-    return actions.filter((a) => a.title.toLowerCase().includes(q))
+        if (s.d.allowed(tab.id))
+          add(group.title + '  /  ' + tab.name, group.icon, () => s.go(tab.id), shortcut(tab.id))
+    const terms = find().trim().toLowerCase().split(/\s+/)
+    return actions.filter((a) => terms.every((term) => a.title.toLowerCase().includes(term)))
   })
   const move = (delta: number) => {
     const n = list().length
@@ -74,7 +76,10 @@ function Palette(props: { s: Store }) {
   keymap.bind({ up: () => move(-1), down: () => move(1) }, { when: 'always' })
   return (
     <View style={{ gap: 7 }}>
-      <View class="border-b border-border" style={{ ...row, height: 46, paddingHorizontal: 10, marginBottom: 3 }}>
+      <View
+        class="border-b border-border"
+        style={{ ...row, height: 46, paddingHorizontal: 10, marginBottom: 3 }}
+      >
         <Icon icon={Search} size={17} class="text-muted-foreground" />
         <Input
           testID="search"
@@ -161,7 +166,7 @@ function Details(props: { s: Store }) {
         </Text>
         <If when={job()!.state === 'review'}>
           <Text class="text-primary" style={body}>
-            请先核对现场是否已出纸，再到 Hydro 打印管理处理，避免重复打印。
+            请先核对现场是否已出纸，再到打印机管理中核对处理，避免重复打印。
           </Text>
         </If>
         <View style={row}>
@@ -192,7 +197,7 @@ function Explain(props: { s: Store }) {
   const hint = () => {
     switch (s.modal()) {
       case 'guide':
-        return '1. 在 Hydro 管理页面打开打印管理，选择工作站。\n2. 点击「配对桌面端」，生成一次性配对码。\n3. 回到这里粘贴并连接，然后在 Hydro 启用打印机。\n4. 确认设备就绪并试打后，点击「开始接单」。'
+        return '1. 连接 Hydro，选择本场比赛。\n2. 在打印机管理中接入本机并分配设备。\n3. 试打无误后开始接单。'
       case 'sample':
         return '即将向 ' + s.target() + ' 发送一张真实测试页。请确认设备、纸张和打印方向。'
       case 'resume':
@@ -200,9 +205,11 @@ function Explain(props: { s: Store }) {
       case 'stop':
         return '本机将停止领取任务并退出程序。重新打开工作台即可启动服务，已保存的配对和打印记录会保留。'
       case 'disconnect':
-        return '将暂停接单并清除本机保存的凭据。再次连接需要新配对码。请先完成任务核对。'
+        return '将暂停接单并清除本机保存的凭据。再次使用时请重新接入工作站。请先完成任务核对。'
       case 'install':
-        return '即将停止本机服务，安装 v' + s.update()?.version + ' 并重启。更新后请检查工作站状态，再恢复接单。'
+        return (
+          '即将停止本机服务，安装 v' + s.update()?.version + ' 并重启。更新后请检查工作站状态，再恢复接单。'
+        )
       default:
         return ''
     }
@@ -260,23 +267,36 @@ export function Popup(props: { s: Store }) {
       <If when={s.modal() === 'update'}>
         <View style={{ padding: 12, gap: 16 }}>
           <H2>{'发现新版本  V' + (s.update()?.version || '')}</H2>
-          <Small>{'当前 V' + s.version + '   ·   ' + (s.channel() === 'preview' ? '预览版' : '稳定版')}</Small>
+          <Small>
+            {'当前 V' + s.version + '   ·   ' + (s.channel() === 'preview' ? '预览版' : '稳定版')}
+          </Small>
           <Scroll style={{ maxHeight: 220 }}>
             <Text class="text-foreground" style={{ fontSize: 14, lineHeight: 22 }}>
               {s.update()?.notes || '请到 GitHub 发布页查看版本说明。'}
             </Text>
           </Scroll>
-          <Small>{s.update()?.canInstall ? '下载完成后，由你决定何时安装和重启。' : '请从发布页下载适用于本机的安装包。'}</Small>
+          <Small>
+            {s.update()?.canInstall
+              ? '下载完成后，由你决定何时安装和重启。'
+              : '请从发布页下载适用于本机的安装包。'}
+          </Small>
           <View style={{ ...row, gap: 8 }}>
             <Btn id="update-skip" label="跳过此版本" press={() => void s.skipVersion()} />
             <View style={fill} />
             <Btn id="update-later" label="稍后提醒" press={() => s.open('')} />
-            <Btn id="update-download" primary label={s.update()?.canInstall ? '下载更新' : '打开发行页'}
+            <Btn
+              id="update-download"
+              primary
+              label={s.update()?.canInstall ? '下载更新' : '打开发行页'}
               press={() => {
                 s.go('updates')
                 if (s.update()?.canInstall) void s.download()
-                else void openUrl('https://github.com/Albert-Li-Sz/HCB/releases').catch(() => s.say('无法打开发行页'))
-              }} />
+                else
+                  void openUrl('https://github.com/Albert-Li-Sz/HCB/releases').catch(() =>
+                    s.say('无法打开发行页'),
+                  )
+              }}
+            />
           </View>
         </View>
       </If>

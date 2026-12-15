@@ -25,6 +25,13 @@ describe('reports', () => {
         expect(doc.ips).toHaveLength(8);
     });
 
+    it('stores IPv4-mapped IPv6 reports as plain IPv4', () => {
+        const start = new Date('2026-11-23T08:00:00Z');
+        const doc = applyBeat(null, beat('::ffff:10.0.0.7'), start)!;
+        expect(doc).toMatchObject({ ip: '10.0.0.7', ips: [{ ip: '10.0.0.7' }] });
+        expect(applyBeat(doc, beat('10.0.0.7'), new Date(start.getTime() + 30_000))).toMatchObject({ ip: '10.0.0.7' });
+    });
+
     it('tells the browser and whether it is too old', () => {
         expect(browserOf(chrome(131))).toEqual({ name: 'Chrome', version: 131, old: false });
         expect(browserOf(chrome(79))).toEqual({ name: 'Chrome', version: 79, old: true });
@@ -81,6 +88,15 @@ describe('monitor snapshot', () => {
         expect(snapshot.zones[0].teams[1].alerts).toEqual(['sharedIp', 'ipMismatch']);
     });
 
+    it('keeps shared-IP warnings linear without losing the list of affected seats', () => {
+        const group = Array.from({ length: 500 }, (_, n) => team(n + 100, 'A-' + (n + 1)));
+        const snapshot = presenceSnapshot(group, group.map(t => seen(t.uid, '192.0.2.1', 1000)), running, now);
+        expect(snapshot.alerts).toHaveLength(500);
+        expect(snapshot.alerts.every(a => a.kind === 'sharedIp' && a.text === '共 500 队使用同一 IP 192.0.2.1')).toBe(true);
+        expect(snapshot.zones.flatMap(z => z.teams).filter(t => t.ip === '192.0.2.1')).toHaveLength(500);
+        expect(Buffer.byteLength(JSON.stringify(snapshot))).toBeLessThan(500 * 1000);
+    });
+
     it('keeps an independently recording device online after the contest tab closes', () => {
         const snapshot = presenceSnapshot([team(1, 'A-1', { capture: 'recording' }), team(2, 'A-2', { capture: 'connected' })], [], running, now);
         expect(snapshot.counts.online).toBe(2);
@@ -93,11 +109,19 @@ describe('monitor snapshot', () => {
         expect(snapshot.capture).toBe(true);
     });
 
+    it('compares IPv4-mapped addresses like the IP login and seat lists, without a false mismatch', () => {
+        const mapped = [team(1, 'A-1', { mapped: ['::ffff:10.0.0.1'] })];
+        const raw = [seen(1, '::ffff:10.0.0.1', 1000)];
+        const snapshot = presenceSnapshot(mapped, raw, running, now);
+        expect(snapshot.alerts).toEqual([]);
+        expect(snapshot.zones[0].teams[0]).toMatchObject({ ip: '10.0.0.1', recent: ['10.0.0.1'], mapped: ['10.0.0.1'] });
+    });
+
     it('is a check-in list before the start', () => {
         const before = { beginAt: new Date(now + 1800_000), endAt: new Date(now + 6 * 3600_000) };
         const snapshot = presenceSnapshot(teams, docs, before, now);
         expect(snapshot.phase).toBe('before');
-        expect(snapshot.checkedIn).toBe(5);
+        expect(snapshot).not.toHaveProperty('checkedIn');
         // Not signed in yet, or quiet, is no alarm before the start.
         expect(snapshot.alerts.some((alert) => alert.kind === 'offline' || alert.kind === 'never' || alert.kind === 'noCapture')).toBe(false);
         expect(presenceSnapshot(teams, docs, { beginAt: new Date(now - 7200_000), endAt: new Date(now - 1) }, now).phase).toBe('ended');

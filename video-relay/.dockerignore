@@ -3,6 +3,10 @@
 !THIRD_PARTY.txt
 !go.sum
 !main.go
+!web.go
+!status.html
+!relay-status.js
 !pair.go
 !rtc.go
 !storage.go
+!playback.go

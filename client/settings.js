@@ -806,7 +806,7 @@ if (root) {
     updateSpecialButton();
     addSpecialButton.addEventListener('click', () => {
         if (specialEditors.length >= 20) return;
-        const editor = addSpecial({ id: `s-${crypto.randomUUID().slice(0, 8)}`, name: '', kind: 'rank', board: 'all', rank: 1, teamIds: [], unofficial: false, ties: true,
+        const editor = addSpecial({ id: `s-${randomBoardId()}`, name: '', kind: 'rank', board: 'all', rank: 1, teamIds: [], unofficial: false, ties: true,
             count: 1, minTeams: 0, minSolved: 1, floor: 'none', excludeMedalists: false });
         editor.card.querySelector('input').focus(); markDirty(); updateSpecialButton();
     });

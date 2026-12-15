@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -176,6 +177,8 @@ func TestSFU(t *testing.T) {
 	}
 	setup := time.Since(started)
 	base := received.Load()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	start := time.Now()
 	for range seconds * 120 {
 		<-tick.C
@@ -185,6 +188,8 @@ func TestSFU(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	got := received.Load() - base
 	want := int64(seconds * 120 * len(counters))
+	runtime.ReadMemStats(&after)
+	t.Logf("whole-process allocation during transmission: bytes=%d allocations=%d GCs=%d", after.TotalAlloc-before.TotalAlloc, after.Mallocs-before.Mallocs, after.NumGC-before.NumGC)
 	t.Logf("publishers=%d viewers=%d setup=%s media=%s packets=%d/%d payload=%.1f Mbps", publishers, len(counters), setup, elapsed, got, want, float64(got)*1100*8/elapsed.Seconds()/1e6)
 	if got*100 < want*99 {
 		t.Fatal("packet delivery below 99%")

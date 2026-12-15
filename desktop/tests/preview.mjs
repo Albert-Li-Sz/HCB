@@ -44,11 +44,12 @@ try {
   const admin = await browser.newPage()
   admin.setDefaultTimeout(15000)
   await admin.goto(url)
-  await admin.getByRole('button', { name: '配对桌面端' }).click()
-  await admin.getByRole('button', { name: '生成一次性配对码' }).click()
-  const code = await admin.locator('dialog textarea[readonly]').inputValue()
+  await admin.getByText(/请在 HCB Desktop/).waitFor()
+  assert.equal(await admin.getByRole('button', { name: '配对桌面端' }).count(), 0)
+  // The preview fixture provisions a short-lived code in lieu of the real Desktop grant.
+  // The Hydro integration test covers the authenticated station endpoint.
+  const { code } = await post('pair', { id })
   assert.ok(code.startsWith('hcb-pair:'))
-  await admin.getByRole('button', { name: '完成', exact: true }).click()
   const paired = await call('pair', code)
   assert.ok(paired.paused && paired.connected)
   assert.equal(paired.name, 'A 区测试室')
@@ -56,7 +57,9 @@ try {
   assert.equal(devices.length, 2)
   assert.ok(devices.every((d) => !d.preference.enabled))
   await admin.reload()
-  await admin.getByLabel('QA-Laser 参与打印').check()
+  await admin.getByText(/QA-Laser/).waitFor()
+  assert.equal(await admin.getByRole('checkbox').count(), 0)
+  await post('printer', { id, printer: 'QA-Laser', preference: { kind: 'document', enabled: true } })
   await eventually(async () => (await read()).printers[0].preference.enabled)
   await post('printer', {
     id,

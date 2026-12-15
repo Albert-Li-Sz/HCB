@@ -22,7 +22,7 @@ export const arch = { arm64: 'arm64', x64: 'x86_64' }[process.arch]
 export const win = platform === 'windows'
 export const exe = win ? '.exe' : ''
 export const worker = 'hcb-worker' + exe
-export const dist = path.join(root, 'dist', 'desktop', config.version)
+export const dist = path.resolve(process.env.HCB_DESKTOP_OUTPUT || path.join(root, 'dist', 'desktop', config.version))
 export const nsVersion = '0.8.1'
 const hashes = {
   'linux-arm64': 'abce29ca4316c14785978327860d378a9e44701bb3c91d1468073841166ba63e',

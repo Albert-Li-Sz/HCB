@@ -1,3 +1,4 @@
+import { applyVenue } from './lib/venue-routes';
 // Derived from hydro-dev/Hydro/packages/scoreboard-xcpcio (AGPL-3.0-or-later).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -502,6 +503,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     applyResolver(ctx, { links, loadSettings, loadData, sessionDays: config.resolverSessionDays ?? 0 });
     const history = contestHistory(ctx);
     applyDesktop(ctx);
+    applyVenue(ctx);
     const monitor = applyMonitor(ctx);
     // 气球配送: its balloons feed the 气球配送图 screen, its tickets the print servers' receipt printers.
     // Links that work without a Hydro login register here, so they can be revoked after the contest.

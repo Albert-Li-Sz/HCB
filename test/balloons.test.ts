@@ -141,11 +141,11 @@ describe('ticket routing', () => {
     it('without a plan follows the print servers’ seat ranges', () => {
         expect(ticketTargets({ pid: 1 }, 'A-01', contest, [], [north, south, spare]).printers).toEqual([north]);
         expect(ticketTargets({ pid: 1 }, 'B-12', contest, [], [north, south, spare]).printers).toEqual([south]);
-        // Seats no range claims go to the server without a range; with none, to any.
+        // Seats no range claims go to the server without a range; with none, wait for manual transfer.
         expect(ticketTargets({ pid: 1 }, 'C-03', contest, [], [north, south, spare]).printers).toEqual([spare]);
-        expect(ticketTargets({ pid: 1 }, '', contest, [], [north, south]).printers).toEqual([north, south]);
-        // A printer that is down takes nothing; its seats fall to the catch-all server.
-        expect(ticketTargets({ pid: 1 }, 'A-01', contest, [], [{ ...north, usable: false }, spare]).printers).toEqual([spare]);
+        expect(ticketTargets({ pid: 1 }, '', contest, [], [north, south]).printers).toEqual([]);
+        // An offline station keeps the zone reserved until a human takes over.
+        expect(ticketTargets({ pid: 1 }, 'A-01', contest, [], [{ ...north, usable: false }, spare]).printers).toEqual([]);
     });
 
     it('uses the first rule matching the seat and the problem', () => {

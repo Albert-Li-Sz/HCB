@@ -1,0 +1,605 @@
+import { agentById, agentSession, loginVenue } from './agent-session';
+import {
+    type Context,
+    ContestModel,
+    ForbiddenError,
+    Handler,
+    ObjectId,
+    PERM,
+    PRIV,
+    UserModel,
+    ValidationError,
+    type Tdoc,
+    type ConnectionHandler,
+} from 'hydrooj';
+import { desktopCode, desktopId, desktopSecret, isSecret } from './desktop-access';
+import { autoAccount, emptyVenue, importSeats, jobs, roleList, venueKey, type Venue } from './workstations';
+import { resolverCodeBase } from './resolver-data';
+import { normalizeIp, validIp } from './onsite';
+import { enabled } from './contest-features';
+import pkg from '../package.json';
+
+interface Machine {
+    _id: string;
+    key: string;
+    device: string;
+    revision: number;
+    uid: number;
+    team: number;
+    ip: string;
+    host?: string;
+    updatedAt: Date;
+    agentSeen?: Date;
+    previousIp?: string;
+}
+export interface AgentSession {
+    _id: string;
+    domain: string;
+    tid: string;
+    expires: Date;
+    code?: string;
+    device?: string;
+    ticket?: string;
+    until?: Date;
+    capture?: string;
+    windowSeen?: Date;
+    uid?: number;
+    team?: number;
+    revision?: number;
+    ip: string;
+    host?: string;
+}
+declare module 'hydrooj' {
+    interface Collections {
+        'hcb.machines': Machine;
+        'hcb.agents': AgentSession;
+        'hcb.seat.codes': { _id: string; key: string; uid: number; expires: Date };
+    }
+}
+const idFormat = /^[0-9a-f]{24}$/;
+const session = (h: Handler | ConnectionHandler) =>
+    h.session as { hcbDevice?: string; hcbApproval?: string; ipLoggedIn?: string; sudoUid?: number };
+const machineKey = (key: string, team: number) => key + '/' + team;
+const conflict = () => new ForbiddenError('本队已有参赛电脑，请在比赛页确认接替后重试');
+const windows = new WeakMap<object, { auth: AgentSession; window: string }>();
+export function isAgentWindow(h: object) {
+    return windows.has(h);
+}
+const userDevice = (h: Handler | ConnectionHandler) => {
+    const agent = windows.get(h);
+    if (agent?.auth.device) return agent.auth.device;
+    const s = session(h);
+    if (!isSecret(s.hcbDevice)) s.hcbDevice = desktopSecret();
+    return desktopId(s.hcbDevice);
+};
+async function teamOf(t: Tdoc, uid: number) {
+    const rows = await ContestModel.getMultiStatus(t.domainId, { docId: t.docId, $or: [{ uid }, { members: uid }] })
+        .project({ uid: 1, members: 1, attend: 1 })
+        .toArray();
+    return ((t.allowTeam && rows.find((r) => r.attend && r.members?.includes(uid))) || rows.find((r) => r.attend && r.uid === uid))
+        ?.uid;
+}
+export async function currentMachine(ctx: Context, t: Tdoc, team: number) {
+    return ctx.db.collection('hcb.machines').findOne({ _id: machineKey(venueKey(t.domainId, String(t.docId)), team) });
+}
+export async function ownsMachine(ctx: Context, h: Handler | ConnectionHandler, t: Tdoc, team: number) {
+    const window = windows.get(h);
+    if (
+        window &&
+        !(await ctx.db
+            .collection('hcb.agents')
+            .findOne({
+                _id: window.auth._id,
+                capture: window.window,
+                expires: { $gt: new Date() },
+                windowSeen: { $gte: new Date(Date.now() - 60000) },
+            }))
+    )
+        return false;
+    const current = await currentMachine(ctx, t, team);
+    return current ? current.device === userDevice(h) : !t.allowTeam;
+}
+export function applyVenue(ctx: Context) {
+    const venues = ctx.db.collection('hcb.venues'),
+        machines = ctx.db.collection('hcb.machines');
+    const agents = ctx.db.collection('hcb.agents'),
+        codes = ctx.db.collection('hcb.seat.codes');
+    ctx.on('app/started', async () => {
+        await Promise.all([
+            machines.createIndex({ key: 1, uid: 1, ip: 1 }),
+            agents.createIndex({ ticket: 1 }, { sparse: true, unique: true }),
+            agents.createIndex({ capture: 1 }, { sparse: true, unique: true }),
+            agents.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+            codes.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+            agents.createIndex({ domain: 1, code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } }),
+        ]);
+    });
+    ctx.on('domain/delete', async (domain) => {
+        const docs = await venues.find({ domain }, { projection: { _id: 1 } }).toArray();
+        const scoped = { key: { $in: docs.map((doc) => doc._id) } };
+        await Promise.all([
+            venues.deleteMany({ domain }),
+            agents.deleteMany({ domain }),
+            machines.deleteMany(scoped),
+            codes.deleteMany(scoped),
+        ]);
+    });
+    ctx.on('contest/del', async (domain, tid) => {
+        const key = venueKey(domain, String(tid));
+        await Promise.all([
+            venues.deleteOne({ _id: key }),
+            machines.deleteMany({ key }),
+            agents.deleteMany({ domain, tid: String(tid) }),
+            codes.deleteMany({ key }),
+        ]);
+    });
+    const base = (domain: string, tid: string) => '/d/' + encodeURIComponent(domain) + '/contest/' + tid;
+    const read = async (domain: string, tid: string) =>
+        (await venues.findOne({ _id: venueKey(domain, tid) })) || emptyVenue(domain, tid);
+    async function bind(h: Handler | ConnectionHandler, t: Tdoc, team: number, expected?: number) {
+        const key = venueKey(t.domainId, String(t.docId)),
+            _id = machineKey(key, team);
+        const device = userDevice(h),
+            uid = h.user._id,
+            ip = normalizeIp(h.request.ip);
+        const old = await machines.findOne({ _id });
+        if (old?.device === device && old.uid === uid) return old;
+        const row = { _id, key, device, team, uid, ip, updatedAt: new Date(), revision: 1 };
+        if (!old) {
+            try {
+                await machines.insertOne(row);
+                return row;
+            } catch (e) {
+                if ((e as { code?: number }).code !== 11000) throw e;
+            }
+            const other = await machines.findOne({ _id, device, uid });
+            if (!other) throw conflict();
+            return other;
+        }
+        if (old.device !== device && expected !== old.revision) throw conflict();
+        const next = await machines.findOneAndUpdate(
+            { _id, revision: old.revision },
+            {
+                $set: { device, uid, ip, updatedAt: new Date(), previousIp: old.ip },
+                $inc: { revision: 1 },
+                $unset: { host: '', agentSeen: '' },
+            },
+            { returnDocument: 'after' },
+        );
+        if (!next) throw conflict();
+        return next;
+    }
+    // Restrict IP identity to participation pages. Never set a general Hydro login,
+    // never map a contest-management account, and never select a team by an ambiguous IP.
+    const participant = new WeakMap<object, { t: Tdoc; team: number; old?: Machine; needsCode?: boolean }>();
+    ctx.on('handler/create', async (h) => {
+        const path = (h.context.originalPath || h.request.path).replace(/^\/d\/[^/]+/, '');
+        const route = /^\/contest\/([a-f0-9]{24})(?:\/(.*))?$/.exec(path);
+        const problem = /^\/p\/[^/]+(?:\/submit)?\/?$/.test(path);
+        const tid = route?.[1] || (problem ? String(h.args?.tid || h.request.query?.tid || h.request.body?.tid || '') : '');
+        if (!idFormat.test(tid) || h.request.headers['x-hcb-desktop']) return;
+        const section = route?.[2] || '';
+        if (
+            section &&
+            !/^(?:problems|problem|print|api\/printing\/team|presence\/beat|live-capture\/me|machine|agent|submit-client)(?:\/|$)/.test(
+                section,
+            )
+        )
+            return;
+        const domain = h.domain._id;
+        const t = await ContestModel.get(domain, new ObjectId(tid));
+        if (!t || t.rule !== 'acm' || Date.now() > +t.endAt) return;
+        const rawWindow = /^live-capture\/me(?:\/|$)/.test(section) && h.context.cookies.get('hcb_agent_window', { signed: false });
+        if (isSecret(rawWindow)) {
+            const window = desktopId(rawWindow);
+            const record = await agents.findOne({ domain, tid, capture: window, windowSeen: { $gte: new Date(Date.now() - 60000) } });
+            const auth = record && (await agentById(ctx, record._id, domain, normalizeIp(h.request.ip)));
+            if (!auth?.uid || auth.ip !== normalizeIp(h.request.ip) || !auth.team) throw conflict();
+            const actor = await UserModel.getById(domain, auth.uid);
+            if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE) || (await teamOf(t, auth.uid)) !== auth.team) throw conflict();
+            h.user = await actor.private();
+            windows.set(h, { auth, window });
+            return;
+        }
+        if (h.user._id && (h.user.own(t) || h.user.hasPerm(PERM.PERM_EDIT_CONTEST))) return;
+        const venue = await loginVenue(ctx, venueKey(domain, tid), h.request.ip, section === 'machine' ? h.user._id : undefined)
+            ?? emptyVenue(domain, tid);
+        const auto = autoAccount(venue, h.request.ip, h.user._id);
+        let needsCode = false;
+        let autoTeam: number | undefined;
+        if (auto) {
+            const user = await UserModel.getById(domain, auto);
+            if (
+                !user ||
+                user.own(t) ||
+                user.role === 'root' ||
+                user.hasPerm(PERM.PERM_EDIT_CONTEST) ||
+                user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) ||
+                !user.hasPriv(PRIV.PRIV_USER_PROFILE)
+            )
+                throw new ForbiddenError('机位未绑定有效参赛账号');
+            autoTeam = await teamOf(t, auto);
+            if (!autoTeam) throw new ForbiddenError('机位未绑定有效参赛账号');
+            h.user = await user.private();
+        } else if (venue.policy === 'ip') {
+            // An unassigned spare PC can only change its IP after an authenticated
+            // contestant supplies the one-use code issued for that exact account.
+            if (
+                section !== 'machine' ||
+                !h.user._id ||
+                session(h).ipLoggedIn ||
+                session(h).sudoUid ||
+                !venue.seats.some((s) => s.uid === h.user._id) ||
+                !validIp(normalizeIp(h.request.ip))
+            )
+                throw new ForbiddenError('当前 IP 未匹配机位。请登录后从机位确认入口输入工作人员提供的机位码。');
+            needsCode = true;
+        }
+        if (!h.user._id || (!t.allowTeam && !venue.revision && !/^(?:machine|agent|live-capture)/.test(section))) return;
+        const team = autoTeam ?? await teamOf(t, h.user._id);
+        if (!team) return;
+        const old = await currentMachine(ctx, t, team);
+        if (needsCode) {
+            participant.set(h, { t, team, old: old ?? undefined, needsCode });
+            return;
+        }
+        if (old && old.device !== userDevice(h)) {
+            participant.set(h, { t, team, old });
+            if (section === 'machine') return;
+            if (problem || /^live-capture|^presence|^api\/|^print/.test(section) || h.request.method.toLowerCase() !== 'get')
+                throw conflict();
+        } else {
+            if (!old || old.uid !== h.user._id) await bind(h, t, team);
+            participant.set(h, { t, team });
+        }
+    });
+    ctx.on('handler/before-prepare', async (h: Handler) => {
+        const state = participant.get(h);
+        if (state?.old && !/\/machine\/?$/.test(h.request.path)) {
+            h.response.redirect = base(state.t.domainId, String(state.t.docId)) + '/machine';
+            return 'cleanup';
+        }
+    });
+    class MachinePage extends Handler {
+        async get() {
+            const state = participant.get(this);
+            if (!state) throw new ForbiddenError('请先登录本场参赛账号');
+            const { t, old, team } = state;
+            const nonce = desktopSecret();
+            session(this).hcbApproval = desktopId(nonce);
+            this.response.addHeader('Cache-Control', 'no-store');
+            this.response.template = 'hcb_machine.html';
+            const seat = (await read(t.domainId, String(t.docId))).seats.find((s) => s.uid === this.user._id);
+            this.response.body = {
+                tdoc: t,
+                old: old && { ip: old.ip, revision: old.revision },
+                team,
+                nonce,
+                account: this.user.uname,
+                needsCode: state.needsCode,
+                seat,
+                ip: this.request.ip,
+                contest: base(t.domainId, String(t.docId)),
+            };
+        }
+        async post() {
+            const state = participant.get(this);
+            const { nonce, revision, code } = this.request.body;
+            if (!state || !isSecret(nonce) || session(this).hcbApproval !== desktopId(nonce)) throw conflict();
+            delete session(this).hcbApproval;
+            const { t, team } = state;
+            if (Number(revision) !== (state.old?.revision || 0)) throw conflict();
+            if (state.needsCode && !code) throw new ForbiddenError('请填写本场机位码');
+            if (code) {
+                await this.limitRate('hcb_machine_code', 60, 8, '{{user}}');
+                const result = await codes.findOneAndDelete({
+                    _id: desktopId(String(code).trim()),
+                    key: venueKey(t.domainId, String(t.docId)),
+                    uid: this.user._id,
+                    expires: { $gt: new Date() },
+                });
+                if (!result) throw new ForbiddenError('机位码错误、已使用或已过期');
+            }
+            if (state.needsCode) {
+                const fresh = await read(t.domainId, String(t.docId));
+                const ip = normalizeIp(this.request.ip);
+                if (fresh.policy !== 'ip' || fresh.seats.some((s) => s.ip === ip)) throw conflict();
+                const updated = await venues.updateOne(
+                    {
+                        _id: fresh._id,
+                        revision: fresh.revision,
+                        'seats.uid': this.user._id,
+                    },
+                    { $set: { 'seats.$.ip': ip, updatedBy: this.user._id, updatedAt: new Date() }, $inc: { revision: 1 } },
+                );
+                if (!updated.matchedCount) throw conflict();
+            }
+            const active = await bind(this, t, team, Number(revision));
+            if (code)
+                await machines.updateOne(
+                    { _id: active._id, revision: active.revision },
+                    { $set: { ip: normalizeIp(this.request.ip), updatedAt: new Date() } },
+                );
+            this.response.redirect = base(t.domainId, String(t.docId)) + '/problems';
+        }
+    }
+    class VenueHandler extends Handler {
+        async prepare() {
+            this.checkPriv(PRIV.PRIV_USER_PROFILE);
+            if (this.user.role !== 'root') this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            const tid = String(this.request.params.tid);
+            if (!idFormat.test(tid) || (await ContestModel.get(this.domain._id, new ObjectId(tid)))?.rule !== 'acm')
+                throw new ForbiddenError('比赛不存在');
+            this.response.addHeader('Cache-Control', 'private, no-store');
+        }
+        async get() {
+            const tid = String(this.request.params.tid),
+                domain = this.domain._id;
+            if (!this.request.path.endsWith('/data')) {
+                this.response.template = 'hcb_venue.html';
+                this.response.body = { codeBase: resolverCodeBase(pkg.version), base: base(domain, tid) };
+                return;
+            }
+            const doc = await read(domain, tid);
+            const users = await UserModel.getList(
+                domain,
+                doc.staff.map((r) => r.uid),
+            );
+            this.response.body = {
+                ...doc,
+                jobs,
+                staff: doc.staff.map((s) => ({ ...s, name: users[s.uid]?.uname || String(s.uid) })),
+            };
+        }
+        async post() {
+            const domain = this.domain._id,
+                tid = String(this.request.params.tid);
+            const doc = await read(domain, tid),
+                input = this.request.body;
+            if (input.revision !== doc.revision) throw new ValidationError('revision', '设置已变更，请刷新后重试');
+            const uid = Number(input.uid);
+            const next: Venue = { ...doc, revision: doc.revision + 1, updatedAt: new Date(), updatedBy: this.user._id };
+            if (input.action === 'grant') {
+                const actor = Number.isSafeInteger(uid) && uid > 1 && (await UserModel.getById(domain, uid));
+                if (!actor || !actor.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'guest')
+                    throw new ValidationError('uid', '请输入有效域用户 UID');
+                let roles: ReturnType<typeof roleList>;
+                try {
+                    roles = roleList(input.jobs);
+                } catch {
+                    throw new ValidationError('jobs', '请核对所选岗位');
+                }
+                next.staff = doc.staff.filter((row) => row.uid !== uid);
+                if (roles.length) next.staff.push({ uid, jobs: roles });
+            } else if (input.action === 'venue') {
+                if (!['ip', 'manual', 'mixed'].includes(input.policy)) throw new ValidationError('policy');
+                next.policy = input.policy;
+                try {
+                    next.seats = importSeats(input.seats);
+                } catch (e) {
+                    throw new ValidationError('seats', (e as Error).message);
+                }
+                if (
+                    next.policy === 'ip' &&
+                    (!next.seats.length ||
+                        next.seats.some((s) => !s.ip) ||
+                        new Set(next.seats.map((s) => s.ip)).size !== next.seats.length)
+                )
+                    throw new ValidationError('seats', '仅 IP 模式要求每台电脑有唯一 IP');
+            } else if (input.action === 'code' && doc.seats.some((s) => s.uid === uid)) {
+                const code = desktopCode();
+                await codes.insertOne({ _id: desktopId(code), uid, key: doc._id, expires: new Date(Date.now() + 600000) });
+                this.response.body = { code };
+                return;
+            } else throw new ValidationError('action');
+            const result = await venues
+                .replaceOne({ _id: doc._id, revision: doc.revision }, next, { upsert: doc.revision === 0 })
+                .catch((e) => {
+                    if (e.code === 11000) throw new ValidationError('revision', '设置已变更，请刷新后重试');
+                    throw e;
+                });
+            if (!result.matchedCount && !result.upsertedCount) throw new ValidationError('revision', '设置已变更，请刷新后重试');
+            this.response.body = { ok: true };
+        }
+    }
+    ctx.i18n.load('zh', { contest_hcb_venue: '工作站与机位', hcb_machine: '本场机位', hcb_agent_access: '授权 HCB Agent' });
+    ctx.i18n.load('en', { contest_hcb_venue: 'Workstations and seats', hcb_machine: 'Contest seat', hcb_agent_access: 'Authorize HCB Agent' });
+    ctx.Route('hcb_venue', '/contest/:tid/workstations', VenueHandler);
+    ctx.Route('hcb_venue_data', '/contest/:tid/workstations/data', VenueHandler);
+    ctx.Route('hcb_machine', '/contest/:tid/machine', MachinePage);
+
+    class AgentHandshake extends Handler {
+        heartbeatGrant?: AgentSession | null;
+        noCheckPermView = true;
+        async post() {
+            const proof = this.request.headers['x-hcb-agent'];
+            if (!isSecret(proof)) throw new ForbiddenError('无效的客户端');
+            const _id = desktopId(proof),
+                domain = this.domain._id,
+                ip = normalizeIp(this.request.ip);
+            const { action, tid, host } = this.request.body;
+            this.response.addHeader('Cache-Control', 'no-store');
+            if (action === 'start') {
+                await this.limitRate('hcb_agent', 60, 600);
+                if (!idFormat.test(tid)) throw new ValidationError('tid', '请用 --tid 指定比赛编号');
+                const code = desktopCode();
+                await agents.insertOne({
+                    _id,
+                    domain,
+                    tid,
+                    ip,
+                    host: String(host || '').slice(0, 90),
+                    code,
+                    expires: new Date(Date.now() + 180000),
+                });
+                this.response.body = { code };
+            } else if (action === 'logout') {
+                await agents.deleteOne({ _id, domain });
+                this.response.body = { ok: true };
+            } else {
+                const grant = this.heartbeatGrant === undefined ? await agentSession(ctx, proof, domain, ip) : this.heartbeatGrant;
+                if (!grant) {
+                    if (!(await agents.findOne({ _id, domain, code: { $exists: true }, expires: { $gt: new Date() } })))
+                        throw conflict();
+                    this.response.body = { active: false };
+                    return;
+                }
+                if (!['heartbeat', 'poll', 'window', 'close'].includes(action) || (tid && tid !== grant.tid)) throw conflict();
+                const key = venueKey(domain, grant.tid);
+                const t = await ContestModel.get(domain, new ObjectId(grant.tid));
+                if (!t || !grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
+                    throw conflict();
+                if (action === 'close') {
+                    await agents.updateOne({ _id }, { $unset: { capture: '', ticket: '', until: '', windowSeen: '' } });
+                    this.response.body = { ok: true };
+                    return;
+                }
+                const config = enabled(t, 'capture')
+                    ? ctx.db.collection('xcpcio.live.capture.config' as never)
+                        .findOne({ _id: key } as never, { projection: { 'settings.enabled': 1 } }) as Promise<{ settings?: { enabled?: boolean } } | null>
+                    : null;
+                const now = new Date();
+                const [live, heartbeat, machine] = await Promise.all([
+                    config,
+                    action === 'heartbeat' && agents.updateOne(
+                        { _id, domain, revision: grant.revision, device: grant.device, expires: { $gt: now } },
+                        { $set: { windowSeen: now } },
+                    ),
+                    action === 'heartbeat' && machines.updateOne(
+                        { _id: machineKey(key, grant.team), revision: grant.revision, device: grant.device, uid: grant.uid },
+                        { $set: { agentSeen: now, host: grant.host, ip } },
+                    ),
+                ]);
+                if ((heartbeat && !heartbeat.matchedCount) || (machine && !machine.matchedCount)) throw conflict();
+                if (action === 'window') {
+                    if (!live || !live.settings?.enabled || grant.ip !== ip) throw conflict();
+                    const existing = await ctx.db
+                        .collection('xcpcio.live.capture' as never)
+                        .findOne({
+                            contestKey: key,
+                            recordingTeam: grant.team,
+                            connection: { $ne: null },
+                            lastSeen: { $gte: new Date(Date.now() - 45000) },
+                        } as never);
+                    if (existing) {
+                        this.response.body = { active: true, capture: true };
+                        return;
+                    }
+                    const ticket = desktopSecret();
+                    await agents.updateOne(
+                        { _id },
+                        { $set: { ticket: desktopId(ticket), until: new Date(Date.now() + 45000), windowSeen: new Date() } },
+                    );
+                    this.response.body = { active: true, ticket };
+                    return;
+                }
+                this.response.body = {
+                    active: true,
+                    tid: grant.tid,
+                    account: grant.uid,
+                    team: grant.team,
+                    title: t.title,
+                    capture: !!(live && live.settings?.enabled),
+                };
+            }
+        }
+    }
+    class AgentCapture extends Handler {
+        noCheckPermView = true;
+        async prepare() {
+            this.response.addHeader('Cache-Control', 'private, no-store');
+            this.response.addHeader('Referrer-Policy', 'no-referrer');
+            this.response.addHeader('X-Frame-Options', 'DENY');
+        }
+        async get() {
+            this.response.template = 'hcb_agent_capture.html';
+            this.response.body = {};
+        }
+        async post() {
+            const ticket = this.request.body.ticket,
+                domain = this.domain._id,
+                ip = normalizeIp(this.request.ip);
+            if (!isSecret(ticket)) throw conflict();
+            const secret = desktopSecret();
+            const record = await agents.findOneAndUpdate(
+                { domain, ip, ticket: desktopId(ticket), until: { $gt: new Date() }, expires: { $gt: new Date() } },
+                { $set: { capture: desktopId(secret), windowSeen: new Date() }, $unset: { ticket: '', until: '' } },
+                { returnDocument: 'after' },
+            );
+            if (!record || !(await agentById(ctx, record._id, domain, ip))) throw conflict();
+            const path = base(domain, record.tid) + '/live-capture/me';
+            this.context.cookies.set('hcb_agent_window', secret, {
+                signed: false,
+                httpOnly: true,
+                secure: this.context.secure,
+                sameSite: 'strict',
+                path,
+                maxAge: +record.expires - Date.now(),
+            });
+            this.response.body = { path };
+        }
+    }
+    ctx.Route('hcb_agent_capture', '/hcb-agent/capture', AgentCapture);
+    class AgentConfirm extends Handler {
+        async get() {
+            const state = participant.get(this);
+            if (!state) throw new ForbiddenError('请登录参赛账号并进入已报名的比赛');
+            const nonce = desktopSecret();
+            session(this).hcbApproval = desktopId(nonce);
+            this.response.addHeader('Cache-Control', 'no-store');
+            this.response.template = 'hcb_machine.html';
+            this.response.body = {
+                tdoc: state.t,
+                agent: true,
+                nonce,
+                account: this.user.uname,
+                contest: base(this.domain._id, String(state.t.docId)),
+                team: state.team,
+                ip: this.request.ip,
+            };
+        }
+        async post() {
+            const state = participant.get(this);
+            const { nonce, code } = this.request.body;
+            await this.limitRate('hcb_agent_approve', 60, 8, '{{user}}');
+            if (!state || state.old || !isSecret(nonce) || session(this).hcbApproval !== desktopId(nonce) || session(this).sudoUid)
+                throw conflict();
+            delete session(this).hcbApproval;
+            const { t, team } = state;
+            const current = await bind(this, t, team);
+            const result = await agents.updateOne(
+                {
+                    domain: t.domainId,
+                    tid: String(t.docId),
+                    code: String(code).trim(),
+                    ip: normalizeIp(this.request.ip),
+                    expires: { $gt: new Date() },
+                },
+                {
+                    $set: {
+                        uid: this.user._id,
+                        team,
+                        device: current.device,
+                        revision: current.revision,
+                        expires: new Date(+t.endAt),
+                    },
+                    $unset: { code: '' },
+                },
+            );
+            if (!result.matchedCount) throw new ForbiddenError('授权码无效、已过期或不在同一网络');
+            this.response.redirect = base(t.domainId, String(t.docId)) + '/problems';
+        }
+    }
+    // A lab can share one public address. Only a verified active machine gets
+    // its own counter. Other requests retain Hydro's ordinary global limit.
+    ctx.on('handler/create', async (h) => {
+        if (!(h instanceof AgentHandshake) || h.request.method.toUpperCase() !== 'POST' || h.request.body?.action !== 'heartbeat') return;
+        const auth = await agentSession(ctx, h.request.headers['x-hcb-agent'], h.domain._id, normalizeIp(h.request.ip));
+        h.heartbeatGrant = auth;
+        if (!auth || (h.request.body.tid && h.request.body.tid !== auth.tid)) return;
+        await h.limitRate('hcb_agent_heartbeat', 60, 12, auth._id);
+        h.notUsage = true;
+    });
+    ctx.Route('hcb_agent_handshake', '/hcb-agent', AgentHandshake);
+    ctx.Route('hcb_agent_authorize', '/contest/:tid/agent', AgentConfirm);
+}

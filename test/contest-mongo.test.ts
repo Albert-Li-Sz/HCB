@@ -1,3 +1,4 @@
+import {markDesk} from '../lib/workstations';
 import { desktopClaims } from '../lib/desktop-print';
 import { hashToken, REVIEW_AFTER_MS } from '../lib/print';
 import { featureStore } from '../lib/feature-store';
@@ -99,19 +100,26 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 return 'HCB_TRIAL_COMPLETE';
             `;
             const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, 'cli', 'execute', createContests], {
-                cwd: home, timeout: 35000,
+                cwd: home, timeout: process.env.HCB_UI_CAPTURE_DIR ? 75000 : 35000,
                 env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
-                    HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName },
+                    HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName,
+                    CHROME_PATH: process.env.CHROME_PATH, HCB_PROFILE_SAMPLE: process.env.HCB_PROFILE_SAMPLE,
+                    HCB_UI_CAPTURE_DIR: process.env.HCB_UI_CAPTURE_DIR ? resolve(process.env.HCB_UI_CAPTURE_DIR) : undefined },
             });
 
             expect(stdout + stderr).toContain('HCB_TRIAL_COMPLETE');
+            if (process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE) {
+                for (const line of stdout.split('\n')) {
+                    if (/^(OK |Profile HTTP )/.test(line)) console.log(line);
+                }
+            }
         } finally {
             await rm(home, { recursive: true, force: true });
         }
     }
     it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
         await hydroTrial(`await require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/desktop-hydro.cjs')(ctx);`);
-    }, 40000);
+    }, process.env.HCB_UI_CAPTURE_DIR ? 80000 : 40000);
     it('loads the addon in Hydro CLI, defaults only ACM to training and migrates old boards once on simultaneous reads', async () => {
         await hydroTrial(`
                 const now = new Date(), end = new Date(+now + 3600000);
@@ -353,14 +361,14 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         expect(await poll(receipt, 0)).toHaveLength(0);
         expect(await poll(main)).toHaveLength(1);
     });
-    it('R07 returns a prefix to the document printer when enabled and online again', async () => {
+    it('R07 reserves the area even when a document device is offline or disabled', async () => {
         const { servers, main, poll, task, docs } = await printers();
         const named = { ...main, _id: new ObjectId(), seatPrefixes: ['A'] };
         await servers.insertMany([main, named]);
         for (const patch of [{ 'printers.0.status': 'offline' }, { 'printers.0.status': 'idle', 'preferences.X.enabled': false }]) {
             await servers.updateOne({ _id: named._id }, { $set: patch });
             await docs.insertOne(task(1));
-            expect(await poll(main)).toHaveLength(1);
+            expect(await poll(main)).toHaveLength(0);
         }
         await servers.updateOne({ _id: named._id }, { $set: { preferences: {} } });
         await docs.insertOne(task(1));
@@ -541,13 +549,18 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             const play = new routes.contest_xcpcio_recording_media();
             play.args = {};
             play.response.addHeader = vi.fn();
+            play.tdoc = tdoc;
+            play.request={headers:{range:'bytes=4-7'}};
+            await expect(play.get('demo',doc._id)).rejects.toMatchObject({status:403});
+            markDesk(play,String(tid),['replay'],'test',async()=>true);
             await play.get('demo', doc._id);
-            const link = play.response.redirect;
-            const range = await fetch(link, { headers: { Range: 'bytes=4-7' } });
-            expect(range.status).toBe(206);
-            expect(await range.text()).toBe('ftyp');
+            expect(play.response.redirect).toBeUndefined();
+            expect(play.response.status).toBe(206);
+            const frames=[];
+            for await(const bytes of play.response.body) frames.push(bytes);
+            expect(Buffer.concat(frames).toString()).toBe('ftyp');
             await new RecordingStore(ctx).removeSegments({ contestKey: key });
-            expect((await fetch(link)).status).toBe(404);
+            await expect(play.get('demo',doc._id)).rejects.toMatchObject({status:404});
             expect(ctx.storage.del).not.toHaveBeenCalled();
             delete process.env.HCB_RELAY_URL;
             delete process.env.HCB_RELAY_KEY;

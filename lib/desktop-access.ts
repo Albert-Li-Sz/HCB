@@ -10,9 +10,9 @@ export const shiftTime = 8 * 3600_000;
 // A workstation is never a general Hydro login. No wildcard access to /manage,
 // user credentials, print-worker pairing, arbitrary contests or the public API.
 const reads =
-    /^(?:control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
+    /^(?:station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/playback)?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/playback)?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -22,6 +22,29 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
             method === 'GET' &&
             /^(?:live\/ws\/capture|live\/capture\/recordings\/media\/[\w-]+|reactions\/manage\/video\/[\w.~\-]+)$/.test(match[2])
         );
+    if (!lens && method === 'POST' && match[2].startsWith('live/api/admin/')) {
+        const op = match[2].slice('live/api/admin/'.length);
+        return (
+            /^(?:queue|statistics|overview|medalCutoff|teamLocator|problemFocus|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show|show_with_settings)$/.test(
+                op,
+            ) ||
+            /^(?:teamView|teamPVP|splitScreen)\/hide$/.test(op) ||
+            /^(?:teamView\/SINGLE|teamPVP\/PVP_(?:TOP|BOTTOM)|splitScreen\/(?:TOP|BOTTOM)_(?:LEFT|RIGHT))\/(?:hide|show_with_settings)$/.test(
+                op,
+            ) ||
+            /^(?:tickerMessage|advertisement|picture|title)(?:\/(?:create_and_show_with_ttl|[\w-]+\/(?:show|hide)))?$/.test(op)
+        );
+    }
+    if (match[2] === 'balloons/dispatch') return method === 'GET' || method === 'POST';
+    if (match[2].startsWith('reactions/desktop/')) {
+        const action = match[2].slice('reactions/desktop/'.length);
+        if (method === 'GET')
+            return /^(?:reactions\/(?:layouts\.json|fullRuns\/[a-f\d]{24})|files\/(?:segments|assets)\/[\w-]+|clips\/[a-f\d]{24}\/(?:screen|webcam))$/.test(
+                action,
+            );
+        if (method === 'PUT') return /^reactions\/results\/[a-f\d]{24}\/[\w-]+$/.test(action);
+        return method === 'POST' && /^(?:reactions\/worker|reactions\/results\/[a-f\d]{24}\/[\w-]+\/error)$/.test(action);
+    }
     return (method === 'GET' && reads.test(match[2])) || (method === 'POST' && writes.test(match[2]));
 }
 
@@ -36,6 +59,8 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
             return op === 'features' || op === 'unlock';
         case 'jury':
             return op === 'hold' || op === 'release';
+        case 'balloons/dispatch':
+            return op === undefined && !!body.versions && !!body.tickets;
         case 'balloons': {
             if (op !== 'deliver' && op !== 'reprint') return false;
             try {
@@ -53,21 +78,27 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
             if (op !== 'preview_delete' && op !== 'delete') return false;
             try {
                 const selected = JSON.parse(String(body.payload));
-                return !selected.all && Number.isSafeInteger(selected.teamUid) && ['archive', 'reaction', 'clip'].includes(selected.kind);
+                return (
+                    !selected.all && Number.isSafeInteger(selected.teamUid) && ['archive', 'reaction', 'clip'].includes(selected.kind)
+                );
             } catch {
                 return false;
             }
         }
     }
     if (op !== undefined) return false;
+    if (resource === 'station') return ['connect', 'printer', 'area', 'take', 'resolve', 'release'].includes(String(body.action));
     if (resource === 'live/overlays') return body.action === 'identify' || body.action === 'reload';
-    if (resource === 'reactions/manage') return body.payload === undefined && ['hide', 'restore', 'retry'].includes(body.action as string);
+    if (resource === 'reactions/manage')
+        return body.payload === undefined && ['hide', 'restore', 'retry'].includes(body.action as string);
     if (resource === 'screens/devices' || resource === 'clarification-desk/data') {
         if (typeof body.payload !== 'string') return false;
         try {
             const { action } = JSON.parse(body.payload);
             return (
-                resource === 'screens/devices' ? ['identify', 'reload', 'key', 'edit', 'claim'] : ['announce', 'reply', 'claim', 'release']
+                resource === 'screens/devices'
+                    ? ['identify', 'reload', 'key', 'edit', 'claim']
+                    : ['announce', 'reply', 'claim', 'release']
             ).includes(action);
         } catch {
             return false;

@@ -101,10 +101,10 @@ let last = null;
 
 function counts(data) {
     const items = [];
-    if (data.phase === 'before') items.push(['签到', data.checkedIn + ' / ' + data.total]);
+    items.push(['Agent 在线', String(data.agents || 0)]);
     for (const state of ['online', 'weak', 'offline', 'never']) {
         if (!data.counts[state] && state !== 'online') continue;
-        const name = data.phase === 'before' && state === 'never' ? '未签到' : labels[state];
+        const name = labels[state];
         items.push([name, data.counts[state]]);
     }
     if (data.phase === 'ended') items.push(['已结束', data.total]);
@@ -114,7 +114,7 @@ function counts(data) {
 const seatTone = { online: 'pass', weak: 'progress', offline: 'fail', never: 'pending' };
 
 function tile(team, now, phase) {
-    const state = phase === 'before' && team.state === 'never' ? '未签到' : labels[team.state];
+    const state = labels[team.state];
     const quiet = (team.state === 'weak' || team.state === 'offline') && team.lastSeen;
     const detail = [state, quiet ? ago(now - team.lastSeen) + '前' : null, team.capture ? captureLabels[team.capture] : null,
         team.alerts.length ? team.alerts.length + ' 条告警' : null].filter(Boolean).join(' · ');
@@ -140,7 +140,8 @@ function alerts(data) {
 }
 
 function details(uid) {
-    const team = last?.zones.flatMap((zone) => zone.teams).find((item) => item.uid === uid);
+    const seats = last?.zones.flatMap((zone) => zone.teams) || [];
+    const team = seats.find((item) => item.uid === uid);
     if (!team) return;
     const rows = [
         ['状态', `${labels[team.state]}${team.lastSeen && team.state !== 'online' ? ` · ${clock(team.lastSeen)}` : ''}`],
@@ -153,6 +154,10 @@ function details(uid) {
         team.capture === null ? null : ['画面采集', captureLabels[team.capture]],
     ].filter(Boolean);
     const issues = (last.alerts || []).filter((alert) => alert.uid === uid);
+    if (issues.some((alert) => alert.kind === 'sharedIp')) {
+        const peers = seats.filter((other) => other.uid !== uid && other.ip === team.ip && ['online', 'weak'].includes(other.state));
+        if (peers.length > 4) rows.push(['同一 IP 的其他机位', peers.map((other) => other.seat || other.name).join('、')]);
+    }
     const dialog = el('dialog', { class: 'presence-dialog' }, el('form', { method: 'dialog' },
         el('h2', { text: `${team.seat || '无座位'} · ${team.name}` }),
         issues.length ? el('ul', { class: 'typo' }, ...issues.map((alert) => el('li', { class: 'record-status--text progress', text: alert.text }))) : null,

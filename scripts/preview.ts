@@ -96,6 +96,13 @@ const contentTypes: Record<string, string> = { '.webp': 'image/webp', '.ttf': 'f
 const server = http.createServer(async (request, response) => {
     try {
         const url = new URL(request.url || '/', 'http://localhost');
+        if(process.env.HCB_UI_SMOKE === '1' && url.pathname === '/hcb-desktop/picture') {
+            if(request.method === 'POST') response.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({contest:'demo'}));
+            else response.writeHead(200,{'Content-Type':'text/html;charset=utf-8'}).end(
+                env.render('xcpcio_desktop_picture.html',{modulePath:toScriptJson(resolverCodeBase(pluginVersion)+'/js/hydro-capture-viewer.js')})
+                  .replace("'/d/'+encodeURIComponent(grant.domain)+'/contest/'+grant.contest",JSON.stringify(base)));
+            return;
+        }
         if (url.pathname.startsWith(base + '/') && !routeAllowed(controlPreview.doc(), url.pathname.slice(base.length + 1))) {
             response.writeHead(404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: '本场比赛未启用此功能' }));
             return;

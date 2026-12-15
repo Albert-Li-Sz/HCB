@@ -7,6 +7,10 @@ const notes = new Map()
 for (const file of readdirSync(directory).filter(name => name.endsWith('.md'))) {
   assert.match(file, /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\.md$/)
   const body = read(directory + '/' + file)
+  validate(body, file)
+  notes.set(file.slice(0, -3), body)
+}
+function validate(body, file) {
   const sections = body.split(/^## /m)
   assert.equal(sections.shift(), '', 'Do not add a title or preamble to release notes')
   assert.ok([2, 3].includes(sections.length), file + ' must contain two or three sections')
@@ -16,12 +20,16 @@ for (const file of readdirSync(directory).filter(name => name.endsWith('.md'))) 
     assert.match(items.join('\n').trim(), /^- \S.+/u, file + ' has an empty section')
     assert.ok(items.every(item => !item || /^- \S/.test(item)), 'Use short bullet points in ' + file)
   })
-  notes.set(file.slice(0, -3), body)
 }
 assert.ok(notes.size)
+const desktopVersion = JSON.parse(read('desktop/ui/nsh.json')).version
+assert.ok(notes.has('v' + desktopVersion), 'Missing release notes for Desktop ' + desktopVersion)
 function check(release) {
   assert.equal(release.name, release.tag_name.replace(/^v/, 'V'))
-  assert.equal(release.body.replace(/\r\n/g, '\n').trim(), notes.get(release.tag_name), release.tag_name)
+  assert.match(release.tag_name, /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/)
+  const body = release.body.replace(/\r\n/g, '\n').trim()
+  validate(body, release.tag_name)
+  if (notes.has(release.tag_name)) assert.equal(body, notes.get(release.tag_name), release.tag_name)
 }
 if (process.env.GITHUB_EVENT_NAME === 'release') check(JSON.parse(read(process.env.GITHUB_EVENT_PATH)).release)
 if (process.argv[2]) read(process.argv[2]).split('\n').forEach(line => check(JSON.parse(line)))
