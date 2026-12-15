@@ -1,17 +1,17 @@
 {
   "id": "org.hcb.desktop",
-  "version": "0.3.0",
-  "notes": "## 改进\n\n- 启动时自动检查更新。可切换稳定版和预览版、稍后提醒或跳过当前版本。\n- 下载时显示速度和剩余时间，校验完成后由你决定何时安装并重启。\n\n## 问题修复\n\n- 切换通道后清除上一通道的待安装更新，防止误装预览版。\n\n## 破坏性变更\n\n- 旧版 macOS 用户需退出应用，使用 DMG 重新安装一次，之后可使用应用内更新。",
+  "version": "0.4.0",
+  "notes": "## 改进\n\n- 同一 Hydro 账号可登录多台 Desktop，按比赛分配打印、小票、大屏和裁判等岗位。\n- 支持批量导入机位表，逐场选择手动登录、IP 自动登录或混合登录。换机确认后，新电脑接替原机位。\n- 比赛工作台可只看待核对项，Relay 新增状态页。Desktop 支持最多 20 路轮巡，渲染 Reaction 时优先使用硬件编码。\n- 减少机位监控的重复查询，加快录像写入和拖动回放。\n\n## 问题修复\n\n- 修复同一队伍在同一秒提交时，榜单、滚榜和统计结果可能不一致的问题。\n- 修复座区设备离线时任务可能送错打印机的问题。未开印的任务会等待人工接管。\n- 修复 Hydro 启动较慢时，升级脚本过早判定重启失败的问题。\n\n## 破坏性变更\n\n- 打印机和小票机管理、导播、实时监考、原片回放和 Reaction 渲染迁入 Desktop，停用独立媒体机。\n- Submit 并入 HCB Agent。请同步更新 Hydro 插件、Desktop 和选手端程序，并逐场核对岗位权限。",
   "platforms": {
     "macos-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.3.0/HCB-Desktop-0.3.0-macos-aarch64.tar.gz",
-      "sha256": "a643e6e7f45017c45958f4df798c887575b11b4d55645c0c01ec1525a94c546e",
-      "size": 20164594
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.4.0/HCB-Desktop-0.4.0-macos-aarch64.tar.gz",
+      "sha256": "4129091d2776a33bc6d29df983dcc38eabbab2c4130859b2ef311b1dda91fc3a",
+      "size": 70237077
     },
     "windows-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.3.0/HCB-Desktop-0.3.0-windows-x86_64.zip",
-      "sha256": "dfc092f19889267f1bd86a467ed43e7ffccb558595c06678fddd406f6c3611cb",
-      "size": 19970579
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.4.0/HCB-Desktop-0.4.0-windows-x86_64.zip",
+      "sha256": "538bfff3b43863c133ba93f8476a992b476fa45f11e1e00dcb5fd9b196ad0b3e",
+      "size": 142910251
     }
   }
 }
