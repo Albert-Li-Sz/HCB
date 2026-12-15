@@ -298,7 +298,9 @@ export function applyResolver(ctx: Context, dependencies: {
         deletingSession = true;
         async post() {
             // The list page is authenticated and ownership was checked in prepare.
-            await sessions.remove(this.resolverSession!);
+            const revision = this.request.body?.revision;
+            if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) throw new ResolverError('会话版本无效');
+            await sessions.remove(this.resolverSession!, revision);
             this.response.body = { deleted: true };
         }
     }

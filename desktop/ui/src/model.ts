@@ -43,6 +43,8 @@ export interface Snapshot {
   name: string
   host: string
   worker?: string
+  stationId?: string
+  revoked?: boolean
   connected: boolean
   online: boolean
   enabled: boolean
@@ -171,9 +173,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.4.0'
+      return shellInfo().version || '0.4.1'
     } catch {
-      return '0.4.0'
+      return '0.4.1'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -186,6 +188,7 @@ export function createStore(
     if (offline()) return '后台未连接'
     if (!v.connected) return '未配对'
     if (v.demo) return v.paused ? '演练暂停' : '本机演练'
+    if (v.revoked) return '授权已失效'
     if (!v.online) return '等待重连'
     if (!v.enabled) return '已停用'
     if (v.paused) return '已暂停'

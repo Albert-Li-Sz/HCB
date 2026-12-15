@@ -37,6 +37,8 @@ type View struct {
 	Worker    string   `json:"worker"`
 	Name      string   `json:"name"`
 	Host      string   `json:"host"`
+	StationID string   `json:"stationId,omitempty"`
+	Revoked   bool     `json:"revoked,omitempty"`
 	Connected bool     `json:"connected"`
 	Online    bool     `json:"online"`
 	Enabled   bool     `json:"enabled"`
@@ -104,13 +106,14 @@ func (s *Station) attach(h *hydro) {
 	s.remote = h
 	s.revoked = false
 	host, _ := url.Parse(h.conn.URL)
-	s.view = View{Connected: true, Host: host.Host, Paused: s.view.Paused}
+	s.view = View{StationID: h.conn.ID, Connected: true, Host: host.Host, Paused: s.view.Paused}
 	s.prefs = heart{}
 	s.nextScan = time.Time{}
 }
 func (s *Station) publish() {
 	v := s.view
 	v.Worker = Version
+	v.Revoked = s.revoked
 	if !v.Demo {
 		v.Devices = []Device{}
 		for _, p := range s.printers {

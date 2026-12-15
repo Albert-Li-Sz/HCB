@@ -222,7 +222,12 @@ export function applyScreens(ctx: Context, dependencies: {
                 }
             }
             if (Object.hasOwn(input as object, 'locale')) fields['config.locale'] = config.locale;
+            const binding = String(fields['config.items.resolver.sessionId'] || '');
+            if (binding && !await sessions.find(this.tdoc.domainId, String(this.tdoc.docId), binding)) {
+                throw new ScreenError('该滚榜会话已删除，请重新选择', 409);
+            }
             await collection.updateOne({ _id: doc._id }, { $set: { ...fields, updatedAt: new Date(), updatedBy: this.user._id } });
+            if (binding) await this.verifyBinding(binding);
             const changes = (source: ScreenConfig) => {
                 const selected: Record<string, unknown> = {};
                 if ('config.locale' in fields) selected.locale = source.locale;
@@ -234,6 +239,14 @@ export function applyScreens(ctx: Context, dependencies: {
             };
             await history.write(this.tdoc, this.user._id, '大屏管理', '画面与投屏设置', changes(doc.config), changes(config));
             this.response.body = { config: (await loadDoc(this.tdoc))!.config };
+        }
+
+        // A concurrent delete can finish between validation and the screen update.
+        private async verifyBinding(sessionId: string) {
+            const domain = this.tdoc.domainId, contest = String(this.tdoc.docId);
+            if (await sessions.find(domain, contest, sessionId)) return;
+            await sessions.unbind(domain, contest, sessionId);
+            throw new ScreenError('该滚榜会话已删除，请重新选择', 409);
         }
 
         async postResolverSessions() {
@@ -248,6 +261,7 @@ export function applyScreens(ctx: Context, dependencies: {
             await sessions.get(scope, sessionId);
             const doc = (await loadDoc(this.tdoc, this.user._id))!;
             await collection.updateOne({ _id: doc._id }, { $set: { 'config.items.resolver.sessionId': sessionId, updatedAt: new Date(), updatedBy: this.user._id } });
+            await this.verifyBinding(sessionId);
             this.response.body = { sessionId, audienceUrl: screenLink(contestBase(this.tdoc), doc.linkKey, 'resolver') };
         }
 
@@ -475,6 +489,7 @@ export function applyScreens(ctx: Context, dependencies: {
             let input;
             try { input = JSON.parse(payload); } catch { throw new ScreenError('设备设置无效'); }
             if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ScreenError('设备设置无效');
+            if (input.type && !routeAllowed(this.tdoc, 'screen/view/' + input.type)) throw new ScreenError('本场比赛未启用此画面', 409);
             const boardIds = input.boardId ? (await source(this.tdoc)).boards.map(b => b.id) : [];
             if (input.action === 'claim') await loadDoc(this.tdoc, this.user._id);
             this.response.body = await devices.action(key(this.tdoc), input, boardIds);

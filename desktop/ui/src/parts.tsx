@@ -1,6 +1,6 @@
 import { computed, signal, Text, View, type JSX } from 'nsh'
 import { Icon } from 'nsh-icon'
-import { Input } from 'nsh/base'
+import { Input, TextView } from 'nsh/base'
 import { body, Btn, cut, fill, H2, Panel, row, Small, tint } from './kit'
 import type { Store } from './model'
 import type { RecordData } from './workspace'
@@ -74,6 +74,78 @@ export function Stats(p: { items: [string, unknown, string?][] }) {
     </Panel>
   )
 }
+// Questions can contain untrusted markup. Never fetch participant-supplied images
+// or open links automatically from a workstation.
+export function Markdown(p: { text: string }) {
+  return (
+    <TextView
+      markdown={p.text}
+      selectable
+      links="report"
+      options={{ html: false, images: false }}
+      class="text-foreground text-sm"
+      style={{ minWidth: 0 }}
+    />
+  )
+}
+
+export function MessageEditor(p: {
+  id: string
+  value: string
+  set: (text: string) => void
+  submit: () => void
+  disabled: boolean
+}) {
+  const notice = () => p.id === 'notice'
+  const prompt = () => (notice() ? '公告内容 · 全场可见' : '私下回复 · 仅此队可见')
+  return (
+    <View style={{ padding: 14, gap: 10 }}>
+      <View style={row}>
+        <H2>{prompt()}</H2>
+        <View style={fill} />
+        <Small>{'Markdown   ' + p.value.length + ' / 2000'}</Small>
+      </View>
+      <View
+        class="bg-card border border-border focus-within:border-primary"
+        style={{ borderRadius: 7, padding: 10 }}
+      >
+        <Input
+          testID={p.id}
+          value={p.value}
+          multiline
+          submitBehavior="newline"
+          autoCorrect={false}
+          readonly={p.disabled}
+          accessibilityLabel={prompt()}
+          maxLength={2001}
+          placeholder="支持 **加粗**、列表、引用和代码块，按回车换行"
+          class="text-foreground"
+          style={{ height: 96, fontSize: 14, lineHeight: 21 }}
+          onChange={(e) => p.set(e.value)}
+        />
+      </View>
+      <If when={!!p.value.trim() && p.value.length <= 2000}>
+        <View testID={p.id + '-preview'} class="bg-muted" style={{ gap: 6, borderRadius: 7, padding: 12 }}>
+          <Small>实时预览</Small>
+          <Markdown text={p.value.trim()} />
+        </View>
+      </If>
+      <View style={{ ...row, justifyContent: 'flex-end' }}>
+        <If when={p.value.length > 2000}>
+          <Small>内容超过 2000 字，请缩短后再发送</Small>
+        </If>
+        <Btn
+          id={p.id + '-send'}
+          primary
+          disabled={p.disabled || !p.value.trim() || p.value.length > 2000}
+          label={notice() ? '发布公告' : '发送回复'}
+          press={p.submit}
+        />
+      </View>
+    </View>
+  )
+}
+
 export function Field(p: {
   id: string
   hint: string

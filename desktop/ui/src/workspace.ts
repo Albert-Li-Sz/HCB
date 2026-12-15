@@ -32,15 +32,29 @@ export function outputURL(base: string, id: string, src: string) {
     return ''
   return value
 }
-export function groupFeeds(devices: RecordData[], stream: string, prefix: string, group: number, limit: number) {
-  const normalized = prefix.trim().toLowerCase()
+export function groupFeeds(
+  devices: RecordData[],
+  stream: string,
+  prefix: string,
+  group: number,
+  limit: number,
+) {
+  const prefixes = prefix
+    .toLowerCase()
+    .split(/[,，、;；\s]+/)
+    .filter(Boolean)
+  const allSeats = !prefixes.length || prefixes.includes('*')
   const live = devices.filter(
     (x) =>
       x.online &&
       x.streams?.includes(stream) &&
-      String(x.seat || '')
-        .toLowerCase()
-        .startsWith(normalized),
+      (allSeats ||
+        prefixes.some((part) =>
+          String(x.seat || '')
+            .trim()
+            .toLowerCase()
+            .startsWith(part),
+        )),
   )
   const count = Math.max(1, Math.ceil(live.length / limit)),
     start = (group % count) * limit
@@ -106,11 +120,16 @@ export function workspace(
     token = signal(''),
     recordingPage = signal(1)
   const file = signal(''),
-    decision = signal<{ title: string; detail: string; run: () => void } | null>(null)
-  const award = signal<{ display: string; title: string; name: string; school: string; extras: string } | null>(
-    null,
-  )
+    decision = signal<{ title: string; detail: string; run: () => void; markdown?: string } | null>(null)
+  const award = signal<{
+    display: string
+    title: string
+    name: string
+    school: string
+    extras: string
+  } | null>(null)
   const projection = signal<{ display: string; src: string; name: string }[]>([])
+  const drafts = signal<Record<string, string>>({})
   const render = signal<RecordData>({})
   const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
   const allowed = (p: Page) => permittedPage(p, roles())
@@ -140,6 +159,7 @@ export function workspace(
       clear()
       if (render().active) void transport('desk.renderStop', '{}').catch(() => {})
       render.set({})
+      drafts.set({})
       contest.set(null)
       profile.set({})
       health.set({})
@@ -169,7 +189,8 @@ export function workspace(
     if (ans.error || ans.Error) {
       if ((ans.code === 401 || (ans.code === 403 && action === 'poll')) && action !== 'end' && action !== 'expire')
         void disconnect('登录已过期，请重新连接', true)
-      throw Error(ans.error || ans.Error)
+      // The Go transport omits a zero status when no HTTP response was received.
+      throw Object.assign(Error(ans.error || ans.Error), { status: ans.code ?? 0 })
     }
     if (ans.data === undefined) throw Error('无法读取桌面端接口，请检查插件版本')
     return ans.data as RecordData
@@ -253,12 +274,15 @@ export function workspace(
       contest.set(item)
       go(landing(item.jobs))
     }
-    if (projection().length || award())
-      question('切换比赛', '将停止当前比赛的本机投屏和颁奖画面，再进入「' + item.title + '」。', change)
+    const effects = []
+    if (projection().length || award()) effects.push('停止当前比赛的本机投屏和颁奖画面')
+    if (Object.values(drafts()).some((text) => text.trim())) effects.push('清空尚未发送的答疑和公告草稿')
+    if (effects.length)
+      question('切换比赛', '将' + effects.join('，并') + '，再进入「' + item.title + '」。', change)
     else change()
   }
-  function question(title: string, detail: string, run: () => void) {
-    if (!busy()) decision.set({ title, detail, run })
+  function question(title: string, detail: string, run: () => void, markdown?: string) {
+    if (!busy()) decision.set({ title, detail, run, markdown })
   }
   const stage = () => (session() ? 'resolver/sessions/' + session() : '')
   async function load(p: Page): Promise<RecordData> {
@@ -331,8 +355,14 @@ export function workspace(
         return { ...panel, widgets, ...runtime(await get('live')) }
       }
       case 'receipts': {
-        const [station, dispatch] = await Promise.all([get('station'), get('balloons/dispatch')])
-        return { ...station, dispatch }
+        const station = await get('station')
+        if (!(station.activeRoles ?? station.roles)?.includes('receipts') || !feature('balloons'))
+          return station
+        try {
+          return { ...station, dispatch: await get('balloons/dispatch') }
+        } catch (err) {
+          return { ...station, dispatchError: (err as Error).message }
+        }
       }
       case 'devices':
       case 'documents':
@@ -363,6 +393,8 @@ export function workspace(
         const state = await get('control/data')
         if (gen !== seq) return
         profile.set(state)
+        if (!feature('resolver') || (!allowed('resolver') && !allowed('ceremony'))) closeSession()
+        else if (!allowed('ceremony')) award.set(null)
         if (!allowed(p)) {
           go(landing(state.jobs))
           return
@@ -372,11 +404,6 @@ export function workspace(
           board.set('all')
         }
         if (!feature('screens')) projection.set([])
-        if (!feature('resolver')) {
-          award.set(null)
-          token.set('')
-          session.set('')
-        }
         if (inspect) {
           const stats = await get('control/checks')
           if (gen !== seq) return
@@ -397,14 +424,17 @@ export function workspace(
       })
     } catch (e) {
       if (gen === seq) {
-        error.set((e as Error).message)
+        const onStage = p === 'resolver' || p === 'ceremony'
+        const { status, message } = e as Error & { status?: number }
+        if (onStage && session() && (status === 0 || status === 408 || status === 429 || (status ?? 0) >= 500)) {
+          error.set('暂时无法同步，已保留当前会话，将自动重试。' + message)
+          return
+        }
+        error.set(message)
         if (p === 'events') list.set([])
         data.set({})
         updated.set(0)
-        if (p === 'resolver' || p === 'ceremony') {
-          token.set('')
-          session.set('')
-        }
+        if (onStage) closeSession()
       }
     } finally {
       if (gen === seq) loading.set(false)
@@ -469,6 +499,31 @@ export function workspace(
       },
       '已保存到下载目录的 HCB 文件夹',
       false,
+    )
+  }
+  function closeSession() {
+    batch(() => {
+      session.set('')
+      token.set('')
+      award.set(null)
+    })
+  }
+  function deleteSession(item: RecordData) {
+    const id = item.id
+    if (!id || !allowed('resolver')) return
+    const label = item.config?.rehearsal ? '彩排' : '正式滚榜'
+    const title = [item.overview.title, item.overview.boardName, clock(item.createdAt)]
+      .filter(Boolean)
+      .join(' · ')
+    question(
+      '删除' + label,
+      '确定删除「' + title + '」及其播放进度？已绑定的观众屏将停止播放。比赛成绩和成绩快照会保留。',
+      () =>
+        void perform(async () => {
+          const result = await post('resolver/sessions/' + id + '/delete', { revision: item.revision })
+          if (!result.deleted) throw Error('删除失败，请刷新后重试')
+          if (session() === id) closeSession()
+        }, '已删除' + label),
     )
   }
   async function openSession(id: string) {
@@ -558,6 +613,7 @@ export function workspace(
     busy,
     error,
     decision,
+    drafts,
     question,
     projection,
     award,
@@ -587,6 +643,8 @@ export function workspace(
     act,
     exportFile,
     openSession,
+    closeSession,
+    deleteSession,
     launch,
     lens,
   }

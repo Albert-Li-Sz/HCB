@@ -149,7 +149,7 @@ func setup(t *testing.T, h *site) *fixture {
 		}
 	})
 	f.command("pair", f.code)
-	if v := f.station.Snapshot(); !v.Paused || !v.Connected || h.count("next") != 0 || f.vault.saved.Token != "saved_token_private" {
+	if v := f.station.Snapshot(); !v.Paused || !v.Connected || v.StationID != "abc" || v.Revoked || h.count("next") != 0 || f.vault.saved.Token != "saved_token_private" {
 		t.Fatal("invalid pairing state", v)
 	}
 	return f

@@ -302,8 +302,10 @@ export function Shell(props: { s: Store }) {
                 <If when={printPage(s.area()) && s.d.owner() && !s.view().demo}>
                   <StationPanel s={s} />
                 </If>
-                <If when={s.area() === 'devices' && s.view().connected}>
-                  <PrintTabs s={s} />
+                <If when={s.area() === 'devices'}>
+                  <If when={s.view().connected}>
+                    <PrintTabs s={s} />
+                  </If>
                   <Devices s={s} />
                 </If>
                 <If when={['jobs', 'documents', 'receipts'].includes(s.area())}>

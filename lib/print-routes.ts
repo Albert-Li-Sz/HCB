@@ -461,13 +461,16 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
         private owner!: { desktopGrant: string; createdBy: number; contests: string };
         private scope!: { documents: Record<string, unknown>; receipts: Record<string, unknown> };
         private roles: Job[] = [];
+        private activeRoles: Job[] = [];
         async prepare() {
             const grant = deskGrant(this);
             const tid = String(this.request.params.tid);
             const contest = grant && grant.tid === tid && await ContestModel.get(this.domain._id,new ObjectId(tid));
             if (!grant || !contest) throw new PrintError('请使用已授权的 Desktop', 403);
-            this.roles = grant.roles.filter(k => (k === 'documents' && moduleEnabled(contest,'print')) || (k === 'receipts' && moduleEnabled(contest,'balloons')));
-            if (!this.roles.length) throw new PrintError('未获打印权限', 403);
+            // Staff can prepare printers before the contest opens either queue.
+            this.roles = grant.roles.filter(k => k === 'documents' || k === 'receipts');
+            if (!this.roles.length) throw new PrintError('请先为本场账号分配文档打印或气球小票岗位', 403);
+            this.activeRoles = this.roles.filter(k => moduleEnabled(contest, k === 'documents' ? 'print' : 'balloons'));
             this.key = venueKey(this.domain._id, tid);
             this.owner = { desktopGrant: grant.grant, createdBy: this.user._id, contests: this.key };
             this.scope = {
@@ -480,7 +483,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const doc: ServerDoc | null = await servers.findOne(this.owner);
             const waiting: any[] = [];
             const review: any[] = [];
-            for (const kind of this.roles) {
+            for (const kind of this.activeRoles) {
                 const tickets = kind === 'receipts';
                 const target = tickets ? raw('xcpcio.balloons') : documents;
                 const scope = tickets ? this.scope.receipts : this.scope.documents;
@@ -492,7 +495,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                     .project({ xcpcioGuard: 1 }).limit(100).toArray();
                 for (const item of stale) review.push({ kind, ...item.xcpcioGuard });
             }
-            this.response.body = { waiting, review, roles: this.roles, station: doc?.enabled ? {
+            this.response.body = { waiting, review, roles: this.roles, activeRoles: this.activeRoles, station: doc?.enabled ? {
                 id: String(doc._id), name: doc.name, prefixes: doc.seatPrefixes,
                 printers: doc.printers.map(printer => ({ name: printer.name, status: printer.status, ...preferenceFor(doc, printer) })),
             } : null };
@@ -517,7 +520,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             }
             if (b.action === 'resolve') {
                 const k = String(b.id).startsWith('balloon-') ? 'receipts' : 'documents';
-                if (!this.roles.includes(k)) throw new PrintError('无权核对此任务', 403);
+                if (!this.activeRoles.includes(k)) throw new PrintError('本场未开启此类任务或岗位权限已撤销', 403);
                 await guards.resolve(String(b.id), String(b.decision), String(b.reason || ''), this.user._id, this.scope[k]);
                 this.response.body = { ok: true };
                 return;
@@ -530,14 +533,14 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             } else if (b.action === 'printer') {
                 const name = String(b.printer || ''), pref = normalizePrinterPreference(b.preference);
                 const job = pref.kind === 'receipt' ? 'receipts' : 'documents';
-                if (!this.roles.includes(job) || !doc.jobs?.includes(job)) throw new PrintError('未获该设备的操作权限', 403);
+                if (!this.roles.includes(job)) throw new PrintError('未获该设备的操作权限', 403);
                 if (!doc.printers.some(p => p.name === name)) throw new PrintError('找不到本机设备');
-                await servers.updateOne(filter, { $set: { preferences: { ...doc.preferences, [name]: pref } } });
+                await servers.updateOne(filter, { $set: { jobs: this.roles, preferences: { ...doc.preferences, [name]: pref } } });
             } else if (b.action === 'release') {
-                await servers.updateOne(filter, { $set: { enabled: false, tokenHash: '' }, $unset: { pairing: '' } });
+                await servers.updateOne(filter, { $set: { enabled: false, tokenHash: '', seatPrefixes: [] }, $unset: { pairing: '' } });
             } else if (b.action === 'take') {
                 const k = b.kind;
-                if ((k !== 'documents' && k !== 'receipts') || !this.roles.includes(k) || !doc.jobs?.includes(k)
+                if ((k !== 'documents' && k !== 'receipts') || !this.activeRoles.includes(k) || !doc.jobs?.includes(k)
                     || !/^[a-f\d]{24}$/.test(b.id) || (b.target && !/^[a-f\d]{24}$/.test(b.target))) throw new PrintError('请核对任务和接管权限', 403);
                 const ticket = k === 'receipts';
                 if (!doc.printers.some(p => {
@@ -654,12 +657,14 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 || JSON.stringify(capabilities) !== JSON.stringify(this.doc.client?.capabilities || [])) changed();
             const receiptsKnown = capabilities.includes('receipt');
             this.response.body = {
-                name: this.doc.name, enabled: this.doc.enabled, pollMs: 3000, guardVersion: 1,
+                name: this.doc.name, enabled: this.doc.enabled && (!this.doc.jobs || this.doc.jobs.length > 0), pollMs: 3000, guardVersion: 1,
                 contests: this.doc.contests || [], seatPrefixes: this.doc.seatPrefixes || [],
                 preferences: Object.fromEntries(printers.map((printer) => {
                     const preference = preferenceFor({ client, preferences: this.doc.preferences }, printer);
-                    // An older client would send printouts to a receipt printer: it is off for it.
-                    return [printer.name, preference.kind === 'receipt' && !receiptsKnown ? { ...preference, enabled: false } : preference];
+                    // Send the effective state to the worker, without overwriting saved settings.
+                    const ticket = preference.kind === 'receipt';
+                    const held = (ticket && !receiptsKnown) || (this.doc.jobs && !this.doc.jobs.includes(ticket ? 'receipts' : 'documents'));
+                    return [printer.name, held ? { ...preference, enabled: false } : preference];
                 })),
             };
         }
@@ -670,7 +675,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const now = Date.now();
             const poll = await servers.findOneAndUpdate({ _id: this.doc._id }, { $set: { lastSeen: new Date(now) } },
                 { projection: { scanAfter: 1, scanUntil: 1 }, returnDocument: 'after' });
-            if (!this.doc.enabled) { this.response.body = { jobs: [] }; return; }
+            if (!this.doc.enabled || this.doc.jobs?.length === 0) { this.response.body = { jobs: [] }; return; }
             const settings = await loadSettings();
             const jobs: (ReturnType<typeof printJob> | ReceiptJob)[] = [];
             // A client that prints tickets polls also when none of its printers takes printouts (slots 0).
@@ -701,10 +706,19 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 }
             }
             await releaseStale(now);
-            const configured = await servers.find({ $or: [{ enabled: true }, { 'seatPrefixes.0': { $exists: true } }] })
-                .project({ contests: 1, seatPrefixes: 1, jobs: 1, printers: 1, preferences: 1, client: 1 }).toArray() as ServerDoc[];
-            const others = configured.filter(doc => doc.jobs?.includes('documents') || (!doc.jobs && (doc.printers || []).some(p=>preferenceFor(doc,p).kind === 'document'))).map((doc) => ({ id: String(doc._id), contests: doc.contests || [], seatPrefixes: doc.seatPrefixes || [] }));
             const me = { id: String(this.doc._id), contests: this.doc.contests || [], seatPrefixes: this.doc.seatPrefixes || [] };
+            // Only unassigned document stations need to check which seats are reserved.
+            // The configured purpose survives a missing or offline printer. A staff role alone
+            // must never make a receipt-only PC reserve all document jobs.
+            const configured = slots > jobs.length && !me.seatPrefixes.length
+                ? await servers.find({ 'seatPrefixes.0': { $exists: true } })
+                    .project({ contests: 1, seatPrefixes: 1, jobs: 1, printers: 1, preferences: 1, client: 1 }).toArray() as ServerDoc[]
+                : [];
+            const others = configured.filter(doc => {
+                if (doc.jobs && !doc.jobs.includes('documents')) return false;
+                if (Object.values(doc.preferences || {}).some(pref => pref && (!pref.kind || pref.kind === 'document'))) return true;
+                return !doc.jobs && (doc.printers || []).some(p => preferenceFor(doc, p).kind === 'document');
+            }).map(doc => ({ id: String(doc._id), contests: doc.contests || [], seatPrefixes: doc.seatPrefixes }));
             const filter: Record<string, unknown> = { docType: TYPE_CONTEST_PRINT, parentType: TYPE_CONTEST, status: 'pending' };
             if (me.contests.length) {
                 filter.$or = me.contests.map((key) => {

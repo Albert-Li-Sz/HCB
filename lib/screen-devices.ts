@@ -160,6 +160,15 @@ export class ScreenDevices {
         await this.ensureIndexes();
         const id = String(input.id || '');
         const filter = { _id: id, contestKey };
+        // Compare the last observed assignment, independent of heartbeat or remote key updates.
+        const expected = input.previous;
+        if (expected !== undefined && (!expected || !screenTypes.includes(expected.type)
+            || (expected.boardId !== null && typeof expected.boardId !== 'string'))) throw new ScreenError('大屏当前画面无效');
+        // Old installations stored problem-stats as problem-colors. list() exposes the current name.
+        const assignment = expected ? {
+            type: expected.type === 'problem-stats' ? { $in: ['problem-stats', 'problem-colors'] as ScreenType[] } : expected.type as ScreenType,
+            boardId: expected.boardId as string | null,
+        } : {};
         if (input.action === 'claim' || input.action === 'repair') {
             const patch = input.action === 'claim' ? settings({ name: input.name, type: input.type, boardId: input.boardId ?? null }, boards) : {};
             const code = String(input.code || '').trim().toUpperCase().replace('-', '');
@@ -200,7 +209,8 @@ export class ScreenDevices {
             return { command };
         }
         if (input.action === 'delete') {
-            await this.devices.deleteOne(filter);
+            const result = await this.devices.deleteOne({ ...filter, ...assignment });
+            if (!result.deletedCount) throw new ScreenError('大屏已删除或画面已变化，请刷新后确认', 409);
             return { ok: true };
         }
         const token = input.action === 'link' ? secret() : '';
@@ -215,8 +225,9 @@ export class ScreenDevices {
         case 'link': patch = { linkHash: hash(kioskCookie(token)) }; break;
         default: throw new ScreenError('未知设备操作');
         }
-        const selected = token ? { ...filter, secretHash: { $exists: true } } : filter;
+        const selected = token ? { ...filter, secretHash: { $exists: true } } : input.action === 'edit' ? { ...filter, ...assignment } : filter;
         const result = await this.devices.updateOne(selected, { $set: patch });
+        if (!result.matchedCount && expected) throw new ScreenError('大屏已删除或画面已变化，请刷新后确认', 409);
         if (!result.matchedCount) throw new ScreenError('设备不存在或需要重新配对', 404);
         return token ? { link: `/xcpcio-screen/k/${token}` } : { ok: true };
     }

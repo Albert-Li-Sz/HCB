@@ -91,12 +91,49 @@ export function ScreenDesk(props: Props) {
     name = signal(''),
     board = signal('follow')
   const options = computed(() =>
-    ((v().types || []) as string[]).map((id) => ({ id, name: v().labels?.[id] || id })),
+    ((v().types || []) as string[])
+      .filter((id) => !['resolver', 'reactions', 'balloons'].includes(id) || d.feature(id))
+      .map((id) => ({ id, name: v().labels?.[id] || id })),
   )
   const title = () => v().labels?.[kind()] || kind()
   const src = () => picture(d, v().links?.[kind()])
-  const send = (args: RecordData) => d.act('screens/devices', payload('', args), '控制指令已发送')
-  const assignment = () => ({ type: kind(), boardId: board() === 'follow' ? null : board() })
+  const send = (args: RecordData, notice = '控制指令已发送') =>
+    d.act('screens/devices', payload('', args), notice)
+  const supportsBoard = (type: string) => v().standingsTypes?.includes(type) ?? type === 'scoreboard'
+  const boardChoices = computed(() => [{ id: 'follow', name: '跟随默认分榜' }, ...rows(v().boards)])
+  const assignment = () => ({
+    type: kind(),
+    boardId: !supportsBoard(kind()) || board() === 'follow' ? null : board(),
+  })
+  const previous = (screen: RecordData) => ({ type: screen.type, boardId: screen.boardId ?? null })
+  const boardLabel = (screen: RecordData) =>
+    boardChoices().find((b) => b.id === (screen.boardId || 'follow'))?.name || '原分榜已删除'
+  const panel = signal('')
+  function change(screen: RecordData, type: string, boardId: string | null) {
+    const next = { type, boardId }
+    const label = v().labels?.[type] || type
+    const what = label + (supportsBoard(type) ? ' · ' + boardLabel(next) : '')
+    const request = { action: 'edit', id: screen.id, previous: previous(screen), ...next }
+    d.question(
+      '切换大屏画面',
+      screen.name + ' → ' + what + (screen.online ? '' : '。设备离线，将在重连后显示。'),
+      () =>
+        void send(request, '已更新「' + screen.name + '」的输出画面').then((ok) => {
+          if (ok) panel.set('')
+        }),
+    )
+  }
+  function remove(screen: RecordData) {
+    const request = { action: 'delete', id: screen.id, previous: previous(screen) }
+    d.question(
+      '删除大屏',
+      '删除「' + screen.name + '」将解除设备配对，原链接也会失效。再次接入需重新配对。',
+      () =>
+        void send(request, '已删除「' + screen.name + '」').then((ok) => {
+          if (ok) panel.set('')
+        }),
+    )
+  }
   function show(display: string) {
     const url = src()
     if (!url) return
@@ -114,9 +151,23 @@ export function ScreenDesk(props: Props) {
         title={
           s.area() === 'displays' ? '本机显示器输出' : s.area() === 'switcher' ? '远程画面切换' : '大屏设备'
         }
-        hint="本机投放与远程配对独立操作。先选画面，再选择目标设备。"
+        hint={
+          s.area() === 'switcher'
+            ? '在每台设备下切换画面或分榜，其他大屏保持原样。'
+            : s.area() === 'displays'
+              ? '先选画面，再选择本机显示器。按 Esc 结束投放。'
+              : '设置新设备的初始画面，已配对的设备可单独调整。'
+        }
       />
-      <Pick title="输出画面" id="screen-kind" items={options()} value={kind()} set={(v) => kind.set(v)} />
+      <If when={s.area() !== 'switcher'}>
+        <Pick
+          title={s.area() === 'screens' ? '新设备初始画面' : '输出画面'}
+          id="screen-kind"
+          items={options()}
+          value={kind()}
+          set={(v) => kind.set(v)}
+        />
+      </If>
       <If when={s.area() === 'displays'}>
         <Panel>
           <Each of={displays()} key={(m) => m.id}>
@@ -149,13 +200,15 @@ export function ScreenDesk(props: Props) {
         </If>
       </If>
       <If when={s.area() !== 'displays'}>
-        <Pick
-          title="目标分榜"
-          id="screen-board"
-          items={[{ id: 'follow', name: '跟随大屏默认设置' }, ...rows(v().boards)]}
-          value={board()}
-          set={(id) => board.set(id)}
-        />
+        <If when={s.area() === 'screens' && supportsBoard(kind())}>
+          <Pick
+            title="新设备初始分榜"
+            id="screen-board"
+            items={boardChoices()}
+            value={board()}
+            set={(id) => board.set(id)}
+          />
+        </If>
         <If when={s.area() === 'screens'}>
           <Note
             text={'在大屏电脑打开 ' + d.base().split('/d/')[0] + '/xcpcio-screen，输入屏幕显示的配对码。'}
@@ -168,7 +221,10 @@ export function ScreenDesk(props: Props) {
               primary
               disabled={!name().trim() || !code().trim()}
               press={() =>
-                void send({ action: 'claim', name: name(), code: code(), ...assignment() }).then((ok) => {
+                void send(
+                  { action: 'claim', name: name().trim(), code: code().trim(), ...assignment() },
+                  '大屏已配对',
+                ).then((ok) => {
                   if (ok) {
                     name.set('')
                     code.set('')
@@ -183,9 +239,18 @@ export function ScreenDesk(props: Props) {
             <View>
               <Line
                 title={m().name}
-                hint={(v().labels?.[m().type] || m().type) + ' · ' + (m().ack?.message || '尚无控制回执')}
+                hint={
+                  (v().labels?.[m().type] || m().type) +
+                  (supportsBoard(m().type) ? ' · ' + boardLabel(m()) : '')
+                }
               >
                 <Chip label={m().online ? '在线' : '离线'} ok={m().online} />
+                <Btn
+                  id={'screen-source-' + m().id}
+                  label={panel() === m().id ? '收起' : '切换画面'}
+                  primary={panel() !== m().id}
+                  press={() => panel.set(panel() === m().id ? '' : m().id)}
+                />
                 <Btn
                   label="识别"
                   disabled={!m().online}
@@ -197,24 +262,67 @@ export function ScreenDesk(props: Props) {
                   press={() => void send({ action: 'reload', id: m().id })}
                 />
                 <Btn
-                  label="切换"
-                  primary
-                  press={() =>
-                    d.question(
-                      '切换大屏画面',
-                      m().name + ' → ' + title(),
-                      () => void send({ action: 'edit', id: m().id, ...assignment() }),
-                    )
-                  }
+                  id={'delete-screen-' + m().id}
+                  label="删除"
+                  danger
+                  disabled={d.busy()}
+                  press={() => remove(m())}
                 />
               </Line>
+              <If when={panel() === m().id}>
+                <View class="bg-muted" style={{ gap: 10, padding: 12 }}>
+                  <H2>{m().name + ' · 输出画面'}</H2>
+                  <View style={{ ...row, flexWrap: 'wrap' }}>
+                    <Each of={options()} key={(opt) => opt.id}>
+                      {(opt) => (
+                        <Btn
+                          id={'source-' + m().id + '-' + opt().id}
+                          label={opt().name}
+                          primary={m().type === opt().id}
+                          disabled={d.busy()}
+                          press={() => {
+                            if (m().type !== opt().id)
+                              change(
+                                m(),
+                                opt().id,
+                                m().boardId && rows(v().boards).some((b) => b.id === m().boardId)
+                                  ? m().boardId
+                                  : null,
+                              )
+                          }}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                  <If when={supportsBoard(m().type)}>
+                    <H2>目标分榜</H2>
+                    <View style={{ ...row, flexWrap: 'wrap' }}>
+                      <Each of={boardChoices()} key={(item) => item.id}>
+                        {(item) => (
+                          <Btn
+                            label={item().name}
+                            id={'board-' + m().id + '-' + item().id}
+                            disabled={d.busy()}
+                            primary={(m().boardId || 'follow') === item().id}
+                            press={() => {
+                              if ((m().boardId || 'follow') !== item().id)
+                                change(m(), m().type, item().id === 'follow' ? null : item().id)
+                            }}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              </If>
               <If when={s.area() === 'switcher'}>
-                <View style={{ ...row, padding: 9 }}>
+                <View style={{ ...row, padding: 9, flexWrap: 'wrap' }}>
                   <Each
                     of={[
                       ['prev', '上一页'],
                       ['pause', '暂停 / 继续'],
                       ['next', '下一页'],
+                      ['fullscreen', '全屏'],
                       ['exit-fullscreen', '退出全屏'],
                     ]}
                   >
@@ -226,6 +334,9 @@ export function ScreenDesk(props: Props) {
                       />
                     )}
                   </Each>
+                  <If when={m().ack?.message}>
+                    <Small>{m().ack?.message}</Small>
+                  </If>
                 </View>
               </If>
             </View>
@@ -645,7 +756,7 @@ function Watch(props: Props) {
       <View style={row}>
         <Field
           id="seat"
-          hint="座位前缀"
+          hint="座位前缀，* 全部"
           set={(v) => {
             prefix.set(v)
             group.set(0)

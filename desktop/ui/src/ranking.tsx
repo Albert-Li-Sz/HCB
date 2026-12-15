@@ -177,9 +177,7 @@ export function Rolling(props: Props) {
           <Btn
             label="切换会话"
             press={() => {
-              d.session.set('')
-              d.token.set('')
-              d.award.set(null)
+              d.closeSession()
               void d.refresh()
             }}
           />
@@ -232,9 +230,19 @@ export function Rolling(props: Props) {
             >
               <Btn
                 label="载入"
+                disabled={d.busy()}
                 id={'load-' + x().id}
                 press={() => void d.perform(() => d.openSession(x().id), '已载入会话')}
               />
+              <If when={d.allowed('resolver')}>
+                <Btn
+                  danger
+                  id={'delete-session-' + x().id}
+                  label="删除"
+                  disabled={d.busy()}
+                  press={() => d.deleteSession(x())}
+                />
+              </If>
             </Line>
           )}
         </Table>
@@ -265,9 +273,9 @@ export function Rolling(props: Props) {
           />
         </Panel>
         <If when={s.area() === 'resolver'}>
-          <View style={row}>
+          <View style={{ ...row, flexWrap: 'wrap' }}>
             <Btn
-              disabled={!d.feature('screens')}
+              disabled={!d.feature('screens') || !d.allowed('screens')}
               label="绑定到滚榜观众屏"
               press={() =>
                 d.question(
@@ -278,8 +286,21 @@ export function Rolling(props: Props) {
                 )
               }
             />
-            <Btn label="本机显示器输出" press={() => s.go('displays')} />
-            <Btn label="颁奖台本" press={() => s.go('ceremony')} />
+            <If when={d.allowed('displays') && d.feature('screens')}>
+              <Btn label="本机显示器输出" press={() => s.go('displays')} />
+            </If>
+            <If when={d.allowed('ceremony')}>
+              <Btn label="颁奖台本" press={() => s.go('ceremony')} />
+            </If>
+            <If when={rows(v().sessions).some((x) => x.id === d.session())}>
+              <Btn
+                danger
+                id="delete-current"
+                label="删除会话"
+                disabled={d.busy()}
+                press={() => d.deleteSession(rows(v().sessions).find((x) => x.id === d.session())!)}
+              />
+            </If>
           </View>
         </If>
         <If when={s.area() === 'ceremony'}>

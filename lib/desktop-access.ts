@@ -12,7 +12,7 @@ export const shiftTime = 8 * 3600_000;
 const reads =
     /^(?:station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/playback)?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -87,6 +87,8 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
         }
     }
     if (op !== undefined) return false;
+    if (/^resolver\/sessions\/[\w-]+\/delete$/.test(resource))
+        return Number.isSafeInteger(body.revision) && Number(body.revision) >= 0;
     if (resource === 'station') return ['connect', 'printer', 'area', 'take', 'resolve', 'release'].includes(String(body.action));
     if (resource === 'live/overlays') return body.action === 'identify' || body.action === 'reload';
     if (resource === 'reactions/manage')
@@ -94,7 +96,8 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
     if (resource === 'screens/devices' || resource === 'clarification-desk/data') {
         if (typeof body.payload !== 'string') return false;
         try {
-            const { action } = JSON.parse(body.payload);
+            const { action, id } = JSON.parse(body.payload);
+            if (resource === 'screens/devices' && action === 'delete') return typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
             return (
                 resource === 'screens/devices'
                     ? ['identify', 'reload', 'key', 'edit', 'claim']

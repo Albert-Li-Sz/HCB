@@ -977,8 +977,12 @@ async function interactions(browser, base) {
         await juryPage.getByLabel('套用回复模板').selectOption('请仔细阅读题面');
         check(where, await juryPage.locator('#desk-reply-text').inputValue() === '请仔细阅读题面', 'template did not fill the reply');
         await juryPage.locator('#desk-reply-text').fill('请**仔细阅读**题面，使用 `long long`。');
+        await juryPage.locator('#desk-reply-preview strong').filter({ hasText: '仔细阅读' }).waitFor();
+        check(where, await juryPage.locator('#desk-reply-preview code').innerText() === 'long long', 'private Markdown preview did not render');
         await juryPage.getByLabel('同时向全体发布公告').check();
         await juryPage.getByLabel('公开公告内容').fill('A 题的输入以**题面描述**为准。');
+        await juryPage.locator('#desk-public-preview strong').filter({ hasText: '题面描述' }).waitFor();
+        check(where, !((await juryPage.locator('#desk-public-preview').innerText()).includes('long long')), 'public preview included private content');
         await juryPage.getByRole('button', { name: '发送回复并公告' }).click();
         await juryPage.getByText('已发送回复并发布公告。').waitFor();
         await juryPage.getByRole('button', { name: '已回复', exact: true }).click();
@@ -991,10 +995,15 @@ async function interactions(browser, base) {
         const screenData = await context.request.get(`${base}${screenLinks.clarifications}/data`).then((response) => response.json());
         check(where, screenData.data?.some((row) => row.text === 'A 题的输入以**题面描述**为准。')
             && !screenData.data?.some((row) => row.text.includes('long long')), 'screen did not honor public and private text');
-        await deskPage.getByLabel('公告内容（Markdown）', { exact: true }).fill('现场通知：请保持安静。');
+        const announcementText = deskPage.getByLabel('公告内容（Markdown）', { exact: true });
+        await announcementText.fill('**现场通知**\n\n- 请保持安静。');
+        await deskPage.locator('#desk-announcement-preview li').filter({ hasText: '请保持安静' }).waitFor();
+        await checkLayout(deskPage, where + ' announcement preview');
+        await announcementText.fill('现场通知：请保持安静。');
         await deskPage.locator('#desk-announcement-form').getByLabel('同时推送至直播滚动条（5 分钟）').check();
         await deskPage.getByRole('button', { name: '向全体发布' }).click();
-        await deskPage.getByText('现场通知：请保持安静。', { exact: true }).waitFor();
+        await deskPage.locator('#desk-announcement-history').getByText('现场通知：请保持安静。', { exact: true }).waitFor();
+        check(where, !await deskPage.locator('#desk-announcement-preview').isVisible(), 'published draft still visible');
         const tickerData = await context.request.get(`${base}${contest}/live/api/admin/tickerMessage`).then((response) => response.json());
         check(where, tickerData.some((row) => row.settings?.text === '现场通知：请保持安静。'), 'announcement was not sent to the ticker');
         await deskPage.getByRole('button', { name: '设置', exact: true }).click();

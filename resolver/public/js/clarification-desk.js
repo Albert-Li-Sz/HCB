@@ -104,7 +104,7 @@ function setPublicFields() {
 // Cache each request so polling the queue never repeatedly renders an unchanged answer.
 const renderedMarkdown = new Map();
 const markdownSource = new WeakMap();
-function showMarkdown(node, text) {
+function showMarkdown(node, text, onFailure) {
     if (markdownSource.get(node) === text) return;
     markdownSource.set(node, text);
     node.textContent = text || '';
@@ -125,9 +125,44 @@ function showMarkdown(node, text) {
         if (markdownSource.get(node) === text) node.innerHTML = html;
     }).catch(() => {
         if (renderedMarkdown.get(text) === request) renderedMarkdown.delete(text);
-        if (markdownSource.get(node) === text) markdownSource.delete(node);
+        if (markdownSource.get(node) === text) {
+            markdownSource.delete(node);
+            onFailure?.();
+        }
     });
 }
+
+// Invalidate the old request immediately, including the time spent waiting for the debounce.
+function previewEditor(name) {
+    const input = byId(name + '-text');
+    if (!input) return () => {};
+    const pane = element('div', undefined, 'desk-markdown-preview');
+    const label = element('small', '', 'supplementary');
+    const content = element('div', '', 'typo richmedia');
+    content.id = 'desk-' + name + '-preview';
+    pane.hidden = true;
+    pane.append(label, content);
+    input.after(pane);
+    let timer;
+    const update = () => {
+        clearTimeout(timer);
+        const text = input.value.trim();
+        markdownSource.delete(content);
+        content.replaceChildren();
+        pane.hidden = !text;
+        if (!text) return;
+        label.textContent = '正在预览…';
+        timer = setTimeout(() => {
+            label.textContent = name === 'reply' ? '私下回复预览' : '全场公告预览';
+            showMarkdown(content, text, () => { label.textContent = '暂时无法预览，以下为原文'; });
+        }, 220);
+    };
+    input.addEventListener('input', update);
+    return update;
+}
+const previewReply = previewEditor('reply');
+const previewPublic = previewEditor('public');
+const previewAnnouncement = previewEditor('announcement');
 
 // Private drafts live only in this page, keyed by question, never by the current row index.
 const drafts = new Map();
@@ -180,6 +215,8 @@ function showQuestion(row) {
             byId('public-live').checked = draft.live;
         }
         setPublicFields();
+        previewReply();
+        previewPublic();
     }
 }
 
@@ -372,6 +409,7 @@ byId('queue').addEventListener('click', (event) => {
 });
 byId('preset').addEventListener('change', (event) => {
     if (event.target.value) byId('reply-text').value = event.target.value;
+    previewReply();
     rememberReply();
 });
 byId('public').addEventListener('change', setPublicFields);
@@ -396,6 +434,7 @@ if (runtime.manager) {
         if (target.value) byId('announcement-text').value = target.value
             .replace('{封榜时间}', state.data.freeze.at ? date(state.data.freeze.at) : '〔请填写封榜时间〕')
             .replace('{结束时间}', date(state.data.endAt));
+        previewAnnouncement();
     });
     byId('announcement-form').addEventListener('submit', (event) => {
         event.preventDefault();
@@ -403,7 +442,10 @@ if (runtime.manager) {
         void send({
             action: 'announce', subject: Number(byId('announcement-subject').value),
             text: byId('announcement-text').value, live: runtime.live && byId('announcement-live').checked,
-        }, '已向全体发布。', () => form.reset());
+        }, '已向全体发布。', () => {
+            form.reset();
+            previewAnnouncement();
+        });
     });
     byId('settings-form').addEventListener('input', () => { state.settingsDirty = true; });
     byId('settings-form').addEventListener('submit', (event) => {

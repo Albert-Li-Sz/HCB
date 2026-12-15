@@ -7,5 +7,20 @@
 #clarification-desk .desk-summary > button { margin-top: .75rem; }
 #clarification-desk #desk-freeze-state { margin: .75rem 0; }
 #clarification-desk textarea.textbox { height: auto; resize: vertical; }
-#clarification-desk .richmedia { overflow-wrap: anywhere; overflow-x: auto; }
+#clarification-desk .richmedia { overflow-wrap: anywhere; overflow-x: auto; white-space: normal; }
+#clarification-desk .desk-markdown-preview {
+    margin-top: .5rem;
+    padding: .6rem .8rem;
+    border-left: 3px solid #5f9fd6;
+    background: #5f9fd60d;
+    white-space: normal;
+    min-width: 0;
+}
+#clarification-desk .desk-markdown-preview .richmedia {
+    max-height: 18rem;
+    max-width: 100%;
+    overflow: auto;
+    margin-top: .4rem;
+}
+#clarification-desk .desk-markdown-preview .richmedia > :last-child { margin-bottom: 0; }
 #clarification-desk #desk-existing-reply, #clarification-desk #desk-reply { margin-top: 1rem; }

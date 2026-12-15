@@ -1,4 +1,5 @@
-import { Clipboard, computed, Scroll, Text, View } from 'nsh'
+import { Clipboard, computed, Image, Scroll, Text, View } from 'nsh'
+import brand from './brand.png'
 import { Dialog } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import {
@@ -21,7 +22,7 @@ import {
   ListChecks,
 } from 'nsh-icon-lucide'
 import { Btn, body, Chip, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
-import { Field, Head, Line, Note, Pager, Pick, Stats, type Props } from './parts'
+import { Field, Head, Line, Markdown, Note, Pager, Pick, Stats, type Props } from './parts'
 import { Connect, Toggle } from './home'
 import { groupFor, defaultKeys, destinations, needs, rebindKeys, type Page } from './navigation'
 import { mod } from './dialogs'
@@ -44,7 +45,7 @@ export function Welcome(props: Props) {
           backgroundColor: tint(),
         }}
       >
-        <Icon icon={CalendarDays} size={36} class="text-primary" />
+        <Image src={brand} style={{ width: 74, height: 74 }} />
         <Text class="text-foreground" style={{ fontSize: 23, fontWeight: 700 }}>
           赛事工作台
         </Text>
@@ -57,7 +58,7 @@ export function Welcome(props: Props) {
         <Small>{mod + 'K   搜索功能或操作'}</Small>
       </View>
       <View style={{ flex: 1.45 }}>
-        <Connect s={s} />
+        <Connect s={s} compactBrand />
       </View>
     </View>
   )
@@ -83,9 +84,14 @@ export function Confirm(props: Props) {
       }}
     >
       <H2>{d.decision()?.title || ''}</H2>
-      <Text class="text-secondary-foreground" style={{ fontSize: 14, lineHeight: 21 }}>
-        {d.decision()?.detail || ''}
-      </Text>
+      <Scroll style={{ maxHeight: 285 }} contentStyle={{ gap: 12 }}>
+        <Text class="text-secondary-foreground" style={{ fontSize: 14, lineHeight: 21 }}>
+          {d.decision()?.detail || ''}
+        </Text>
+        <If when={!!d.decision()?.markdown}>
+          <Markdown text={d.decision()?.markdown || ''} />
+        </If>
+      </Scroll>
       <View style={{ ...row, justifyContent: 'flex-end' }}>
         <Btn label="取消" id="cancel-action" press={() => d.decision.set(null)} />
         <Btn

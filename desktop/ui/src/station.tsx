@@ -8,16 +8,31 @@ export function StationPanel(props: Props) {
     d = s.d,
     name = signal(''),
     area = signal(''),
+    zone = signal<string | null>(null),
     reason = signal('')
   const status = computed(() => d.data().station)
-  const ready = () => !!status() && s.view().connected
+  const savedZone = () => status()?.prefixes?.join(', ') || ''
+  const ready = () =>
+    !!status() &&
+    s.view().connected &&
+    !s.view().revoked &&
+    (!s.view().stationId || status()?.id === s.view().stationId)
+  const held = computed(() => {
+    const roles = (d.data().roles ?? []) as string[]
+    const active = (d.data().activeRoles ?? roles) as string[]
+    return roles.filter((k) => !active.includes(k)).map((k) => (k === 'documents' ? '现场打印' : '气球配送'))
+  })
   const title = () => name().trim() || d.user() + ' · 打印工作站'
   async function connect() {
-    if (s.view().connected && !(await s.send('disconnect'))) return
+    if (s.view().connected && !s.view().revoked && !(await s.send('disconnect'))) return
     await d.perform(async () => {
       const info = await d.post('station', { action: 'connect', name: title(), prefixes: area() })
-      if (!info.code || !(await s.send('pair', info.code)))
-        throw Error('未能接入，请检查本机打印服务后重试。')
+      if (!info.code) throw Error('未收到配对信息，请刷新后再接入')
+      if (!(await s.send('pair', info.code))) {
+        // A failed pairing must not keep this seating area reserved.
+        await d.post('station', { action: 'release' }).catch(() => {})
+        throw Error(s.error() || '未能接入，请检查本机打印服务后重试。')
+      }
     }, '设备默认暂停。请设置用途并试打。')
   }
   const apply = (printer: RecordData, change: RecordData) => {
@@ -70,20 +85,29 @@ export function StationPanel(props: Props) {
       <If when={d.error()}>
         <Note text={d.error()} warn />
       </If>
+      <If when={s.view().revoked}>
+        <Note warn text="本机打印授权已失效。请核对本场岗位，再重新接入本机。" />
+      </If>
+      <If when={held().length > 0}>
+        <Note text={'本场未开启' + held().join('、') + '。可先配置设备，开启相应功能后才能接收任务。'} />
+      </If>
+      <If when={d.data().dispatchError}>
+        <Note warn text={'小票规则暂不可用 · ' + d.data().dispatchError} />
+      </If>
       <If when={s.area() === 'receipts' && !!d.data().dispatch}>
         <TicketDispatch s={s} />
       </If>
       <If when={!ready()}>
         <Panel>
-          <Line title="接入工作站" hint="座位前缀用逗号分隔。留空接收未划分座区的任务。" />
+          <Line title="接入工作站" hint="输入 * 接收所有座位，多个前缀用逗号分隔。留空仅接收未划分的任务。" />
           <View style={{ ...row, gap: 8, padding: 14 }}>
             <Field id="station-name" hint={title()} value={name()} set={(v) => name.set(v)} />
-            <Field id="station-area" hint="座位前缀，如 A、B" value={area()} set={(v) => area.set(v)} />
+            <Field id="station-area" hint="座位前缀，如 A、B 或 *" value={area()} set={(v) => area.set(v)} />
             <Btn
               primary
               id="station-connect"
-              label={s.view().connected ? '切换接入' : '接入本机'}
-              disabled={d.loading() || d.busy()}
+              label={s.view().revoked ? '重新接入' : s.view().connected ? '切换接入' : '接入本机'}
+              disabled={d.loading() || d.busy() || !d.data().roles?.length || !!s.busy()}
               press={() => {
                 if (s.view().connected)
                   d.question(
@@ -100,23 +124,32 @@ export function StationPanel(props: Props) {
       <If when={ready() && s.area() === 'devices'}>
         <Panel>
           <Line
-            title={'服务范围  ·  ' + (status()?.prefixes?.join('、') || '未划分座区')}
+            title={
+              '服务范围  ·  ' +
+              (status()?.prefixes?.includes('*')
+                ? '所有座位'
+                : status()?.prefixes?.join('、') || '未划分座区')
+            }
             hint="区域内设备离线时，等待人工接管。"
           >
             <Field
               id="zone"
-              hint="新前缀，清空取消范围"
+              hint="* 全部，留空仅未划分"
               width={176}
-              value={area()}
-              set={(v) => area.set(v)}
+              value={zone() ?? savedZone()}
+              set={(v) => zone.set(v)}
             />
             <Btn
               label="调整范围"
+              disabled={d.busy() || zone() === null || zone() === savedZone()}
               press={() =>
                 d.question(
                   '修改服务范围',
-                  area() || '清空前缀后，仅接收未划分的任务。',
-                  () => void d.act('station', { action: 'area', prefixes: area() }, '已调整范围'),
+                  zone()?.trim() || '清空前缀后，仅接收未划分的任务。',
+                  () =>
+                    void d.act('station', { action: 'area', prefixes: zone() }, '已调整范围').then((ok) => {
+                      if (ok) zone.set(null)
+                    }),
                 )
               }
             />
@@ -250,7 +283,7 @@ function TicketDispatch(props: Props) {
       .filter((p) => item.problems?.includes(p.pid))
       .map((p) => p.label)
     return [
-      (item.zones || []).join('、') || '全部座区',
+      item.zones?.includes('*') ? '全部座区' : (item.zones || []).join('、') || '全部座区',
       labels.join('、') || '全部题目',
       rows(item.printers)
         .map((p) => p.printer)
@@ -275,7 +308,7 @@ function TicketDispatch(props: Props) {
     const item = {
       ...draft(),
       zones: prefix()
-        .split(/[,，、\s]+/)
+        .split(/[,，、;；\s]+/)
         .filter(Boolean),
     }
     const list = draft()?.id ? rules().map((r) => (r.id === draft()?.id ? item : r)) : [...rules(), item]
@@ -351,7 +384,7 @@ function TicketDispatch(props: Props) {
             />
             <Field
               id="dispatch-zones"
-              hint="所有座区，或输入 A、B"
+              hint="* 全部，或输入 A、B"
               value={prefix()}
               set={(v) => prefix.set(v)}
             />

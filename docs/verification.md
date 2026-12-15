@@ -2,6 +2,18 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## V0.4.1
+
+[发行说明](releases/v0.4.1.md) · [升级步骤](workstations.md#从旧版升级)
+
+| 复现场景 | 验证结果 |
+| --- | --- |
+| 同一账号有两个打印岗位，第一台只配小票机并填写 `*`，第二台配 A4 且座区留空 | 在隔离 Hydro 中，修复前第二台领取 0 份，修复后领取 1 份。第一台配置文档打印机后即使拔掉设备，其他机器也不会自动接管该座区。 |
+| 滚榜或颁奖过程中网络中断，或服务返回 408、429、503 | Desktop 保留会话、播放进度和本机画面，重连后清除提示。返回 403 或 404 时清除会话与本机颁奖画面。 |
+| 两台 Desktop 同时更新大屏，或旧窗口删除另一台正在操作的会话 | 过期的修改被拒绝，已切换到其他会话的大屏不受原会话删除影响。 |
+
+`pnpm test` 在隔离的 MongoDB 和本地 Relay 上通过 660 项测试。`pnpm test:ccs:mongo` 通过并发、接管和事件恢复检查。打印用例验证任务路由和领取状态，现场仍需使用实际打印机试打。
+
 ## V0.4.0
 
 2026 年 12 月 15 日使用 Apple M4、隔离的 Hydro 5.1.0、MongoDB 8.0 和本机 Relay 复测。[发行说明](releases/v0.4.0.md) · [升级步骤](workstations.md#从旧版升级)

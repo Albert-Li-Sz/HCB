@@ -10,6 +10,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
 OutputBaseFilename=HCB-Desktop-{#Version}-windows-x86_64-Setup
 UninstallFilesDir={localappdata}\HCB\Uninstall
+SetupIconFile=hcb.ico
 UninstallDisplayIcon={app}\{#Runner}
 Compression=lzma2
 SolidCompression=yes

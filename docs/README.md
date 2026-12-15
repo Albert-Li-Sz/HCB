@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 
-[V0.4.0 发行说明](releases/v0.4.0.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
+[V0.4.1 发行说明](releases/v0.4.1.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
 
 第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[配置比赛](contest.md)和[连接桌面端](../desktop/README.md#第一次连接比赛)。选手和志愿者可以直接使用 Hydro 网页。看榜、打印、现场颁奖和只看实时视频的比赛都可以省去 Relay。需要保存新录像时先[接入 Relay](relay.md)。
 
@@ -36,4 +36,4 @@
 | 中转与录像 | `pnpm test:relay` · `python3 -B scripts/check-relay-install.py`（先构建 `hcb-relay:ci` 测试镜像） · [验证记录与容量边界](verification.md) |
 | API | [CCS Contest API](usage.md#ccs-api2026-01) · [HCB 设计文档](next-generation/HCB-下一代办赛系统设计.md) · [早期接口规划图](next-generation/HCB-下一代办赛系统设计.xmind) |
 
-需要图文版时，下载 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/archive/refs/tags/v0.4.0.zip)，解压后打开 `docs/index.html` 或 `docs/media-worker.html`。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。
+需要图文版时，下载 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/archive/refs/tags/v0.4.1.zip)，解压后打开 `docs/index.html` 或 `docs/media-worker.html`。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。

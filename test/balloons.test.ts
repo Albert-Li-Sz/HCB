@@ -148,6 +148,15 @@ describe('ticket routing', () => {
         expect(ticketTargets({ pid: 1 }, 'A-01', contest, [], [{ ...north, usable: false }, spare]).printers).toEqual([]);
     });
 
+    it('accepts a wildcard on the station or ticket rule even for an unassigned seat', () => {
+        const all = { ...north, seatPrefixes: ['*'] };
+        const rules = [{ id: 'all', name: '全场', zones: ['*'], problems: [], printers: [{ server: south.server, printer: 'South' }] }];
+        for (const seat of ['', 'C-01']) {
+            expect(ticketTargets({ pid: 7 }, seat, contest, [], [all, spare]).printers).toEqual([all]);
+            expect(ticketTargets({ pid: 7 }, seat, contest, rules, [south, spare]).printers).toEqual([south]);
+        }
+    });
+
     it('uses the first rule matching the seat and the problem', () => {
         const rules = [
             { id: 'r1', name: 'B 区气球', zones: ['B'], problems: [7], printers: [{ server: north.server, printer: 'North' }] },

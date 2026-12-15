@@ -45,7 +45,7 @@ function App() {
         {
           label: '退出界面，保留打印服务',
           onSelect: async () => {
-            if (s.d.base()) await s.d.disconnect()
+            if (s.d.base()) await s.d.disconnect('', true)
             Application.quit()
           },
         },

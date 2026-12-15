@@ -20,9 +20,9 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const Version = "HCB Desktop/0.4.0"
+const Version = "HCB Desktop/0.4.1"
 
-var revoked = errors.New("配对信息失效，请在 Hydro 重新生成配对码")
+var revoked = errors.New("打印授权已失效，请在 Desktop 的打印机管理中重新接入")
 var offline = errors.New("暂时无法连接 Hydro，后台将自动重试")
 var rejected = errors.New("Hydro 拒绝了这次操作")
 var invalid = errors.New("Hydro 响应不符合桌面打印协议")

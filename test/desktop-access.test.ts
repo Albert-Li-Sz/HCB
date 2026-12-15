@@ -28,6 +28,18 @@ describe('desktop authorization boundary', () => {
         expect(allowedGrant(null, 'training', 0)).toBe(false);
     });
 
+    it('limits deletion to a single device or a versioned resolver session', () => {
+        const remove = root + 'resolver/sessions/show-1/delete';
+        expect(desktopRoute(remove, 'POST', false)).toBe(true);
+        expect(desktopRoute(remove, 'POST', true)).toBe(false);
+        expect(desktopMutation(remove, { revision: 0 })).toBe(true);
+        for (const revision of [undefined, -1, 0.2, '1', null]) expect(desktopMutation(remove, { revision })).toBe(false);
+        expect(desktopMutation(remove, { revision: 1, operation: 'delete' })).toBe(false);
+        const screen = (id: unknown) => desktopMutation(root + 'screens/devices', { payload: JSON.stringify({ action: 'delete', id }) });
+        expect(screen('a'.repeat(24))).toBe(true);
+        for (const id of [undefined, 'all', { $ne: 1 }, ['a'.repeat(24)]]) expect(screen(id)).toBe(false);
+    });
+
     it('the media surface only receives stream and playback paths', () => {
         for (const endpoint of ['live/ws/capture', 'reactions/manage/video/run~layout', 'live/capture/recordings/media/file-1']) {
             expect(desktopRoute(root + endpoint, 'GET', true)).toBe(true);

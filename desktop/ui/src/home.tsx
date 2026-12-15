@@ -21,7 +21,7 @@ import { activity, devices, labels, pending, time, usable, type Job, type Store 
 import { blue, body, Btn, Chip, cut, fill, H2, hover, mint, Panel, row, Small, tint, Tool, warn } from './kit'
 import brand from './brand.png'
 
-export function Connect(props: { s: Store }) {
+export function Connect(props: { s: Store; compactBrand?: boolean }) {
   const s = props.s
   const pair = () => {
     if (s.pairing().trim()) void s.send('pair', s.pairing().trim())
@@ -42,7 +42,11 @@ export function Connect(props: { s: Store }) {
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 28 }}>
       <View style={{ width: '90%', maxWidth: 400, alignItems: 'center', gap: 9 }}>
-        <Image src={brand} style={{ width: 70, height: 70 }} />
+        {props.compactBrand ? (
+          <Icon icon={Printer} size={46} class="text-primary" />
+        ) : (
+          <Image src={brand} style={{ width: 70, height: 70 }} />
+        )}
         <Text class="text-foreground" style={{ fontSize: 26, fontWeight: 700 }}>
           打印工作站
         </Text>
@@ -209,7 +213,11 @@ export function Devices(props: { s: Store }) {
       <View style={row}>
         <View style={{ ...fill, gap: 6 }}>
           <H2>本机打印机</H2>
-          <Small>在本机选择设备用途，启用后先试打。</Small>
+          <Small>
+            {s.view().connected
+              ? '在本机选择设备用途，启用后先试打。'
+              : '已读取系统打印队列，接入本场工作站后可分配用途并试打。'}
+          </Small>
         </View>
         <Btn
           id="scan"
@@ -240,16 +248,18 @@ export function Devices(props: { s: Store }) {
                   {d().name}
                 </Text>
                 <Small>
-                  {(d().receipt
-                    ? '气球小票  ·  ' + d().width + ' mm  ·  ' + d().mode.toUpperCase()
-                    : '文档  ·  系统打印') + (d().virtual ? '  ·  虚拟设备' : '')}
+                  {(!s.view().connected
+                    ? '本机系统队列'
+                    : d().receipt
+                      ? '气球小票  ·  ' + d().width + ' mm  ·  ' + d().mode.toUpperCase()
+                      : '文档  ·  系统打印') + (d().virtual ? '  ·  虚拟设备' : '')}
                 </Small>
               </View>
               <View style={{ gap: 6, width: 92 }}>
                 <Chip
                   ok={usable(d())}
                   amber={d().enabled && !usable(d())}
-                  label={d().enabled ? devices[d().status] || d().status : '未启用'}
+                  label={!s.view().connected || d().enabled ? devices[d().status] || d().status : '未启用'}
                 />
                 <Small>{'队列  ' + Math.max(d().queue, 0)}</Small>
               </View>
@@ -257,7 +267,7 @@ export function Devices(props: { s: Store }) {
                 id={'sample-' + d().name}
                 icon={FileText}
                 label={s.view().demo ? '模拟试打' : '试打'}
-                disabled={!usable(d()) || !!s.busy()}
+                disabled={!s.view().connected || !usable(d()) || !!s.busy()}
                 press={() => s.ask('sample', d().name)}
               />
             </View>

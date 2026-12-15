@@ -58,6 +58,7 @@ function savedConfig(config: ResolverConfig) {
 export class ResolverSessions {
     private sessions;
     private chunks;
+    private screens;
     // Immutable game only. Every public request still rechecks the link, binding and session.
     private games = new Map<string, Promise<ResolverPayload['game']>>();
     private game(session: ResolverSession) {
@@ -75,6 +76,7 @@ export class ResolverSessions {
     constructor(db: Context['db']) {
         this.sessions = db.collection('xcpcio.resolver.sessions');
         this.chunks = db.collection('xcpcio.resolver.chunks');
+        this.screens = db.collection('xcpcio.screens');
     }
 
     async ensureIndexes() {
@@ -302,9 +304,19 @@ export class ResolverSessions {
         return this.spectator(session);
     }
 
-    async remove(session: ResolverSession) {
+    async unbind(domainId: string, contestId: string, id: string) {
+        // A different workstation may have switched to a new show during deletion.
+        await this.screens.updateOne({ _id: domainId + '/' + contestId, 'config.items.resolver.sessionId': id },
+            { $set: { 'config.items.resolver.sessionId': '', updatedAt: new Date() } });
+    }
+
+    async remove(session: ResolverSession, revision?: number) {
+        const result = await this.sessions.updateOne(
+            { _id: session._id, ...(revision === undefined ? {} : { revision }) },
+            { $set: { ready: false, deleting: true } });
+        if (revision !== undefined && !result.matchedCount) throw new ResolverError('会话已删除或播放进度已变化，请刷新后确认', 409);
         this.games.delete(session._id);
-        await this.sessions.updateOne({ _id: session._id }, { $set: { ready: false, deleting: true } });
+        if (session.domainId && session.contestId) await this.unbind(session.domainId, session.contestId, session._id);
         await this.chunks.deleteMany({ $or: [{ sessionId: session._id }, { parentSessionId: session._id }] });
         await this.sessions.deleteOne({ _id: session._id });
     }

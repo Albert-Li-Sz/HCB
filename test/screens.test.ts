@@ -35,6 +35,8 @@ describe('big-screen configuration', () => {
         row.type = 'problem-colors';
         expect((await devices.authenticate(pair.cookie))?.type).toBe('problem-stats');
         expect((await devices.list('c'))[0].type).toBe('problem-stats');
+        await devices.action('c', { id: row._id, action: 'delete', previous: { type: 'problem-stats', boardId: null } }, []);
+        expect(await devices.authenticate(pair.cookie)).toBeNull();
     });
 
     it('starts from usable defaults and keeps earlier values for omitted fields', () => {
@@ -316,6 +318,24 @@ describe('配对大屏', () => {
         await workers[0].action('other', claim(next.code), ['official'], now + 600001);
         expect(await workers[1].list('other')).toHaveLength(1);
     });
+    it('checks the current picture and contest before switching or deleting a display', async () => {
+        const store = new ScreenDevices(previewDatabase().db);
+        const pair = await fresh(store);
+        await store.action('a', claim(pair.code), ['official'], now);
+        const doc = (await store.authenticate(pair.cookie))!;
+        const previous = { type: doc.type, boardId: doc.boardId };
+        const change = { id: doc._id, previous, action: 'edit', type: 'tiles', boardId: null };
+        await store.action('a', change, ['official'], now);
+        await expect(store.action('a', change, [], now)).rejects.toThrow('刷新');
+        const remove = { id: doc._id, action: 'delete', previous };
+        await expect(store.action('a', remove, [], now)).rejects.toThrow('刷新');
+        await expect(store.action('b', remove, [], now)).rejects.toThrow();
+        expect((await store.authenticate(pair.cookie))?.type).toBe('tiles');
+        await store.action('a', { ...remove, previous: { type: 'tiles', boardId: null } }, [], now);
+        expect(await store.authenticate(pair.cookie)).toBeNull();
+        expect(await store.list('a')).toHaveLength(0);
+    });
+
     it('claims a code once, reissues kiosk credentials and repairs an existing screen without losing its settings', async () => {
         const { db } = previewDatabase();
         const first = new ScreenDevices(db), second = new ScreenDevices(db);

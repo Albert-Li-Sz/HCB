@@ -6,6 +6,7 @@ import { awardsFor, defaultSettings } from '../lib/settings';
 import { defaultResolverConfig, parseResolverConfig, prepareResolver, resolverBoards } from '../lib/resolver-data';
 import { computeCells } from '../resolver/server/lib/engine.js';
 import { ResolverSessions, resolverChunkBytes } from '../lib/resolver-sessions';
+import { defaultScreenConfig } from '../lib/screens-data';
 import { previewDatabase } from '../preview/resolver-memory-db';
 
 it('keeps the bundled school crest at source resolution for award presentations', () => {
@@ -387,6 +388,27 @@ describe('Resolver persistent session contract', () => {
         expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
         expect(results[1].playback).toEqual(results[0].playback);
         await expect(first.move(session, 999999, 1)).rejects.toThrow('步骤');
+    });
+    it('rejects stale deletes and releases only screens still bound to that session', async () => {
+        const { db } = previewDatabase();
+        const store = new ResolverSessions(db);
+        const first = await store.create(scope, prepare());
+        const next = await store.create(scope, prepare());
+        const screens = db.collection('xcpcio.screens');
+        const key = { _id: scope.domainId + '/' + scope.contestId };
+        const config = defaultScreenConfig();
+        config.items.resolver.sessionId = next._id;
+        await screens.insertOne({ ...key, config, linkKey: 'test', updatedAt: new Date(), updatedBy: 1 });
+        const bound = async () => (await screens.findOne(key))?.config.items.resolver.sessionId;
+        await store.remove(first, first.revision);
+        expect(await bound()).toBe(next._id);
+        const moved = await store.move(next, next.actions[1], next.revision);
+        await expect(store.remove(next, next.revision)).rejects.toThrow('刷新');
+        expect(await bound()).toBe(next._id);
+        expect(await store.list(scope)).toHaveLength(1);
+        await store.remove(next, moved.playback.revision);
+        expect(await bound()).toBe('');
+        expect(await store.list(scope)).toHaveLength(0);
     });
     it('chunks oversized UTF-8 snapshots, reconstructs them and removes all blocks', async () => {
         const { db, tables } = previewDatabase();

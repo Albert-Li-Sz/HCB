@@ -112,7 +112,7 @@ export interface PrintServerInput {
     enabled: boolean;
     /** `domainId/contestId` of the contests it prints for; empty means every contest. */
     contests: string[];
-    /** Seat prefixes it serves (`A`, `B-1`); empty means seats no other print server claims. */
+    /** `*` includes even unassigned seats. Empty only takes seats not claimed by another station. */
     seatPrefixes: string[];
 }
 
@@ -134,10 +134,10 @@ export function normalizeServerInput(input: unknown, base?: PrintServerInput): P
         server.contests = contests;
     }
     if (raw.seatPrefixes !== undefined) {
-        const list = Array.isArray(raw.seatPrefixes) ? raw.seatPrefixes : String(raw.seatPrefixes).split(/[\s,，;；]+/);
+        const list = Array.isArray(raw.seatPrefixes) ? raw.seatPrefixes : String(raw.seatPrefixes).split(/[\s,，、;；]+/);
         const prefixes = [...new Set(list.map((prefix) => String(prefix).trim()).filter(Boolean))];
         if (prefixes.some((prefix) => prefix.length > 16)) throw new PrintError('座位前缀不能超过 16 个字符');
-        server.seatPrefixes = prefixes;
+        server.seatPrefixes = prefixes.includes('*') ? ['*'] : prefixes;
     }
     return server;
 }
@@ -210,6 +210,11 @@ export function parseConnectionCode(code: string) {
     } catch { throw new PrintError('连接信息格式无效'); }
 }
 
+export function matchesSeatPrefix(seat: string, prefixes: string[]) {
+    const value = seat.trim().toLowerCase();
+    return prefixes.some((prefix) => prefix === '*' || (!!value && value.startsWith(prefix.toLowerCase())));
+}
+
 // Offline stations still reserve their area. Only an operator can re-route a waiting job.
 export function serverTakes(
     server: Pick<PrintServerInput, 'contests' | 'seatPrefixes'> & { id: string },
@@ -219,10 +224,7 @@ export function serverTakes(
     type Candidate = Pick<PrintServerInput, 'contests' | 'seatPrefixes'>;
     const serves = (candidate: Candidate) => !candidate.contests.length || candidate.contests.includes(request.contest);
     if (!serves(server)) return false;
-    const seat = request.seat.toLowerCase();
-    const claims = (candidate: Candidate) => !!seat && serves(candidate)
-        && candidate.seatPrefixes.some((prefix) => seat.startsWith(prefix.toLowerCase()));
-    const rest = others.filter((other) => other.id !== server.id);
-    if (!server.seatPrefixes.length) return !rest.some(claims);
+    const claims = (candidate: Candidate) => serves(candidate) && matchesSeatPrefix(request.seat, candidate.seatPrefixes);
+    if (!server.seatPrefixes.length) return !others.some((other) => other.id !== server.id && claims(other));
     return claims(server);
 }

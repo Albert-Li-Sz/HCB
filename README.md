@@ -24,7 +24,7 @@
 
 ## 我需要装什么
 
-**从 Hydro 插件开始。** 网页和服务端随插件一起安装。V0.4.0 配套 Hydro 插件 2.3.0。详见[多工作站办赛指南](docs/workstations.md)。
+**从 Hydro 插件开始。** 网页和服务端随插件一起安装。V0.4.1 配套 Hydro 插件 2.3.1。详见[多工作站办赛指南](docs/workstations.md)。
 
 | 现场需求 | HCB Plugin | HCB Desktop | HCB Agent | HCB Relay |
 | --- | :---: | :---: | :---: | :---: |
@@ -41,7 +41,7 @@
 
 ## 快速安装
 
-> 从旧版升级时，先看 [V0.4.0 升级步骤](docs/workstations.md#从旧版升级)。打印机管理、导播、监考和录像回放需要 Desktop，选手使用 Submit 请安装 HCB Agent。
+> 从旧版升级时，先看 [V0.4.1 升级步骤](docs/workstations.md#从旧版升级)。打印机管理、导播、监考和录像回放需要 Desktop，选手使用 Submit 请安装 HCB Agent。
 
 ### 1. 在 Hydro 服务器安装插件
 

@@ -83,6 +83,18 @@ describe('打印服务器', () => {
         expect(() => normalizePrinterPreference({ weight: 11 })).toThrow('权重');
     });
 
+    it('星号覆盖本场全部座位和缺少座位的任务，留空仍只接收未划分的任务', () => {
+        const contest = 'system/6740a0000000000000000001';
+        const all = { id: 'w', ...normalizeServerInput({ name: '全场', contests: [contest], seatPrefixes: 'A、B；*，C' }) };
+        const rest = { id: 'r', contests: [], seatPrefixes: [] };
+        expect(all.seatPrefixes).toEqual(['*']);
+        for (const seat of ['A-03', '二楼', '']) {
+            expect(serverTakes(all, { contest, seat }, [all, rest])).toBe(true);
+            expect(serverTakes(rest, { contest, seat }, [all, rest])).toBe(false);
+            expect(serverTakes(all, { contest: 'other', seat }, [all, rest])).toBe(false);
+        }
+    });
+
     it('按比赛与座位前缀分工：没有前缀的打印服务器接收其他服务器未认领的座位', () => {
         const contest = 'system/6740a0000000000000000001';
         const a = { id: 'a', contests: [], seatPrefixes: ['A'] };

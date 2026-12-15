@@ -1,5 +1,52 @@
 import { test, open, expect } from 'nsh/test'
 import { checkDue, activity, blank, blockUpdate, createStore, subset, type Job } from './src/model'
+import { workspace } from './src/workspace'
+
+test('temporary sync failures preserve the stage until recovery, revocation or deletion', async () => {
+  for (const page of ['ceremony', 'resolver'] as const) {
+    let status = 200
+    const contest = { id: 'spring', title: '春季赛', count: 1, beginAt: '', endAt: '' }
+    const d = workspace(
+      async (_, args) => {
+        const { path } = JSON.parse(args)
+        if (path.endsWith('control/data')) return JSON.stringify({ data: { contest, jobs: [page] } })
+        if (path.includes('/playback')) {
+          if (status !== 200) return JSON.stringify({ code: status || undefined, error: '同步失败' })
+          return JSON.stringify({ data: { playback: { revision: 42 } } })
+        }
+        return JSON.stringify({ data: { sessions: [{ id: 'show' }], script: {} } })
+      },
+      () => page,
+      () => {},
+      () => {},
+    )
+    d.user.set('operator')
+    d.contest.set(contest)
+    d.session.set('show')
+    d.token.set('control')
+    await d.refresh()
+    expect(d.data().playback.revision).toBe(42)
+    d.award.set({ display: 'hall', title: '金奖', name: '云帆', school: '学校', extras: '' })
+    for (status of [0, 408, 429, 503]) {
+      await d.refresh(true)
+      expect(d.error().includes('同步失败')).toBe(true)
+      expect(d.session()).toBe('show')
+      expect(d.token()).toBe('control')
+      expect(d.award()?.title).toBe('金奖')
+      expect(d.data().playback.revision).toBe(42)
+      expect(d.updated() > 0).toBe(true)
+    }
+    status = 200
+    await d.refresh(true)
+    expect(d.error()).toBe('')
+    status = page === 'resolver' ? 404 : 403
+    await d.refresh(true)
+    expect(d.session()).toBe('')
+    expect(d.token()).toBe('')
+    expect(d.award()).toBe(null)
+    expect(d.updated()).toBe(0)
+  }
+})
 
 const job: Job = {
   kind: 'document',
@@ -210,6 +257,7 @@ test('36 native destinations and output-only URLs, camera groups are disjoint an
   expect(last.feeds.length).toBe(18)
   expect(groupFeeds(devices, 'webcam', 'A-', 25, 20).feeds).toEqual(first.feeds)
   expect(groupFeeds(devices, 'screen', 'B', 0, 4).total).toBe(0)
+  expect(groupFeeds(devices, 'screen', 'B、*', 0, 4).total).toBe(499)
 })
 
 test('staff choose a contest, rank, step a rehearsal, review awards and cancel a sensitive action', async () => {
@@ -238,6 +286,99 @@ test('staff choose a contest, rank, step a rehearsal, review awards and cancel a
   await click('do-action')
   await app.waitFor('id:authorize')
   expect(app.shows('id:sign-out')).toBe(false)
+}, 50000)
+
+test('each remote screen has its own controls, removal can be cancelled, other screens survive', async () => {
+  const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
+  const click = async (id: string) => {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await click('event-' + 'a'.repeat(24))
+  await click('nav-screens')
+  await click('page-switcher')
+  await click('screen-source-hall')
+  expect(app.shows('id:screen-kind')).toBe(false)
+  expect(app.shows('id:source-other-resolver')).toBe(false)
+  await click('board-hall-junior')
+  await click('do-action')
+  await app.waitFor('已更新「礼堂主屏」的输出画面')
+  await click('screen-source-hall')
+  await click('source-hall-resolver')
+  await click('do-action')
+  await app.waitFor('id:screen-source-hall')
+  await click('delete-screen-hall')
+  await click('cancel-action')
+  await click('delete-screen-hall')
+  await click('do-action')
+  await app.waitFor('已删除「礼堂主屏」')
+  await app.waitFor('id:screen-source-other')
+  expect(app.shows('id:screen-source-hall')).toBe(false)
+}, 50000)
+
+test('rehearsal can be removed after stepping and its control state is cleared', async () => {
+  const app = await open('./EventHarness.tsx', { width: 1200, height: 790 })
+  const click = async (id: string) => {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await click('event-' + 'a'.repeat(24))
+  await click('nav-ranking')
+  await click('page-resolver')
+  await click('delete-session-show')
+  await click('cancel-action')
+  await click('load-show')
+  await click('next-step')
+  await app.waitFor('步骤 2 / 3')
+  await click('delete-current')
+  await click('do-action')
+  await app.waitFor('尚未创建滚榜会话')
+  expect(app.shows('id:next-step')).toBe(false)
+}, 50000)
+
+test('Markdown drafts stay separate by question and public visibility, before and after confirmation', async () => {
+  const app = await open('./EventHarness.tsx', { width: 1200, height: 790 })
+  const click = async (id: string) => {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await click('event-' + 'a'.repeat(24))
+  await click('nav-jury')
+  await click('page-desk')
+  await click('reply-q1')
+  await app.type('id:reply', '**private**\n\n- 100')
+  await app.waitFor('id:reply-preview')
+  await click('reply-q2')
+  expect(app.shows('id:reply-preview')).toBe(false)
+  await click('desk-announcements')
+  expect(app.shows('id:notice-preview')).toBe(false)
+  await app.type('id:notice', '## Announcement\n\n- 200')
+  await app.waitFor('id:notice-preview')
+  await click('notice-send')
+  await app.waitFor('向全场发布公告')
+  await click('cancel-action')
+  await click('desk-pending')
+  await click('reply-q1')
+  await app.waitFor('id:reply-preview')
+  await click('reply-send')
+  await app.waitFor('私下回复 云帆')
+  await click('do-action')
+  await app.waitFor('已私下回复')
+  await click('desk-announcements')
+  await app.waitFor('id:notice-preview')
+  await click('notice-send')
+  await click('do-action')
+  await app.waitFor('已发布公告')
+  expect(app.shows('id:notice-preview')).toBe(false)
+  await app.type('id:notice', 'unsent draft')
+  await click('nav-events')
+  await click('event-' + 'b'.repeat(24))
+  await app.waitFor('将清空尚未发送的答疑和公告草稿，再进入「监考岗位演练」。')
+  await click('cancel-action')
+  await click('nav-jury')
+  await click('page-desk')
+  await click('desk-announcements')
+  await app.waitFor('id:notice-preview')
 }, 50000)
 
 test('small native window can reach the screen, director, monitoring, jury and service controls', async () => {
@@ -332,6 +473,10 @@ test('receipt routing needs a selected printer and supports problem filters', as
   await app.press('id:event-' + 'a'.repeat(24))
   await app.waitFor('id:alerts')
   await app.press('id:nav-onsite')
+  await app.waitFor('id:station-connect')
+  await app.waitFor('id:scan')
+  await app.waitFor('A4 · 西区')
+  await app.type('id:station-area', '*')
   await app.press('id:page-receipts')
   await app.waitFor('id:dispatch-add')
   await app.press('id:dispatch-add')

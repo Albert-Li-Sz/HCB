@@ -92,8 +92,14 @@ export function deviceAdmin(runtime, el, showError) {
         const type = field('select', '设备画面', { class: 'select' }), board = field('select', '设备分榜', { class: 'select' });
         options(type, types); options(board, boards);
         const scale = field('input', '设备缩放', { type: 'number', min: .6, max: 2, step: .1, class: 'textbox device-scale' });
+        let previous = { type: device.type, boardId: device.boardId ?? null };
         async function operate(payload) {
-            const result = await action({ id: device.id, ...payload }); await refresh(); return result;
+            const check = payload.action === 'delete' || payload.action === 'edit';
+            try {
+                return await action({ id: device.id, ...(check ? { previous } : {}), ...payload });
+            } finally {
+                await refresh(check ? device.id : null).catch(showError);
+            }
         }
         function edit(patch) { operate({ action: 'edit', ...patch }).catch(showError); }
         const btn = (label, fn) => {
@@ -113,7 +119,7 @@ export function deviceAdmin(runtime, el, showError) {
         });
         const actions = el('div', { class: 'device-actions' }, btn('识别', () => operate({ action: 'identify' })),
             btn('刷新', () => operate({ action: 'reload' })), copy, btn('重新配对', () => open({ id: device.id, name: name.value })),
-            btn('删除', () => confirm('删除大屏「' + name.value + '」？') && operate({ action: 'delete' })));
+            btn('删除', () => confirm('删除大屏「' + name.value + '」并解除配对？原启动链接将失效。') && operate({ action: 'delete' })));
         const minus = btn('−', () => step(-.1)), plus = btn('+', () => step(.1));
         // Remote keys: buttons, or the keyboard while this row's remote is on. Receipts come back from the screen.
         let sent = null;
@@ -147,7 +153,9 @@ export function deviceAdmin(runtime, el, showError) {
             fieldCells('分榜', board), ['缩放', minus, scale, plus], ['操作', actions, pad],
         ], '大屏设备'));
         list.append(row);
-        return Object.assign(api, { row, update(d) {
+        return Object.assign(api, { row, update(d, committed) {
+            if (committed || (document.activeElement !== type && document.activeElement !== board))
+                previous = { type: d.type, boardId: d.boardId ?? null };
             void loadThumb(d).catch(() => {});
             if (sent) {
                 if (d.ack?.id === sent.id) { answer.textContent = receipt(d.ack); sent = null; }
@@ -157,7 +165,7 @@ export function deviceAdmin(runtime, el, showError) {
             online.textContent = d.online ? '在线' : d.paired ? '离线' : '待重新配对'; online.className = d.online ? 'device-online' : '';
             last.textContent = d.lastSeen ? new Date(d.lastSeen).toLocaleString('zh-CN') : '尚未上线';
             for (const [field, value] of [[name, d.name], [type, d.type], [board, d.boardId || ''], [scale, d.scale.toFixed(1)]]) {
-                if (document.activeElement !== field) field.value = value;
+                if (document.activeElement !== field || (committed && (field === type || field === board))) field.value = value;
             }
             board.disabled = !runtime.standingsTypes.includes(type.value);
             const fixed = !runtime.scalableTypes.includes(type.value);
@@ -168,7 +176,7 @@ export function deviceAdmin(runtime, el, showError) {
             monitor.title = c ? `视口 ${c.width} × ${c.height} · DPR ${c.dpr} · ${c.version} · ${c.ip} · ${c.ua}` : '';
         } });
     }
-    async function refresh() {
+    async function refresh(committedId) {
         const id = ++refreshId;
         const response = await fetch(endpoint, { cache: 'no-store', headers: { Accept: 'application/json' } });
         if (!response.ok) throw new Error('设备列表读取失败');
@@ -177,7 +185,7 @@ export function deviceAdmin(runtime, el, showError) {
         for (const [key, row] of rows) if (!devices.some(d => d.id === key)) { if (remoteRow === row) remoteRow = null; row.row.remove(); rows.delete(key); }
         for (const d of devices) {
             if (!rows.has(d.id)) rows.set(d.id, makeRow(d));
-            rows.get(d.id).update(d);
+            rows.get(d.id).update(d, d.id === committedId);
         }
         list.dataset.count = devices.length;
     }

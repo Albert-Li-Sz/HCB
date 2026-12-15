@@ -123,6 +123,24 @@ module.exports = async function desktopTrial(ctx) {
         await request(path + 'screens', app, { operation: 'reset_token' }, 403);
         const cfg = await request(path + 'control/data');
         assert.equal(cfg.services.current.kind, 'training');
+        const station = path + 'station';
+        const standby = await request(station);
+        assert.deepEqual(standby.roles, ['documents', 'receipts']);
+        assert.deepEqual(standby.activeRoles, []);
+        const staged = await request(station, app, { action: 'connect', name: '预先配置', prefixes: 'A、*' });
+        const stagedPair = JSON.parse(Buffer.from(staged.code.split(':')[1], 'base64url'));
+        const stagedApi = '/xcpcio-print/' + stagedPair.id + '/';
+        const stagedToken = await request(stagedApi + 'pair', { Authorization: 'Bearer ' + stagedPair.token }, {});
+        const stagedAuth = { Authorization: 'Bearer ' + stagedToken.token };
+        const report = { capabilities: ['guard-v1', 'receipt'], printers: [{ name: '预备机', status: 'idle' }] };
+        const stagedBeat = await request(stagedApi + 'heartbeat', stagedAuth, report);
+        assert.equal(stagedBeat.enabled, false);
+        assert.deepEqual(stagedBeat.seatPrefixes, ['*']);
+        await request(station, app, { action: 'printer', printer: '预备机', preference: { kind: 'document', enabled: true } });
+        assert.equal((await request(stagedApi + 'heartbeat', stagedAuth, report)).preferences['预备机'].enabled, false);
+        assert.equal((await request(station)).station.printers[0].enabled, true);
+        assert.deepEqual((await request(stagedApi + 'next', stagedAuth, { slots: 1, receipts: true })).jobs, []);
+        await request(station, app, { action: 'take', kind: 'documents', id: 'a'.repeat(24) }, 403);
         await request(path + 'live', app, undefined, 404);
         const features = Object.fromEntries(Object.keys(cfg.services.names).map((k) => [k, true]));
         await request(path + 'control', app, {
@@ -135,6 +153,12 @@ module.exports = async function desktopTrial(ctx) {
                 _reason: '本地演练',
             }),
         });
+        const activated = await request(stagedApi + 'heartbeat', stagedAuth, report);
+        assert.equal(activated.enabled, true);
+        assert.equal(activated.preferences['预备机'].enabled, true);
+        await request(station, app, { action: 'release' });
+        await request(stagedApi + 'heartbeat', stagedAuth, report, 401);
+        console.log('OK training station setup, wildcard, queues gated until activation, revoked credentials denied');
         assert.ok(cfg.jobs.includes('render') && cfg.jobs.includes('watch'));
         const renderApi = path + 'reactions/desktop/reactions/';
         const workerHeaders = { ...app, 'X-Hydro-Reaction-Template': 'icpc-v1' };
@@ -208,7 +232,6 @@ module.exports = async function desktopTrial(ctx) {
         const panels = await request(path + 'live/api/admin/workstation');
         assert.ok(panels.widgets.queue && panels.positions.SINGLE);
         console.log('OK domain root, two functional Desktop sessions, contest limits, denied Web director');
-        const station = path + 'station';
         async function printer(session, name) {
             const { code } = await request(station, session, { action: 'connect', name, prefixes: 'A' });
             const pair = JSON.parse(Buffer.from(code.split(':')[1], 'base64url'));
@@ -276,6 +299,21 @@ module.exports = async function desktopTrial(ctx) {
             printer: 'Thermal',
             preference: { kind: 'receipt', enabled: true, receipt: { width: 58, mode: 'escpos', cut: false } },
         });
+        // A root account can manage both kinds, but a ticket-only PC must leave A4 routes free.
+        await request(station, first, { action: 'area', prefixes: '' });
+        await request(station, second, { action: 'area', prefixes: '' });
+        await request(station, app, { action: 'area', prefixes: '*' });
+        await documents.insertOne(printTask);
+        const nextDocs = async () => (await request(p1.root + 'next', p1.auth, { slots: 1 })).jobs;
+        assert.equal((await nextDocs()).length, 1, 'ticket-only wildcard swallowed a document');
+        await documents.deleteOne({ _id: printTask._id });
+        await request(station, second, { action: 'area', prefixes: '*' });
+        await request(p2.root + 'heartbeat', p2.auth, { capabilities: ['guard-v1'], printers: [] });
+        await documents.insertOne(printTask);
+        assert.equal((await nextDocs()).length, 0, 'temporarily missing document printer lost its zone');
+        await documents.deleteOne({ _id: printTask._id });
+        await p2.beat();
+        console.log('OK ticket-only wildcard does not reserve A4 work, missing A4 still reserves its zone');
         const settings = await request(dispatch);
         assert.ok(settings.printers.some((d) => d.server === thermal.id && d.usable));
         const rule = {
@@ -473,10 +511,37 @@ module.exports = async function desktopTrial(ctx) {
         await request(session + '/playback', helperActor, { index: actions[0], revision: next.playback.revision });
         assert.equal((await request(session + '/playback?desktop=1', actor)).playback.currentAction, 1);
         console.log('OK two different authorized accounts can share a resolver session, conflicting revision rejected');
+        await request(station, helperDesk, undefined, 403);
+        const { ScreenDevices } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/screen-devices.ts');
+        const displays = new ScreenDevices(ctx.db);
+        const screenApi = path + 'screens/devices';
+        const setScreen = (body, status = 200) => request(screenApi, app, { payload: JSON.stringify(body) }, status);
+        const pairDisplay = await displays.pair(undefined, '127.0.0.1');
+        await setScreen({ action: 'claim', code: pairDisplay.code, name: '礼堂', type: 'scoreboard' });
+        const screen = (await request(screenApi)).devices.find((row) => row.name === '礼堂');
+        const old = { type: screen.type, boardId: null };
+        await setScreen({ action: 'edit', id: screen.id, previous: old, type: 'resolver', boardId: null });
+        await setScreen({ action: 'delete', id: screen.id, previous: old }, 409);
+        await request(path + 'screens', app, { operation: 'bind_resolver', sessionId: id });
+        await request(session + '/delete', helperDesk, { revision: next.playback.revision }, 409);
+        const bound = async () => JSON.parse((await request(path + 'screens')).runtimeJson).config.items.resolver.sessionId;
+        assert.equal(await bound(), id);
+        const currentRevision = (await request(session + '/playback?desktop=1', actor)).playback.revision;
+        assert.equal((await request(session + '/delete', helperDesk, { revision: currentRevision })).deleted, true);
+        assert.equal(await bound(), '');
+        await request(path + 'screens', browser, { config: JSON.stringify({ items: { resolver: { sessionId: id } } }) }, 409);
+        assert.equal(await bound(), '');
+        assert.ok(!(await request(path + 'resolver/sessions')).sessions.some((row) => row.id === id));
+        await setScreen({ action: 'delete', id: screen.id, previous: { type: 'resolver', boardId: null } });
+        assert.equal(await displays.authenticate(pairDisplay.cookie), null);
+        assert.ok(!(await request(screenApi)).devices.some((row) => row.id === screen.id));
+        console.log('OK stale edits and deletion blocked, playback unbound, deleted display loses access');
         for (const op of ['show', 'hide']) await request(path + 'live/api/admin/queue/' + op, app, {});
         await request(path + 'clarification-desk/data', app, {
-            payload: JSON.stringify({ action: 'announce', subject: 0, text: '测试通知' }),
+            payload: JSON.stringify({ action: 'announce', subject: 0, text: '**测试通知**\n\n- 请核对题目' }),
         });
+        const messages = await request(path + 'clarification-desk/data');
+        assert.ok(messages.announcements.some((m) => m.text === '**测试通知**\n\n- 请核对题目'));
         const { ticket } = await request(device, app, { action: 'lens', contest: String(tid) });
         assert.equal((await request(picture, {}, { ticket })).contest, String(tid));
         await request(picture, {}, { ticket }, 403);

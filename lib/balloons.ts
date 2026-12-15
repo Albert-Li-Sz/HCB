@@ -5,7 +5,7 @@
  * deliver by room (seat prefix) and problem; with 小票机 a ticket is printed for every new balloon,
  * on the receipt printer the contest's plan assigns. Pure; lib/balloon-routes.ts stores and serves.
  */
-import { serverTakes } from './print';
+import { matchesSeatPrefix, serverTakes } from './print';
 import { formatTimeOfDay } from './time-zone';
 
 export class BalloonError extends Error {
@@ -232,10 +232,7 @@ export function zoneOf(seat: string) {
     return trimmed ? trimmed.replace(/[\s_-]*\d+$/, '') : '';
 }
 
-export const seatMatches = (seat: string, prefixes: string[]) => {
-    const value = seat.trim().toLowerCase();
-    return !!value && prefixes.some((prefix) => value.startsWith(prefix.toLowerCase()));
-};
+export const seatMatches = matchesSeatPrefix;
 
 // ---------------------------------------------------------------- Balloons from journals
 

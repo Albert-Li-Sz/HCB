@@ -91,14 +91,48 @@ const routes: RecordData = {
   },
   resolver: { boards, ended: true, durationSeconds: 18000 },
   'resolver/sessions': {
-    sessions: [{ id: 'show', config: { rehearsal: true }, overview: { title: '主榜彩排' } }],
+    sessions: [
+      {
+        id: 'show',
+        revision: 0,
+        createdAt: contest.beginAt,
+        config: { rehearsal: true },
+        overview: { title: '主榜彩排' },
+      },
+    ],
   },
   'resolver/sessions/show': { id: 'show', controlToken: 'fixture' },
   'resolver/sessions/show/script': {
     script: { segments: [{ citation: '金奖', teams: [{ name: '云帆', school: '东城中学', extras: [] }] }] },
   },
-  screens: { types: ['scoreboard', 'resolver'], labels: { scoreboard: '实时榜单', resolver: '滚榜' }, boards },
-  'screens/devices': { devices: [{ id: 'hall', name: '礼堂主屏', online: true, type: 'scoreboard' }] },
+  screens: {
+    types: [
+      'scoreboard',
+      'resolver',
+      'clock',
+      'leaders',
+      'tiles',
+      'queue',
+      'problem-stats',
+      'message',
+      'announce',
+      'poster',
+    ],
+    labels: {
+      scoreboard: '实时榜单',
+      resolver: '滚榜',
+      clock: '比赛时钟',
+      leaders: '领先队伍',
+      tiles: '队伍卡片',
+      queue: '评测队列',
+      'problem-stats': '题目通过统计',
+      message: '自定义文字',
+      announce: '颁奖公告',
+      poster: '海报',
+    },
+    boards,
+    standingsTypes: ['scoreboard'],
+  },
   'live/capture/data': {
     devices: [{ id: 'one', seat: 'A-07', team: { name: '云帆' }, online: true, streams: ['screen'] }],
     relay: { enabled: true, online: true, publishers: 42, viewers: 2 },
@@ -119,8 +153,33 @@ const routes: RecordData = {
 }
 function TestApp() {
   let step = 0
+  let sessions = routes['resolver/sessions'].sessions
+  let devices = [
+    { id: 'hall', name: '礼堂主屏', online: true, type: 'scoreboard', boardId: null },
+    { id: 'other', name: '候场区', online: false, type: 'scoreboard', boardId: 'junior' },
+  ]
+  const desk: RecordData = {
+    pending: ['云帆', '星火'].map((name, i) => ({
+      id: 'q' + (i + 1),
+      team: { name, seat: 'A0' + (i + 1) },
+      at: contest.beginAt,
+      label: '题目 A',
+      text: '样例中 **n** 的范围是多少？',
+    })),
+    announcements: [],
+    answered: [],
+  }
   const s = createStore(
-    async () => JSON.stringify({ View: blank() }),
+    async () =>
+      JSON.stringify({
+        View: {
+          ...blank(),
+          devices: [
+            { name: 'A4 · 西区', status: 'idle', enabled: false, receipt: false, mode: 'driver', queue: 0 },
+            { name: 'Thermal', status: 'idle', enabled: false, receipt: false, mode: 'driver', queue: 0 },
+          ],
+        },
+      }),
     undefined,
     async (action, arg) => {
       const p = JSON.parse(arg)
@@ -131,9 +190,40 @@ function TestApp() {
         const route = key.split('/').slice(3).join('/')
         return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'] } })
       }
+      if (key === 'clarification-desk/data') {
+        if (p.body) {
+          const { action, id, text } = JSON.parse(p.body.payload)
+          if (action === 'announce') desk.announcements.push({ id: 'notice', text, at: contest.beginAt })
+          if (action === 'reply') {
+            const q = desk.pending.find((item: RecordData) => item.id === id)
+            desk.answered.push({ ...q, reply: { text, at: contest.beginAt } })
+            desk.pending = desk.pending.filter((item: RecordData) => item.id !== id)
+          }
+        }
+        return JSON.stringify({ data: desk })
+      }
+      if (key === 'screens/devices') {
+        if (p.body) {
+          const { id, action, type, boardId, previous } = JSON.parse(p.body.payload)
+          const screen = devices.find((item) => item.id === id)
+          if (!screen || previous.type !== screen.type || previous.boardId !== screen.boardId)
+            return JSON.stringify({ error: '大屏画面已变化' })
+          if (action === 'edit') Object.assign(screen, { type, boardId })
+          if (action === 'delete') devices = devices.filter((item) => item.id !== id)
+        }
+        return JSON.stringify({ data: { devices } })
+      }
+      if (key === 'resolver/sessions') return JSON.stringify({ data: { sessions } })
+      if (key === 'resolver/sessions/show/delete' && p.body?.revision === step) {
+        sessions = []
+        return JSON.stringify({ data: { deleted: true } })
+      }
       if (key === 'resolver/sessions/show/playback') {
         if (p.control !== 'fixture') return JSON.stringify({ error: '未获得滚榜控制权' })
-        if (p.body) step = [0, 4, 8].indexOf(p.body.index)
+        if (p.body) {
+          step = [0, 4, 8].indexOf(p.body.index)
+          sessions = sessions.map((x: RecordData) => ({ ...x, revision: step }))
+        }
         return JSON.stringify({
           data: { playback: { revision: step, currentAction: step + 1, totalActions: 3 }, actions: [0, 4, 8] },
         })

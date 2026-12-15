@@ -303,7 +303,7 @@ async function loadSessions() {
                 remove.disabled = true;
                 try {
                     await request(`${runtime.base}/sessions/${session.id}/delete`, {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: session.revision }),
                     });
                     await loadSessions();
                 } catch (error) { showError(error); remove.disabled = false; }

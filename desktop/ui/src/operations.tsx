@@ -1,7 +1,19 @@
 import { computed, signal, Text, View } from 'nsh'
 import { displays } from 'nsh/desktop'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
-import { Field, Head, Line, Note, Pick, Stats, Table, size, type Props } from './parts'
+import {
+  Field,
+  Head,
+  Line,
+  Markdown,
+  MessageEditor,
+  Note,
+  Pick,
+  Stats,
+  Table,
+  size,
+  type Props,
+} from './parts'
 import { clock, payload, rows, type RecordData } from './workspace'
 
 function Delivery(props: Props) {
@@ -182,27 +194,37 @@ function Questions(props: Props) {
   const d = s.d,
     v = d.data,
     chosen = signal(''),
-    msg = signal(''),
+    drafts = d.drafts,
     tab = signal('pending')
+  const write = (key: string, text: string) => drafts.set({ ...drafts(), [key]: text })
+  const noticeKey = 'announcement'
+  const warning = signal('')
   function send(action: string, id?: string) {
-    const text = msg().trim()
+    const key = id || noticeKey
+    const text = drafts()[key]?.trim() || ''
+    const writing = action === 'announce' || action === 'reply'
     const target = rows(v().pending).find((r) => r.id === id)
     const run = async () => {
-      if (
-        await d.act(
-          'clarification-desk/data',
-          payload('', { action, id, text, subject: 0 }),
-          action === 'reply' ? '已私下回复' : action === 'announce' ? '已发布公告' : '答疑状态已更新',
-        )
-      ) {
-        if (action === 'reply' || action === 'announce') {
-          chosen.set('')
-          msg.set('')
-        }
+      const args = writing ? { action, id, text, subject: 0 } : { action, id }
+      const ok = await d.perform(
+        async () => {
+          const result = await d.post('clarification-desk/data', payload('', args))
+          warning.set(result.warning || '')
+        },
+        action === 'reply' ? '已私下回复' : action === 'announce' ? '已发布公告' : '答疑状态已更新',
+      )
+      if (ok && writing) {
+        if (chosen() === id) chosen.set('')
+        write(key, '')
       }
     }
-    if (action === 'announce' || action === 'reply')
-      d.question(action === 'reply' ? '私下回复 ' + target?.team?.name : '向全场发布公告', text, () => void run())
+    if (writing)
+      d.question(
+        action === 'reply' ? '私下回复 ' + target?.team?.name : '向全场发布公告',
+        action === 'reply' ? '仅提问队伍可见，请核对回复内容。' : '所有参赛队伍都能看到这条公告。',
+        () => void run(),
+        text,
+      )
     else void run()
   }
   return (
@@ -217,29 +239,34 @@ function Questions(props: Props) {
         >
           {(a) => (
             <Btn
+              id={'desk-' + a()[0]}
               label={a()[1]}
               primary={a()[0] === tab()}
-              press={() => {
-                tab.set(a()[0])
-                chosen.set('')
-                msg.set('')
-              }}
+              press={() => tab.set(a()[0])}
             />
           )}
         </Each>
       </Head>
+      <If when={!!warning()}>
+        <Note warn text={warning()} />
+      </If>
       <If when={tab() === 'announcements'}>
-        <View style={row}>
-          <Field id="notice" hint="输入全场公告" value={msg()} set={(v) => msg.set(v)} />
-          <Btn primary disabled={!msg().trim()} label="发布公告" press={() => send('announce')} />
-        </View>
+        <Panel>
+          <MessageEditor
+            id="notice"
+            value={drafts()[noticeKey] || ''}
+            set={(v) => write(noticeKey, v)}
+            disabled={d.busy()}
+            submit={() => send('announce')}
+          />
+        </Panel>
       </If>
       <Table items={rows(v()[tab()])} empty="当前分类没有内容">
         {(q) => (
           <View style={{ gap: 6 }}>
             <Line
-              title={q().text}
-              hint={[q().team?.seat, q().team?.name, q().label, clock(q().at), q().claim?.name, q().reply?.text]
+              title={q().team?.name || q().label || '全场公告'}
+              hint={[q().team?.seat, q().team && q().label, clock(q().at), q().claim?.name]
                 .filter(Boolean)
                 .join(' · ')}
             >
@@ -251,20 +278,30 @@ function Questions(props: Props) {
                 />
                 <Btn
                   primary
-                  label="回复"
+                  id={'reply-' + q().id}
+                  label={chosen() === q().id ? '收起' : '回复'}
                   disabled={q().claim && !q().claim.mine}
-                  press={() => {
-                    chosen.set(q().id)
-                    msg.set('')
-                  }}
+                  press={() => chosen.set(chosen() === q().id ? '' : q().id)}
                 />
               </If>
             </Line>
-            <If when={chosen() === q().id}>
-              <View style={{ ...row, padding: 10 }}>
-                <Field id="reply" hint="仅此队可见" value={msg()} set={(v) => msg.set(v)} />
-                <Btn label="发送" primary disabled={!msg().trim()} press={() => send('reply', q().id)} />
-              </View>
+            <View style={{ paddingHorizontal: 14, paddingBottom: 12, gap: 8 }}>
+              <Markdown text={q().text} />
+              <If when={!!q().reply?.text}>
+                <View style={{ gap: 6, borderRadius: 7, padding: 12 }} class="bg-muted">
+                  <Small>{'裁判回复 · ' + clock(q().reply?.at)}</Small>
+                  <Markdown text={q().reply?.text || ''} />
+                </View>
+              </If>
+            </View>
+            <If when={tab() === 'pending' && chosen() === q().id}>
+              <MessageEditor
+                id="reply"
+                value={drafts()[q().id] || ''}
+                set={(v) => write(q().id, v)}
+                disabled={d.busy() || (!!q().claim && !q().claim.mine)}
+                submit={() => send('reply', q().id)}
+              />
             </If>
           </View>
         )}

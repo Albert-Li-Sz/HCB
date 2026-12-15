@@ -6,6 +6,13 @@ import { invokeNsh, platform, root } from './tools.mjs'
 const dir = path.resolve(process.env.HCB_UI_CAPTURE_DIR || path.join(root, 'test-output/hcb/ui'))
 mkdirSync(dir, { recursive: true })
 const steps = []
+// The native runner gives each scripted entry 30 seconds. Start a fresh window per group.
+function capture() {
+  invokeNsh(['test', '--target', platform, 'EventHarness.tsx'], {
+    input: Buffer.from(steps.splice(0).join('\n')),
+    stdio: ['pipe', 'inherit', 'inherit'],
+  })
+}
 const press = (id) => steps.push('await app.press("id:' + id + '")')
 const wait = (id) => steps.push('await app.waitFor("id:' + id + '")')
 const shot = (label) => {
@@ -35,6 +42,39 @@ press('load-show')
 wait('next-step')
 press('next-step')
 shot('staff-rolling')
+press('delete-current')
+wait('cancel-action')
+shot('staff-delete-rehearsal')
+press('cancel-action')
+press('nav-jury')
+press('page-desk')
+wait('reply-q1')
+press('reply-q1')
+steps.push('await app.type("id:reply", "**范围** 为 `1 ≤ n ≤ 100`。\\n\\n- 边界值也包含在内。")')
+wait('reply-preview')
+shot('staff-reply')
+press('desk-announcements')
+wait('notice')
+steps.push('await app.type("id:notice", "## 赛场通知\\n\\n- **题目 A** 的数据范围已更新。\\n- 请重新阅读题面。")')
+wait('notice-preview')
+shot('staff-announcement')
+press('notice-send')
+wait('cancel-action')
+shot('staff-announce-confirm')
+press('cancel-action')
+press('nav-screens')
+press('page-switcher')
+wait('screen-source-hall')
+press('screen-source-hall')
+wait('source-hall-resolver')
+shot('staff-switcher')
+steps.push('await app.setViewport(820,620)')
+shot('staff-switcher-compact')
+capture()
+steps.push('await app.setViewport(1200,790)')
+wait(event)
+press(event)
+wait('alerts')
 press('nav-broadcast')
 press('page-director')
 steps.push('await app.waitFor("字幕与素材")')
@@ -69,7 +109,4 @@ press('nav-events')
 press('event-' + 'b'.repeat(24))
 wait('seat')
 shot('staff-restricted')
-invokeNsh(['test', '--target', platform, 'EventHarness.tsx'], {
-  input: Buffer.from(steps.join('\n')),
-  stdio: ['pipe', 'inherit', 'inherit'],
-})
+capture()
