@@ -1,19 +1,7 @@
 import { computed, signal, Text, View } from 'nsh'
 import { displays } from 'nsh/desktop'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
-import {
-  Field,
-  Head,
-  Line,
-  Markdown,
-  MessageEditor,
-  Note,
-  Pick,
-  Stats,
-  Table,
-  size,
-  type Props,
-} from './parts'
+import { Field, Head, Line, Markdown, MessageEditor, Note, Pick, Stats, Table, size, type Props } from './parts'
 import { clock, payload, rows, type RecordData } from './workspace'
 
 function Delivery(props: Props) {
@@ -52,7 +40,10 @@ function Delivery(props: Props) {
   }
   return (
     <View style={{ gap: 14 }}>
-      <Head title="气球配送" hint={v().enabled ? '核对座位、题号和颜色后再标记送达。' : '本场尚未开启气球配送。'}>
+      <Head
+        title="气球配送"
+        hint={v().enabled ? '核对座位、题号和颜色后再标记送达。' : '本场尚未开启气球配送。'}
+      >
         <Btn label="待配送" primary={!finished()} press={() => finished.set(false)} />
         <Btn label="已送达" primary={finished()} press={() => finished.set(true)} />
       </Head>
@@ -124,11 +115,21 @@ function Presence(props: Props) {
               x().browser?.name,
               x().lastSeen ? clock(x().lastSeen) : '尚未上线',
               ...(alerts().get(x().uid) || (x().alerts || []).map((a: any) => a.text || a.message || a)),
-            ].filter(Boolean).join('  ')}
+            ]
+              .filter(Boolean)
+              .join('  ')}
           >
             <Chip
               ok={x().state === 'online'}
-              label={x().state === 'online' ? '在线' : x().lastSeen ? '离线' : '未上线'}
+              label={
+                x().pendingConfirmation
+                  ? '待重新确认'
+                  : x().state === 'online'
+                    ? '在线'
+                    : x().lastSeen
+                      ? '离线'
+                      : '未上线'
+              }
             />
           </Line>
         )}
@@ -145,7 +146,13 @@ function Monitor(props: Props) {
       <Head
         title="评测监控"
         hint={
-          '累计通过 ' + m().accepted + ' / ' + m().total + '    ·    最长等待 ' + m().oldestPendingSeconds + ' 秒'
+          '累计通过 ' +
+          m().accepted +
+          ' / ' +
+          m().total +
+          '    ·    最长等待 ' +
+          m().oldestPendingSeconds +
+          ' 秒'
         }
       >
         <Btn label="处理异常" press={() => s.go('jury')} />
@@ -198,6 +205,36 @@ function Questions(props: Props) {
     tab = signal('pending')
   const write = (key: string, text: string) => drafts.set({ ...drafts(), [key]: text })
   const noticeKey = 'announcement'
+  const editing = signal<RecordData | null>(null)
+  function editNotice(item: RecordData) {
+    editing.set(item)
+    write('edit-' + item.id, drafts()['edit-' + item.id] ?? item.text)
+  }
+  function changeNotice(item: RecordData, remove: boolean) {
+    const key = 'edit-' + item.id
+    const args = {
+      action: remove ? 'announcement-remove' : 'announcement-edit',
+      id: item.id,
+      previous: item.text,
+      text: remove ? undefined : drafts()[key]?.trim(),
+    }
+    d.question(
+      remove ? '撤下比赛页公告' : '更正比赛页公告',
+      '仅更新本场比赛页。已发出的私信和直播字幕不会同步修改，也不会再次通知选手。',
+      () => {
+        void d.perform(
+          async () => {
+            const result = await d.post('clarification-desk/data', payload('', args))
+            warning.set(result.warning || '')
+            write(key, '')
+            editing.set(null)
+          },
+          remove ? '已撤下公告' : '已更正公告',
+        )
+      },
+      remove ? item.text : args.text,
+    )
+  }
   const warning = signal('')
   function send(action: string, id?: string) {
     const key = id || noticeKey
@@ -250,7 +287,28 @@ function Questions(props: Props) {
       <If when={!!warning()}>
         <Note warn text={warning()} />
       </If>
-      <If when={tab() === 'announcements'}>
+      <If when={tab() === 'announcements' && !!editing()}>
+        <Panel>
+          <Line title="更正比赛页公告" hint="已送达的私信和已发布的字幕会保留原内容。">
+            <Btn
+              id="cancel-correction"
+              label="取消更正"
+              press={() => {
+                write('edit-' + editing()?.id, '')
+                editing.set(null)
+              }}
+            />
+          </Line>
+          <MessageEditor
+            id="correction"
+            value={drafts()['edit-' + editing()?.id] || ''}
+            set={(v) => write('edit-' + editing()?.id, v)}
+            disabled={d.busy() || drafts()['edit-' + editing()?.id]?.trim() === editing()?.text}
+            submit={() => changeNotice(editing()!, false)}
+          />
+        </Panel>
+      </If>
+      <If when={tab() === 'announcements' && !editing()}>
         <Panel>
           <MessageEditor
             id="notice"
@@ -270,6 +328,21 @@ function Questions(props: Props) {
                 .filter(Boolean)
                 .join(' · ')}
             >
+              <If when={tab() === 'announcements'}>
+                <Btn
+                  id={'edit-announcement-' + q().id}
+                  label="更正"
+                  disabled={d.busy() || !!editing()}
+                  press={() => editNotice(q())}
+                />
+                <Btn
+                  id={'remove-announcement-' + q().id}
+                  label="撤下"
+                  danger
+                  disabled={d.busy() || !!editing()}
+                  press={() => changeNotice(q(), true)}
+                />
+              </If>
               <If when={tab() === 'pending'}>
                 <Btn
                   label={q().claim?.mine ? '释放' : '认领'}
@@ -517,7 +590,10 @@ export function Service(props: Props) {
           />
         </Head>
         <Panel>
-          <Line title={d.base()} hint={'最近一轮检查耗时 ' + d.latency() + ' ms · 授权至 ' + clock(d.expires())}>
+          <Line
+            title={d.base()}
+            hint={'最近一轮检查耗时 ' + d.latency() + ' ms · 授权至 ' + clock(d.expires())}
+          >
             <Chip label="已连接" ok />
           </Line>
           <Line title="本机打印后台" hint={s.view().worker || '独立服务'}>

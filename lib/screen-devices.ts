@@ -163,11 +163,15 @@ export class ScreenDevices {
         // Compare the last observed assignment, independent of heartbeat or remote key updates.
         const expected = input.previous;
         if (expected !== undefined && (!expected || !screenTypes.includes(expected.type)
+            || (expected.name !== undefined && typeof expected.name !== 'string')
+            || (expected.scale !== undefined && !Number.isFinite(expected.scale))
             || (expected.boardId !== null && typeof expected.boardId !== 'string'))) throw new ScreenError('大屏当前画面无效');
         // Old installations stored problem-stats as problem-colors. list() exposes the current name.
         const assignment = expected ? {
             type: expected.type === 'problem-stats' ? { $in: ['problem-stats', 'problem-colors'] as ScreenType[] } : expected.type as ScreenType,
             boardId: expected.boardId as string | null,
+            ...(expected.name !== undefined ? { name: expected.name as string } : {}),
+            ...(expected.scale !== undefined ? { scale: expected.scale as number } : {}),
         } : {};
         if (input.action === 'claim' || input.action === 'repair') {
             const patch = input.action === 'claim' ? settings({ name: input.name, type: input.type, boardId: input.boardId ?? null }, boards) : {};

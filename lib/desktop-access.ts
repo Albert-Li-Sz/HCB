@@ -10,9 +10,9 @@ export const shiftTime = 8 * 3600_000;
 // A workstation is never a general Hydro login. No wildcard access to /manage,
 // user credentials, print-worker pairing, arbitrary contests or the public API.
 const reads =
-    /^(?:station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
+    /^(?:workstations\/seats|station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:workstations\/seats|station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -22,17 +22,19 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
             method === 'GET' &&
             /^(?:live\/ws\/capture|live\/capture\/recordings\/media\/[\w-]+|reactions\/manage\/video\/[\w.~\-]+)$/.test(match[2])
         );
+    if (!lens && method === 'GET' && match[2] === 'live/api/admin/workstation/catalog') return true;
     if (!lens && method === 'POST' && match[2].startsWith('live/api/admin/')) {
         const op = match[2].slice('live/api/admin/'.length);
         return (
             /^(?:queue|statistics|overview|medalCutoff|teamLocator|problemFocus|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show|show_with_settings)$/.test(
                 op,
             ) ||
+            /^workstation\/(?:layout|widget|highlight)$/.test(op) ||
             /^(?:teamView|teamPVP|splitScreen)\/hide$/.test(op) ||
             /^(?:teamView\/SINGLE|teamPVP\/PVP_(?:TOP|BOTTOM)|splitScreen\/(?:TOP|BOTTOM)_(?:LEFT|RIGHT))\/(?:hide|show_with_settings)$/.test(
                 op,
             ) ||
-            /^(?:tickerMessage|advertisement|picture|title)(?:\/(?:create_and_show_with_ttl|[\w-]+\/(?:show|hide)))?$/.test(op)
+            /^(?:tickerMessage|advertisement|picture|title)(?:\/(?:create_and_show_with_ttl|[\w-]+\/(?:show|hide|edit|delete)))?$/.test(op)
         );
     }
     if (match[2] === 'balloons/dispatch') return method === 'GET' || method === 'POST';
@@ -87,9 +89,10 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
         }
     }
     if (op !== undefined) return false;
-    if (/^resolver\/sessions\/[\w-]+\/delete$/.test(resource))
+    if (/^resolver\/sessions\/[\w-]+\/(?:delete|rename)$/.test(resource))
         return Number.isSafeInteger(body.revision) && Number(body.revision) >= 0;
-    if (resource === 'station') return ['connect', 'printer', 'area', 'take', 'resolve', 'release'].includes(String(body.action));
+    if (resource === 'workstations/seats') return Number.isSafeInteger(body.revision) && ['assign','unassign','policy','code'].includes(String(body.action));
+    if (resource === 'station') return ['connect', 'printer', 'area', 'take', 'resolve', 'release', 'configure', 'remove', 'test', 'cancelTest', 'settleTest', 'forget'].includes(String(body.action));
     if (resource === 'live/overlays') return body.action === 'identify' || body.action === 'reload';
     if (resource === 'reactions/manage')
         return body.payload === undefined && ['hide', 'restore', 'retry'].includes(body.action as string);
@@ -101,7 +104,7 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
             return (
                 resource === 'screens/devices'
                     ? ['identify', 'reload', 'key', 'edit', 'claim']
-                    : ['announce', 'reply', 'claim', 'release']
+                    : ['announce', 'reply', 'claim', 'release', 'announcement-edit', 'announcement-remove']
             ).includes(action);
         } catch {
             return false;

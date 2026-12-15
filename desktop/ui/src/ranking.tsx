@@ -98,7 +98,12 @@ export function Ranking(props: Props) {
           >
             {(v) => (
               <Line title={v()[1]}>
-                <Btn id={'save-' + v()[0]} label="保存" disabled={d.busy()} press={() => save(v()[0], v()[1])} />
+                <Btn
+                  id={'save-' + v()[0]}
+                  label="保存"
+                  disabled={d.busy()}
+                  press={() => save(v()[0], v()[1])}
+                />
               </Line>
             )}
           </Each>
@@ -128,6 +133,21 @@ export function Rolling(props: Props) {
   const s = props.s
   const d = s.d,
     v = d.data
+  const renaming = signal<RecordData | null>(null),
+    label = signal('')
+  function rename() {
+    const target = renaming()
+    if (!target) return
+    void d
+      .act(
+        'resolver/sessions/' + target.id + '/rename',
+        { label: label().trim(), revision: target.revision },
+        '已更新会话名称',
+      )
+      .then((ok) => {
+        if (ok) renaming.set(null)
+      })
+  }
   const rehearsal = signal(true),
     minutes = signal('60'),
     style = signal('ccpcoj2')
@@ -219,13 +239,33 @@ export function Rolling(props: Props) {
             <Btn label="创建会话" disabled={d.busy()} press={create} />
           </View>
           <Small>
-            {d.source() === 'current' ? '使用当前成绩。可在成绩导出页切换快照。' : '已选用成绩快照 ' + d.source()}
+            {d.source() === 'current'
+              ? '使用当前成绩。可在成绩导出页切换快照。'
+              : '已选用成绩快照 ' + d.source()}
           </Small>
+        </If>
+        <If when={!!renaming()}>
+          <View style={row}>
+            <Field
+              id="session-label"
+              hint="会话名称，留空恢复比赛标题"
+              value={label()}
+              set={(v) => label.set(v)}
+            />
+            <Btn label="取消" press={() => renaming.set(null)} />
+            <Btn
+              id="save-session-label"
+              label="保存名称"
+              primary
+              disabled={d.busy() || label().trim().length > 80}
+              press={rename}
+            />
+          </View>
         </If>
         <Table items={rows(v().sessions)} empty="尚未创建滚榜会话">
           {(x) => (
             <Line
-              title={(x().config?.rehearsal ? '彩排 · ' : '正式 · ') + x().overview.title}
+              title={(x().config?.rehearsal ? '彩排 · ' : '正式 · ') + (x().label || x().overview.title)}
               hint={clock(x().createdAt) + '   ·   ' + (x().overview.boardName || x().config.boardId)}
             >
               <Btn
@@ -235,6 +275,15 @@ export function Rolling(props: Props) {
                 press={() => void d.perform(() => d.openSession(x().id), '已载入会话')}
               />
               <If when={d.allowed('resolver')}>
+                <Btn
+                  id={'rename-session-' + x().id}
+                  label="改名"
+                  disabled={d.busy()}
+                  press={() => {
+                    renaming.set(x())
+                    label.set(x().label || '')
+                  }}
+                />
                 <Btn
                   danger
                   id={'delete-session-' + x().id}
@@ -282,7 +331,11 @@ export function Rolling(props: Props) {
                   '绑定观众屏',
                   '使用滚榜画面的现场大屏会同步到当前会话。',
                   () =>
-                    void d.act('screens', { operation: 'bind_resolver', sessionId: d.session() }, '观众屏已绑定'),
+                    void d.act(
+                      'screens',
+                      { operation: 'bind_resolver', sessionId: d.session() },
+                      '观众屏已绑定',
+                    ),
                 )
               }
             />
@@ -342,7 +395,13 @@ function Ceremony(props: Props) {
             <Btn label="下一队" disabled={pos() >= winners().length - 1} press={() => pos.set(pos() + 1)} />
           </Line>
         </Panel>
-        <Pick title="颁奖屏" id="award-display" items={targets()} value={screen()} set={(id) => screen.set(id)} />
+        <Pick
+          title="颁奖屏"
+          id="award-display"
+          items={targets()}
+          value={screen()}
+          set={(id) => screen.set(id)}
+        />
         <View style={row}>
           <Btn
             primary

@@ -1,6 +1,6 @@
 import type { Context } from 'hydrooj';
 import { desktopId, isSecret } from './desktop-access';
-import { autoAccount, venueKey } from './workstations';
+import { autoAccount, loginPolicy, venueKey } from './workstations';
 import { normalizeIp } from './onsite';
 
 // Never transfer an entire lab roster on a participant or heartbeat request.
@@ -12,9 +12,15 @@ export function loginVenue(ctx: Context, key: string, address: string, spareUid?
     return ctx.db.collection('hcb.venues').findOne({ _id: key }, {
         projection: {
             policy: 1, revision: 1,
+            // A manual-only venue has no address bindings to evaluate on each heartbeat.
+            // For mixed rooms only return the fields needed to choose an account.
             seats: { $cond: [
-                { $eq: ['$policy', 'manual'] }, [],
-                { $filter: { input: { $ifNull: ['$seats', []] }, cond } },
+                { $and: [{ $eq: ['$policy', 'manual'] }, { $eq: ['$hasLoginOverrides', false] }] },
+                [],
+                { $map: {
+                    input: { $filter: { input: { $ifNull: ['$seats', []] }, cond } },
+                    in: { uid: '$$this.uid', ip: '$$this.ip', login: '$$this.login' },
+                } },
             ] },
         },
     });
@@ -33,8 +39,8 @@ export async function agentById(ctx: Context, id: string, domain: string, ip: st
         ctx.db
             .collection('hcb.machines')
             .findOne({ _id: key + '/' + auth.team, revision: auth.revision, device: auth.device, uid: auth.uid }, { projection: { _id: 1 } }),
-        loginVenue(ctx, key, ip),
+        loginVenue(ctx, key, ip, auth.uid),
     ]);
-    if (!machine || (venue?.policy === 'ip' && autoAccount(venue, ip, 0) !== auth.uid)) return null;
+    if (!machine || (venue && loginPolicy(venue, ip, auth.uid) === 'ip' && autoAccount(venue, ip, 0) !== auth.uid)) return null;
     return auth;
 }

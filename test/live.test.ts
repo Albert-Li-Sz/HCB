@@ -320,6 +320,126 @@ describe('live hub and admin api', () => {
             close();
         } finally { await hub.dispose(); }
     });
+    it('changes the whole team layout only after validating every position and media source', async () => {
+        const { hub } = makeHub();
+        await hub.ready;
+        await hub.refresh();
+        const store = memoryStore();
+        const call = async (method: string, part = '', data = {}) =>
+            (await adminApi(hub, store, request(method, 'workstation' + part, data)))!;
+        const panel = async () => JSON.parse((await call('GET')).body);
+        try {
+            const catalog = JSON.parse((await call('GET', '/catalog')).body);
+            expect(catalog.teams.map((v: any) => v.id)).toContain('1');
+            expect(catalog.teams[0]).not.toHaveProperty('medias');
+            const initial = await panel();
+            const single = { group: 'teamView', revision: initial.layoutRevision, slots: [{ teamId: '1', position: 'SINGLE', bottomBar: 'card' }] };
+            expect((await call('POST','/layout',single)).status).toBe(200);
+            const active = await panel();
+            expect(active.positions.SINGLE.shown).toBe(true);
+            expect((await call('POST','/layout',single)).status).toBe(400);
+            const top = {teamId:'1',position:'PVP_TOP'};
+            const bottom = {teamId:'2',position:'PVP_BOTTOM'};
+            for (const invalid of [top,{...bottom,teamId:'missing'},{...bottom,mediaTypes:['record','record']}]) {
+                expect((await call('POST','/layout',{group:'teamPVP',revision:active.layoutRevision,slots:[top,invalid]})).status).toBe(400);
+                expect((await panel()).positions).toEqual(active.positions);
+            }
+            expect((await call('POST','/layout',{group:'teamPVP',revision:active.layoutRevision,slots:[top,bottom]})).status).toBe(200);
+            const pvp=await panel();
+            expect(pvp.positions.SINGLE.shown).toBe(false);
+            expect(pvp.positions.PVP_BOTTOM.shown).toBe(true);
+            const slots=['TOP_LEFT','TOP_RIGHT','BOTTOM_LEFT','BOTTOM_RIGHT'].map((position,i)=>({teamId:String(i%2+1),position}));
+            const snapshots = vi.spyOn(hub, 'state');
+            expect((await call('POST','/layout',{group:'splitScreen',revision:pvp.layoutRevision,slots})).status).toBe(200);
+            expect(snapshots).toHaveBeenCalledTimes(1);
+            snapshots.mockRestore();
+            const quad=await panel();
+            expect(quad.positions.PVP_TOP.shown).toBe(false);
+            for(const {position} of slots)expect(quad.positions[position].shown).toBe(true);
+            const opts={id:'queue',revision:quad.widgets.queue.revision,settings:{horizontal:true},show:true};
+            expect((await call('POST','/widget',opts)).status).toBe(200);
+            expect((await panel()).widgets.queue).toMatchObject({shown:true,settings:{horizontal:true}});
+            expect((await call('POST','/widget',opts)).status).toBe(400);
+        } finally { await hub.dispose(); }
+    });
+
+    it('refuses stale output controls after a second director updates the queue or changes the team', async () => {
+        const { hub } = makeHub();
+        await hub.ready;
+        await hub.refresh();
+        const store = memoryStore();
+        const call = async (path: string, value: unknown) => (await adminApi(hub, store, request('POST', path, value)))!;
+        const panel = async () => JSON.parse((await adminApi(hub, store, request('GET', 'workstation')))!.body);
+        try {
+            await call('queue/show', {});
+            await call('teamView/SINGLE/show_with_settings', { teamId: '1' });
+            const first = await panel();
+            await call('queue/show_with_settings', { horizontal: true });
+            const stale = { revision: first.widgets.queue.revision };
+            expect((await call('queue/hide', stale)).status).toBe(400);
+            expect((await panel()).widgets.queue.shown).toBe(true);
+            const revision = first.positionRevisions.SINGLE;
+            expect((await call('teamView/SINGLE/show_with_settings', { revision, teamId: '2' })).status).toBe(200);
+            expect((await call('teamView/SINGLE/hide', { revision })).status).toBe(400);
+            expect((await call('teamView/SINGLE/show_with_settings', { revision, teamId: '1' })).status).toBe(400);
+            const second = await panel();
+            expect(second.positions.SINGLE).toMatchObject({ shown: true, settings: { teamId: '2' } });
+            expect((await call('teamView/SINGLE/hide', { revision: second.positionRevisions.SINGLE })).status).toBe(200);
+        } finally { await hub.dispose(); }
+    });
+
+    it('keeps invalid clocks, reverse ranges and overflowing timers off the live overlay', async () => {
+        const { hub } = makeHub();
+        await hub.ready;
+        const store = memoryStore();
+        const submit = async (path: string, settings: unknown, query: Record<string, string> = {}) =>
+            (await adminApi(hub, store, request('POST', path, settings, query)))!.status;
+        const clock = { clockType: 'global', timeZone: 'Asia/Shanghai' };
+        const ticker = { part: 'short', periodMs: 5000 };
+        try {
+            expect(await submit('fullScreenClock/show_with_settings', clock)).toBe(200);
+            const shown = hub.controllers.fullScreenClock.status();
+            const invalid = { ...clock, timeZone: 'Asia/Unknown' };
+            expect(await submit('fullScreenClock/show_with_settings', invalid)).toBe(400);
+            expect(hub.controllers.fullScreenClock.status()).toEqual(shown);
+            expect(await submit('tickerMessage', { ...ticker, type: 'clock', ...invalid })).toBe(400);
+            expect(await submit('tickerMessage', { ...ticker, type: 'scoreboard', from: 7, to: 4 })).toBe(400);
+            expect(await submit('tickerMessage/create_and_show_with_ttl', { ...ticker, type: 'text', text: '测试' },
+                { ttl: '2147483648' })).toBe(400);
+            expect(hub.tickerMessage.status()).toEqual([]);
+            expect(await submit('tickerMessage', { ...ticker, type: 'clock', ...clock, timeZone: 'UTC+8' })).toBe(200);
+        } finally { await hub.dispose(); }
+    });
+
+    it('edits and withdraws a live short ticker without removing the long ticker or accepting stale deletion', async () => {
+        const { hub } = makeHub();
+        await hub.ready;
+        const store = memoryStore();
+        const events: any[] = [];
+        hub.subscribe('ticker', (event) => events.push(event));
+        const run = async (part: string, body: unknown = {}, query: Record<string,string> = {}) =>
+            (await adminApi(hub, store, request('POST', 'tickerMessage' + part, body, query)))!;
+        const panel = async () => JSON.parse((await adminApi(hub, store, request('GET','workstation')))!.body);
+        try {
+            const settings = {type:'text',part:'short',text:'赛况',periodMs:10000};
+            const id=JSON.parse((await run('',settings)).body).response;
+            const other=JSON.parse((await run('',{...settings,part:'long',text:'右侧'})).body).response;
+            await run('/'+id+'/show', {}, {enableTicker:'1'});
+            await run('/'+other+'/show');
+            expect((await panel()).widgets.ticker.shown).toBe(true);
+            const current=async()=> (await panel()).presets.tickerMessage.find((v:any)=>v.id===id);
+            const original=await current();
+            expect(original.shown).toBe(true);
+            expect((await run('/'+id+'/edit',{revision:original.revision,settings:{...settings,text:'直播中'}})).status).toBe(200);
+            expect((await current()).settings.text).toBe('直播中');
+            for(const action of ['delete','show','hide'])
+                expect((await run('/'+id+'/'+action,{revision:original.revision})).status).toBe(400);
+            expect((await run('/'+id+'/delete',{revision:(await current()).revision})).status).toBe(200);
+            expect(events.at(-1).type).toBe('RemoveMessage');
+            expect((await panel()).presets.tickerMessage).toMatchObject([{id:other,shown:true,settings:{part:'long'}}]);
+        } finally { await hub.dispose(); }
+    });
+
     it('shows and hides widgets on the main screen and tells every console', async () => {
         const { hub } = makeHub();
         await hub.ready;
@@ -365,6 +485,8 @@ describe('live hub and admin api', () => {
         hub.subscribe('mainScreen', (event) => screen.push(event));
         await adminApi(hub, store, request('POST', 'advertisement/create_and_show_with_ttl', { text: '茶歇' }, { ttl: '5000' }));
         expect(screen.at(-1)).toMatchObject({ type: 'ShowWidget', widget: { type: 'AdvertisementWidget', advertisement: { text: '茶歇' } } });
+        const panel = JSON.parse((await adminApi(hub, store, request('GET', 'workstation')))!.body);
+        expect(panel.presets.advertisement[0].expiresAt).toBe(Date.now() + 5000);
         vi.advanceTimersByTime(5001);
         expect(screen.at(-1)).toMatchObject({ type: 'HideWidget' });
         expect(JSON.parse((await adminApi(hub, store, request('GET', 'advertisement')))!.body)).toEqual([]);
@@ -459,6 +581,14 @@ describe('live hub and admin api', () => {
         expect(message).toMatchObject({ id: 'new', teamId: '8', tags: expect.arrayContaining(['submission', 'accepted']) });
         expect(message.comments[0].message).toMatch(/^陆川 通过 A 题/);
         const store = memoryStore();
+        const latest = async () => JSON.parse((await adminApi(hub, store, request('GET', 'workstation')))!.body).highlights.find((x:any)=>x.id==='new');
+        const item = await latest();
+        const show = {id:item.id,revision:item.revision,show:true,target:'advertisement',comment:item.comments[0].id,ttl:10};
+        expect((await adminApi(hub,store,request('POST','workstation/highlight',show)))!.status).toBe(200);
+        expect((await latest()).comments[0].advertisement).toBe(true);
+        expect((await adminApi(hub,store,request('POST','workstation/highlight',show)))!.status).toBe(400);
+        expect((await adminApi(hub,store,request('POST','workstation/highlight',{...show,show:false,revision:(await latest()).revision})))!.status).toBe(200);
+        expect((await latest()).comments[0].advertisement).toBe(false);
         await adminApi(hub, store, request('POST', `analytics/new/${message.comments[0].id}/tickerMessage`, {}, { ttl: '10000' }));
         const ticker = JSON.parse((await adminApi(hub, store, request('GET', 'tickerMessage')))!.body);
         // Listed while it lasts (like upstream), and saved with its expiry for the other Hydro processes.

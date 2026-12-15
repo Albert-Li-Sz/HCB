@@ -447,6 +447,43 @@ async function broadcastStyles(browser, base) {
             .filter((node) => node.getBoundingClientRect().height > 0).length === 2);
         check('broadcast overlay', await output.locator('.TeamInfoBanner, .TeamTimeLine, .TeamTrendGraph').count() === 0, 'PVP should not render bottom bar');
         await change('teamPVP/hide');
+        // Exercise the Desktop commands against the same renderer that OBS loads.
+        const panel = async () => (await context.request.get(api + 'workstation')).json();
+        const slots = ['TOP_LEFT', 'TOP_RIGHT', 'BOTTOM_LEFT', 'BOTTOM_RIGHT'].map((position, i) =>
+            ({ position, teamId: teams[i].id, mediaTypes: [], showTaskStatus: true }));
+        await change('workstation/layout', { group: 'splitScreen', slots, revision: (await panel()).layoutRevision });
+        await output.waitForFunction(() => [...document.querySelectorAll('.TeamViewContainer')]
+            .filter((node) => node.getBoundingClientRect().height > 0).length === 4);
+        const createText = async (part, text) => {
+            const settings = { type: 'text', part, text, periodMs: 8000 };
+            const { response: id } = await (await context.request.post(api + 'tickerMessage', { data: settings })).json();
+            await change('tickerMessage/' + id + '/show?enableTicker=1');
+            await output.getByText(text, { exact: true }).first().waitFor({timeout: 10000});
+            return { id, settings };
+        };
+        const short = await createText('short', '现场直击');
+        const long = await createText('long', '程序设计竞赛 · 第一比赛现场');
+        const item = async (id) => (await panel()).presets.tickerMessage.find((row) => row.id === id);
+        const a = await output.getByText(short.settings.text,{exact:true}).first().boundingBox();
+        const b = await output.getByText(long.settings.text,{exact:true}).first().boundingBox();
+        check('broadcast overlay', a.x < b.x && a.y > 810 && b.y > 810, 'short / long text out of order');
+        await change('tickerMessage/'+short.id+'/edit', { revision:(await item(short.id)).revision, settings:{ ...short.settings,text:'正在直播' } });
+        await output.getByText('正在直播',{exact:true}).first().waitFor({timeout:10000});
+        await output.getByText(short.settings.text,{exact:true}).first().waitFor({state:'hidden',timeout:10000});
+        if (process.env.HCB_UI_CAPTURE_DIR) {
+            await output.waitForTimeout(650);
+            await output.screenshot({path:path.join(process.env.HCB_UI_CAPTURE_DIR, 'live-quad-ticker.png')});
+        }
+        for (const {id} of [short,long]) {
+            await change('tickerMessage/'+id+'/delete',{revision:(await item(id)).revision});
+            if (id === short.id) {
+                await output.getByText('正在直播',{exact:true}).first().waitFor({state:'hidden',timeout:10000});
+                await output.getByText(long.settings.text,{exact:true}).first().waitFor({timeout:10000});
+            }
+        }
+        await change('ticker/hide');
+        await change('workstation/layout',{ group:'splitScreen', slots:[], revision:(await panel()).layoutRevision });
+        console.log('OK ICPC Live four views and live left / right text, edit and selective removal');
         await controls.getByRole('heading', { name: '隐藏 单题战况', exact: true }).getByRole('button', { name: '隐藏', exact: true }).click();
         await output.getByRole('region', { name: '单题战况' }).waitFor({ state: 'hidden' });
         await change('statistics/show');

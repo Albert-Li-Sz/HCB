@@ -2,13 +2,14 @@
  * The HTTP side of ICPC Live's /api/admin and /api/overlay (backend admin/*.kt, overlay/Routing.kt,
  * server-shared ConfigurationRouting.kt, MIT), independent of the web framework serving it.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { toScriptJson } from '../settings';
 import { resolverCodeBase } from '../resolver-data';
 import type { LiveHub } from './hub';
 import { ApiActionError } from './widgets';
-import { teamViewPositions, type TeamViewPosition } from './widget-settings';
+import { teamViewPositions, teamViewSettings, type TeamViewPosition } from './widget-settings';
 
 export const pluginRoot = path.join(__dirname, '../..');
 const liveAssets = path.join(pluginRoot, 'public/hydro-live');
@@ -193,6 +194,18 @@ const teamViewGroups: Record<string, readonly TeamViewPosition[]> = {
 };
 
 /** /api/admin/* — `null` when nothing matches (404). */
+// Desktop sends back the revision it actually displayed. Do not put media URLs or
+// authorization material in the catalog, or let a stale operator replace a live scene.
+const revisionOf = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const versioned = <T extends object>(state: T) => ({ ...state, revision: revisionOf(state) });
+function expectCurrent(snapshot: unknown, revision: unknown) {
+    if (!snapshot || revisionOf(snapshot) !== revision) throw new ApiActionError('内容已修改或删除，请刷新后重新确认');
+}
+const positionsOf = (hub: LiveHub) => Object.fromEntries(teamViewPositions.map((slot) => [slot, hub.teamViews[slot].status()]));
+export const positionRevisions = (hub: LiveHub) => Object.fromEntries(
+    teamViewPositions.map((slot) => [slot, revisionOf(hub.teamViews[slot].status())]),
+);
+
 export async function adminApi(hub: LiveHub, store: LiveStore, request: ApiRequest): Promise<ApiResponse | null> {
     let parts: string[];
     try { parts = request.subpath.split('/').filter(Boolean).map(decodeURIComponent); }
@@ -212,7 +225,7 @@ export async function adminApi(hub: LiveHub, store: LiveStore, request: ApiReque
     };
     const ttl = () => {
         const value = Number(request.query.ttl);
-        if (!Number.isFinite(value) || value <= 0) throw new ApiActionError('ttl should be set');
+        if (!Number.isSafeInteger(value) || value <= 0 || value > 2_147_483_647) throw new ApiActionError('显示时长超出范围');
         return value;
     };
     const single = (controller: (typeof hub.controllers)[string], tail: string[]) => {
@@ -222,9 +235,13 @@ export async function adminApi(hub: LiveHub, store: LiveStore, request: ApiReque
         if (method === 'GET' && op === 'preview') return action(() => controller.preview());
         if (method !== 'POST') return null;
         if (!op) return action(() => controller.setSettings(body));
-        if (op === 'show') return action(() => controller.show());
-        if (op === 'hide') return action(() => controller.hide());
-        if (op === 'show_with_settings') return action(() => { controller.setSettings(body); controller.show(); });
+        if (op === 'show' || op === 'hide' || op === 'show_with_settings') return action(() => {
+            const revision = (body as { revision?: string })?.revision;
+            if (revision !== undefined) expectCurrent(controller.status(), revision);
+            if (op === 'hide') return controller.hide();
+            if (op === 'show_with_settings') controller.setSettings(body);
+            controller.show();
+        });
         if (op === 'preview') return action(() => controller.preview(body));
         return null;
     };
@@ -248,16 +265,41 @@ export async function adminApi(hub: LiveHub, store: LiveStore, request: ApiReque
             if (method !== 'POST' || op) return null;
             return action(async () => {
                 const ms = ttl();
-                return controller.createTemporaryFromInput(await save(body, true), ms);
+                const result = controller.createTemporaryFromInput(await save(body, true), ms);
+                if (controller === hub.tickerMessage && request.query.enableTicker === '1') hub.controllers.ticker.show();
+                return result;
             });
         }
         const id = /^\d+$/.test(idText) ? Number(idText) : idText;
         if (!/^[\w-]+$/.test(idText) || (typeof id === 'number' && !Number.isSafeInteger(id))) return action(() => { throw new ApiActionError('Error load preset by id'); });
-        const settingsOf = () => (controller.status() as { id: unknown; settings: unknown }[]).find((item) => item.id === id)?.settings;
+        const current = () => controller.status().find((row) => row.id === id);
+        const settingsOf = () => current()?.settings;
+        const checkVersion = () => {
+            const revision = (body as { revision?: string })?.revision;
+            if (revision !== undefined) expectCurrent(current(), revision);
+        };
+        if ((op === 'edit' || op === 'delete') && method === 'POST') return action(async () => {
+            const input = body as { revision?: string; settings?: unknown };
+            expectCurrent(current(), input?.revision);
+            if (op === 'delete') {
+                // destroy() removes the on-air widget, timer and associated analytics marker.
+                controller.delete(id);
+            } else {
+                const settings = await save(input.settings, !!current()?.shown);
+                expectCurrent(current(), input.revision);
+                controller.edit(id, settings);
+            }
+        });
         if (!op && method === 'POST') return action(async () => { controller.edit(id, await save(body)); });
         if (!op && method === 'DELETE') return action(() => controller.delete(id));
-        if (op === 'show' && method === 'POST') return action(async () => { await hooks.show?.(settingsOf()); controller.show(id); });
-        if (op === 'hide' && method === 'POST') return action(() => controller.hide(id));
+        if (op === 'show' && method === 'POST') return action(async () => {
+            checkVersion();
+            await hooks.show?.(settingsOf());
+            checkVersion();
+            controller.show(id);
+            if (controller === hub.tickerMessage && request.query.enableTicker === '1') hub.controllers.ticker.show();
+        });
+        if (op === 'hide' && method === 'POST') return action(() => { checkVersion(); controller.hide(id); });
         if (op === 'preview' && method === 'GET') return action(async () => { await hooks.show?.(settingsOf()); return controller.preview(id); });
         return null;
     };
@@ -321,14 +363,100 @@ export async function adminApi(hub: LiveHub, store: LiveStore, request: ApiReque
     };
 
     const [head, ...rest] = parts;
+    const highlights = () => {
+        const teams = new Map(hub.info?.teams.filter((t) => !t.isHidden).map((t) => [t.id, t]));
+        return hub.analytics.list().slice(-50).reverse().flatMap((item) => {
+            const team = item.teamId && teams.get(item.teamId);
+            if (!team || item.runInfo?.isHidden) return [];
+            const media = ['screen', 'camera'].filter((k) => team.medias[k]?.length);
+            if (item.runInfo?.reactionVideos?.length) media.push('reactionVideo');
+            return [versioned({ id: item.id, name: team.name, media, featured: !!item.featuredRun,
+                comments: item.comments.map(({ id, message, advertisement, tickerMessage }) =>
+                    ({ id, message, advertisement: !!advertisement, tickerMessage: !!tickerMessage })) })];
+        });
+    };
+    if (head === 'workstation' && rest.length === 1 && rest[0] === 'highlight' && method === 'POST') return action(() => {
+        const input = body as { id: string; revision: string; target: string; comment: string; ttl: number; show: boolean; source: string };
+        const item = highlights().find((x) => x.id === input?.id);
+        if (!item || item.revision !== input.revision || typeof input.show !== 'boolean') throw new ApiActionError('动态已变化，请刷新后重新选择');
+        if (input.target === 'featuredRun') {
+            if (input.show && !item.media.includes(input.source)) throw new ApiActionError('该队伍的视频源不可用');
+            hub.selectRun(item.id, input.show ? input.source : null);
+            if (input.show) hub.controllers.queue.show();
+            return;
+        }
+        if (!item.comments.some((c) => c.id === input.comment) || (input.show && (!Number.isInteger(input.ttl) || input.ttl < 1 || input.ttl > 3600)))
+            throw new ApiActionError('请选择动态并核对显示秒数');
+        if (input.target === 'tickerMessage') {
+            if (input.show) {
+                hub.analytics.showTicker(item.id, input.comment, input.ttl * 1000);
+                hub.controllers.ticker.show();
+            } else hub.analytics.hideTicker(item.id, input.comment);
+        } else if (input.target === 'advertisement') {
+            if (input.show) hub.analytics.showAdvertisement(item.id, input.comment, input.ttl * 1000);
+            else hub.analytics.hideAdvertisement(item.id, input.comment);
+        } else throw new ApiActionError('请选择字幕、公告或焦点提交');
+    });
+    if (head === 'workstation' && rest.length === 1 && rest[0] === 'catalog' && method === 'GET') {
+        const teams = (hub.info?.teams || []).filter((team) => !team.isHidden);
+        return json({
+            teams: teams.map(({ id, name, shortName, medias }) => ({
+                id, name, shortName, media: Object.keys(medias).filter((type) => medias[type]?.length),
+            })),
+            media: await store.mediaNames(),
+        });
+    }
+    if (head === 'workstation' && rest.length === 1 && rest[0] === 'layout' && method === 'POST') return action(() => {
+        const input = body as { revision: string; group: string; slots: Record<string, unknown>[] };
+        expectCurrent(positionsOf(hub), input?.revision);
+        const allowed = Object.hasOwn(teamViewGroups, input.group) && teamViewGroups[input.group];
+        if (!allowed || !Array.isArray(input.slots) || input.slots.length > allowed.length)
+            throw new ApiActionError('请选择正确的画面布局');
+        const used = new Set<TeamViewPosition>();
+        const teams = new Map(hub.info?.teams.filter((t) => !t.isHidden).map((t) => [t.id, t]));
+        // Validate the complete scene before touching any position. Empty slots are explicitly released.
+        const next = input.slots.map((row) => {
+            const slot = row?.position as TeamViewPosition;
+            if (!allowed.includes(slot) || used.has(slot)) throw new ApiActionError('画面位置无效或重复');
+            used.add(slot);
+            const settings = teamViewSettings(slot)(row);
+            const team = settings.teamId && teams.get(settings.teamId);
+            if (!team) throw new ApiActionError('队伍不可用，请刷新队伍列表');
+            const media = settings.mediaTypes;
+            if (media.length > 2 || new Set(media).size !== media.length || media.some((key) => !team.medias[key]?.length))
+                throw new ApiActionError('视频源不可用，请重新选择队伍画面');
+            if (slot !== 'SINGLE') {
+                settings.bottomBar = 'none';
+                settings.showTimeLine = settings.showAchievement = false;
+            }
+            if (!media.length && !settings.showTaskStatus && settings.bottomBar === 'none')
+                throw new ApiActionError('请至少选择一个画面或开启答题状态');
+            return settings;
+        });
+        hub.setTeamLayout(next);
+    });
+    if (head === 'workstation' && rest.length === 1 && rest[0] === 'widget' && method === 'POST') return action(() => {
+        const input = body as { id: string; settings: unknown; revision: string; show: boolean };
+        if (!['queue', 'fullScreenClock', 'scoreboard', 'overview', 'teamLocator', 'medalCutoff', 'problemFocus'].includes(input?.id))
+            throw new ApiActionError('未找到该导播组件');
+        const widget = hub.controllers[input.id];
+        expectCurrent(widget.status(), input.revision);
+        widget.setSettings(input.settings);
+        if (input.show === true) widget.show();
+    });
     if (head === 'workstation' && method === 'GET' && !rest.length) {
         // One coherent snapshot replaces sequential requests for individual widgets.
+        const positions = positionsOf(hub);
         return json({
-            widgets: Object.fromEntries(Object.entries(hub.controllers).map(([k, c]) => [k, c.status()])),
-            positions: Object.fromEntries(Object.entries(hub.teamViews).map(([k, c]) => [k,c.status()])),
-            presets: { advertisement: hub.advertisement.status(), tickerMessage: hub.tickerMessage.status(),
-                picture: hub.picture.status(), title: hub.title.status() },
-            regions: hub.regions(), highlights: hub.analytics.list().slice(-50),
+            widgets: Object.fromEntries(Object.entries(hub.controllers)
+                .filter(([k]) => !k.startsWith('teamView/')).map(([k, c]) => [k, versioned(c.status())])),
+            positions, positionRevisions: positionRevisions(hub), layoutRevision: revisionOf(positions),
+            problems: hub.info?.problems.filter((p) => !p.isHidden).map(({ id, letter, name }) => ({ id, letter, name })) || [],
+            presets: {
+                advertisement: hub.advertisement.forDesktop(versioned), tickerMessage: hub.tickerMessage.forDesktop(versioned),
+                picture: hub.picture.forDesktop(versioned), title: hub.title.forDesktop(versioned),
+            },
+            regions: hub.regions(), highlights: highlights(),
         });
     }
     if (['queue', 'statistics', 'ticker', 'fullScreenClock', 'teamLocator', 'overview', 'firstSolve', 'medalCutoff', 'problemFocus'].includes(head)) return single(hub.controllers[head], rest);
@@ -336,7 +464,7 @@ export async function adminApi(hub: LiveHub, store: LiveStore, request: ApiReque
         if (rest[0] === 'regions' && rest.length === 1 && method === 'GET') return json(hub.regions());
         return single(hub.controllers.scoreboard, rest);
     }
-    if (teamViewGroups[head]) {
+    if (Object.hasOwn(teamViewGroups, head)) {
         const positions = teamViewGroups[head];
         const [op] = rest;
         if (positions.includes(op as TeamViewPosition)) return single(hub.teamViews[op as TeamViewPosition], rest.slice(1));

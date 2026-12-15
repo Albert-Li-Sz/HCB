@@ -231,6 +231,22 @@ module.exports = async function desktopTrial(ctx) {
         await request(path + 'live/api/admin/workstation', browser, undefined, 403);
         const panels = await request(path + 'live/api/admin/workstation');
         assert.ok(panels.widgets.queue && panels.positions.SINGLE);
+        const liveApi = path+'live/api/admin/';
+        const catalog = await request(liveApi+'workstation/catalog');
+        assert.ok(Array.isArray(catalog.teams) && Array.isArray(catalog.media));
+        const text = {type:'text',text:'正在直播',part:'short',periodMs:8000};
+        const ticker = liveApi+'tickerMessage/';
+        const savedText = await request(liveApi+'tickerMessage',app,text);
+        const tick = ticker + savedText.response;
+        await request(tick+'/show?enableTicker=1',app,{});
+        const getTicker=async()=> (await request(liveApi+'workstation')).presets.tickerMessage.find(t=>t.id===savedText.response);
+        const onAir = await getTicker();
+        assert.ok(onAir.shown);
+        await request(tick+'/edit',app,{revision:onAir.revision,settings:{...text,text:'赛况'}});
+        await request(tick+'/delete',app,{revision:onAir.revision},400);
+        await request(tick+'/delete',app,{revision:(await getTicker()).revision});
+        assert.equal(await getTicker(),undefined);
+        console.log('OK Hydro desktop live API left short text, on-air edit, stale denial, withdrawal and deletion');
         console.log('OK domain root, two functional Desktop sessions, contest limits, denied Web director');
         async function printer(session, name) {
             const { code } = await request(station, session, { action: 'connect', name, prefixes: 'A' });
@@ -259,6 +275,59 @@ module.exports = async function desktopTrial(ctx) {
         const p1 = await printer(first, '一号机房'),
             p2 = await printer(second, '二号机房');
         assert.notEqual(p1.root, p2.root);
+        const fleet = async () => (await request(station, app)).hosts;
+        const hostOf = async (printer) => (await fleet()).find((h) => printer.root.includes(h.id));
+        const command = ({id,revision}, action, args = {}) => ({action,id,revision,...args});
+        const remote = await hostOf(p2);
+        assert.equal((await request(station, first)).hosts.length,1);
+        assert.ok((await request(station, first)).hosts[0].mine);
+        assert.ok(!JSON.stringify(await fleet()).match(/tokenHash|desktopGrant|pairing/));
+        await request(station, first, command(remote,'remove'),403);
+        await request(p2.root+'heartbeat',p2.auth,{capabilities:['guard-v1'],printers:[{name:'A4',status:'printing',queue:0}]});
+        await request(station,app,command(remote,'remove'),409);
+        await p2.beat();
+        await request(station, app, command(remote,'configure',{name:'西侧二号',paused:true,prefixes:'*'}));
+        await request(station, app, command(remote,'remove'),409);
+        assert.equal((await p2.beat()).preferences.A4.enabled,false);
+        const paused = await hostOf(p2);
+        assert.ok(paused.paused && paused.name==='西侧二号');
+        await request(station, app, command(paused,'configure',{name:remote.name,paused:false,prefixes:'A'}));
+        const disable = command(await hostOf(p2),'printer',{printer:'A4',preference:{kind:'document',enabled:false}});
+        await request(station, first, disable,403);
+        await request(station, app, disable);
+        assert.equal((await p2.beat()).preferences.A4.enabled,false);
+        await request(station, second, command(await hostOf(p2),'printer',{printer:'A4',preference:{kind:'document',enabled:true}}));
+        assert.equal((await p2.beat()).preferences.A4.enabled,true);
+        console.log('OK private host lists, manager pause, remote configuration, stale command refusal');
+        const askTest = async () => request(station, app, command(await hostOf(p2), 'test', { printer: 'A4' }));
+        const pollTests = async () => (await request(p2.root + 'next', p2.auth, { slots: 1, receipts: true })).jobs;
+        await askTest();
+        const [issued] = await pollTests();
+        assert.match(issued.id, /^test-/);
+        assert.equal((await pollTests()).length, 0, 'a print test must not be reissued');
+        const printing = await hostOf(p2);
+        await request(station, app, command(printing, 'remove'), 409);
+        assert.equal(printing.tests[0].state, 'printing');
+        await request(station, app, command(printing, 'cancelTest', { task: issued.id }), 409);
+        await request(station, app, command(printing, 'settleTest', { task: issued.id }), 409);
+        await request(p2.root+'report', p2.auth, { id: issued.id, printer: 'A4', status: 'printed' });
+        assert.equal((await hostOf(p2)).tests.length, 0);
+        await askTest();
+        const pendingTest = await hostOf(p2);
+        assert.equal(pendingTest.tests[0].state, 'queued');
+        const cancelTest = command(pendingTest, 'cancelTest', { task: pendingTest.tests[0].id });
+        await request(station, first, cancelTest, 403);
+        await request(station, app, cancelTest);
+        assert.deepEqual(await pollTests(), []);
+        await askTest();
+        const [lost] = await pollTests();
+        await ctx.db.collection('xcpcio.print.servers').updateOne({ 'tests.id': lost.id },
+            { $set: { 'tests.$.claimedAt': new Date(Date.now() - 180000) } });
+        const uncertain = await hostOf(p2);
+        assert.equal(uncertain.tests[0].state, 'review');
+        await request(station, app, command(uncertain, 'settleTest', { task: lost.id }));
+        assert.deepEqual((await hostOf(p2)).tests, []);
+        console.log('OK queued tests cancellable, dispatched tests block deletion until result or manual review');
         const documents = ctx.db.collection('document');
         const printTask = {
             _id: new tid.constructor(),
@@ -280,6 +349,7 @@ module.exports = async function desktopTrial(ctx) {
         await request(station, second, take, 409);
         const target = (await documents.findOne({ _id: printTask._id })).xcpcioManualServer;
         assert.ok(p1.root.includes(target));
+        await request(station, app, command(await hostOf(p1),'remove'),409);
         await documents.updateOne({ _id: printTask._id }, { $set: { xcpcioGuard: { at: new Date() } } });
         await request(station, second, { ...take, target }, 409);
         await documents.deleteOne({ _id: printTask._id });
@@ -306,13 +376,41 @@ module.exports = async function desktopTrial(ctx) {
         await documents.insertOne(printTask);
         const nextDocs = async () => (await request(p1.root + 'next', p1.auth, { slots: 1 })).jobs;
         assert.equal((await nextDocs()).length, 1, 'ticket-only wildcard swallowed a document');
+        await request(station, app, command(await hostOf(p1),'remove'),409);
         await documents.deleteOne({ _id: printTask._id });
+        // The previous poll populated the routing cache. A seat change must
+        // affect the very next poll even if the old cache's TTL has not expired.
+        await DomainModel.setUserRole('trial', 83, 'default', true);
+        const move = async (seat) => request(venues, browser, {
+            action: 'assign', uid: 83, ...(seat === 'A02' ? { originalUid: 83 } : {}),
+            room: '东楼', seat, revision: (await request(venues, browser)).revision,
+        });
+        await request(station, first, { action: 'area', prefixes: 'A' });
+        await move('B01');
+        await documents.insertOne(printTask);
+        assert.equal((await nextDocs()).length, 0, 'wrong area took a document');
+        await move('A02');
+        assert.equal((await nextDocs()).length, 1, 'new seat is hidden behind the cached routing table');
+        await documents.deleteOne({ _id: printTask._id });
+        await request(station, first, { action: 'area', prefixes: '' });
+        console.log('OK changing the seat takes effect on the very next poll');
         await request(station, second, { action: 'area', prefixes: '*' });
         await request(p2.root + 'heartbeat', p2.auth, { capabilities: ['guard-v1'], printers: [] });
         await documents.insertOne(printTask);
         assert.equal((await nextDocs()).length, 0, 'temporarily missing document printer lost its zone');
         await documents.deleteOne({ _id: printTask._id });
         await p2.beat();
+        await request(station,app,command(await hostOf(p2),'forget',{printer:'A4'}),409);
+        await request(p2.root + 'heartbeat', p2.auth, { capabilities: ['guard-v1'], printers: [] });
+        assert.equal((await hostOf(p2)).printers[0].status,'missing');
+        await request(station,app,command(await hostOf(p2),'forget',{printer:'A4'}));
+        assert.deepEqual((await hostOf(p2)).printers,[]);
+        assert.equal((await p2.beat()).preferences.A4.enabled,false);
+        await request(station,app,command(await hostOf(p2),'printer',{printer:'A4',preference:{kind:'document',enabled:true}}));
+        const ticketHost=async()=>(await fleet()).find(h=>h.id===thermal.id);
+        await request(station,app,command(await ticketHost(),'configure',{paused:true}));
+        assert.ok(!(await request(dispatch)).printers.some(p=>p.server===thermal.id&&p.usable));
+        await request(station,app,command(await ticketHost(),'configure',{paused:false}));
         console.log('OK ticket-only wildcard does not reserve A4 work, missing A4 still reserves its zone');
         const settings = await request(dispatch);
         assert.ok(settings.printers.some((d) => d.server === thermal.id && d.usable));
@@ -350,6 +448,10 @@ module.exports = async function desktopTrial(ctx) {
         await p2.beat();
         await request(venues, browser, { action: 'grant', uid, jobs: [], revision: (await request(venues, browser)).revision });
         await p2.beat(403);
+        await request(station, app, command(await hostOf(p2),'remove'));
+        assert.equal(await hostOf(p2),undefined);
+        await p2.beat(401);
+        console.log('OK assigned and printing jobs protected, idle remote host deleted, old client rejected');
         console.log(
             'OK station isolation, explicit logout stops only that PC, expiry preserves printing, role removal blocks dispatch',
         );
@@ -363,7 +465,6 @@ module.exports = async function desktopTrial(ctx) {
             new Date(Date.now() + 3600000),
             [1],
         );
-        await DomainModel.setUserRole('trial', 83, 'default', true);
         await ContestModel.attend('trial', ongoing, 83);
         const root = '/contest/' + ongoing + '/';
         const oldPC = await cookie(83),
@@ -386,9 +487,18 @@ module.exports = async function desktopTrial(ctx) {
             action: 'venue',
             revision: 0,
             policy: 'manual',
-            seats: '83,西楼,A,A01,127.0.0.1,LAB-01',
+            seats: '',
         });
-        assert.equal((await request(root + 'machine', oldPC)).seat.room, '西楼');
+        await request(root + 'machine', oldPC);
+        const allocation = root+'workstations/seats';
+        const readAllocation = () => request(allocation,app);
+        const assign = async (changes) => {
+            const {revision,seats:[seat]} = await readAllocation();
+            return request(allocation, app, { ...seat,action:'assign',originalUid:seat.uid,revision,...changes });
+        };
+        assert.equal((await readAllocation()).staff,undefined);
+        await request(allocation,helper,undefined,403);
+        await request(allocation,app,{action:'grant',uid:83,jobs:['documents'],revision:1},403);
         const agent = { 'X-HCB-Agent': randomBytes(32).toString('hex') };
         const { code } = await request('/hcb-agent', agent, { action: 'start', tid: String(ongoing) });
         const { nonce } = await request(root + 'agent', oldPC);
@@ -398,6 +508,17 @@ module.exports = async function desktopTrial(ctx) {
         await ctx.db
             .collection('xcpcio.live.capture.config')
             .updateOne({ _id: 'trial/' + ongoing }, { $set: { 'settings.enabled': true } }, { upsert: true });
+        await request(allocation, app, { action: 'assign', uid: 83, room: '西楼', zone: 'A', seat: 'A01',
+            host: 'LAB-01', revision: (await readAllocation()).revision });
+        assert.equal((await request(root + 'machine', oldPC)).seat.room, '西楼');
+        assert.equal((await request('/hcb-agent', agent, { action: 'heartbeat' })).account, 83);
+        assert.equal((await request('/xcpcio-submit/info', agent)).contests[0].tid, String(ongoing));
+        console.log('OK adding a first seat label for an already connected team does not force logout');
+        await assign({host:'PC-NEW',room:'东楼',seat:'A02',login:'manual'});
+        assert.equal((await request('/hcb-agent', agent, { action: 'heartbeat' })).account,83);
+        assert.equal((await request('/xcpcio-submit/info', agent)).contests[0].tid,String(ongoing));
+        assert.equal((await request(root+'machine',oldPC)).seat.seat,'A02');
+        console.log('OK edits to labels and equivalent policy keep Agent and Submit active');
         const { ticket: windowTicket } = await request('/hcb-agent', agent, { action: 'window', tid: String(ongoing) });
         assert.match(windowTicket, /^[a-f0-9]{64}$/);
         const consume = { ticket: windowTicket };
@@ -444,9 +565,43 @@ module.exports = async function desktopTrial(ctx) {
         assert.equal(auto.team, 83);
         assert.equal((await request('/xcpcio-submit/info', ipHeader)).contests[0].tid, String(ongoing));
         await request('/xcpcio-submit/info', { ...ipHeader, ...spare }, undefined, 403);
+        await assign({login:'manual'});
+        assert.equal((await readAllocation()).policy,'ip');
+        await request('/xcpcio-submit/info',ipHeader,undefined,403);
+        const revoked = await request(root+'machine',spare);
+        assert.ok(revoked.old.revoked);
+        await request(root+'machine',spare,{nonce:revoked.nonce,revision:revoked.old.revision});
+        const agent2 = { 'X-HCB-Agent': randomBytes(32).toString('hex') };
+        const grant2 = await request('/hcb-agent',agent2,{action:'start',tid:String(ongoing)});
+        const confirm2 = await request(root+'agent',spare);
+        await request(root+'agent',spare,{nonce:confirm2.nonce,code:grant2.code});
+        assert.equal((await request('/hcb-agent',agent2,{action:'heartbeat'})).account,83);
+        await assign({login:''});
+        await request('/hcb-agent',agent2,{action:'heartbeat'},403);
+        await request('/xcpcio-submit/info',agent2,undefined,403);
+        await request('/xcpcio-submit/info',ipHeader,undefined,403);
+        const rebind = await request(root+'machine',spare);
+        assert.ok(rebind.old.revoked);
+        await request(root+'machine',spare,{nonce:rebind.nonce,revision:rebind.old.revision});
+        assert.equal((await request('/xcpcio-submit/info',ipHeader)).contests[0].tid,String(ongoing));
+        console.log('OK per-seat login change disconnects the old browser, Agent and Submit until confirmation');
         await configureSeat('mixed', '127.0.0.1');
         assert.equal((await request(root + 'machine', {})).team, 83);
         console.log('OK IP-only, manual and mixed login, one-time seat code and scoped IP Submit');
+        await ContestModel.attend('trial',ongoing,uid);
+        await request(allocation,app,{action:'policy',policy:'manual',revision:(await readAllocation()).revision});
+        await assign({uid,login:'ip'});
+        const transferred = await request(root+'machine',helper);
+        assert.equal(transferred.team,uid);
+        assert.ok(transferred.old.revoked);
+        await request('/xcpcio-submit/info',ipHeader,undefined,403);
+        await request(root+'machine',helper,{nonce:transferred.nonce,revision:transferred.old.revision});
+        assert.equal((await request('/xcpcio-submit/info',ipHeader)).contests[0].tid,String(ongoing));
+        const assigned=await readAllocation();
+        await request(allocation,app,{action:'unassign',originalUid:uid,revision:assigned.revision});
+        await request('/xcpcio-submit/info',ipHeader,undefined,403);
+        assert.ok((await request(root+'machine',spare)).old.revoked);
+        console.log('OK assigning a different account waits for new confirmation and removal revokes both users');
         console.log('OK browser + HCB Agent, Submit authorization, seat ownership and explicit transfer revoking old credentials');
 
         for (const route of [
@@ -520,12 +675,20 @@ module.exports = async function desktopTrial(ctx) {
         await setScreen({ action: 'claim', code: pairDisplay.code, name: '礼堂', type: 'scoreboard' });
         const screen = (await request(screenApi)).devices.find((row) => row.name === '礼堂');
         const old = { type: screen.type, boardId: null };
+        const initialSettings={...old,name:screen.name,scale:screen.scale};
+        await setScreen({action:'edit',id:screen.id,previous:initialSettings,name:'礼堂主屏',scale:1.2});
+        await setScreen({action:'delete',id:screen.id,previous:initialSettings},409);
+        assert.equal((await request(screenApi)).devices.find(row=>row.id===screen.id).scale,1.2);
         await setScreen({ action: 'edit', id: screen.id, previous: old, type: 'resolver', boardId: null });
         await setScreen({ action: 'delete', id: screen.id, previous: old }, 409);
         await request(path + 'screens', app, { operation: 'bind_resolver', sessionId: id });
         await request(session + '/delete', helperDesk, { revision: next.playback.revision }, 409);
         const bound = async () => JSON.parse((await request(path + 'screens')).runtimeJson).config.items.resolver.sessionId;
         assert.equal(await bound(), id);
+        const beforeRename = (await request(session + '/playback?desktop=1', actor)).playback.revision;
+        await request(session + '/rename',app,{revision:beforeRename,label:'晚场彩排'});
+        assert.equal((await request(path+'resolver/sessions')).sessions.find(x=>x.id===id).label,'晚场彩排');
+        await request(session + '/rename',app,{revision:beforeRename,label:'旧名称'},409);
         const currentRevision = (await request(session + '/playback?desktop=1', actor)).playback.revision;
         assert.equal((await request(session + '/delete', helperDesk, { revision: currentRevision })).deleted, true);
         assert.equal(await bound(), '');
@@ -542,6 +705,16 @@ module.exports = async function desktopTrial(ctx) {
         });
         const messages = await request(path + 'clarification-desk/data');
         assert.ok(messages.announcements.some((m) => m.text === '**测试通知**\n\n- 请核对题目'));
+        const announcement=messages.announcements.find(m=>m.text.startsWith('**测试通知**'));
+        const updateNotice = (action,previous,status=200)=>request(path+'clarification-desk/data',app,{
+            payload:JSON.stringify({action,id:announcement.id,previous,text:'**更正**'}),
+        },status);
+        await updateNotice('announcement-edit',announcement.text);
+        await updateNotice('announcement-remove',announcement.text,409);
+        assert.equal((await request(path+'clarification-desk/data')).announcements.find(m=>m.id===announcement.id).text,'**更正**');
+        await updateNotice('announcement-remove','**更正**');
+        assert.ok(!(await request(path+'clarification-desk/data')).announcements.some(m=>m.id===announcement.id));
+        console.log('OK contest announcement corrected and withdrawn, stale withdrawal rejected');
         const { ticket } = await request(device, app, { action: 'lens', contest: String(tid) });
         assert.equal((await request(picture, {}, { ticket })).contest, String(tid));
         await request(picture, {}, { ticket }, 403);

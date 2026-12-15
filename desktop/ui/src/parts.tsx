@@ -96,7 +96,7 @@ export function MessageEditor(p: {
   submit: () => void
   disabled: boolean
 }) {
-  const notice = () => p.id === 'notice'
+  const notice = () => p.id === 'notice' || p.id === 'correction'
   const prompt = () => (notice() ? '公告内容 · 全场可见' : '私下回复 · 仅此队可见')
   return (
     <View style={{ padding: 14, gap: 10 }}>
@@ -138,7 +138,7 @@ export function MessageEditor(p: {
           id={p.id + '-send'}
           primary
           disabled={p.disabled || !p.value.trim() || p.value.length > 2000}
-          label={notice() ? '发布公告' : '发送回复'}
+          label={p.id === 'correction' ? '保存更正' : notice() ? '发布公告' : '发送回复'}
           press={p.submit}
         />
       </View>
@@ -264,6 +264,7 @@ export function Pick(p: {
           {(v) => (
             <Line title={v().name}>
               <Btn
+                id={p.id + '-' + v().id}
                 label={v().id === p.value ? '已选中' : '选择'}
                 press={() => {
                   open.set(false)

@@ -74,12 +74,17 @@ export const problemFocusSettings = (value: unknown) => ({ problemId: text(objec
 
 export const clockSettings = (value: unknown) => {
     const input = object(value);
-    const timeZone = optionalText(input, 'timeZone', 64);
-    return {
-        clockType: choice(input, 'clockType', clockTypes, 'standard'),
-        showSeconds: bool(input, 'showSeconds', true),
-        timeZone: timeZone?.trim() ? timeZone.trim() : null,
-    };
+    const clockType = choice(input, 'clockType', clockTypes, 'standard');
+    const timeZone = optionalText(input, 'timeZone', 64)?.trim() || null;
+    // The overlay also accepts Luxon fixed-offset zones, e.g. UTC+8.
+    if (clockType === 'global' && timeZone && !/^(?:local|system|utc[+-](?:[01]?\d|2[0-3])(?::?[0-5]\d)?)$/i.test(timeZone)) {
+        try {
+            new Intl.DateTimeFormat('en', { timeZone });
+        } catch {
+            throw new ApiActionError('时区无效，请填写 Asia/Shanghai、UTC+8 或留空');
+        }
+    }
+    return { clockType, showSeconds: bool(input, 'showSeconds', true), timeZone };
 };
 
 /** 赛况总览: which panels show, how many teams the ranking lists, and the language of its labels. */
@@ -162,7 +167,11 @@ export const tickerMessageSettings = (value: unknown) => {
     case 'text': return { type, ...base, text: text(input, 'text', undefined, 2000) };
     case 'image': return { type, ...base, path: text(input, 'path', undefined, 2000) };
     case 'clock': return { type, ...base, ...clockSettings(input) };
-    case 'scoreboard': return { type, ...base, from: int(input, 'from', undefined, 1), to: int(input, 'to', undefined, 1) };
+    case 'scoreboard': {
+        const from = int(input, 'from', undefined, 1), to = int(input, 'to', undefined, 1);
+        if (from > to || from !== input.from || to !== input.to) throw new ApiActionError('请输入有效的起止名次');
+        return { type, ...base, from, to };
+    }
     default: return { type, ...base };
     }
 };

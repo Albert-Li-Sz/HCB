@@ -1,6 +1,6 @@
 import { deskGrant, markDesk, permissions, requiredJobs, venueKey, type Venue } from './workstations';
 import { ObjectId } from 'hydrooj';
-import { ContestModel, type Context, ForbiddenError, Handler, PRIV, UserModel, ValidationError } from 'hydrooj';
+import { ContestModel, type Context, ForbiddenError, Handler, PERM, PRIV, UserModel, ValidationError } from 'hydrooj';
 import {
     allowedGrant,
     desktopCode,
@@ -94,7 +94,10 @@ export function applyDesktop(ctx: Context) {
             if (!route || !user) return [];
             const doc =
                 user.role === 'root' ? null : await venues.findOne({ _id: venueKey(domain, route[1]) }, { projection: { staff: 1 } });
-            const roles = permissions(doc, user._id, user.role);
+            const canManage = user.role === 'root' || user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            const checkOwner = /^(?:control\/data|station|presence|workstations|balloons\/dispatch)(?:\/|$)/.test(route[2]);
+            const contest = !canManage && checkOwner && await ContestModel.get(domain, new ObjectId(route[1]));
+            const roles = permissions(doc, user._id, user.role, canManage || !!(contest && user.own(contest)));
             const needed = requiredJobs(route[2], method, h.request.body?.operation);
             return roles.some((role) => needed.includes(role)) ? roles : [];
         };
@@ -243,7 +246,8 @@ export function applyDesktop(ctx: Context) {
                 ? []
                 : await venues.find({ domain, 'staff.uid': uid }, { projection: { tid: 1, staff: 1 } }).toArray();
             const byId = new Map(assigned.map((v) => [v.tid, v]));
-            const access = root ? {} : { docId: { $in: assigned.map((v) => new ObjectId(v.tid)) } };
+            const manager = root || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            const access = manager ? {} : { $or: [{ owner: uid }, { docId: { $in: assigned.map((v) => new ObjectId(v.tid)) } }] };
             const list = await ContestModel.getMulti(this.domain._id, { rule: 'acm', ...access })
                 .sort({ beginAt: -1, docId: -1 })
                 .skip(50 * (page - 1))
@@ -257,7 +261,8 @@ export function applyDesktop(ctx: Context) {
                     .slice(0, 50)
                     .map((t) => ({
                         id: String(t.docId),
-                        jobs: permissions(byId.get(String(t.docId)) ?? null, uid, this.user.role),
+                        manager: manager || this.user.own(t),
+                        jobs: permissions(byId.get(String(t.docId)) ?? null, uid, this.user.role, manager || this.user.own(t)),
                         title: t.title,
                         beginAt: t.beginAt,
                         endAt: t.endAt,

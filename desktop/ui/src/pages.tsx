@@ -29,6 +29,7 @@ import { mod } from './dialogs'
 import { clock, payload, rows, type Desk, type RecordData } from './workspace'
 import { Ranking, Rolling } from './ranking'
 import { ScreenDesk, Broadcast, Media } from './output'
+import { Seats } from './seats'
 import { Operations, Service } from './operations'
 
 export function Welcome(props: Props) {
@@ -329,7 +330,7 @@ const shortcuts: [Page, string, string][] = [
 ]
 const targets: Record<string, Page> = {
   参赛名单: 'presence',
-  机位分配: 'presence',
+  机位分配: 'seats',
   评测机: 'monitor',
   大屏: 'screens',
   采集设备: 'watch',
@@ -710,6 +711,9 @@ export function NativePage(props: Props) {
           </If>
           <If when={['watch', 'patrol', 'replay', 'reactions'].includes(p())}>
             <Media s={s} />
+          </If>
+          <If when={p() === 'seats'}>
+            <Seats s={s} />
           </If>
           <If when={['balloons', 'presence', 'monitor', 'desk', 'jury'].includes(p())}>
             <Operations s={s} />

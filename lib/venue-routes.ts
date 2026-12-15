@@ -13,7 +13,7 @@ import {
     type ConnectionHandler,
 } from 'hydrooj';
 import { desktopCode, desktopId, desktopSecret, isSecret } from './desktop-access';
-import { autoAccount, emptyVenue, importSeats, jobs, roleList, venueKey, type Venue } from './workstations';
+import { autoAccount, emptyVenue, editSeats, seatChanges, loginPolicy, jobs, roleList, venueKey, type Venue } from './workstations';
 import { resolverCodeBase } from './resolver-data';
 import { normalizeIp, validIp } from './onsite';
 import { enabled } from './contest-features';
@@ -202,7 +202,7 @@ export function applyVenue(ctx: Context) {
             return;
         }
         if (h.user._id && (h.user.own(t) || h.user.hasPerm(PERM.PERM_EDIT_CONTEST))) return;
-        const venue = await loginVenue(ctx, venueKey(domain, tid), h.request.ip, section === 'machine' ? h.user._id : undefined)
+        const venue = await loginVenue(ctx, venueKey(domain, tid), h.request.ip, h.user._id)
             ?? emptyVenue(domain, tid);
         const auto = autoAccount(venue, h.request.ip, h.user._id);
         let needsCode = false;
@@ -221,7 +221,7 @@ export function applyVenue(ctx: Context) {
             autoTeam = await teamOf(t, auto);
             if (!autoTeam) throw new ForbiddenError('机位未绑定有效参赛账号');
             h.user = await user.private();
-        } else if (venue.policy === 'ip') {
+        } else if (loginPolicy(venue, h.request.ip, h.user._id) === 'ip') {
             // An unassigned spare PC can only change its IP after an authenticated
             // contestant supplies the one-use code issued for that exact account.
             if (
@@ -229,7 +229,7 @@ export function applyVenue(ctx: Context) {
                 !h.user._id ||
                 session(h).ipLoggedIn ||
                 session(h).sudoUid ||
-                !venue.seats.some((s) => s.uid === h.user._id) ||
+                !venue.seats.some((s) => s.uid === h.user._id && (s.login || venue.policy) === 'ip') ||
                 !validIp(normalizeIp(h.request.ip))
             )
                 throw new ForbiddenError('当前 IP 未匹配机位。请登录后从机位确认入口输入工作人员提供的机位码。');
@@ -272,7 +272,7 @@ export function applyVenue(ctx: Context) {
             const seat = (await read(t.domainId, String(t.docId))).seats.find((s) => s.uid === this.user._id);
             this.response.body = {
                 tdoc: t,
-                old: old && { ip: old.ip, revision: old.revision },
+                old: old && { ip: old.ip, revision: old.revision, revoked: !old.device },
                 team,
                 nonce,
                 account: this.user.uname,
@@ -303,7 +303,7 @@ export function applyVenue(ctx: Context) {
             if (state.needsCode) {
                 const fresh = await read(t.domainId, String(t.docId));
                 const ip = normalizeIp(this.request.ip);
-                if (fresh.policy !== 'ip' || fresh.seats.some((s) => s.ip === ip)) throw conflict();
+                if ((fresh.seats.find((s) => s.uid === this.user._id)?.login || fresh.policy) !== 'ip' || fresh.seats.some((s) => s.ip === ip)) throw conflict();
                 const updated = await venues.updateOne(
                     {
                         _id: fresh._id,
@@ -323,24 +323,80 @@ export function applyVenue(ctx: Context) {
             this.response.redirect = base(t.domainId, String(t.docId)) + '/problems';
         }
     }
+    async function invalidateSeats(t: Tdoc, doc: Venue, next: Venue) {
+        const { affected, reassigned } = seatChanges(doc.seats, next.seats, doc.policy, next.policy);
+        if (doc.policy !== next.policy) {
+            // A manually logged-in team may not yet have an entry in the seating chart.
+            const known = new Set([...doc.seats, ...next.seats].map(s => s.uid));
+            const active = await machines.find({ key: doc._id, device: { $ne: '' } }, { projection: {uid: 1} }).toArray();
+            for (const m of active) if (!known.has(m.uid)) affected.push(m.uid);
+        }
+        if (!affected.length) return;
+        const teams = new Map(affected.map((uid) => [uid, uid]));
+        if (t.allowTeam) {
+            const members = await ContestModel.getMultiStatus(doc.domain, { docId: t.docId, attend: { $gt: 0 }, members: { $in: affected } })
+                .project({ uid: 1, members: 1 }).toArray();
+            for (const m of members) for (const uid of m.members || []) if (teams.has(uid)) teams.set(uid, m.uid);
+        }
+        const key = doc._id, updatedAt = new Date();
+        const filter = { $or: [{ uid: { $in: affected } }, { team: { $in: [...new Set(teams.values())] } }] };
+        // A missing row would permit automatic first login. Keep a revoked revision
+        // so both browsers and Agent must go through a fresh machine confirmation.
+        await machines.updateMany({ key, ...filter }, {
+            $inc: { revision: 1 }, $set: { device: '', updatedAt }, $unset: { host: '', agentSeen: '' },
+        });
+        if (reassigned.length) await machines.bulkWrite(reassigned.map(({ uid, ip }) => {
+            const team = teams.get(uid)!;
+            return { updateOne: {
+                filter: { _id: machineKey(key, team) },
+                update: { $setOnInsert: { key, uid, ip, team, revision: 1, device: '', updatedAt } },
+                upsert: true,
+            } };
+        }));
+        await Promise.all([
+            agents.deleteMany({ domain: doc.domain, tid: doc.tid, ...filter }),
+            codes.deleteMany({ key, uid: { $in: affected } }),
+        ]);
+    }
     class VenueHandler extends Handler {
+        contest!: Tdoc;
+        canGrant = false;
+        seatsOnly = false;
+        async onerror(error: Parameters<Handler['onerror']>[0]) {
+            // Hydro formats field placeholders in its HTML error page. These two
+            // JSON clients need the actual explanation supplied by the editor.
+            if (error instanceof ValidationError && this.request.method.toLowerCase() === 'post') {
+                const [field, reason] = error.params;
+                this.response.status = error.code;
+                this.response.body = { error: typeof reason === 'string' ? reason : '请核对操作和输入内容', field };
+                return;
+            }
+            return super.onerror(error);
+        }
         async prepare() {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (this.user.role !== 'root') this.checkPerm(PERM.PERM_EDIT_CONTEST);
             const tid = String(this.request.params.tid);
-            if (!idFormat.test(tid) || (await ContestModel.get(this.domain._id, new ObjectId(tid)))?.rule !== 'acm')
-                throw new ForbiddenError('比赛不存在');
+            const contest = idFormat.test(tid) && await ContestModel.get(this.domain._id, new ObjectId(tid));
+            if (!contest || contest.rule !== 'acm') throw new ForbiddenError('比赛不存在');
+            this.contest = contest;
+            this.canGrant = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            if (!this.canGrant && !this.user.own(contest)) throw new ForbiddenError('仅比赛管理员可以分配机位');
+            this.seatsOnly = this.request.path.endsWith('/seats');
             this.response.addHeader('Cache-Control', 'private, no-store');
         }
         async get() {
             const tid = String(this.request.params.tid),
                 domain = this.domain._id;
-            if (!this.request.path.endsWith('/data')) {
+            if (!this.seatsOnly && !this.request.path.endsWith('/data')) {
                 this.response.template = 'hcb_venue.html';
                 this.response.body = { codeBase: resolverCodeBase(pkg.version), base: base(domain, tid) };
                 return;
             }
             const doc = await read(domain, tid);
+            if (this.seatsOnly || !this.canGrant) {
+                this.response.body = { policy: doc.policy, revision: doc.revision, seats: doc.seats, canGrant: false };
+                return;
+            }
             const users = await UserModel.getList(
                 domain,
                 doc.staff.map((r) => r.uid),
@@ -360,9 +416,8 @@ export function applyVenue(ctx: Context) {
             const uid = Number(input.uid);
             const next: Venue = { ...doc, revision: doc.revision + 1, updatedAt: new Date(), updatedBy: this.user._id };
             if (input.action === 'grant') {
+                if (!this.canGrant || this.seatsOnly) throw new ForbiddenError('无权管理工作站岗位');
                 const actor = Number.isSafeInteger(uid) && uid > 1 && (await UserModel.getById(domain, uid));
-                if (!actor || !actor.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'guest')
-                    throw new ValidationError('uid', '请输入有效域用户 UID');
                 let roles: ReturnType<typeof roleList>;
                 try {
                     roles = roleList(input.jobs);
@@ -370,22 +425,28 @@ export function applyVenue(ctx: Context) {
                     throw new ValidationError('jobs', '请核对所选岗位');
                 }
                 next.staff = doc.staff.filter((row) => row.uid !== uid);
-                if (roles.length) next.staff.push({ uid, jobs: roles });
-            } else if (input.action === 'venue') {
-                if (!['ip', 'manual', 'mixed'].includes(input.policy)) throw new ValidationError('policy');
-                next.policy = input.policy;
+                if (roles.length) {
+                    if (!actor || !actor.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'guest')
+                        throw new ValidationError('uid', '请输入有效域用户 UID');
+                    next.staff.push({ uid, jobs: roles });
+                }
+            } else if (['policy', 'assign', 'unassign', 'venue'].includes(input.action)) {
+                if (this.seatsOnly && input.action === 'venue') throw new ForbiddenError('请在网页批量导入');
                 try {
-                    next.seats = importSeats(input.seats);
+                    Object.assign(next, editSeats(doc, input));
+                    next.hasLoginOverrides = next.seats.some((s) => !!s.login && s.login !== next.policy);
                 } catch (e) {
                     throw new ValidationError('seats', (e as Error).message);
                 }
-                if (
-                    next.policy === 'ip' &&
-                    (!next.seats.length ||
-                        next.seats.some((s) => !s.ip) ||
-                        new Set(next.seats.map((s) => s.ip)).size !== next.seats.length)
-                )
-                    throw new ValidationError('seats', '仅 IP 模式要求每台电脑有唯一 IP');
+                if (input.action === 'assign') {
+                    const actor = await UserModel.getById(domain, uid);
+                    if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'guest')
+                        throw new ValidationError('uid', '请输入有效的参赛账号 UID');
+                    const selected = next.seats.find(s => s.uid === uid)!;
+                    if ((selected.login || next.policy) !== 'manual' && selected.ip && (actor.own(this.contest) || actor.role === 'root'
+                        || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM)))
+                        throw new ValidationError('uid', '不能为管理账号绑定 IP 自动登录');
+                }
             } else if (input.action === 'code' && doc.seats.some((s) => s.uid === uid)) {
                 const code = desktopCode();
                 await codes.insertOne({ _id: desktopId(code), uid, key: doc._id, expires: new Date(Date.now() + 600000) });
@@ -399,12 +460,15 @@ export function applyVenue(ctx: Context) {
                     throw e;
                 });
             if (!result.matchedCount && !result.upsertedCount) throw new ValidationError('revision', '设置已变更，请刷新后重试');
+            if (next.seats !== doc.seats) ctx.broadcast('hcb/seats-changed', doc._id);
+            if (next.seats !== doc.seats || next.policy !== doc.policy) await invalidateSeats(this.contest, doc, next);
             this.response.body = { ok: true };
         }
     }
     ctx.i18n.load('zh', { contest_hcb_venue: '工作站与机位', hcb_machine: '本场机位', hcb_agent_access: '授权 HCB Agent' });
     ctx.i18n.load('en', { contest_hcb_venue: 'Workstations and seats', hcb_machine: 'Contest seat', hcb_agent_access: 'Authorize HCB Agent' });
     ctx.Route('hcb_venue', '/contest/:tid/workstations', VenueHandler);
+    ctx.Route('hcb_venue_seats', '/contest/:tid/workstations/seats', VenueHandler);
     ctx.Route('hcb_venue_data', '/contest/:tid/workstations/data', VenueHandler);
     ctx.Route('hcb_machine', '/contest/:tid/machine', MachinePage);
 

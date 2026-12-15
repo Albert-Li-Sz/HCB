@@ -36,6 +36,45 @@ func TestSiteAndScope(t *testing.T) {
 	}
 }
 
+func TestRetryAuthorizationAfterUnavailableSite(t *testing.T) {
+	attempts := 0
+	proofs := make(map[string]bool)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		proof := r.Header.Get("X-HCB-Desktop")
+		if len(proof) != 64 || proofs[proof] {
+			t.Error("each pairing attempt should have a fresh identity")
+		}
+		proofs[proof] = true
+		switch attempts {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			fmt.Fprint(w, "<p>site offline</p>")
+		case 3:
+			fmt.Fprint(w, `{"code":"invalid"}`)
+		case 4:
+			fmt.Fprint(w, `{"code":"12345678"}`)
+		default:
+			fmt.Fprint(w, `{"code":"12345678","expires":2000000000000}`)
+		}
+	}))
+	defer s.Close()
+	c := &client{http: s.Client()}
+	start := func() response { return c.run(context.Background(), "start", input{Site: s.URL, Domain: "school"}) }
+	for i := 0; i < 4; i++ {
+		if r := start(); r.Error == "" || c.secret != "" || c.base != "" {
+			t.Fatalf("failed attempt %d kept a connection or was accepted", i+1)
+		}
+	}
+	if r := start(); r.Error != "" || c.secret == "" || c.base == "" {
+		t.Fatal("could not retry login after recovery")
+	}
+	if r := start(); r.Code != 400 || c.secret == "" {
+		t.Fatal("duplicate start must leave a real session alone")
+	}
+}
+
 func TestPrivatePipeAndExports(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -3,19 +3,19 @@
 {% block content %}
 <div class="row"><div class="medium-8 medium-centered columns">
 <section class="section visible">
-  <div class="section__header"><h1 class="section__title">{% if agent %}授权 HCB Agent{% elif old %}确认更换参赛电脑{% else %}本场机位{% endif %}</h1></div>
+  <div class="section__header"><h1 class="section__title">{% if agent %}授权 HCB Agent{% elif old.revoked %}重新确认参赛机位{% elif old %}确认更换参赛电脑{% else %}本场机位{% endif %}</h1></div>
   <div class="section__body typo">
     <h3>{{ tdoc.title }}</h3>
     <p>{{ account }} · 队伍 {{ team }} {% if seat %} · {{ seat.room }} {{ seat.zone }} {{ seat.seat }}{% endif %}</p>
-    <p>{% if old %}当前电脑 {{ old.ip }} → {% endif %}本机 {{ ip }}</p>
-    {% if old %}<blockquote>接替后，旧电脑将无法继续交题、申请打印或发送新画面。比赛计时和已有提交保留。</blockquote>{% endif %}
+    <p>{% if old and not old.revoked %}当前电脑 {{ old.ip }} → {% endif %}本机 {{ ip }}</p>
+    {% if old.revoked %}<blockquote>管理员已调整机位，原电脑和 Submit 授权已失效。请核对队伍与座位后重新确认，并重新授权 Agent。</blockquote>{% elif old %}<blockquote>接替后，旧电脑将无法继续交题、申请打印或发送新画面。比赛计时和已有提交保留。</blockquote>{% endif %}
     <form method="post">
       <input type="hidden" name="nonce" value="{{ nonce }}">
       <input type="hidden" name="revision" value="{{ old.revision if old else 0 }}">
       {% if agent %}<p>请核对本机终端显示的授权码。本场提交、打印和查询将使用此账号。启动画面采集时仍需单独确认。</p>{% endif %}
       <label>{% if agent %}本机 Agent 授权码{% elif needsCode %}输入机位码，将本场账号的 IP 更新为本机地址{% else %}机位码（工作人员提供，正常换机可留空）{% endif %}
       <input class="textbox" name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" {% if agent or needsCode %}required{% endif %}></label>
-      <button type="submit" class="button primary">{% if agent %}授权本机{% elif old %}确认接替{% else %}确认机位{% endif %}</button>
+      <button type="submit" class="button primary">{% if agent %}授权本机{% elif old.revoked %}重新确认机位{% elif old %}确认接替{% else %}确认机位{% endif %}</button>
       <a class="button" href="{{ contest }}/problems">取消</a>
     </form>
   </div>

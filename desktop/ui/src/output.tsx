@@ -1,4 +1,5 @@
 import { cleanup, Clipboard, computed, effect, signal, Text, View, WebView } from 'nsh'
+import { configurable, Highlights, Materials, TeamMixer, WidgetSettings } from './director'
 import { displays, Window } from 'nsh/desktop'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Pager, Pick, Stats, Table, type Props } from './parts'
@@ -105,10 +106,39 @@ export function ScreenDesk(props: Props) {
     type: kind(),
     boardId: !supportsBoard(kind()) || board() === 'follow' ? null : board(),
   })
-  const previous = (screen: RecordData) => ({ type: screen.type, boardId: screen.boardId ?? null })
+  const screenLabel = signal(''),
+    scale = signal('100'),
+    original = signal<RecordData>({})
+  const previous = (screen: RecordData) => ({
+    name: screen.name,
+    scale: screen.scale,
+    type: screen.type,
+    boardId: screen.boardId ?? null,
+  })
   const boardLabel = (screen: RecordData) =>
     boardChoices().find((b) => b.id === (screen.boardId || 'follow'))?.name || '原分榜已删除'
   const panel = signal('')
+  function editScreen(m: RecordData) {
+    original.set(previous(m))
+    screenLabel.set(m.name)
+    scale.set(String(Math.round((m.scale ?? 1) * 100)))
+    panel.set(panel() === m.id ? '' : m.id)
+  }
+  function saveScreen(m: RecordData) {
+    const label = screenLabel().trim(),
+      size = Number(scale())
+    if (!label || label.length > 80 || !Number.isInteger(size) || size < 60 || size > 200) {
+      s.say('请填写 1 至 80 字的名称，缩放比例为 60 到 200 的整数')
+      return
+    }
+    const body = { action: 'edit', id: m.id, name: label, scale: size / 100, previous: original() }
+    const apply = () =>
+      void send(body, '已更新大屏设置').then((ok) => {
+        if (ok) panel.set('')
+      })
+    if (size / 100 !== (m.scale ?? 1)) d.question('调整大屏缩放', m.name + ' 将按 ' + size + '% 输出。', apply)
+    else apply()
+  }
   function change(screen: RecordData, type: string, boardId: string | null) {
     const next = { type, boardId }
     const label = v().labels?.[type] || type
@@ -249,7 +279,7 @@ export function ScreenDesk(props: Props) {
                   id={'screen-source-' + m().id}
                   label={panel() === m().id ? '收起' : '切换画面'}
                   primary={panel() !== m().id}
-                  press={() => panel.set(panel() === m().id ? '' : m().id)}
+                  press={() => editScreen(m())}
                 />
                 <Btn
                   label="识别"
@@ -271,6 +301,28 @@ export function ScreenDesk(props: Props) {
               </Line>
               <If when={panel() === m().id}>
                 <View class="bg-muted" style={{ gap: 10, padding: 12 }}>
+                  <View style={row}>
+                    <Field
+                      id={'screen-rename-' + m().id}
+                      hint="大屏名称"
+                      value={screenLabel()}
+                      set={(v) => screenLabel.set(v)}
+                    />
+                    <Small>缩放 %</Small>
+                    <Field
+                      id={'screen-scale-' + m().id}
+                      width={64}
+                      hint="100"
+                      value={scale()}
+                      set={(v) => scale.set(v)}
+                    />
+                    <Btn
+                      id={'save-screen-' + m().id}
+                      label="保存设置"
+                      disabled={d.busy()}
+                      press={() => saveScreen(m())}
+                    />
+                  </View>
                   <H2>{m().name + ' · 输出画面'}</H2>
                   <View style={{ ...row, flexWrap: 'wrap' }}>
                     <Each of={options()} key={(opt) => opt.id}>
@@ -362,6 +414,7 @@ export function Broadcast(props: Props) {
     ['splitScreen/BOTTOM_RIGHT', '四分屏 · 右下'],
   ].map(([id, name]) => ({ id, name }))
   const onAirOnly = signal(false)
+  const settings = signal<RecordData | null>(null)
   const livePositions = computed(() => positions.filter((p) => v().positions?.[p.id.split('/')[1]]?.shown))
   const shown = computed(() => rows(v().widgets).filter((w) => w.shown))
   const pairs = computed(() => {
@@ -374,39 +427,13 @@ export function Broadcast(props: Props) {
     { id: 'timeline', name: '曲线时间线' },
     { id: 'none', name: '不展示' },
   ]
-  const selected = signal('teamView/SINGLE'),
-    content = signal(''),
-    ttl = signal('30'),
-    kind = signal('tickerMessage')
-  const types = [
-    { id: 'tickerMessage', name: '滚动字幕' },
-    { id: 'advertisement', name: '公告卡片' },
-    { id: 'picture', name: '赞助图片' },
-    { id: 'title', name: '标题模板' },
-  ]
+  const selected = signal('teamView/SINGLE')
   const src = () => picture(d, v().overlay)
   const positionName = () => positions.find((p) => p.id === selected())?.name || ''
-  const putMessage = (show: boolean) => {
-    const text = content().trim(),
-      seconds = Number(ttl())
-    if (!text || !Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
-      s.say('请填写内容和 1 到 3600 秒的显示时长')
-      return
-    }
-    const body =
-      kind() === 'picture'
-        ? { url: text }
-        : kind() === 'title'
-          ? { preset: text, data: {} }
-          : kind() === 'tickerMessage'
-            ? { type: 'text', part: 'long', periodMs: seconds * 1000, text }
-            : { text }
-    const url = 'live/api/admin/' + kind() + (show ? '/create_and_show_with_ttl?ttl=' + seconds * 1000 : '')
-    const run = () => void d.act(url, body, show ? '已提交限时上屏' : '已保存预设')
-    if (show) d.question('限时上屏 ' + seconds + ' 秒', text, run)
-    else run()
-  }
+  const positionRevision = (id: string) => v().positionRevisions?.[id.split('/')[1]]
   function onAir(device: RecordData, stream: string) {
+    const position = selected()
+    const revision = positionRevision(position)
     d.question(
       '切换直播画面',
       positionName() +
@@ -417,8 +444,9 @@ export function Broadcast(props: Props) {
         ' 将进入当前直播输出。',
       () =>
         void d.act(
-          'live/api/admin/' + selected() + '/show_with_settings',
+          'live/api/admin/' + position + '/show_with_settings',
           {
+            revision,
             teamId: device.teamId,
             mediaTypes: [stream === 'screen' ? 'screen' : 'camera'],
             bottomBar: selected() === 'teamView/SINGLE' ? lowerBar() : 'none',
@@ -427,26 +455,29 @@ export function Broadcast(props: Props) {
         ),
     )
   }
-  const toggle = (w: RecordData) =>
+  function toggle(w: RecordData) {
+    const revision = w.revision ?? positionRevision(w.id)
+    const path = 'live/api/admin/' + w.id + (w.shown ? '/hide' : '/show')
     d.question(
       (w.shown ? '撤下' : '上屏') + w.name,
       '会同步到本场所有已连接的 OBS 浏览器源。',
-      () => void d.act('live/api/admin/' + w.id + (w.shown ? '/hide' : '/show'), {}, '导播指令已提交'),
+      () => void d.act(path, { revision }, '导播指令已提交'),
     )
+  }
+  function hidePosition() {
+    const id = selected()
+    const revision = positionRevision(id)
+    d.question(
+      '撤下当前位置',
+      '将隐藏 ' + positionName() + ' 的输出。',
+      () => void d.act('live/api/admin/' + id + '/hide', { revision }, '已撤下'),
+    )
+  }
   return (
     <View style={{ gap: 14 }}>
       <If when={s.area() === 'broadcast'}>
         <Head title="视频源" hint="仅向导播开放比赛已授权的画面。切换后请在导播台核对输出。">
-          <Btn
-            label="撤下当前位置"
-            press={() =>
-              d.question(
-                '撤下当前位置',
-                '将隐藏 ' + positionName() + ' 的输出。',
-                () => void d.act('live/api/admin/' + selected() + '/hide', {}, '已撤下'),
-              )
-            }
-          />
+          <Btn label="撤下当前位置" disabled={d.busy() || d.loading()} press={hidePosition} />
         </Head>
         <Pick
           id="camera-position"
@@ -551,6 +582,7 @@ export function Broadcast(props: Props) {
             <OriginFrame url={src()} fail={() => s.say('无法载入直播输出')} />
           </View>
         </If>
+        <TeamMixer s={s} />
         <If when={livePositions().length > 0}>
           <Panel>
             <Each of={livePositions()} key={(p) => p.id}>
@@ -560,7 +592,7 @@ export function Broadcast(props: Props) {
                   hint={'队伍 ' + (v().positions?.[p().id.split('/')[1]]?.settings?.teamId || '')}
                 >
                   <Chip label="播出中" ok />
-                  <Btn label="撤下" press={() => toggle({ ...p(), shown: true })} />
+                  <Btn id={'hide-' + p().id} label="撤下" disabled={d.busy()} press={() => toggle({ ...p(), shown: true })} />
                 </Line>
               )}
             </Each>
@@ -579,6 +611,14 @@ export function Broadcast(props: Props) {
                       <View style={fill} class={i() ? 'border-l border-border' : ''}>
                         <Line title={w().name}>
                           <Chip label={w().shown ? '已上屏' : '未显示'} ok={w().shown} />
+                          <If when={configurable.includes(w().id) && !!w().revision}>
+                            <Btn
+                              id={'settings-' + w().id}
+                              label="设置"
+                              disabled={!!settings()}
+                              press={() => settings.set(w())}
+                            />
+                          </If>
                           <Btn
                             id={'widget-' + w().id}
                             label={w().shown ? '撤下' : '上屏'}
@@ -597,53 +637,11 @@ export function Broadcast(props: Props) {
             </Each>
           </Panel>
         </If>
-        <Head title="字幕与素材" hint="可先保存预设，也可按秒限时上屏。字幕需启用滚动字幕组件。" />
-        <Pick
-          title="素材类型"
-          id="material"
-          items={types}
-          value={kind()}
-          set={(x) => {
-            kind.set(x)
-            content.set('')
-          }}
-        />
-        <View style={row}>
-          <Field
-            id="onair-text"
-            hint={
-              kind() === 'picture'
-                ? '图片地址或已上传文件名'
-                : kind() === 'title'
-                  ? 'SVG 模板文件名'
-                  : '输入文字'
-            }
-            value={content()}
-            set={(x) => content.set(x)}
-          />
-          <Field id="onair-time" hint="秒" value={ttl()} set={(x) => ttl.set(x)} width={64} />
-          <Small>秒</Small>
-          <Btn label="存为预设" disabled={!content().trim()} press={() => putMessage(false)} />
-          <Btn label="限时上屏" primary disabled={!content().trim()} press={() => putMessage(true)} />
-        </View>
-        <Table items={rows(v().presets?.[kind()])} empty="此类素材还没有预设">
-          {(x) => (
-            <Line
-              title={
-                x().settings?.text ||
-                x().settings?.name ||
-                x().settings?.url ||
-                x().settings?.preset ||
-                String(x().id)
-              }
-            >
-              <Btn
-                label={x().shown ? '撤下' : '上屏'}
-                press={() => toggle({ id: kind() + '/' + x().id, name: '此预设', shown: x().shown })}
-              />
-            </Line>
-          )}
-        </Table>
+        <If when={!!settings()}>
+          <WidgetSettings s={s} widget={settings()!} close={() => settings.set(null)} />
+        </If>
+        <Materials s={s} />
+        <Highlights s={s} />
       </If>
     </View>
   )
@@ -738,9 +736,7 @@ function Watch(props: Props) {
     <View style={{ gap: 12 }}>
       <Head
         title={s.area() === 'patrol' ? '自动轮巡' : '多路监看'}
-        hint={
-          batch().total + ' 路可看 · 第 ' + ((group() % batch().count) + 1) + ' / ' + batch().count + ' 组'
-        }
+        hint={batch().total + ' 路可看 · 第 ' + ((group() % batch().count) + 1) + ' / ' + batch().count + ' 组'}
       >
         <Btn
           id="monitor-play"
@@ -930,9 +926,7 @@ function Replay(props: Props) {
             <If when={reaction()}>
               <Btn
                 label={x().hidden ? '恢复展示' : '隐藏'}
-                press={() =>
-                  change(x(), x().hidden ? 'restore' : 'hide', x().hidden ? '恢复展示' : '隐藏成品')
-                }
+                press={() => change(x(), x().hidden ? 'restore' : 'hide', x().hidden ? '恢复展示' : '隐藏成品')}
               />
               <If when={x().state === 'failed' || x().state === 'error'}>
                 <Btn label="重试" press={() => change(x(), 'retry', '重新合成')} />

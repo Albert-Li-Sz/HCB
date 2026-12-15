@@ -48,6 +48,41 @@ test('temporary sync failures preserve the stage until recovery, revocation or d
   }
 })
 
+test('editor refresh keeps the last view on a timeout and clears it on loss of access', async () => {
+  for (const page of ['director', 'devices', 'seats'] as const) {
+    const contest = { id: 'final', title: '决赛', count: 1, beginAt: '', endAt: '', manager: true }
+    let status = 200
+    const d = workspace(
+      async (_, args) => {
+        const { path } = JSON.parse(args)
+        if (path.endsWith('control/data')) return JSON.stringify({ data: { contest, jobs: ['director', 'documents', 'presence'] } })
+        if (status !== 200) return JSON.stringify({ code: status, error: '连接中断' })
+        return JSON.stringify({ data: { revision: 'keep' } })
+      },
+      () => page,
+      () => {},
+      () => {},
+    )
+    d.user.set('operator')
+    d.contest.set(contest)
+    await d.refresh()
+    expect(d.data().revision).toBe('keep')
+    for (status of [0, 408, 429, 503]) {
+      await d.refresh(true)
+      expect(d.error().includes('连接中断')).toBe(true)
+      expect(d.updated() > 0).toBe(true)
+      expect(d.data().revision).toBe('keep')
+    }
+    status = 200
+    await d.refresh(true)
+    expect(d.error()).toBe('')
+    status = 403
+    await d.refresh(true)
+    expect(d.updated()).toBe(0)
+    expect(!!d.data().revision).toBe(false)
+  }
+})
+
 const job: Job = {
   kind: 'document',
   id: 'case-a',
@@ -222,7 +257,7 @@ test('command palette filtering and pairing help', async () => {
 import { defaultKeys, nav, rebindKeys, validKeys, permittedPage, landing } from './src/navigation'
 import { groupFeeds, outputURL } from './src/workspace'
 
-test('36 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
+test('37 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
   const pages = nav.flatMap((g) => g.tabs.map((t) => t.id))
   expect(nav.length).toBe(10)
   const changed = rebindKeys(defaultKeys, 0, 'screens')
@@ -230,7 +265,7 @@ test('36 native destinations and output-only URLs, camera groups are disjoint an
   expect(changed[6]).toBe('home')
   expect(defaultKeys[0]).toBe('home')
   expect(validKeys(['unknown', ...changed.slice(1)])).toBe(false)
-  expect(new Set(pages).size).toBe(36)
+  expect(new Set(pages).size).toBe(37)
   const id = 'a'.repeat(24),
     origin = 'https://oj.example',
     path = '/d/test/contest/' + id + '/screen/' + '0'.repeat(64) + '/resolver'
@@ -287,6 +322,91 @@ test('staff choose a contest, rank, step a rehearsal, review awards and cancel a
   await app.waitFor('id:authorize')
   expect(app.shows('id:sign-out')).toBe(false)
 }, 50000)
+
+test('admin at a small desk can configure an individual login and operate a different printer host', async () => {
+  const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
+  const click = async (id: string) => {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await click('event-' + 'a'.repeat(24))
+  await click('nav-onsite')
+  await click('manage-host-west')
+  await click('host-test-resolve-waiting')
+  await app.waitFor('取消待领取的试打')
+  await click('cancel-action')
+  await click('host-test-resolve-lost')
+  await app.waitFor('确认试打已结束')
+  await click('cancel-action')
+  await click('host-edit')
+  await click('host-save')
+  await click('cancel-action')
+  await click('host-remove')
+  await app.waitFor('删除打印主机')
+  await click('cancel-action')
+  await click('page-seats')
+  await click('seat-new')
+  await app.waitFor('id:seat-room')
+  await click('seat-cancel')
+  await click('seat-edit-83')
+  await click('seat-mode-ip')
+  await click('seat-save')
+  await app.waitFor('确认改派机位')
+  await click('do-action')
+  await app.waitFor('已保存机位')
+  await click('seat-remove-83')
+  await click('cancel-action')
+  await app.waitFor('id:seat-edit-83')
+})
+
+test('director programs both PVP slots, edits the short ticker and can cancel on-air deletion', async () => {
+  const app = await open('./EventHarness.tsx', { width: 1040, height: 740 })
+  const click = async (id: string) => {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await click('event-' + 'a'.repeat(24))
+  await click('nav-broadcast')
+  await click('page-director')
+  await click('team-mixer')
+  await click('layout-teamPVP')
+  await click('team-name')
+  await click('team-name-A07')
+  await click('slot-PVP_BOTTOM')
+  await click('team-name')
+  await click('team-name-B15')
+  await click('team-show')
+  await click('do-action')
+  await app.waitFor('已更新队伍画面')
+  await click('team-mixer')
+  await click('settings-queue')
+  await click('queue-row')
+  await click('widget-save')
+  await click('cancel-action')
+  await click('widget-cancel')
+  await click('hide-teamView/SINGLE')
+  await click('do-action')
+  await app.waitFor('导播指令已提交')
+  await click('material-edit-0')
+  await app.waitFor('id:material-copy')
+  await app.waitFor('左栏文字')
+  await click('material-save')
+  await click('do-action')
+  await app.waitFor('已更新素材')
+  await click('material-delete-0')
+  await app.waitFor('下屏并删除素材')
+  await click('cancel-action')
+  await click('ticker-short')
+  await click('ticker-type-clock')
+  await click('clock-countdown')
+  await click('material-title')
+  await app.waitFor('id:title-preset')
+  await click('load-media')
+  await click('media-library')
+  await click('media-library-team.svg')
+  await click('highlights')
+  await app.waitFor('id:highlight-ttl')
+})
 
 test('each remote screen has its own controls, removal can be cancelled, other screens survive', async () => {
   const app = await open('./EventHarness.tsx', { width: 820, height: 620 })
@@ -370,6 +490,12 @@ test('Markdown drafts stay separate by question and public visibility, before an
   await click('do-action')
   await app.waitFor('已发布公告')
   expect(app.shows('id:notice-preview')).toBe(false)
+  await click('edit-announcement-notice')
+  await app.waitFor('id:correction-preview')
+  await click('cancel-correction')
+  await click('remove-announcement-notice')
+  await app.waitFor('撤下比赛页公告')
+  await click('cancel-action')
   await app.type('id:notice', 'unsent draft')
   await click('nav-events')
   await click('event-' + 'b'.repeat(24))

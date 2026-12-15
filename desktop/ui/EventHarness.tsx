@@ -5,6 +5,7 @@ import { Shell } from './src/shell'
 import type { RecordData } from './src/workspace'
 
 const contest = {
+  manager: true,
   id: 'a'.repeat(24),
   title: '程序设计竞赛 · 校园邀请赛',
   beginAt: '2026-12-14T01:00:00Z',
@@ -42,10 +43,41 @@ const control = {
 }
 const routes: RecordData = {
   '/hcb-desktop/contests': {
-    contests: [contest, { ...contest, id: 'b'.repeat(24), title: '监考岗位演练', jobs: ['watch'] }],
+    contests: [
+      contest,
+      { ...contest, id: 'b'.repeat(24), title: '监考岗位演练', manager: false, jobs: ['watch'] },
+    ],
+  },
+  'workstations/seats': {
+    policy: 'manual',
+    revision: 3,
+    seats: [{ uid: 83, host: 'PC-01', room: '实验楼', seat: 'A01', zone: '西区', ip: '192.0.2.5' }],
+  },
+  'live/api/admin/workstation/catalog': {
+    teams: [
+      { id: 'A07', name: '云帆', media: ['screen', 'camera'] },
+      { id: 'B15', name: '星火', media: [] },
+    ],
+    media: ['team.svg'],
   },
   'live/api/admin/workstation': {
-    widgets: { scoreboard: { shown: true }, queue: { shown: true } },
+    layoutRevision: 'first',
+    positionRevisions: { SINGLE: 'single-A07' },
+    presets: {
+      tickerMessage: [
+        {
+          id: 0,
+          revision: 'original',
+          expiresAt: Date.now() + 300000,
+          shown: true,
+          settings: { type: 'text', part: 'short', text: '直播中', periodMs: 10000 },
+        },
+      ],
+    },
+    widgets: {
+      scoreboard: { shown: true },
+      queue: { shown: true, revision: 'queue', settings: { horizontal: false } },
+    },
     positions: { SINGLE: { shown: true, settings: { teamId: 'A07' } } },
   },
   'balloons/dispatch': {
@@ -57,7 +89,39 @@ const routes: RecordData = {
     ],
     printers: [{ server: 'demo', serverName: '东区', printer: 'Thermal', usable: true }],
   },
-  station: { roles: ['documents', 'receipts'], waiting: [], review: [] },
+  station: {
+    roles: ['documents', 'receipts'],
+    waiting: [],
+    review: [],
+    manager: true,
+    hosts: [
+      {
+        name: '西区打印服务',
+        host: 'PC-02',
+        id: 'west',
+        revision: 1,
+        tests: [
+          { id: 'waiting', printer: 'A4', state: 'queued' },
+          { id: 'lost', printer: '小票机', state: 'review' },
+        ],
+        enabled: true,
+        online: true,
+        jobs: ['documents', 'receipts'],
+        prefixes: ['*'],
+        printers: [
+          {
+            name: 'A4',
+            kind: 'document',
+            status: 'idle',
+            enabled: true,
+            queue: 0,
+            weight: 1,
+            receipt: { mode: 'driver', width: 80, cut: false },
+          },
+        ],
+      },
+    ],
+  },
   'reactions/manage/data': { videos: [], paging: { pages: 1 } },
   'control/data': control,
   'control/checks': {
@@ -190,6 +254,34 @@ function TestApp() {
         const route = key.split('/').slice(3).join('/')
         return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'] } })
       }
+      if (key === 'live/api/admin/teamView/SINGLE/hide' && p.body?.revision !== 'single-A07')
+        return JSON.stringify({ error: 'Incorrect position revision' })
+      if (key === 'live/api/admin/workstation/layout' && p.body) {
+        if (
+          p.body.group !== 'teamPVP' ||
+          p.body.revision !== 'first' ||
+          p.body.slots?.[0]?.teamId !== 'A07' ||
+          p.body.slots?.[1]?.teamId !== 'B15'
+        )
+          return JSON.stringify({ error: 'Incorrect layout' })
+      }
+      if (key === 'workstations/seats' && p.body) {
+        if (
+          p.body.action !== 'assign' ||
+          p.body.login !== 'ip' ||
+          p.body.originalUid !== 83 ||
+          p.body.revision !== 3
+        )
+          return JSON.stringify({ error: 'Incorrect seat request' })
+      }
+      if (key === 'live/api/admin/tickerMessage/0/edit' && p.body) {
+        if (
+          p.body.revision !== 'original' ||
+          p.body.settings.part !== 'short' ||
+          p.body.settings.text !== '直播中'
+        )
+          return JSON.stringify({ error: 'Incorrect ticker update' })
+      }
       if (key === 'clarification-desk/data') {
         if (p.body) {
           const { action, id, text } = JSON.parse(p.body.payload)
@@ -204,11 +296,11 @@ function TestApp() {
       }
       if (key === 'screens/devices') {
         if (p.body) {
-          const { id, action, type, boardId, previous } = JSON.parse(p.body.payload)
+          const { id, action, previous, ...patch } = JSON.parse(p.body.payload)
           const screen = devices.find((item) => item.id === id)
           if (!screen || previous.type !== screen.type || previous.boardId !== screen.boardId)
             return JSON.stringify({ error: '大屏画面已变化' })
-          if (action === 'edit') Object.assign(screen, { type, boardId })
+          if (action === 'edit') Object.assign(screen, patch)
           if (action === 'delete') devices = devices.filter((item) => item.id !== id)
         }
         return JSON.stringify({ data: { devices } })

@@ -3,7 +3,7 @@ import { deskGrant, permissions, venueKey, type Job } from './workstations';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-    ConnectionHandler, ContestModel, Context, Handler, ObjectId, param, PRIV, SystemModel, Types, UserModel,
+    ConnectionHandler, ContestModel, Context, Handler, ObjectId, param, PERM, PRIV, SystemModel, Types, UserModel,
 } from 'hydrooj';
 import {
     CLAIM_TIMEOUT_MS, connectionCode, desktopPairCode, hashToken, headerFields, languageOfFile, lineCount, MAX_ATTEMPTS, MAX_PRINT_BYTES,
@@ -35,6 +35,8 @@ interface ClientPrinter {
 interface ServerDoc extends PrintServerInput {
     _id: ObjectId;
     desktopGrant?: string;
+    revision?: number;
+    paused?: boolean;
     jobs?: Job[];
     tokenHash: string;
     pairing?: { hash: string; until: Date };
@@ -46,7 +48,7 @@ interface ServerDoc extends PrintServerInput {
     preferences: Record<string, PrinterPreference>;
     stats: { printed: number; failed: number };
     /** Test pages (or test tickets, for a receipt printer) waiting for the PC, each for one printer or any. */
-    tests: { id: string; printer: string }[];
+    tests: { id: string; printer: string; claimedAt?: Date }[];
     lastTest: { at: Date; printer: string; status: string; message: string } | null;
 }
 
@@ -141,6 +143,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
 
     /** Team names, schools, members and seats of a contest's participants (staff see identity), cached briefly across polls. */
     const contestInfoCache = new Map<string, { expires: number; value: Promise<Awaited<ReturnType<typeof loadContestInfo>>> }>();
+    ctx.on('hcb/seats-changed', (key) => { contestInfoCache.delete(key); });
     async function loadContestInfo(domainId: string, tid: ObjectId) {
         const tdoc = await ContestModel.get(domainId, tid);
         if (!tdoc) return null;
@@ -253,6 +256,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             if (typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id)) throw new PrintError('打印服务器编号无效');
             const doc = await servers.findOne({ _id: new ObjectId(id) });
             if (!doc) throw new PrintError('打印服务器不存在', 404);
+            if (doc.desktopGrant) throw new PrintError('该主机由 HCB Desktop 管理，请在比赛的打印机管理中操作', 403);
             return doc;
         }
 
@@ -462,11 +466,13 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
         private scope!: { documents: Record<string, unknown>; receipts: Record<string, unknown> };
         private roles: Job[] = [];
         private activeRoles: Job[] = [];
+        private manager = false;
         async prepare() {
             const grant = deskGrant(this);
             const tid = String(this.request.params.tid);
             const contest = grant && grant.tid === tid && await ContestModel.get(this.domain._id,new ObjectId(tid));
             if (!grant || !contest) throw new PrintError('请使用已授权的 Desktop', 403);
+            this.manager = this.user.role === 'root' || this.user.own(contest) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
             // Staff can prepare printers before the contest opens either queue.
             this.roles = grant.roles.filter(k => k === 'documents' || k === 'receipts');
             if (!this.roles.length) throw new PrintError('请先为本场账号分配文档打印或气球小票岗位', 403);
@@ -491,17 +497,123 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 const items = await target.find({ ...scope, ...pending, ...notStarted }).project({ owner: 1, uid: 1, seq: 1, xcpcioManualServer: 1, 'ticket.manualServer': 1 }).sort({ _id: 1 }).limit(100).toArray();
                 for (const item of items) waiting.push({ kind, id: String(item._id), uid: tickets ? item.uid : item.owner, seq: item.seq,
                     target: (tickets ? item.ticket?.manualServer : item.xcpcioManualServer) || '' });
-                const stale = await target.find({ ...scope, 'xcpcioGuard.at': { $lte: new Date(Date.now() - REVIEW_AFTER_MS) } })
+                const stale = await target.find({ ...scope, ...(!this.manager ? { 'xcpcioGuard.server': String(doc?._id || '') } : {}), 'xcpcioGuard.at': { $lte: new Date(Date.now() - REVIEW_AFTER_MS) } })
                     .project({ xcpcioGuard: 1 }).limit(100).toArray();
                 for (const item of stale) review.push({ kind, ...item.xcpcioGuard });
             }
-            this.response.body = { waiting, review, roles: this.roles, activeRoles: this.activeRoles, station: doc?.enabled ? {
-                id: String(doc._id), name: doc.name, prefixes: doc.seatPrefixes,
-                printers: doc.printers.map(printer => ({ name: printer.name, status: printer.status, ...preferenceFor(doc, printer) })),
-            } : null };
+            const hosts: ServerDoc[] = this.manager ? await servers.find({
+                contests: [this.key], desktopGrant: { $exists: true },
+            }).sort({ createdAt: 1 }).toArray() : doc ? [doc] : [];
+            const describe = (host: ServerDoc) => ({
+                id: String(host._id), name: host.name, prefixes: host.seatPrefixes, revision: host.revision || 0,
+                mine: host.desktopGrant === this.owner.desktopGrant, enabled: host.enabled, paused: !!host.paused,
+                host: host.client?.host || '', online: !!host.enabled && !!host.lastSeen && Date.now() - +host.lastSeen < ONLINE_MS,
+                jobs: host.jobs || [], lastSeen: host.lastSeen, lastTest: host.lastTest,
+                tests: host.tests.map(({ id, printer, claimedAt }) => ({
+                    id, printer, state: !claimedAt ? 'queued' : Date.now() - +claimedAt >= REVIEW_AFTER_MS ? 'review' : 'printing',
+                })),
+                printers: [
+                    ...host.printers.map(printer => ({
+                        name: printer.name, status: printer.status, queue: printer.queue, ...preferenceFor(host, printer),
+                    })),
+                    ...Object.keys(host.preferences || {}).filter(name => !host.printers.some(p => p.name === name)).map(name => ({
+                        name, status: 'missing', queue: 0, ...preferenceFor(host, { name }),
+                    })),
+                ],
+            });
+            this.response.body = { waiting, review, roles: this.roles, activeRoles: this.activeRoles,
+                manager: this.manager, hosts: hosts.map(describe), station: doc?.enabled ? describe(doc) : null };
+        }
+        private async manage(b: Record<string, any>) {
+            if (typeof b.id !== 'string' || !/^[a-f\d]{24}$/.test(b.id) || !Number.isSafeInteger(b.revision) || b.revision < 0)
+                throw new PrintError('请刷新主机列表', 409);
+            const scope = { _id: new ObjectId(b.id), contests: [this.key],
+                desktopGrant: this.manager ? { $exists: true } : this.owner.desktopGrant,
+                ...(!this.manager ? { createdBy: this.user._id } : {}) };
+            const host: ServerDoc | null = await servers.findOne(scope);
+            if (!host) throw new PrintError('主机不存在或无权管理', 403);
+            const changedError = () => new PrintError('主机配置已变化，请刷新后重新确认', 409);
+            if ((host.revision || 0) !== b.revision) throw changedError();
+            const filter = { ...scope, revision: host.revision ?? { $exists: false }, tokenHash: host.tokenHash };
+            if (b.action === 'remove') {
+                // The poller and deletion use the same document as their exclusion point.
+                // Completed jobs keep their audit history. Never release a print that might be on paper.
+                const lease = String(new ObjectId());
+                const locked = await servers.updateOne({ ...filter, $or: [
+                    { dispatchUntil: { $exists: false } }, { dispatchUntil: { $lte: new Date() } },
+                ] }, { $set: { dispatchLease: lease, dispatchUntil: new Date(Date.now() + 60000) } });
+                if (!locked.matchedCount) throw new PrintError('主机正在领取任务或已变化，请稍后重试', 409);
+                try {
+                    const guarded = { 'xcpcioGuard.server': b.id };
+                    const [paper, receipt] = await Promise.all([
+                        documents.findOne({ ...this.scope.documents, $or: [guarded,
+                            { status: 'printing', xcpcioServer: b.id }, { status: 'pending', xcpcioManualServer: b.id }] }, { projection: { _id: 1 } }),
+                        raw('xcpcio.balloons').findOne({ ...this.scope.receipts, $or: [guarded,
+                            { 'ticket.status': 'printing', 'ticket.server': b.id },
+                            { 'ticket.status': 'pending', 'ticket.manualServer': b.id, state: 'active', delivered: null }] }, { projection: { _id: 1 } }),
+                    ]);
+                    if (paper || receipt || host.tests?.length || host.printers.some(p => p.queue > 0 || p.status === 'printing'))
+                        throw new PrintError('主机仍有任务，请先完成打印、核对出纸或手动转交待印任务', 409);
+                    if (!(await servers.deleteOne({
+                        ...filter, dispatchLease: lease,
+                        'tests.0': { $exists: false },
+                        printers: { $not: { $elemMatch: { $or: [{ queue: { $gt: 0 } }, { status: 'printing' }] } } },
+                    })).deletedCount) throw changedError();
+                } finally {
+                    await servers.updateOne({ _id: host._id, dispatchLease: lease }, { $unset: { dispatchLease: '', dispatchUntil: '' } });
+                }
+            } else {
+                const update: Record<string, any> = { $inc: { revision: 1 } };
+                if (b.action === 'cancelTest' || b.action === 'settleTest') {
+                    const task = host.tests.find(test => test.id === b.task);
+                    if (!task) throw changedError();
+                    const settle = b.action === 'settleTest';
+                    const claimedAt = settle ? { $lte: new Date(Date.now() - REVIEW_AFTER_MS) } : { $exists: false };
+                    Object.assign(filter, { tests: { $elemMatch: { id: task.id, claimedAt } } });
+                    update.$pull = { tests: { id: task.id } };
+                    if (settle) update.$set = { lastTest: {
+                        at: new Date(), printer: task.printer, status: 'reviewed', message: '已现场核对', operator: this.user._id,
+                    } };
+                } else if (b.action === 'forget') {
+                    const name = b.printer;
+                    if (typeof name !== 'string' || !Object.hasOwn(host.preferences || {}, name) || host.printers.some(p => p.name === name))
+                        throw new PrintError('设备列表已变化，请刷新后重试', 409);
+                    const role = host.preferences[name].kind === 'receipt' ? 'receipts' : 'documents';
+                    if (!this.roles.includes(role)) throw new PrintError('无权移除此设备', 403);
+                    if (host.tests?.some(t => t.printer === name)) throw new PrintError('请先完成试打', 409);
+                    const preferences = { ...host.preferences };
+                    delete preferences[name];
+                    Object.assign(filter, { 'printers.name': { $ne: name } });
+                    update.$set = { preferences };
+                } else if (b.action === 'configure') {
+                    const { name, seatPrefixes } = normalizeServerInput({ name: b.name, seatPrefixes: b.prefixes }, host);
+                    update.$set = { name, seatPrefixes, paused: typeof b.paused === 'boolean' ? b.paused : !!host.paused };
+                } else {
+                    const printer = host.printers.find(p => p.name === b.printer);
+                    if (!printer || !host.enabled) throw new PrintError('找不到已接入的打印机');
+                    const pref = b.action === 'test' ? preferenceFor(host, printer) : normalizePrinterPreference(b.preference);
+                    const role = pref.kind === 'receipt' ? 'receipts' : 'documents';
+                    if (!host.jobs?.includes(role) || !this.roles.includes(role)) throw new PrintError('该主机没有对应用途的岗位', 403);
+                    if (b.action === 'test') {
+                        if (!pref.enabled || host.paused || !host.lastSeen || Date.now() - +host.lastSeen >= ONLINE_MS ||
+                            !this.activeRoles.includes(role) || ['error','paused','offline'].includes(printer.status))
+                            throw new PrintError('请确认主机在线、打印机就绪且比赛已开启对应用途');
+                        if (host.tests.length >= 10) throw new PrintError('试打队列已满');
+                        update.$push = { tests: { id: 'test-' + new ObjectId(), printer: printer.name } };
+                    } else {
+                        if (host.tests.some(test => test.printer === printer.name))
+                            throw new PrintError('请先取消待领取的试打，或等待试打结束', 409);
+                        update.$set = { preferences: { ...host.preferences, [printer.name]: pref } };
+                    }
+                }
+                if (!(await servers.updateOne(filter, update)).matchedCount) throw changedError();
+            }
+            changed();
+            this.response.body = { ok: true };
         }
         async post() {
             const b = this.request.body;
+            if (['configure', 'remove', 'test', 'cancelTest', 'settleTest', 'forget'].includes(b.action) || (b.action === 'printer' && b.id !== undefined)) return this.manage(b);
             const doc: ServerDoc | null = await servers.findOne(this.owner);
             if (b.action === 'connect') {
                 const input = normalizeServerInput({ name: b.name, contests: [this.key], seatPrefixes: b.prefixes });
@@ -512,7 +624,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 // A confirmed switch ends the previous binding on this PC only.
                 await servers.updateMany({ desktopGrant: this.owner.desktopGrant, _id: { $ne: id } },
                     { $set: { enabled: false, tokenHash: '' }, $unset: { pairing: '' } });
-                if (doc) await servers.updateOne(this.owner, { $set: { ...settings, preferences: {}, printers: [] } });
+                if (doc) await servers.updateOne(this.owner, { $set: { ...settings, preferences: {}, printers: [], paused: false }, $inc: { revision: 1 } });
                 else await servers.insertOne({ ...this.owner, ...settings, _id: id, createdAt: new Date(), lastSeen: null, client: null,
                     printers: [], preferences: {}, stats: { printed: 0, failed: 0 }, tests: [], lastTest: null });
                 this.response.body = { code };
@@ -521,27 +633,35 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             if (b.action === 'resolve') {
                 const k = String(b.id).startsWith('balloon-') ? 'receipts' : 'documents';
                 if (!this.activeRoles.includes(k)) throw new PrintError('本场未开启此类任务或岗位权限已撤销', 403);
-                await guards.resolve(String(b.id), String(b.decision), String(b.reason || ''), this.user._id, this.scope[k]);
+                await guards.resolve(String(b.id), String(b.decision), String(b.reason || ''), this.user._id, {
+                    ...this.scope[k], ...(!this.manager ? { 'xcpcioGuard.server': String(doc?._id || '') } : {}),
+                });
                 this.response.body = { ok: true };
                 return;
             }
             if (!doc?.enabled) throw new PrintError('请先接入本场打印服务', 409);
-            const filter = { ...this.owner, enabled: true, _id: doc._id };
+            const filter = { ...this.owner, enabled: true, _id: doc._id, tokenHash: doc.tokenHash, revision: doc.revision ?? { $exists: false } };
+            const save = async (updates: Record<string, unknown>) => {
+                if (!(await servers.updateOne(filter, { ...updates, $inc: { revision: 1 } })).matchedCount)
+                    throw new PrintError('主机配置已变化，请刷新后重新确认', 409);
+            };
             if (b.action === 'area') {
                 const { seatPrefixes } = normalizeServerInput({ seatPrefixes: b.prefixes }, doc);
-                await servers.updateOne(filter, { $set: { seatPrefixes } });
+                await save({ $set: { seatPrefixes } });
             } else if (b.action === 'printer') {
                 const name = String(b.printer || ''), pref = normalizePrinterPreference(b.preference);
                 const job = pref.kind === 'receipt' ? 'receipts' : 'documents';
                 if (!this.roles.includes(job)) throw new PrintError('未获该设备的操作权限', 403);
                 if (!doc.printers.some(p => p.name === name)) throw new PrintError('找不到本机设备');
-                await servers.updateOne(filter, { $set: { jobs: this.roles, preferences: { ...doc.preferences, [name]: pref } } });
+                if (doc.tests.some(test => test.printer === name)) throw new PrintError('请先完成试打', 409);
+                await save({ $set: { jobs: this.roles, preferences: { ...doc.preferences, [name]: pref } } });
             } else if (b.action === 'release') {
-                await servers.updateOne(filter, { $set: { enabled: false, tokenHash: '', seatPrefixes: [] }, $unset: { pairing: '' } });
+                await save({ $set: { enabled: false, tokenHash: '', seatPrefixes: [] }, $unset: { pairing: '' } });
             } else if (b.action === 'take') {
                 const k = b.kind;
                 if ((k !== 'documents' && k !== 'receipts') || !this.activeRoles.includes(k) || !doc.jobs?.includes(k)
                     || !/^[a-f\d]{24}$/.test(b.id) || (b.target && !/^[a-f\d]{24}$/.test(b.target))) throw new PrintError('请核对任务和接管权限', 403);
+                if (doc.paused) throw new PrintError('本机已暂停，请先恢复接单', 409);
                 const ticket = k === 'receipts';
                 if (!doc.printers.some(p => {
                     const pref = preferenceFor(doc, p);
@@ -549,10 +669,22 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 })) throw new PrintError('请先启用对应的本机设备');
                 const field = ticket ? 'ticket.manualServer' : 'xcpcioManualServer';
                 const pending = ticket ? { 'ticket.status': 'pending', state: 'active', held: false, delivered: null } : { status: 'pending' };
-                const result = await (ticket ? raw('xcpcio.balloons') : documents).updateOne({
-                    ...this.scope[k as 'receipts' | 'documents'], _id: new ObjectId(b.id), ...pending, ...notStarted, [field]: b.target || null,
-                }, { $set: { [field]: String(doc._id) }, $push: { xcpcioTransfers: { at: new Date(), operator: this.user._id, server: String(doc._id) } } });
-                if (!result.modifiedCount) throw new PrintError('任务已被处理，请刷新', 409);
+                const lease = String(new ObjectId());
+                const locked = await servers.updateOne({ ...filter, paused: { $ne: true }, $or: [
+                    { dispatchUntil: { $exists: false } }, { dispatchUntil: { $lte: new Date() } },
+                ] }, { $set: { dispatchLease: lease, dispatchUntil: new Date(Date.now() + 60000) } });
+                if (!locked.matchedCount) throw new PrintError('主机忙或已变化，请刷新后重试', 409);
+                try {
+                    const result = await (ticket ? raw('xcpcio.balloons') : documents).updateOne({
+                        ...this.scope[k as 'receipts' | 'documents'], _id: new ObjectId(b.id), ...pending, ...notStarted, [field]: b.target || null,
+                    }, {
+                        $set: { [field]: String(doc._id) },
+                        $push: { xcpcioTransfers: { at: new Date(), operator: this.user._id, server: String(doc._id) } },
+                    });
+                    if (!result.modifiedCount) throw new PrintError('任务已被处理，请刷新', 409);
+                } finally {
+                    await servers.updateOne({ _id: doc._id, dispatchLease: lease }, { $unset: { dispatchLease: '', dispatchUntil: '' } });
+                }
             } else throw new PrintError('未知操作');
             this.response.body = { ok: true };
         }
@@ -581,13 +713,13 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 const [domain, tid] = doc.contests[0].split('/');
                 const [actor, venue, contest] = await Promise.all([UserModel.getById(domain, doc.createdBy),
                     ctx.db.collection('hcb.venues').findOne({ _id: venueKey(domain, tid) }, { projection: { staff: 1 } }), ContestModel.get(domain,new ObjectId(tid))]);
-                const current = actor?.hasPriv(PRIV.PRIV_USER_PROFILE) ? permissions(venue, actor._id, actor.role) : [];
+                const current = actor?.hasPriv(PRIV.PRIV_USER_PROFILE) ? permissions(venue, actor._id, actor.role, actor.hasPerm(PERM.PERM_EDIT_CONTEST) || !!(contest && actor.own(contest))) : [];
                 if (!contest || !doc.enabled || !doc.jobs?.length || !doc.jobs.every((job:Job) => current.includes(job))) {
                     await servers.updateOne({ _id: doc._id, tokenHash: doc.tokenHash }, { $set: { enabled: false, tokenHash: '' }, $unset: { pairing: '' } });
                     throw new PrintError('打印岗位已撤销，请重新登录工作站', 403);
                 }
                 // Module switches suspend dispatch without destroying device preferences.
-                doc.jobs = doc.jobs.filter((job:Job) => moduleEnabled(contest,job === 'documents' ? 'print' : 'balloons'));
+                doc.jobs = doc.paused ? [] : doc.jobs.filter((job:Job) => moduleEnabled(contest,job === 'documents' ? 'print' : 'balloons'));
             }
             this.doc = doc;
         }
@@ -673,8 +805,19 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
     class NextHandler extends ClientBase {
         async post() {
             const now = Date.now();
-            const poll = await servers.findOneAndUpdate({ _id: this.doc._id }, { $set: { lastSeen: new Date(now) } },
+            const lease = String(new ObjectId());
+            const poll = await servers.findOneAndUpdate({ _id: this.doc._id, tokenHash: this.doc.tokenHash, enabled: true, revision: this.doc.revision ?? { $exists: false },
+                paused: { $ne: true }, $or: [{ dispatchUntil: { $exists: false } }, { dispatchUntil: { $lte: new Date(now) } }],
+            }, { $set: { lastSeen: new Date(now), dispatchLease: lease, dispatchUntil: new Date(now + 120000) } },
                 { projection: { scanAfter: 1, scanUntil: 1 }, returnDocument: 'after' });
+            if (!poll) { this.response.body = { jobs: [] }; return; }
+            try {
+                await this.dispatch(now, poll, lease);
+            } finally {
+                await servers.updateOne({ _id: this.doc._id, dispatchLease: lease }, { $unset: { dispatchLease: '', dispatchUntil: '' } });
+            }
+        }
+        private async dispatch(now: number, poll: { scanAfter?: ObjectId; scanUntil?: ObjectId }, lease: string) {
             if (!this.doc.enabled || this.doc.jobs?.length === 0) { this.response.body = { jobs: [] }; return; }
             const settings = await loadSettings();
             const jobs: (ReturnType<typeof printJob> | ReceiptJob)[] = [];
@@ -683,8 +826,36 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const requested = Number(this.body().slots);
             const slots = (this.doc.jobs && !this.doc.jobs.includes('documents')) || !printsDocuments(this.doc) || (receiptsAsked && requested === 0) ? 0 : Math.max(1, Math.min(10, requested || 1));
             const testSlots = Math.max(slots, receiptsAsked ? 3 : 1);
-            // Test pages first, taken atomically so two overlapping polls do not both print them.
-            if (this.doc.tests?.length) {
+            // Desktop may be printing before its next heartbeat. Keep its test in the
+            // same queue until the PC acknowledges it, and never dispatch a claimed test twice.
+            if (this.doc.desktopGrant && this.doc.tests.length) {
+                const selected = new Set<string>();
+                for (const test of this.doc.tests) {
+                    if (test.claimedAt || selected.has(test.printer)) continue;
+                    const printer = this.doc.printers.find(p => p.name === test.printer);
+                    if (!printer || ['offline', 'error', 'paused'].includes(printer.status)) continue;
+                    const pref = preferenceFor(this.doc, printer);
+                    if (!pref.enabled) continue;
+                    if (pref.kind === 'receipt') {
+                        if (!receipts || !receiptsAsked || !printsReceipts(this.doc) || !this.doc.jobs?.includes('receipts')) continue;
+                        jobs.push(receipts.testJob(test.id, this.doc.name, printer.name, pref.receipt));
+                    } else {
+                        if (jobs.length >= slots) continue;
+                        jobs.push({ ...testJob(test.id, this.doc.name, settings), printer: printer.name });
+                    }
+                    selected.add(printer.name);
+                    if (jobs.length >= testSlots) break;
+                }
+                if (jobs.length) {
+                    const result = await servers.updateOne({
+                        _id: this.doc._id, dispatchLease: lease, tokenHash: this.doc.tokenHash, enabled: true,
+                        revision: this.doc.revision ?? { $exists: false },
+                    }, { $set: { 'tests.$[task].claimedAt': new Date(now) } }, {
+                        arrayFilters: [{ 'task.id': { $in: jobs.map(job => job.id) }, 'task.claimedAt': { $exists: false } }],
+                    });
+                    if (!result.modifiedCount) { this.response.body = { jobs: [] }; return; }
+                }
+            } else if (this.doc.tests?.length) {
                 const taken = await servers.findOneAndUpdate({ _id: this.doc._id, 'tests.0': { $exists: true } }, { $set: { tests: [] } }, { returnDocument: 'before' }) as ServerDoc | null;
                 const tests = taken?.tests || [];
                 if (tests.length > testSlots) await servers.updateOne({ _id: this.doc._id }, { $push: { tests: { $each: tests.slice(testSlots), $position: 0 } } });
@@ -794,7 +965,11 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 return;
             }
             if (id.startsWith('test-')) {
-                await servers.updateOne({ _id: this.doc._id }, { $set: { lastTest: { at: new Date(), printer, status, message }, lastSeen: new Date() } });
+                const scope = this.doc.desktopGrant ? { tests: { $elemMatch: { id, claimedAt: { $exists: true } } } } : {};
+                await servers.updateOne({ _id: this.doc._id, ...scope }, {
+                    $pull: { tests: { id } },
+                    $set: { lastTest: { at: new Date(), printer, status, message }, lastSeen: new Date() },
+                });
                 this.response.body = { ok: true };
                 return;
             }
@@ -857,7 +1032,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
     ctx.i18n.load('zh', { manage_xcpcio_printers: '打印设备与队列' });
     ctx.i18n.load('en', { manage_xcpcio_printers: 'Print Servers' });
     return async (key: string, now: number) => {
-        const active: ServerDoc[] = await servers.find({ enabled: true, lastSeen: { $gt: new Date(now - ONLINE_MS) } })
+        const active: ServerDoc[] = await servers.find({ enabled: true, paused: { $ne: true }, lastSeen: { $gt: new Date(now - ONLINE_MS) } })
             .project({ contests: 1, printers: 1, preferences: 1, client: 1 }).toArray();
         return active.filter(server => (!server.contests?.length || server.contests.includes(key)) && printsDocuments(server)).length;
     };

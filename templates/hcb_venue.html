@@ -59,7 +59,8 @@
               <label><input type="radio" name="policy" value="mixed">混合登录</label>
             </div>
             <p id="hv-mode" class="supplementary" aria-live="polite"></p>
-            <p>机房、座区和座位跟随参赛账号。换机时，选手登录后需确认接替。</p>
+            <p>全场默认生效。单个机位可以临时指定其他登录方式。</p>
+            <button type="button" class="button rounded" id="hv-policy">保存登录方式</button>
           </div>
         </section>
         <section class="section visible">
@@ -72,17 +73,52 @@
           </div>
         </section>
       </div>
-      <form id="hv-import" class="section visible">
+      <form id="hv-assign" class="section visible">
+        <div class="section__header hv-row"><h2 id="hv-assignment" class="section__title">手动分配机位</h2><span class="supplementary" id="hv-current"></span></div>
+        <div class="section__body">
+          <div class="hv-fields">
+            <label>账号 UID<input id="hv-one-uid" class="textbox" inputmode="numeric" pattern="[1-9][0-9]*" required placeholder="参赛账号编号"></label>
+            <label>IP 地址<input id="hv-one-ip" class="textbox" maxlength="96" spellcheck="false" placeholder="10.0.1.23"></label>
+            <label>机房<input id="hv-one-room" class="textbox" maxlength="96" required placeholder="一号机房"></label>
+            <label>座位号<input id="hv-one-seat" class="textbox" maxlength="96" required placeholder="A023"></label>
+            <label>座区（选填）<input id="hv-one-zone" class="textbox" maxlength="96" placeholder="A 区"></label>
+            <label>计算机名（选填）<input id="hv-one-host" class="textbox" maxlength="96" placeholder="PC023"></label>
+          </div>
+          <label>本机登录方式<select id="hv-one-login" class="textbox">
+            <option value="">跟随全场</option><option value="manual">手动登录</option>
+            <option value="ip">仅 IP 自动登录</option><option value="mixed">混合登录</option>
+          </select></label>
+          <p class="supplementary">改账号、IP 或实际登录方式需重新确认机位。修改机房、座位和名称会保留 Submit 与 Agent 授权。</p>
+        </div>
+        <footer class="section__footer">
+          <button class="button primary rounded hv-primary" id="hv-save-seat">分配机位</button>
+          <button class="button rounded" type="button" id="hv-cancel">清空</button>
+        </footer>
+      </form>
+      <section class="section visible hv-wide">
+        <div class="section__header hv-row"><h2 class="section__title">已分配机位</h2><span class="supplementary" id="hv-matches" aria-live="polite"></span></div>
+        <div class="section__body">
+          <input class="textbox" type="search" id="hv-find" aria-label="查找机位" placeholder="按 UID、机房、座位、IP 或计算机名查找">
+          <div id="hv-list"></div>
+        </div>
+        <footer class="section__footer" id="hv-pages">
+          <button class="button rounded" type="button" id="hv-prev">上一页</button>
+          <span id="hv-page" class="supplementary"></span>
+          <button class="button rounded" type="button" id="hv-next">下一页</button>
+        </footer>
+      </section>
+      <form id="hv-import" class="section visible hv-wide">
         <div class="section__header hv-row">
           <h2 class="section__title">批量导入机位表</h2>
-          <a download="hcb-seats.csv" href="data:text/csv;charset=utf-8,%EF%BB%BFUID%2Croom%2Czone%2Cseat%2CIP%2Chost%0D%0A">下载 CSV 模板</a>
+          <a download="hcb-seats.csv" href="data:text/csv;charset=utf-8,%EF%BB%BFUID%2Croom%2Czone%2Cseat%2CIP%2Chost%2Clogin%0D%0A">下载 CSV 模板</a>
         </div>
         <div class="section__body">
           <p>从表格粘贴或选择 UTF-8 CSV。保存将替换本场全部机位，其他比赛保持不变。</p>
-          <label>UID，机房，座区，座位，IP，计算机名<textarea class="textbox" spellcheck="false" rows="11" id="hv-rows" placeholder="1023,一号机房,A,A023,10.0.1.23,PC023"></textarea></label>
+          <p class="supplementary">第七列选填。留空跟随全场，manual 为手动登录，ip 为仅 IP 自动登录，mixed 为混合登录。</p>
+          <label>UID，机房，座区，座位，IP，计算机名，登录方式<textarea class="textbox" spellcheck="false" rows="11" id="hv-rows" placeholder="1023,一号机房,A,A023,10.0.1.23,PC023"></textarea></label>
           <input type="file" accept=".csv,.tsv,.txt" aria-label="选择机位表" id="hv-file">
         </div>
-        <footer class="section__footer"><button class="button primary rounded hv-primary">保存机位与登录策略</button><span id="hv-total" class="supplementary"></span></footer>
+        <footer class="section__footer"><button class="button primary rounded hv-primary">保存机位与登录策略</button><button id="hv-restore" type="button" class="button rounded">还原表格</button><span id="hv-total" class="supplementary"></span></footer>
       </form>
     </div>
   </div>

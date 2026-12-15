@@ -84,7 +84,7 @@
         <a class="hero-badge" href="#release"><span>HCB</span>连接工作台</a>
         <h1><span class="name">HCB</span><br>比赛操作手册</h1>
         <p class="tagline">用 Hydro 插件配置比赛，用 HCB Desktop 管理现场。需要视频转发和集中录像时，再部署 HCB Relay。</p>
-        <p class="meta">适用于 HCB V0.4.1 · 插件 2.3.1 · Hydro 5.x · Node.js 22+ · 截图使用演示比赛数据，点击配图可查看原图</p>
+        <p class="meta">适用于 HCB V0.4.2 · 插件 2.3.2 · Hydro 5.x · Node.js 22+ · 截图使用演示比赛数据，点击配图可查看原图</p>
         <div class="actions">
           <a class="btn btn-brand" href="#configuration">开始配置比赛</a>
           <a class="btn btn-alt" href="#install">安装与升级</a>
@@ -138,16 +138,16 @@ bash hcb.sh</code></pre>
         <p><strong>从带获奖证书功能的早期版本升级</strong>　升级后首次启动 Hydro 时，插件会永久清除历届比赛的证书配置、签发记录和上传素材。需要留档时，请在升级前备份这三类数据。旧领取链接和验真二维码随功能移除而失效。</p>
 
         <h3>校验并解压</h3>
-        <pre><code>sha256sum -c hydro-scoreboard-xcpcio-plus-2.3.1.tgz.sha256 &amp;&amp;
-  mkdir -p hcb-2.3.1 &amp;&amp;
-  tar -xzf hydro-scoreboard-xcpcio-plus-2.3.1.tgz -C hcb-2.3.1</code></pre>
+        <pre><code>sha256sum -c hydro-scoreboard-xcpcio-plus-2.3.2.tgz.sha256 &amp;&amp;
+  mkdir -p hcb-2.3.2 &amp;&amp;
+  tar -xzf hydro-scoreboard-xcpcio-plus-2.3.2.tgz -C hcb-2.3.2</code></pre>
 
         <figure class="guide-shot">
           <a href="./images/manual/install-archive.svg"><img src="./images/manual/install-archive.svg" width="840" height="262" loading="lazy" alt="终端示例中的 SHA-256 校验显示 OK，解压后可找到 package/install.sh"></a>
           <figcaption>校验结果显示 OK 后再解压。进入新目录，确认 package 下有 install.sh。</figcaption>
         </figure>
         <h3>首次安装</h3>
-        <pre><code>bash hcb-2.3.1/package/install.sh install</code></pre>
+        <pre><code>bash hcb-2.3.2/package/install.sh install</code></pre>
         <p>脚本将插件复制到 <code>$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus</code>，执行 <code>hydrooj addon add</code>，然后重启 Hydro。</p>
         <figure class="guide-shot">
           <a href="./images/manual/install-choice.svg"><img src="./images/manual/install-choice.svg" width="840" height="298" loading="lazy" alt="首次安装选 install，已有安装从新包执行 upgrade，两种方式都要验证比赛入口"></a>
@@ -157,7 +157,7 @@ bash hcb.sh</code></pre>
           <summary>手动安装到新目录</summary>
           <pre><code>addon_dir="$HOME/.hydro/addons/hydro-scoreboard-xcpcio-plus"
 mkdir -p "$addon_dir"
-tar -xzf hydro-scoreboard-xcpcio-plus-2.3.1.tgz -C "$addon_dir" --strip-components=1
+tar -xzf hydro-scoreboard-xcpcio-plus-2.3.2.tgz -C "$addon_dir" --strip-components=1
 hydrooj addon add "$addon_dir"
 pm2 restart hydrooj</code></pre>
           <figure class="guide-shot">
@@ -167,7 +167,7 @@ pm2 restart hydrooj</code></pre>
         </details>
 
         <h3>已有安装时升级</h3>
-        <pre><code>bash hcb-2.3.1/package/install.sh upgrade
+        <pre><code>bash hcb-2.3.2/package/install.sh upgrade
 pm2 status hydrooj</code></pre>
         <p>在浏览器打开 Hydro 首页和一场 ACM 比赛，确认榜单、滚榜和大屏入口可用。自定义目录用 <code>--dir</code> 指向原安装位置，非默认 PM2 进程用 <code>--service</code>。无人值守升级直接执行 <code>bash hcb.sh upgrade</code>，重启后检查所有 PM2 实例。</p>
         <figure class="guide-shot">

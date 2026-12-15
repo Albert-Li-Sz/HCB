@@ -19,6 +19,7 @@ export interface ResolverSession extends ResolverScope {
     updatedAt: Date;
     config: ResolverConfig;
     overview: ResolverOverview;
+    label?: string;
     index: number;
     revision: number;
     actions: number[];
@@ -146,10 +147,10 @@ export class ResolverSessions {
 
     async list(scope: ResolverScope) {
         const rows = await this.sessions.find(scope, {
-            projection: { _id: 1, ready: 1, deleting: 1, createdAt: 1, config: 1, overview: 1, index: 1, revision: 1 },
+            projection: { _id: 1, ready: 1, deleting: 1, createdAt: 1, label: 1, config: 1, overview: 1, index: 1, revision: 1 },
         }).sort({ createdAt: -1 }).toArray();
         return rows.filter((row) => row.ready || row.deleting).map((row) => ({
-            id: row._id, createdAt: row.createdAt, config: savedConfig(row.config), overview: row.overview,
+            id: row._id, createdAt: row.createdAt, ...(row.label ? { label: row.label } : {}), config: savedConfig(row.config), overview: row.overview,
             index: row.index, revision: row.revision,
         }));
     }
@@ -308,6 +309,13 @@ export class ResolverSessions {
         // A different workstation may have switched to a new show during deletion.
         await this.screens.updateOne({ _id: domainId + '/' + contestId, 'config.items.resolver.sessionId': id },
             { $set: { 'config.items.resolver.sessionId': '', updatedAt: new Date() } });
+    }
+
+    async rename(session: ResolverSession, revision: number, label: string) {
+        if (typeof label !== 'string' || label.trim().length > 80 || /[\x00-\x1f]/.test(label)) throw new ResolverError('会话名称最多 80 个字');
+        const result = await this.sessions.updateOne({ _id: session._id, ready: true, revision },
+            { $set: { label: label.trim(), updatedAt: new Date() }, $inc: { revision: 1 } });
+        if (!result.matchedCount) throw new ResolverError('会话已删除或内容已变化，请刷新后确认', 409);
     }
 
     async remove(session: ResolverSession, revision?: number) {

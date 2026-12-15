@@ -17,7 +17,7 @@ import { isTeamEntry, loadCoaches, loadSeats, memberIds, type TeamEntry } from '
 import { resolverBoards, resolverCodeBase } from '../resolver-data';
 import {
     adminApi, adminChannel, adminRuntime, type ApiResponse, builtinMediaNames, defaultVisualConfig, liveUrls, type LiveStore, overlayApi, overlayChannel,
-    overlayControlChannel, pluginRoot, previewRuntime, readBuiltinMedia, shell, storeName,
+    overlayControlChannel, pluginRoot, positionRevisions, previewRuntime, readBuiltinMedia, shell, storeName,
 } from './api';
 import { applyCapture } from './capture-routes';
 import { LiveHub, type LiveState } from './hub';
@@ -507,7 +507,8 @@ export function applyLive(ctx: Context, dependencies: {
             // 画面采集 for the console's 画面采集 page: devices, the teams they show, and what may go on air.
             if (subpath === 'capture' && this.request.method.toUpperCase() === 'GET') {
                 this.response.type = 'application/json';
-                this.response.body = JSON.stringify(capture ? await capture.directorStatus(this.tdoc) : { available: false, devices: [] });
+                const status = capture ? await capture.directorStatus(this.tdoc) : { available: false, devices: [] };
+                this.response.body = JSON.stringify({ ...status, positionRevisions: positionRevisions(hub) });
                 return;
             }
             const files = Object.values(this.request.files || {}).flat().map((file) => ({

@@ -83,6 +83,7 @@ export const groups = [
       ['receipts', '气球小票'],
       ['balloons', '气球配送'],
       ['presence', '机位监控'],
+      ['seats', '机位分配'],
     ],
   ],
   [
@@ -215,6 +216,7 @@ const entitlement: Partial<Record<Page, string[]>> = {
   receipts: ['receipts'],
   balloons: ['balloons'],
   presence: ['presence'],
+  seats: ['presence'],
   monitor: ['monitor'],
   desk: ['desk'],
   jury: ['jury'],

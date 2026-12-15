@@ -346,6 +346,21 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             if (operation === 'link-remove') await claims.deleteMany({ contest, actor: `link:${_id}` });
             return {};
         }
+        if (operation === 'announcement-edit' || operation === 'announcement-remove') {
+            if (!isDesk(handler, tdoc, 'desk')) throw new ClarificationDeskError('需要本场 Desktop 答疑与公告权限', 403);
+            if (typeof payload.previous !== 'string') throw new ClarificationDeskError('请刷新后确认公告内容');
+            const filter = {
+                domainId: tdoc.domainId, docType: DocumentModel.TYPE_CONTEST_CLARIFICATION, parentType: DocumentModel.TYPE_CONTEST,
+                parentId: tdoc.docId, docId: readId(payload.id), owner: 0, content: payload.previous,
+            };
+            // Only the public contest entry is mutable. Never rewrite private replies or delivered inbox messages.
+            const changed = operation === 'announcement-remove'
+                ? (await native.deleteOne(filter)).deletedCount
+                : (await native.updateOne(filter, { $set: { content: readDeskText(payload.text, '公告') } })).matchedCount;
+            if (!changed) throw new ClarificationDeskError('公告不存在或已被修改，请刷新后核对', 409);
+            deskData.delete(contest);
+            return { warning: '比赛页已更新。已送达的私信和单独发布的字幕仍保留原内容。' };
+        }
         if (operation === 'announce') {
             const subject = readDeskSubject(payload.subject, tdoc.pids, true);
             const text = readDeskText(payload.text, '公告');

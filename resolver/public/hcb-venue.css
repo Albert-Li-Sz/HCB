@@ -1,14 +1,20 @@
 .hcb-venue {
-    --hv-link: #247bb5;
+    --hv-link: #216fa7;
+    --hv-btn: #eef2f5;
+    --hv-btn-hover: #e0e9f0;
+    --hv-ink: #374957;
     --hv-line: #80808036;
     --hv-hover: #5f9fd612;
     --hv-picked: #5f9fd61f;
-    --hv-danger: #b83832;
+    --hv-danger: #ac312d;
     line-height: 1.6;
 }
 :is(.theme--dark, [data-theme='dark']) .hcb-venue {
     color-scheme: dark;
     --hv-link: #90caf9;
+    --hv-btn: #34424f;
+    --hv-btn-hover: #3c4b58;
+    --hv-ink: #f4f8fb;
     --hv-danger: #ff9999;
 }
 .hcb-venue [hidden], .hcb-venue .hv-feedback:has(#hv-status:empty) { display: none !important; }
@@ -24,6 +30,11 @@
     cursor: pointer;
     font-family: inherit;
 }
+#hcb-venue button.button { color: var(--hv-ink); background: var(--hv-btn); transition-property: box-shadow, transform; }
+#hcb-venue button.button:hover { background: var(--hv-btn-hover); }
+#hcb-venue button.button.hv-danger { color: var(--hv-danger); }
+#hcb-venue button.button.primary { color: #fff; background: #206fa8; }
+#hcb-venue button.button.primary:hover { background: #195e91; }
 .hcb-venue button:disabled { opacity: .55; cursor: progress; }
 .hcb-venue :focus-visible { outline: 2px solid var(--hv-link); outline-offset: 2px; }
 .hcb-venue nav { padding: .5rem .9375rem 0; gap: 1.25rem; }
@@ -95,6 +106,13 @@
 .hcb-venue #hv-members button:focus-visible { outline-offset: -2px; }
 .hcb-venue #hv-members small { font-size: .8rem; }
 .hcb-venue #hv-revoke { margin-left: auto; }
+.hcb-venue .hv-wide { grid-column: 1 / -1; }
+.hcb-venue .hv-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .5rem 1rem; }
+.hcb-venue #hv-list > div { border-top: 1px solid var(--hv-line); padding: .7rem .25rem; font-size: .9rem; }
+.hcb-venue #hv-list > div:hover { background: var(--hv-hover); }
+.hcb-venue #hv-list span { overflow-wrap: anywhere; flex: 1 1 14rem; }
+.hcb-venue #hv-list small { display: block; font-size: .825rem; }
+.hcb-venue #hv-assignment { scroll-margin-top: 8rem; }
 .hcb-venue output { font: bold 1.2rem monospace; letter-spacing: .1rem; }
 @media (max-width: 960px) {
     .hcb-venue #hv-jobs { grid-template-columns: repeat(2, minmax(0, 1fr)); }

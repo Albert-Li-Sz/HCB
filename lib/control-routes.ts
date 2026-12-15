@@ -147,7 +147,7 @@ export function applyControl(ctx: Context, dependencies: {
         async get() {
             const base = `${contestBase(this.tdoc)}/control`;
             this.response.template = 'xcpcio_control.html';
-            this.response.body = { tdoc: this.tdoc, workstations: this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) ? contestBase(this.tdoc) + '/workstations' : null, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
+            this.response.body = { tdoc: this.tdoc, workstations: this.user.own(this.tdoc) || this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) ? contestBase(this.tdoc) + '/workstations' : null, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
         }
 
         @param('payload', Types.String)

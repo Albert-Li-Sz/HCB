@@ -93,7 +93,7 @@ export interface PresenceTeam {
     name: string;
     seat: string;
     members: string[];
-    room?: string; zone?: string; host?: string; agentOnline?: boolean;
+    room?: string; zone?: string; host?: string; agentOnline?: boolean; pendingConfirmation?: boolean;
     mapped: string[];
     /** The capture device's connection, or null when the contest does not capture. */
     capture: 'recording' | 'connected' | 'disconnected' | null;
@@ -125,7 +125,7 @@ export function presenceSnapshot(teams: PresenceTeam[], docs: PresenceDoc[], tim
     const records = new Map(docs.map((doc) => [doc.uid, doc]));
     const rows = teams.map((team) => {
         const doc = records.get(team.uid) || null;
-        const state = team.agentOnline || team.capture === 'recording' || team.capture === 'connected' ? 'online' : stateOf(doc, now);
+        const state = team.pendingConfirmation ? 'offline' : team.agentOnline || team.capture === 'recording' || team.capture === 'connected' ? 'online' : stateOf(doc, now);
         const recent = (doc?.ips || []).filter((entry) => now - time(entry.last) < IP_WINDOW_MS).map((entry) => normalizeIp(entry.ip));
         return {
             ...team, mapped: [...new Set(team.mapped.map(normalizeIp))], zone: [team.room,team.zone].filter(Boolean).join(' · ') || zoneOf(team.seat), state, doc,

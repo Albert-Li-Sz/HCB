@@ -332,6 +332,12 @@ export class PresetsController<S, W extends Identified> {
 
     status() { return this.entries.map((entry) => entry.controller.status()); }
 
+    // Keep the ICPC Live endpoint and its client unchanged. Desktop distinguishes
+    // expiring messages from saved presets without fetching another endpoint.
+    forDesktop<T>(describe: (state: ReturnType<WidgetController<S, W>['status']>) => T) {
+        return this.entries.map(({ controller, expiresAt }) => ({ ...describe(controller.status()), expiresAt }));
+    }
+
     /** Rebuild the shown items whose settings match, e.g. titles after their template changed. */
     resync(matches: (settings: S) => boolean) {
         for (const entry of this.entries) if (matches(entry.controller.settings)) entry.controller.sync(true);

@@ -72,9 +72,7 @@ export function StationPanel(props: Props) {
       <If
         when={
           ready() &&
-          !rows(status()?.printers).some(
-            (p) => p.enabled && !['error', 'offline', 'paused'].includes(p.status),
-          )
+          !rows(status()?.printers).some((p) => p.enabled && !['error', 'offline', 'paused', 'missing'].includes(p.status))
         }
       >
         <Note
@@ -84,6 +82,9 @@ export function StationPanel(props: Props) {
       </If>
       <If when={d.error()}>
         <Note text={d.error()} warn />
+      </If>
+      <If when={ready() && status()?.paused}>
+        <Note warn text="本机已暂停接单。恢复后才会继续领取新任务。" />
       </If>
       <If when={s.view().revoked}>
         <Note warn text="本机打印授权已失效。请核对本场岗位，再重新接入本机。" />
@@ -121,14 +122,15 @@ export function StationPanel(props: Props) {
           </View>
         </Panel>
       </If>
-      <If when={ready() && s.area() === 'devices'}>
+      <If when={s.area() === 'devices' && !!d.data().hosts}>
+        <Fleet s={s} />
+      </If>
+      <If when={ready() && s.area() === 'devices' && !d.data().hosts}>
         <Panel>
           <Line
             title={
               '服务范围  ·  ' +
-              (status()?.prefixes?.includes('*')
-                ? '所有座位'
-                : status()?.prefixes?.join('、') || '未划分座区')
+              (status()?.prefixes?.includes('*') ? '所有座位' : status()?.prefixes?.join('、') || '未划分座区')
             }
             hint="区域内设备离线时，等待人工接管。"
           >
@@ -231,14 +233,14 @@ export function StationPanel(props: Props) {
           </Each>
         </Panel>
       </If>
-      <If when={ready() && rows(d.data().review).length > 0}>
+      <If when={(ready() || d.data().manager) && rows(d.data().review).length > 0}>
         <Note text="出纸状态不确定，请到现场核对后再操作。" warn />
         <View style={row}>
           <Field id="review-reason" hint="填写核对说明" value={reason()} set={(v) => reason.set(v)} />
         </View>
         <Each of={rows(d.data().review)} key={(x) => x.id}>
           {(x) => (
-            <Line title={x().printer} hint={x().id}>
+            <Line title={[rows(d.data().hosts).find((h) => h.id === x().server)?.name, x().printer].filter(Boolean).join(' · ')} hint={x().id}>
               <Btn disabled={!reason().trim()} label="已出纸" press={() => resolve(x().id, 'printed')} />
               <Btn disabled={!reason().trim()} label="重新排队" press={() => resolve(x().id, 'retry')} />
               <Btn disabled={!reason().trim()} label="取消" press={() => resolve(x().id, 'cancel')} />
@@ -382,12 +384,7 @@ function TicketDispatch(props: Props) {
               value={draft()?.name || ''}
               set={(v) => change({ name: v })}
             />
-            <Field
-              id="dispatch-zones"
-              hint="* 全部，或输入 A、B"
-              value={prefix()}
-              set={(v) => prefix.set(v)}
-            />
+            <Field id="dispatch-zones" hint="* 全部，或输入 A、B" value={prefix()} set={(v) => prefix.set(v)} />
           </View>
           <View style={{ ...row, flexWrap: 'wrap', gap: 6, padding: 12 }}>
             <Small>不选择时包含全部题目</Small>
@@ -400,9 +397,7 @@ function TicketDispatch(props: Props) {
                   press={() => {
                     const ids: number[] = draft()?.problems || []
                     change({
-                      problems: ids.includes(p().pid)
-                        ? ids.filter((id) => id !== p().pid)
-                        : [...ids, p().pid],
+                      problems: ids.includes(p().pid) ? ids.filter((id) => id !== p().pid) : [...ids, p().pid],
                     })
                   }}
                 />
@@ -449,6 +444,333 @@ function TicketDispatch(props: Props) {
           </Line>
         </If>
       </Panel>
+    </View>
+  )
+}
+
+function Fleet(props: Props) {
+  const s = props.s,
+    d = s.d
+  const hosts = () => rows(d.data().hosts)
+  const expanded = signal<string | null>(null),
+    editing = signal<RecordData | null>(null)
+  const hostId = () => expanded() ?? d.data().station?.id
+  const blocked = () => d.loading() || d.busy()
+  const change = (host: RecordData, action: string, values: RecordData, message: string) =>
+    d.act('station', { action, id: host.id, revision: host.revision, ...values }, message)
+  function save() {
+    const item = editing()
+    if (!item) return
+    d.question(
+      '保存主机设置',
+      item.name + ' · ' + (item.prefixes.trim() || '仅接收未划分的座位') + '。已领取的任务不变。',
+      () =>
+        void change(
+          item,
+          'configure',
+          { name: item.name.trim(), prefixes: item.prefixes },
+          '已更新工作站',
+        ).then((ok) => {
+          if (ok) editing.set(null)
+        }),
+    )
+  }
+  function remove(host: RecordData) {
+    d.question(
+      '删除打印主机',
+      '将删除「' + host.name + '」的接入凭证与本场配置。已有打印记录保留，重新使用需要再次接入。',
+      () =>
+        void d.perform(async () => {
+          await d.post('station', { action: 'remove', id: host.id, revision: host.revision })
+          if (host.mine && s.view().connected && s.view().stationId === host.id) await s.send('disconnect')
+          expanded.set('')
+          editing.set(null)
+        }, '已删除打印主机'),
+    )
+  }
+  const update = (host: RecordData, printer: RecordData, delta: RecordData) => {
+    const pref = { ...printer, ...delta }
+    void change(host, 'printer', { printer: printer.name, preference: pref }, '已保存，下次心跳同步到工作站')
+  }
+  function pause(host: RecordData) {
+    d.question(
+      host.paused ? '恢复主机接单' : '暂停主机接单',
+      host.name + ' · ' + (host.paused ? '将恢复领取新任务。' : '停止领取新任务，已出纸的任务仍可回报。'),
+      () => void change(host, 'configure', { paused: !host.paused }, host.paused ? '已恢复接单' : '已暂停接单'),
+    )
+  }
+  function forget(host: RecordData, printer: RecordData) {
+    d.question(
+      '移除离线设备配置',
+      host.name + ' · ' + printer.name + ' 已不在系统设备列表中。移除配置后，重新接入时需要重新设置用途。',
+      () => void change(host, 'forget', { printer: printer.name }, '已移除设备配置'),
+    )
+  }
+  const lastResult = (host: RecordData) => {
+    const result = host.lastTest
+    const states: RecordData = { printed: '已交系统队列', failed: '失败', released: '设备不可用', reviewed: '已核对' }
+    return [result?.printer, states[result?.status], result?.message].filter(Boolean).join(' · ')
+  }
+  function resolveTest(host: RecordData, task: RecordData) {
+    const queued = task.state === 'queued'
+    d.question(
+      queued ? '取消待领取的试打' : '确认试打已结束',
+      host.name + ' · ' + task.printer + (queued
+        ? ' 尚未领取试打任务，取消后不会出纸。'
+        : ' 未收到结果。请先检查设备和系统打印队列，确认任务已结束。此操作不会补打。'),
+      () => void change(host, queued ? 'cancelTest' : 'settleTest', { task: task.id }, queued ? '已取消试打' : '已登记核对结果'),
+    )
+  }
+  function canTest(host: RecordData, printer: RecordData) {
+    const role = printer.kind === 'receipt' ? 'receipts' : 'documents'
+    return host.online && !host.paused && printer.enabled && !['error', 'offline', 'paused'].includes(printer.status)
+      && (d.data().activeRoles ?? d.data().roles ?? []).includes(role)
+      && !rows(host.tests).some((test) => test.printer === printer.name)
+  }
+  function testPage(host: RecordData, printer: RecordData) {
+    d.question(
+      '发送试打',
+      host.name +
+        ' · ' +
+        printer.name +
+        ' 将打印一份' +
+        (printer.kind === 'receipt' ? '测试小票。' : '测试页。'),
+      () => void change(host, 'test', { printer: printer.name }, '试打请求已发送'),
+    )
+  }
+  return (
+    <View style={{ gap: 10 }}>
+      <Head
+        title={d.data().manager ? '全场打印主机' : '我的打印主机'}
+        hint={
+          hosts().filter((h) => h.online).length +
+          ' / ' +
+          hosts().length +
+          ' 在线 · 可调整接单范围及每台设备的用途。'
+        }
+      />
+      <Table items={hosts()} hint="搜索主机、打印机或座区" empty="尚未接入打印主机">
+        {(h) => (
+          <View class="bg-card border border-border" style={{ borderRadius: 9 }}>
+            <Line
+              title={h().name + (h().mine ? ' · 本机' : '')}
+              hint={[
+                h().host,
+                h().enabled ? (h().online ? '在线' : '离线') : '已断开',
+                h().paused ? '已暂停' : '',
+                h().prefixes?.includes('*') ? '所有座位' : h().prefixes?.join('、') || '未划分座区',
+                rows(h().printers).length + ' 台设备',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              <Btn
+                id={'manage-host-' + h().id}
+                label={hostId() === h().id ? '收起' : '管理'}
+                press={() => {
+                  expanded.set(hostId() === h().id ? '' : h().id)
+                  editing.set(null)
+                }}
+              />
+            </Line>
+            <If when={hostId() === h().id}>
+              <View style={{ ...row, padding: 12, flexWrap: 'wrap' }}>
+                <Btn
+                  id="host-edit"
+                  label="编辑主机"
+                  disabled={blocked()}
+                  press={() => editing.set({ ...h(), prefixes: h().prefixes.join(', ') })}
+                />
+                <If when={h().enabled}>
+                  <Btn
+                    id="host-pause"
+                    label={h().paused ? '恢复接单' : '暂停接单'}
+                    disabled={blocked()}
+                    press={() => pause(h())}
+                  />
+                </If>
+                <Btn id="host-remove" label="删除主机" danger disabled={blocked()} press={() => remove(h())} />
+              </View>
+              <Each of={rows(h().tests)} key={(t) => t.id}>
+                {(t) => (
+                  <Line title={'试打 · ' + t().printer} hint={
+                    t().state === 'queued' ? '等待工作站领取' : t().state === 'review' ? '回报超时，请核对纸张和系统队列' : '已领取，等待工作站回报'
+                  }>
+                    <If when={t().state !== 'printing'}>
+                      <Btn
+                        id={'host-test-resolve-' + t().id}
+                        label={t().state === 'queued' ? '取消试打' : '现场核对'}
+                        disabled={blocked()}
+                        press={() => resolveTest(h(), t())}
+                      />
+                    </If>
+                  </Line>
+                )}
+              </Each>
+              <If when={!!h().lastTest}>
+                <Line title="上次试打" hint={lastResult(h())} />
+              </If>
+              <If when={editing()?.id === h().id}>
+                <View style={{ padding: 12, gap: 9 }} class="bg-muted">
+                  <View style={row}>
+                    <Small>主机名称</Small>
+                    <Field
+                      id="host-name"
+                      hint="1 至 40 个字符"
+                      value={editing()?.name || ''}
+                      set={(name) => editing.set({ ...editing(), name })}
+                    />
+                  </View>
+                  <View style={row}>
+                    <Small>座位前缀</Small>
+                    <Field
+                      id="host-prefixes"
+                      hint="* 全部，留空仅未划分"
+                      value={editing()?.prefixes || ''}
+                      set={(prefixes) => editing.set({ ...editing(), prefixes })}
+                    />
+                  </View>
+                  <View style={row}>
+                    <Btn label="取消" press={() => editing.set(null)} />
+                    <Btn
+                      id="host-save"
+                      label="保存主机"
+                      disabled={!editing()?.name.trim() || blocked()}
+                      primary
+                      press={save}
+                    />
+                  </View>
+                </View>
+              </If>
+              <If when={!h().enabled}>
+                <Note text="该主机已断开。要继续打印，请在对应电脑重新接入。" />
+              </If>
+              <If when={h().enabled}>
+                <Each of={rows(h().printers).filter((p) => p.status === 'missing')} key={(p) => p.name}>
+                  {(p) => (
+                    <Line title={p().name} hint="系统未报告此设备 · 重新连接时沿用已保存设置">
+                      <Btn
+                        id={'host-forget-' + p().name}
+                        label="移除配置"
+                        disabled={blocked()}
+                        press={() => forget(h(), p())}
+                      />
+                    </Line>
+                  )}
+                </Each>
+                <Each of={rows(h().printers).filter((p) => p.status !== 'missing')} key={(p) => p.name}>
+                  {(p) => (
+                    <View style={{ gap: 6, paddingHorizontal: 12, paddingBottom: 12 }}>
+                      <Line
+                        title={p().name}
+                        hint={
+                          (p().enabled
+                            ? p().kind === 'receipt'
+                              ? '小票 ' + p().receipt.width + ' mm'
+                              : '文档'
+                            : '已停用') +
+                          ' · ' +
+                          ((
+                            {
+                              idle: '就绪',
+                              offline: '离线',
+                              paused: '暂停',
+                              error: '故障',
+                              printing: '打印中',
+                            } as RecordData
+                          )[p().status] ||
+                            p().status ||
+                            '未知') +
+                          ' · 队列 ' +
+                          p().queue
+                        }
+                      >
+                        <Btn
+                          id={'host-test-' + p().name}
+                          label="试打"
+                          disabled={blocked() || !canTest(h(), p())}
+                          press={() => testPage(h(), p())}
+                        />
+                        <Btn
+                          label="停用"
+                          disabled={blocked() || !p().enabled}
+                          press={() => update(h(), p(), { enabled: false })}
+                        />
+                      </Line>
+                      <View style={{ ...row, flexWrap: 'wrap' }}>
+                        <If when={h().jobs.includes('documents')}>
+                          <Btn
+                            id={'host-document-' + p().name}
+                            label="文档"
+                            disabled={blocked()}
+                            primary={p().enabled && p().kind === 'document'}
+                            press={() => update(h(), p(), { enabled: true, kind: 'document' })}
+                          />
+                        </If>
+                        <If when={h().jobs.includes('receipts')}>
+                          <Each of={[58, 80]}>
+                            {(width) => (
+                              <Btn
+                                label={width() + ' mm'}
+                                disabled={blocked()}
+                                primary={p().enabled && p().kind === 'receipt' && p().receipt.width === width()}
+                                press={() =>
+                                  update(h(), p(), {
+                                    enabled: true,
+                                    kind: 'receipt',
+                                    receipt: { ...p().receipt, width: width() },
+                                  })
+                                }
+                              />
+                            )}
+                          </Each>
+                          <If when={p().kind === 'receipt'}>
+                            <Btn
+                              label={p().receipt.mode === 'driver' ? '改用 ESC/POS' : '改用驱动'}
+                              disabled={blocked()}
+                              press={() =>
+                                update(h(), p(), {
+                                  receipt: {
+                                    ...p().receipt,
+                                    mode: p().receipt.mode === 'driver' ? 'escpos' : 'driver',
+                                  },
+                                })
+                              }
+                            />
+                            <If when={p().receipt.mode === 'escpos'}>
+                              <Btn
+                                label="切纸"
+                                primary={p().receipt.cut}
+                                disabled={blocked()}
+                                press={() =>
+                                  update(h(), p(), { receipt: { ...p().receipt, cut: !p().receipt.cut } })
+                                }
+                              />
+                            </If>
+                          </If>
+                        </If>
+                        <If when={p().enabled}>
+                          <Btn
+                            label="−"
+                            disabled={blocked() || p().weight <= 1}
+                            press={() => update(h(), p(), { weight: p().weight - 1 })}
+                          />
+                          <Small>{'权重 ' + p().weight}</Small>
+                          <Btn
+                            label="＋"
+                            disabled={blocked() || p().weight >= 10}
+                            press={() => update(h(), p(), { weight: p().weight + 1 })}
+                          />
+                        </If>
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </If>
+            </If>
+          </View>
+        )}
+      </Table>
     </View>
   )
 }

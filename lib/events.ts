@@ -15,6 +15,8 @@ declare module 'hydrooj' {
         'xcpcio/ccs-touch': (contestKey: string) => unknown;
         /** A CCS write changed a contest's records; drop its cached CCS source. */
         'xcpcio/ccs-invalidated': (contestKey: string) => unknown;
+        /** A seat edit affects both print routing and balloon delivery. */
+        'hcb/seats-changed': (contestKey: string) => unknown;
         /** The print queue or a print server changed. */
         'xcpcio/print-changed': () => unknown;
         /** A reaction clip for a contest finished or was removed. */

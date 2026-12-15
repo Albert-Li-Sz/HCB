@@ -342,6 +342,22 @@ export class LiveHub {
             && this.teamViewTeam(position, this.teamViews[position].settings)).length;
     }
 
+    /** Apply an already validated scene as one persistence change. Clearing the
+     * old layout first keeps single-team decorations out of split-screen frames. */
+    setTeamLayout(next: ReturnType<ReturnType<typeof S.teamViewSettings>>[]) {
+        const keep = new Set(next.map(({ position }) => position));
+        for (const pos of S.teamViewPositions) {
+            const view = this.teamViews[pos];
+            if (view.shown && !keep.has(pos)) view.load({ settings: view.settings, showOrder: null });
+        }
+        for (const settings of next) {
+            const view = this.teamViews[settings.position];
+            view.load({ settings, showOrder: view.persistentState.showOrder ?? this.counter.next() });
+        }
+        this.syncTeamViews();
+        this.changed();
+    }
+
     /** Re-evaluate shown TeamViews so the single-team bottom bar hides whenever 2+ teams are on air. */
     private syncTeamViews() {
         for (const position of S.teamViewPositions) {

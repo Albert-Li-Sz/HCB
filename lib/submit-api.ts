@@ -81,7 +81,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                         || actor.own(contest) || actor.role === 'root' || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM))
                         throw new SubmitError('当前机位不可自动登录，请执行 submit login',403);
                     const active = await ctx.db.collection('hcb.machines').findOne({ key: venue._id, uid, ip });
-                    if (!active)
+                    if (!active?.device)
                         throw new SubmitError('请先使用本机浏览器进入比赛，换机后请确认接替',403);
                     this.user = await actor.private();
                     scoped.set(this, { tid, team: active.team });

@@ -294,6 +294,15 @@ export function applyResolver(ctx: Context, dependencies: {
         }
     }
 
+    class ResolverRenameHandler extends ResolverHandler {
+        async post() {
+            const { revision, label } = this.request.body;
+            if (!Number.isSafeInteger(revision) || revision < 0) throw new ResolverError('会话版本无效');
+            await sessions.rename(this.resolverSession!, revision, label);
+            this.response.body = { ok: true };
+        }
+    }
+
     class ResolverDeleteHandler extends ResolverHandler {
         deletingSession = true;
         async post() {
@@ -315,6 +324,7 @@ export function applyResolver(ctx: Context, dependencies: {
     ctx.Route('contest_resolver_play', '/contest/:tid/resolver/sessions/:sid', ResolverPlayHandler);
     ctx.Route('contest_resolver_data', '/contest/:tid/resolver/sessions/:sid/data', ResolverDataHandler);
     ctx.Route('contest_resolver_playback', '/contest/:tid/resolver/sessions/:sid/playback', ResolverPlaybackHandler);
+    ctx.Route('contest_resolver_rename', '/contest/:tid/resolver/sessions/:sid/rename', ResolverRenameHandler);
     ctx.Route('contest_resolver_delete', '/contest/:tid/resolver/sessions/:sid/delete', ResolverDeleteHandler);
     ctx.Route('contest_resolver_script', '/contest/:tid/resolver/sessions/:sid/script', ResolverScriptHandler);
     ctx.on('handler/after', (handler) => {

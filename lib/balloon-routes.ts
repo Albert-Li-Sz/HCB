@@ -66,6 +66,7 @@ interface BalloonDoc {
 /** A print server as the receipt queue sees it (lib/print-routes.ts ServerDoc). */
 interface PrintServerDoc {
     _id: ObjectId;
+    paused?: boolean;
     name: string;
     enabled: boolean;
     contests: string[];
@@ -184,6 +185,7 @@ export function applyBalloons(ctx: Context, dependencies: {
 
     /** Teams with what staff need: name, school, members, seat; members of a team map to it. */
     const teamCache = new Map<string, { at: number; value: Promise<Map<number, { name: string; school: string; members: string[]; seat: string; unofficial: boolean }>> }>();
+    ctx.on('hcb/seats-changed', (key) => { teamCache.delete(key); });
     function contestTeams(tdoc: Tdoc) {
         const key = contestKey(tdoc);
         const now = Date.now();
@@ -206,7 +208,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             }
             return teams;
         })();
-        value.catch(() => teamCache.delete(key));
+        value.catch(() => { if (teamCache.get(key)?.value === value) teamCache.delete(key); });
         teamCache.set(key, { at: Date.now(), value });
         return value;
     }
@@ -379,7 +381,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                 const status = reported.get(name)?.status || 'missing';
                 return [{
                     server: String(doc._id), serverName: doc.name, printer: name, contests: doc.contests || [], seatPrefixes: doc.seatPrefixes || [],
-                    usable: online && capable && preference.enabled && reported.has(name) && !['offline', 'error', 'paused'].includes(status),
+                    usable: online && !doc.paused && capable && preference.enabled && reported.has(name) && !['offline', 'error', 'paused'].includes(status),
                     config: preference.receipt, online, capable, status,
                 } as ReceiptPrinter & { online: boolean; capable: boolean; status: string }];
             });

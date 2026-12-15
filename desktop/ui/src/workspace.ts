@@ -3,6 +3,7 @@ import { groupFor, landing, needs, permittedPage, printPage, type Page } from '.
 
 export type RecordData = Record<string, any>
 export interface Contest {
+  manager?: boolean
   jobs?: string[]
   id: string
   title: string
@@ -132,11 +133,12 @@ export function workspace(
   const drafts = signal<Record<string, string>>({})
   const render = signal<RecordData>({})
   const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
-  const allowed = (p: Page) => permittedPage(p, roles())
+  const allowed = (p: Page) => (p !== 'seats' || !!contest()?.manager) && permittedPage(p, roles())
   const feature = (k: string) => profile().services?.current?.features?.[k] !== false
   const blocked = computed(() => {
     if (!allowed(page())) return true
-    if ((page() === 'storage' || page() === 'replay') && !feature('recording') && !feature('reactions')) return true
+    if ((page() === 'storage' || page() === 'replay') && !feature('recording') && !feature('reactions'))
+      return true
     const key = needs[page()]
     return !!key && profile().services?.current?.features?.[key] === false
   })
@@ -187,7 +189,11 @@ export function workspace(
     const ans = JSON.parse(await transport('desk.' + action, JSON.stringify(input)))
     if (rev !== authId) throw Error('连接已切换')
     if (ans.error || ans.Error) {
-      if ((ans.code === 401 || (ans.code === 403 && action === 'poll')) && action !== 'end' && action !== 'expire')
+      if (
+        (ans.code === 401 || (ans.code === 403 && action === 'poll')) &&
+        action !== 'end' &&
+        action !== 'expire'
+      )
         void disconnect('登录已过期，请重新连接', true)
       // The Go transport omits a zero status when no HTTP response was received.
       throw Object.assign(Error(ans.error || ans.Error), { status: ans.code ?? 0 })
@@ -329,6 +335,8 @@ export function workspace(
       }
       case 'balloons':
         return get('balloons/data')
+      case 'seats':
+        return get('workstations/seats')
       case 'presence':
         return get('presence/data')
       case 'jury':
@@ -351,7 +359,12 @@ export function workspace(
         return { ...runtime(await get('live')), ...(await get('live/overlays')) }
       case 'director': {
         const panel = await get('live/api/admin/workstation')
-        const widgets = broadcastWidgets.map(([id, name]) => ({ id, name, shown: !!panel.widgets?.[id]?.shown }))
+        const widgets = broadcastWidgets.map(([id, name]) => ({
+          ...panel.widgets?.[id],
+          id,
+          name,
+          shown: !!panel.widgets?.[id]?.shown,
+        }))
         return { ...panel, widgets, ...runtime(await get('live')) }
       }
       case 'receipts': {
@@ -426,8 +439,15 @@ export function workspace(
       if (gen === seq) {
         const onStage = p === 'resolver' || p === 'ceremony'
         const { status, message } = e as Error & { status?: number }
-        if (onStage && session() && (status === 0 || status === 408 || status === 429 || (status ?? 0) >= 500)) {
+        const temporary = status === 0 || status === 408 || status === 429 || (status ?? 0) >= 500
+        if (temporary && onStage && session()) {
           error.set('暂时无法同步，已保留当前会话，将自动重试。' + message)
+          return
+        }
+        // Clearing updated unmounts the editor and its unsaved input. Keep it
+        // only after a successful read on this page, never after access is lost.
+        if (temporary && updated() && ['devices', 'receipts', 'seats', 'director', 'desk'].includes(p)) {
+          error.set('同步中断，当前显示上次读取的数据，请刷新后核对。' + message)
           return
         }
         error.set(message)
@@ -443,7 +463,12 @@ export function workspace(
   function navigate() {
     clear()
     recordingPage.set(1)
-    if (user() && (!printPage(page()) || owner()) && page() !== 'services' && groupFor(page()).key !== 'settings') {
+    if (
+      user() &&
+      (!printPage(page()) || owner()) &&
+      page() !== 'services' &&
+      groupFor(page()).key !== 'settings'
+    ) {
       if (!owner() && page() !== 'events') {
         go('events')
         return

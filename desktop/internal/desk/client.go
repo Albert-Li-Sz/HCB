@@ -79,22 +79,25 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 		c.renderer.stop()
 	}
 	p := in.Path
+	// Pairing is provisional until the server returns a valid challenge. A failed
+	// attempt must not block retries or reuse its proof on another site.
+	base, secret := c.base, c.secret
 	if action == "start" {
 		if c.secret != "" {
 			return fail("请先断开当前连接", 400)
 		}
-		base, e := site(in.Site, in.Domain)
+		var e error
+		base, e = site(in.Site, in.Domain)
 		if e != nil {
 			return fail(e.Error(), 400)
 		}
-		c.base = base
 		b := make([]byte, 32)
 		if _, e = rand.Read(b); e != nil {
 			return fail("无法生成设备密钥", 500)
 		}
-		c.secret = hex.EncodeToString(b)
+		secret = hex.EncodeToString(b)
 	}
-	if c.secret == "" {
+	if secret == "" {
 		return fail("请重新授权桌面端", 401)
 	}
 	switch action {
@@ -116,7 +119,7 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 	if len(in.Body) > 0 {
 		method = "POST"
 	}
-	req, e := http.NewRequestWithContext(ctx, method, c.base+p, bytes.NewReader(in.Body))
+	req, e := http.NewRequestWithContext(ctx, method, base+p, bytes.NewReader(in.Body))
 	if e != nil {
 		return fail("请求地址错误", 400)
 	}
@@ -124,9 +127,9 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 		req.Header.Set("X-Resolver-Control", in.Control)
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-HCB-Desktop", c.secret)
+	req.Header.Set("X-HCB-Desktop", secret)
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	req.Header.Set("Referer", c.base+"/hcb-desktop")
+	req.Header.Set("Referer", base+"/hcb-desktop")
 	if method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -178,10 +181,12 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 			return fail("站点不支持桌面授权", 0)
 		}
 		code, ok := x["code"].(string)
-		if !ok || !regexp.MustCompile("^[0-9]{8}$").MatchString(code) {
+		expires, _ := x["expires"].(float64)
+		if !ok || !regexp.MustCompile("^[0-9]{8}$").MatchString(code) || expires <= 0 {
 			return fail("站点不支持桌面授权", 0)
 		}
-		x["base"] = c.base
+		c.base, c.secret = base, secret
+		x["base"] = base
 		x["ms"] = time.Since(t).Milliseconds()
 		return data(x)
 	}

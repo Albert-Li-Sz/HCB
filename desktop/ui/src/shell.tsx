@@ -116,7 +116,7 @@ function Tabs(props: { s: Store }) {
         )}
       </Each>
       <View style={fill} />
-      <If when={groupFor(s.area()).key === 'onsite' && s.d.allowed('jobs')}>
+      <If when={printPage(s.area()) && s.d.allowed('jobs')}>
         <Btn id="nav-jobs" label="全部任务" ghost press={() => s.go('jobs')} />
       </If>
       <If when={s.d.busy() || s.d.loading()}>
