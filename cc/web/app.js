@@ -23,7 +23,7 @@ const button = (action, text, arg = '', cls = '', disabled = false) =>
   '</button>'
 const select = (id, items, current) =>
   '<select aria-label="' +
-  ({ lang: '语言', translate: '题面语言', filter: '筛选题号', topic: '问题类型' }[id] || id) +
+  ({ lang: '语言', translate: '题面语言', filter: '筛选题号', topic: '问题类型', 'pdf-mode': 'PDF 阅读模式' }[id] || id) +
   '" id="' +
   id +
   '">' +

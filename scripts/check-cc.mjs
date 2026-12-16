@@ -57,11 +57,19 @@ export async function verifyCC(browser, base) {
                     label: arg.problem,
                     title: '求和',
                     content: '两个数的和',
+                    books: ['statement.pdf'],
                     languages: [
                         { key: 'cc', display: 'C++', ext: 'cpp' },
                         { key: 'py', display: 'Python', ext: 'py' },
                     ],
                 };
+            if (op === 'pdfPage' || (op === 'file' && arg.view)) {
+                const canvas = document.createElement('canvas');
+                canvas.width = 240;
+                canvas.height = 336;
+                canvas.getContext('2d').fillText('Page ' + (arg.index + 1), 20, 32);
+                return { id: 'book-test', total: 9, index: arg.index, image: canvas.toDataURL(), ratio: 1.4 };
+            }
             if (op === 'pick') return { name: 'review.cpp', text: 'print only' };
             if (op === 'submit') return { state: 'received', rid: 'b'.repeat(24) };
             if (op === 'printStatus') return { tasks: [] };
@@ -280,6 +288,29 @@ export async function verifyCC(browser, base) {
         console.log('CC workspace switches', Math.round(performance.now() - measure), 'ms, extra submit requests', mounts);
         assert.equal(mounts, 0);
         assert.equal(await original.evaluate(el => el.isConnected), true);
+        // A resize, a nested scrollbar or a replaced editor must not lose a
+        // contestant's page, selection or draft while reading the booklet.
+        await click('PDF 题面');
+        const mode = page.getByLabel('PDF 阅读模式');
+        await mode.selectOption('scroll');
+        await page.locator('#book [data-index="3"]').evaluate(cell => {
+            cell.scrollIntoView({ block: 'start', behavior: 'instant' });
+        });
+        await page.getByText('4 / 9', { exact: true }).waitFor();
+        await click('下一页');
+        await page.getByText('5 / 9', { exact: true }).waitFor();
+        await mode.selectOption('pair');
+        await page.locator('.cc-pair-pages').getByAltText('PDF 第 5 页').waitFor();
+        await page.getByAltText('PDF 第 6 页').waitFor();
+        await mode.selectOption('thumb');
+        await page.getByRole('button', { name: '第 7 页', exact: true }).click();
+        await page.locator('#book > img[alt="PDF 第 7 页"]').waitFor();
+        assert.equal(await mode.inputValue(), 'page');
+        await click('Hydro 题面');
+        await frame.getByText('求和').waitFor();
+        await click('题目工具');
+        assert.equal(await original.evaluate(el => el.isConnected), true);
+        await value('int draft;');
         await nav('media-change');
         await page.getByText('核对最新题面').waitFor();
         assert.equal(await original.evaluate(el => el.isConnected), true);

@@ -219,6 +219,9 @@ jobs:
         run: |
           cargo fmt --manifest-path cc/Cargo.toml -- --check
           pnpm test:cc
+      - name: Show disk space after CC tests
+        shell: bash
+        run: df -h .
       - name: Locate the Windows installer compiler
         if: runner.os == 'Windows'
         shell: pwsh
@@ -228,6 +231,11 @@ jobs:
           }
       - name: Package Contest Center
         run: pnpm package:cc
+      # Keep the optimized runner cache. Drop the ephemeral CC test build
+      # before installing packages and running the two distribution containers.
+      - name: Release test build space on Linux
+        if: runner.os == 'Linux'
+        run: cargo clean --manifest-path cc/Cargo.toml --profile dev
       - name: Validate CC offline install package
         if: runner.os == 'Windows'
         shell: pwsh

@@ -38,7 +38,6 @@ label{display:block;font-weight:550;margin:15px 0 6px}
 .wrap{max-width:1180px;margin:auto;padding:18px}
 .columns{display:grid;grid-template-columns:1fr 1fr;gap:15px}
 .wrap .card{padding:20px}
-.scroll{max-height:58vh;overflow:auto}
 .item{padding:14px 0;border-bottom:1px solid #e4e9ee;overflow-wrap:anywhere}
 .item:last-child{border-bottom:0}
 pre{font:13px/1.65 SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fa;border:1px solid #e5e9ed;padding:13px}
@@ -112,8 +111,8 @@ main[data-local] button.primary:hover,dialog.cc-updates button.primary:hover{bac
 }
 @media(max-width:690px){.cc-split{display:none}}
 .cc-pages{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
-.cc-pages.thumb{grid-template-columns:repeat(auto-fill,minmax(min(100%,124px),1fr))}
-.cc-pages.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cc-pages.cc-thumb-pages{grid-template-columns:repeat(auto-fill,minmax(min(100%,124px),1fr))}
+.cc-pages.cc-pair-pages{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cc-pages>[data-index]{min-width:0;background:#fff;padding:0;display:grid;place-items:center;color:var(--dull)}
 .cc-pages button.sel{outline:2px solid #1674bd}
 .cc-pages img{width:100%}

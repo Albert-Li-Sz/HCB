@@ -10,7 +10,9 @@ export function mountBook(book, s, request, go) {
   if (mode === 'page') return false
   const pdf = s.book()
   const host = document.createElement('div')
-  host.className = 'cc-pages ' + mode
+  // The book is the only scrolling container. A generic .scroll class here
+  // would give the grid a second scrollbar and break page tracking.
+  host.className = 'cc-pages cc-' + mode + '-pages'
   host.style.width = s.pdfZoom() + '%'
   book.replaceChildren(host)
   const live = () => book.isConnected && observer === watch && !s.revoked() && s.book() === pdf
@@ -123,8 +125,8 @@ export function mountBook(book, s, request, go) {
       if (!frame) frame = requestAnimationFrame(track)
     }
   }
-  requestAnimationFrame(() => {
-    if (live() && target) book.scrollTop = target.offsetTop - host.offsetTop
-  })
+  // Set the initial position before accepting input. A delayed reset here can
+  // swallow the first scroll after switching out of single-page mode.
+  if (target && target !== host.firstElementChild) book.scrollTop = target.offsetTop - host.offsetTop
   return true
 }

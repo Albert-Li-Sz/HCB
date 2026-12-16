@@ -103,6 +103,10 @@ const scratchpadCSS = `
   html,body,#scratchpad{width:100%;height:100%;margin:0;overflow:hidden;background:white}
   #scratchpad{position:static;display:flex;flex-direction:column}
   #scratchpad .scratchpad__toolbar{flex:none;flex-wrap:wrap;gap:4px;display:flex;align-items:center;background:#f2f6f7;border-bottom:1px solid #e4e9ee;padding:6px 8px}
+  :where(.scratchpad__toolbar__button){background:transparent;border:1px solid transparent;border-radius:3px;font:inherit;padding:5px}
+  :where(.scratchpad__toolbar__button.enabled:hover){background:#dfeef8;color:#1266a0}
+  :where(.scratchpad__toolbar__button.disabled){pointer-events:none;opacity:.5}
+  :where(.scratchpad__toolbar select){background:white;padding:3px;border:1px solid #c9d7e1;border-radius:3px}
   #scratchpad .scratchpad__toolbar__button{font-size:13px;white-space:nowrap;cursor:pointer}
   #scratchpad select{max-width:135px;appearance:auto;cursor:pointer}
   #scratchpad .scratchpad__toolbar__button.enabled:not(:hover){color:#415e70}
