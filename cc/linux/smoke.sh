@@ -8,7 +8,8 @@ unset HCB_CC_CONTEST
 source "$(dirname "$0")/../../desktop/scripts/linux-test-home.sh"
 export GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
 export HTTPS_PROXY=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1
-dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" bash -euo pipefail -s -- "$app" <<'SESSION'
+# Portal services started by the session bus also need the private DISPLAY.
+xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash -euo pipefail -s -- "$app" <<'SESSION'
 launch=("$1")
 if [[ "$1" = *.AppImage ]]; then launch+=(--appimage-extract-and-run); fi
 openbox > window-manager.log 2>&1 &

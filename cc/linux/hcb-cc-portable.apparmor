@@ -1,0 +1,9 @@
+# For administrator-installed portable builds on restricted Ubuntu systems.
+# Neither /opt/hcb-cc nor its contents should be writable by contestants.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile hcb-cc-portable /opt/hcb-cc/{HCBCC,HCB-CC.AppImage} flags=(unconfined) {
+    userns,
+    include if exists <local/hcb-cc-portable>
+}

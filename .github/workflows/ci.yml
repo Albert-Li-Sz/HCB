@@ -189,7 +189,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libdbus-1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev \
             ffmpeg cups-client desktop-file-utils xdg-utils dbus-x11 xvfb xauth xdotool x11-utils openbox fonts-noto-cjk sway jq grim \
-            curl rpm rpm2cpio cpio squashfs-tools
+            curl rpm rpm2cpio cpio squashfs-tools apparmor
           pnpm install --frozen-lockfile
           # ARM64 hosts may not have Google Chrome. Use the browser revision
           # from the locked playwright-core dependency for the same bridge test.
@@ -276,14 +276,23 @@ jobs:
         run: |
           deb=(dist/cc/*-linux-"$(uname -m)".deb)
           sha=$(awk -v name="$(basename "$deb")" '$2 == name {print $1}' dist/cc/*SHA256SUMS.txt)
+          apparmor_parser -Q cc/linux/hcb-cc.apparmor
           sudo bash cc/install-lab.sh --install "$deb" "$sha"
           bash cc/linux/smoke.sh /usr/bin/hcb-cc
           sudo apt-get remove -y hcb-cc
           test ! -e /usr/bin/hcb-cc
           portable=$(mktemp -d)
           tar -xzf dist/cc/*.tar.gz -C "$portable"
-          bash cc/linux/smoke.sh "$portable/HCB CC/HCBCC"
-          bash cc/linux/smoke.sh dist/cc/*.AppImage
+          # Exercise the same root-owned paths and per-app policy used in a lab.
+          test ! -e /opt/hcb-cc
+          sudo cp -R "$portable/HCB CC" /opt/hcb-cc
+          sudo install -m 0755 dist/cc/*.AppImage /opt/hcb-cc/HCB-CC.AppImage
+          policy=/opt/hcb-cc/hcb-cc-portable.apparmor
+          cmp cc/linux/hcb-cc-portable.apparmor "$policy"
+          sudo apparmor_parser -r "$policy"
+          trap 'sudo apparmor_parser -R "$policy"' EXIT
+          bash cc/linux/smoke.sh /opt/hcb-cc/HCBCC
+          bash cc/linux/smoke.sh /opt/hcb-cc/HCB-CC.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: hcb-cc-${{ runner.os }}-${{ runner.arch }}

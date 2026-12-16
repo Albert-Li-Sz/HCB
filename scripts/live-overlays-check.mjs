@@ -71,6 +71,7 @@ export async function liveResync(browser, base, contest) {
         await floatingFits();
         await togglePreview.click();
         await frame.waitFor({ state: 'detached' });
+        await peer.bringToFront();
         for (const language of ['zh', 'en']) {
             if (language === 'en') {
                 await peer.getByRole('button', { name: '切换语言' }).click();
@@ -78,18 +79,17 @@ export async function liveResync(browser, base, contest) {
             }
             for (const width of [320, 390, 900, 1024, 1200, 1280, 1440]) {
                 await peer.setViewportSize({ width, height: 844 });
-                // React may commit the narrow layout after a delayed resize event.
-                // Require the requested viewport and two consecutive fitting frames.
+                // Check the visible tab. Poll synchronously: an async predicate returns a
+                // truthy Promise even on frames where Chromium still uses desktop styles.
                 const before = await peer.evaluate(() => document.documentElement.scrollWidth);
-                const fit = await peer.waitForFunction(async target => {
-                    const fits = () => innerWidth === target && document.documentElement.scrollWidth <= target + 1;
-                    if (!fits()) return false;
-                    await new Promise(requestAnimationFrame);
-                    return fits();
-                }, width, { polling: 'raf', timeout: 2000 }).catch(error => {
+                const fit = await peer.waitForFunction(target => innerWidth === target
+                    && document.documentElement.scrollWidth <= target + 1, width, {
+                    polling: 'raf', timeout: 2000,
+                }).catch(error => {
                     if (error.name !== 'TimeoutError') throw error;
                     return null;
                 });
+                await peer.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
                 const scrollWidth = await peer.evaluate(() => document.documentElement.scrollWidth);
                 if (before > width + 1) console.log('Live controls after resize', { language, width, before, scrollWidth });
                 assert.ok(fit, language + ' controls did not settle at ' + width + 'px, measured ' + scrollWidth);

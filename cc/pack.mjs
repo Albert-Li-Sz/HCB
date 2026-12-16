@@ -79,7 +79,9 @@ function macos() {
     '仅当本场比赛要求录音且你同意后，随摄像头共享麦克风声音。',
     plist,
   ])
-  run('lipo', ['-verify_arch', process.arch === 'arm64' ? 'arm64' : 'x86_64', path.join(app, 'Contents/MacOS', read('plutil', ['-extract', 'CFBundleExecutable', 'raw', plist]))])
+  const executable = read('plutil', ['-extract', 'CFBundleExecutable', 'raw', plist])
+  // Apple's lipo treats every argument after -verify_arch as an architecture.
+  run('lipo', [path.join(app, 'Contents/MacOS', executable), '-verify_arch', process.arch === 'arm64' ? 'arm64' : 'x86_64'])
   const identity = process.env.HCB_CC_SIGN_IDENTITY
   const profile = process.env.HCB_CC_NOTARY_PROFILE
   if (profile && !identity) throw Error('Notarization requires a Developer ID Application identity')
@@ -167,9 +169,12 @@ function linux() {
     return file
   })
   run('go', ['build', '-mod=readonly', '-trimpath', '-o', worker, ...files], desktop)
+  const portablePolicy = 'hcb-cc-portable.apparmor'
+  copyFileSync(path.join(assets, portablePolicy), path.join(app, portablePolicy))
   writeFileSync(path.join(app, 'hcb-package'), 'tar.gz\n')
   const tgz = install('.tar.gz')
   run('tar', ['-czf', tgz, '-C', raw, name])
+  rmSync(path.join(app, portablePolicy))
   const dir = dirs(path.join(stage, 'deb'))
   const target = (name) => path.join(dir, name)
   const write = (file, text) => {
@@ -216,10 +221,16 @@ function linux() {
       'Section: education',
       'Priority: optional',
       'Depends: libc6 (>= 2.39), libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4, xdg-utils, fonts-noto-cjk, ca-certificates',
-      'Recommends: g++, python3',
+      'Recommends: g++, python3, apparmor',
       'Description: HCB Contest Center for Hydro participants',
     ].join('\n'),
   )
+  write('etc/apparmor.d/hcb-cc', readFileSync(path.join(assets, 'hcb-cc.apparmor'), 'utf8'))
+  for (const hook of ['postinst', 'prerm']) {
+    const script = target('DEBIAN/' + hook)
+    copyFileSync(path.join(assets, 'apparmor.sh'), script)
+    chmodSync(script, 0o755)
+  }
   const deb = install('.deb')
   run('dpkg-deb', ['--root-owner-group', '--build', dir, deb])
   assert.equal(read('dpkg-deb', ['--field', deb, 'Package']), 'hcb-cc')
@@ -232,6 +243,7 @@ function linux() {
   }
   verify(path.join(stage, 'check'), 'deb')
   rmSync(target('DEBIAN'), { recursive: true })
+  rmSync(target('etc'), { recursive: true })
   const common = { product: 'hcb-cc', target: dir, assets, cpu, id, stage }
   const redhat = install('.rpm')
   marker('rpm')

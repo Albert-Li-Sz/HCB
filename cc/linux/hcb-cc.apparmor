@@ -1,0 +1,9 @@
+# Ubuntu 24.04+ needs a named profile for WebKit's bubblewrap sandbox.
+# This path is owned by the package. Do not match home or temporary folders.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile hcb-cc /usr/lib/org.hcb.contest-center/HCBCC flags=(unconfined) {
+    userns,
+    include if exists <local/hcb-cc>
+}
