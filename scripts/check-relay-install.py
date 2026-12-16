@@ -90,7 +90,8 @@ def smoke(tmp):
     assert "/relay-status.js /healthz" in patch and "handle_path /relay/*" in patch
     assert "/healthz" not in installer.proxy_rules(False, "relay:8189", "control")
     other = installer.caddy_patch("", "media.example.org", installer.proxy_rules(False, "relay:8189"))
-    subprocess.run(["docker", "run", "--rm", "-i", "caddy:2-alpine", "caddy", "validate",
+    caddy = env.get("HCB_TEST_IMAGE_MIRROR", "") + "library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+    subprocess.run(["docker", "run", "--rm", "-i", caddy, "caddy", "validate",
                     "--adapter", "caddyfile", "--config", "-"], input=patch + other, text=True, check=True)
     key, cert = tmp / "key", tmp / "cert"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",

@@ -36,7 +36,7 @@ def run(kind):
                 service = [tool, "serve", "ftp", str(root / "bucket"), "--addr", host, "--user", "tester", "--pass", secret]
             else:
                 container = "hcb-smb-" + secrets.token_hex(6)
-                image = "dperson/samba@sha256:66088b78a19810dd1457a8f39340e95e663c728083efa5fe7dc0d40b2478e869"
+                image = env.get("HCB_TEST_IMAGE_MIRROR", "") + "dperson/samba@sha256:66088b78a19810dd1457a8f39340e95e663c728083efa5fe7dc0d40b2478e869"
                 service = ["docker", "run", "--rm", "--name", container, "-p", host + ":445", image,
                            "-u", "tester;" + secret, "-s", "bucket;/store;yes;no;no;tester", "-p", "-r"]
         config.write_text(f"[trial]\ntype = {kind}\n{settings}")

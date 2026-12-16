@@ -455,6 +455,8 @@ jobs:
     name: Video relay, storage recovery and monitor-only mode
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      HCB_TEST_IMAGE_MIRROR: mirror.gcr.io/
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
