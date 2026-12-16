@@ -1,0 +1,67 @@
+{
+  "id": "org.hcb.contest-center",
+  "version": "0.6.0-rc.1",
+  "notes": "## 改进\n\n- 新增 HCB CC 选手端，在客户端内使用 Hydro 题面、在线编程、提交记录、答疑与打印。\n- 支持赛前自测、机位接替、双路监考和按比赛时间自动录像。\n- Desktop 可以核对选手端版本并跟进现场异常。\n\n## 问题修复\n\n- 切换题面与代码布局时保留编辑器状态，减少重复加载。\n- 修复录像收尾时离场可能中断上传的问题，改善不同 Hydro 主题下的显示。\n- 修复导播台切到窄屏时，菜单有时挤出窗口的问题。\n\n## 破坏性变更\n\n- 使用 HCB CC 的比赛须配套更新插件和选手端。Web 参赛的旧比赛保留原入口。",
+  "platforms": {
+    "linux-aarch64-appimage": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-aarch64.AppImage",
+      "sha256": "9063a25f19f1322d5d95225d1927c2521913477ba7e104c1366e7ac01477fe19",
+      "size": 32049672
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-aarch64.deb",
+      "sha256": "2409b5740e856bd485bfdeb81529229a79c6f72ae13211587222ddbfeec81a7d",
+      "size": 23481752
+    },
+    "linux-aarch64-rpm": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-aarch64.rpm",
+      "sha256": "a997039d23181cfe3eaa8abc4a3efa6e317ebfb1c6ee82477bd29dea625b7255",
+      "size": 22931213
+    },
+    "linux-aarch64-tar": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-aarch64.tar.gz",
+      "sha256": "3ed1759098cd1790e720bf37d116d90f8254e83043f7b20f7acf99ef8d98de81",
+      "size": 30147389
+    },
+    "linux-x86_64-appimage": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-x86_64.AppImage",
+      "sha256": "980714fc2c0fd426dffa876b569cdcb49d60499dc04008219722f0043a41777f",
+      "size": 32045560
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-x86_64.deb",
+      "sha256": "c2fc07052bd80f0a2b05166569d702f9cff0051c1baef8df1b7d555858fa06ae",
+      "size": 24333344
+    },
+    "linux-x86_64-rpm": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-x86_64.rpm",
+      "sha256": "a163be2a9ed1df23aeaab36fd03477f1bdd2c5c4a2334f76891465a6ef744f5a",
+      "size": 24828309
+    },
+    "linux-x86_64-tar": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-linux-x86_64.tar.gz",
+      "sha256": "bc96ca4200724725e0242844376fce20e0821d1dbe7a383790ad41af251d679f",
+      "size": 30266167
+    },
+    "macos-aarch64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-macos-aarch64.tar.gz",
+      "sha256": "97fb026ffcb5c69439f55824b4bced5ea00f32d5c9f0062c03480bf3949792ff",
+      "size": 23713501
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-macos-x86_64.tar.gz",
+      "sha256": "a3c8c4c7cd8b7f68837cc9931bb1c069c18bfe3693c9d0ed19bc2ed132fd03bd",
+      "size": 25668534
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-windows-aarch64.zip",
+      "sha256": "81e6ef179b3adb4c6841bf88e51d9abb818f104985f5f3b40b18f87c47f08a28",
+      "size": 20279977
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.1/HCB-CC-0.6.0-rc.1-windows-x86_64.zip",
+      "sha256": "e8ff5a44dcc8e0dc07bf74d14bfd5db19913ead744b4516b255aa9aa3b50a73e",
+      "size": 21968821
+    }
+  }
+}

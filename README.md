@@ -23,7 +23,9 @@
 
 [![HCB Desktop 赛事总览，显示队伍、提交、评测和设备状态。点击打开桌面端手册。](docs/images/hcb-desktop.png)](desktop/README.md)
 
-**HCB CC 选手端正在本地预览。** 新版插件允许主办方按场选择「网页 + Agent」或「HCB CC」。CC 直接在客户端内使用 Hydro 题面、在线编程、个人提交记录和榜单，无需另外运行 Agent。试赛需要同一版本的插件和客户端，详见[选手端操作与机房部署](cc/README.md)。
+**[V0.6.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0-rc.1)** 新增 HCB CC 选手端。主办方按场选择「网页 + Agent」或「HCB CC」。选手在 CC 内阅读 Hydro 原生题面或 PDF、在线编程、查提交和榜单、问裁判、申请打印。使用 CC 的场次无需另装 Agent。正式办赛前请在独立测试赛演练。
+
+[选手速查](docs/site/pages/cc.md) · [下载与机房部署](docs/site/pages/cc-setup.md) · [现场处置](docs/site/pages/cc-incident.md) · [独立媒体工作站方案](docs/next-generation/HCB-独立媒体工作站.md) · [预览版验收记录](docs/next-generation/HCB-CC-V0.6.0-rc.1-验收.md)
 
 ## 我需要装什么
 
