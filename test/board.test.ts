@@ -19,6 +19,27 @@ function rankFor(group = 'all', settings = configuredSettings, data = demoData()
 }
 
 describe('分榜与奖项', () => {
+    it('重叠分榜只遍历一次提交，恢复资格后下一次计算立即生效', () => {
+        const data = demoData();
+        data.teams[0].dq = true;
+        const submissions = data.submissions;
+        let scans = 0;
+        Object.defineProperty(data, 'submissions', { get() { scans++; return submissions; } });
+        const settings = normalizeSettings({ ...defaultSettings, manualOnly: true,
+            manualBoards: Array.from({ length: 100 }, (_, index) => ({
+                id: 'group-' + index, name: '分榜' + index, teamIds: ['1', '3', '4', '8'],
+            })),
+        });
+        const boards = resolverBoards(data, settings, true);
+        expect(scans).toBe(1);
+        expect(boards).toHaveLength(101);
+        for (const board of boards.slice(1)) {
+            expect(board.pool).toEqual({ registered: 2, submitted: 1, solved: 1 });
+        }
+        delete data.teams[0].dq;
+        expect(resolverBoards(data, settings, true)[1].pool).toEqual({ registered: 3, submitted: 2, solved: 2 });
+        expect(scans).toBe(2);
+    });
     it('总榜显示金银铜，零过题不获奖', () => {
         const rank = rankFor();
         expect(rank.teams[0].id).toBe('1');

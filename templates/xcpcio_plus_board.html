@@ -1,5 +1,5 @@
 {% set page_name = 'contest_scoreboard_xcpcio_plus' %}
-{% extends "layout/basic.html" %}
+{% extends "xcpcio_standalone.html" if ccBoard else "layout/basic.html" %}
 {% block content %}
 <link rel="stylesheet" href="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/{{ css }}">
 <link rel="stylesheet" href="{{ '/' if process.env.DEV else UiContext.cdn_prefix }}hydro-xcpcio/{{ assetBase }}/enhanced.css">

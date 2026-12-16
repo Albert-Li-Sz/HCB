@@ -1,0 +1,410 @@
+import { test, expect } from 'nsh/test'
+import { permittedPaths } from './src/internal'
+import { menu } from './src/navigation'
+import { compare, examples } from './src/practice'
+import { createContest, duration, statement, type Request } from './src/model'
+
+test('uncertain delivery keeps the exact pasted text and nonce, and can be verified', async () => {
+  const sent: string[] = []
+  const s = createContest(async (action, arg) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A","B"],"editor":"internal"}'
+    if (action === 'problem')
+      return JSON.stringify({
+        label: JSON.parse(arg).problem,
+        title: 'sum',
+        content: 'a+b',
+        languages: [{ key: 'cc', ext: 'cpp', display: 'C++' }],
+      })
+    if (action === 'submit') {
+      sent.push(arg)
+      return '{"error":"断线"}'
+    }
+    if (action === 'receipt') return '{"state":"received","rid":"382"}'
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'version 1' })
+  await s.send()
+  s.edit({ text: 'version 2' })
+  await s.pick('B')
+  await s.send(true)
+  expect(sent.length).toBe(2)
+  expect(sent[0]).toBe(sent[1])
+  expect(JSON.parse(sent[0]).origin).toBe('internal')
+  expect('filename' in JSON.parse(sent[0])).toBe(false)
+  await s.verify()
+  expect(s.pending()).toBe(null)
+  await s.pick('A')
+  expect(s.draft().text).toBe('version 2')
+  expect(s.draft().sent).toBe('version 1')
+  expect(s.dirty()).toBe(true)
+  await s.leave()
+  expect(s.unsubmitted().length).toBe(0)
+  expect(s.last()).toBe('')
+  expect(duration(-100)).toBe('00:00:00')
+  expect(statement('{"zh":"题面","en":"English"}')).toBe('题面')
+})
+
+test('handover forgets both code and remote material on the replaced workstation', async () => {
+  const s = createContest(async (action, arg) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A","B"],"editor":"internal"}'
+    if (action === 'problem')
+      return JSON.stringify({
+        label: JSON.parse(arg).problem,
+        title: 'sum',
+        content: 'sensitive',
+        languages: [{ key: 'cc', ext: 'cpp', display: 'C++' }],
+      })
+    if (action === 'history') return '{"records":[{"rid":"2","problem":"A"}],"more":false}'
+    if (action === 'status') return '{"status":403,"error":"换机"}'
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'local draft' })
+  await s.pick('B')
+  s.page.set('history')
+  s.askExit()
+  await s.tick()
+  expect(s.revoked()).toBe(true)
+  await s.pick('A')
+  expect(s.draft().text).toBe('')
+  expect(s.question()).toBe(null)
+  await s.send()
+  expect(s.pending()).toBe(null)
+})
+
+test('a late response cannot re-open the previous team after logout', async () => {
+  let release!: (value: string) => void
+  const response = new Promise<string>((resolve) => {
+    release = resolve
+  })
+  const s = createContest(async (action) => (action === 'status' ? response : '{}'))
+  s.exam.set({ stage: 'pending' })
+  const poll = s.tick()
+  await s.leave()
+  release('{"stage":"confirm","team":"previous team"}')
+  await poll
+  expect(s.stage()).toBe('home')
+  expect(s.exam().team).toBe(undefined)
+  expect(s.error()).toBe('')
+})
+
+test('the print preview is separate from the online editor and never sends automatically', async () => {
+  const jobs: string[] = []
+  const s = createContest(async (action, arg) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A"],"can":{"desk":true,"print":true}}'
+    if (action === 'problem') return '{"label":"A","content":"sum","languages":[{"key":"cc"}]}'
+    if (action === 'printStatus') return '{"tasks":[]}'
+    if (action === 'messages') return '{"items":[],"unread":0}'
+    if (action === 'print' || action === 'submit' || action === 'ask') jobs.push(action + ':' + arg)
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'answer' })
+  await s.service('print')
+  s.previewPrint('a separate file', 'check.cpp')
+  expect(s.draft().text).toBe('answer')
+  expect(jobs.length).toBe(0)
+  await s.print()
+  expect(jobs[0]).toBe('print:{"code":"a separate file","filename":"check.cpp"}')
+  expect(s.printCode()).toBe('')
+  s.previewPrint('unsent')
+  await s.service('messages')
+  s.askText.set('keyboard')
+  s.topic.set('technical')
+  await s.ask()
+  expect(jobs[1]).toBe('ask:{"content":"keyboard","problem":"technical"}')
+  expect(jobs.length).toBe(2)
+  await s.leave()
+  expect(s.printCode()).toBe('')
+  expect(s.draft().text).toBe('')
+})
+
+test('Hydro sample pairs are matched by number and an empty output is different from a missing sample', () => {
+  const cases = examples(
+    '```input2\r\n9\r\n```\r\n```input1\n2\n```\n```output1\n4\n```\n```output2\n81\n```',
+  )
+  expect(cases.length).toBe(2)
+  expect(cases[0].expected).toBe('81\n')
+  expect(compare('4  \r\n', cases[1].expected)).toBe('样例通过')
+  expect(compare('0\n', '')).toBe('首处不同在第 1 行，第 1 列')
+  expect(compare('12\n183', '12\n184')).toBe('首处不同在第 2 行，第 3 列')
+  expect(compare('anything')).toBe('运行完成')
+})
+
+test('only Hydro submissions survive leaving, with direct submission and no disk operations', async () => {
+  const operations: string[] = []
+  const request: Request = async (action, arg) => {
+    operations.push(action)
+    if (action === 'enter') return '{"stage":"running","problems":["A","B"],"editor":"internal"}'
+    if (action === 'problem')
+      return JSON.stringify({
+        label: JSON.parse(arg).problem,
+        title: 'sum',
+        content: 'text',
+        languages: [{ key: 'cc', ext: 'cpp', display: 'C++' }],
+      })
+    if (action === 'submit') return '{"state":"received","rid":"777"}'
+    if (action === 'history')
+      return '{"records":[{"rid":"777","problem":"A","lang":"cc","time":10}],"more":false}'
+    return '{}'
+  }
+  const s = createContest(request)
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'sent' })
+  await s.send()
+  s.edit({ text: 'unsent' })
+  await s.pick('B')
+  await s.pick('A')
+  expect(s.draft().text).toBe('unsent')
+  await s.leave()
+  expect(s.draft().text).toBe('')
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  expect(s.draft().text).toBe('')
+  s.page.set('history')
+  expect(s.draft().text).toBe('')
+  await s.leave()
+  expect(operations.filter((a) => ['load', 'store', 'save', 'folder'].includes(a)).length).toBe(0)
+  expect(operations.filter((a) => a === 'submit').length).toBe(1)
+})
+
+test('PDF-only statements open on entry, remember a page, and disappear at handover', async () => {
+  const s = createContest(async (action, arg) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A","B"],"editor":"internal"}'
+    if (action === 'problem')
+      return JSON.stringify({
+        label: JSON.parse(arg).problem,
+        title: 'statement',
+        content: '',
+        books: ['book.pdf'],
+        languages: [{ key: 'cc' }],
+      })
+    if (action === 'file' || action === 'pdfPage')
+      return JSON.stringify({
+        id: 'fingerprint',
+        total: 2,
+        index: JSON.parse(arg).index,
+        image: 'preview',
+        ratio: 1.4,
+      })
+    if (action === 'status') return '{"status":403,"error":"已换机"}'
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  expect(s.book()?.index).toBe(0)
+  await s.openBook('book.pdf', 1)
+  await s.pick('B')
+  expect(s.book()?.index).toBe(0)
+  await s.pick('A')
+  expect(s.book()?.index).toBe(1)
+  await s.tick()
+  expect(s.book()).toBe(null)
+  expect(s.bookList().length).toBe(0)
+  expect(s.error()).toBe('已换机')
+})
+
+test('a late problem reply cannot revive a contest that has been closed', async () => {
+  let release!: (value: string) => void
+  let started!: () => void
+  const loaded = new Promise<string>((resolve) => {
+    release = resolve
+  })
+  const ready = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const s = createContest(async (action, arg) => {
+    if (action === 'status') return '{"stage":"running","problems":["A"],"editor":"internal"}'
+    if (action === 'problem' && JSON.parse(arg).problem === 'A') {
+      started()
+      return loaded
+    }
+    if (action === 'problem')
+      return '{"label":"A","title":"A","content":"old question","languages":[{"key":"cc"}]}'
+    return '{}'
+  })
+  s.exam.set({ stage: 'waiting' })
+  const poll = s.tick()
+  await ready
+  await s.leave()
+  release('{"label":"A","title":"A","content":"old question","languages":[{"key":"cc"}]}')
+  await poll
+  expect(s.stage()).toBe('home')
+  expect(s.question()).toBe(null)
+  expect(s.draft().text).toBe('')
+})
+
+test('background results honor hidden verdicts, keep newest per problem and never steal the editor', async () => {
+  const s = createContest(async (action, arg) => {
+    if (action === 'enter' || action === 'status')
+      return '{"stage":"running","problems":["A","B"],"editor":"internal"}'
+    if (action === 'problem')
+      return JSON.stringify({ label: JSON.parse(arg).problem, content: 'text', languages: [{ key: 'c' }] })
+    if (action === 'history')
+      return JSON.stringify({
+        records: [
+          { problem: 'B', text: '暂不公布', code: 'HIDDEN' },
+          { problem: 'A', text: '通过' },
+          { problem: 'A', text: '答案错误' },
+        ],
+      })
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'answer' })
+  await s.tick()
+  expect(s.verdicts().A).toBe('通过')
+  expect(s.verdicts().B).toBe('待公布')
+  expect(s.page()).toBe('work')
+  await s.moveProblem(-1)
+  expect(s.label()).toBe('A')
+  await s.moveProblem(1)
+  expect(s.label()).toBe('B')
+  await s.moveProblem(-1)
+  expect(s.draft().text).toBe('answer')
+  await s.leave()
+})
+
+test('only switch between enabled operations in this contest stage', () => {
+  const visible = (stage: string, can = { board: true, desk: true, print: true }) =>
+    menu({ stage, can })
+      .map(([action]) => action)
+      .join(' ')
+  expect(visible('confirm')).toBe('')
+  expect(visible('waiting')).toBe('detail messages')
+  expect(visible('running')).toBe('detail problems question board history messages print')
+  expect(visible('running', { board: false, desk: false, print: false })).toBe(
+    'detail problems question history',
+  )
+  expect(visible('ended')).toBe('summary board history')
+  expect(menu({ stage: 'running', sharing: { ready: false } }).at(-1)?.[0]).toBe('share')
+})
+
+test('only the selected contest and its login are reachable from internal panels', () => {
+  const path = '/d/school/contest/0123456789abcdef01234567'
+  const base = 'https://oj.example.org' + path
+  expect(permittedPaths(base, 'board').join(' ')).toBe(path + '/cc-board')
+  expect(permittedPaths(base, 'capture').join(' ')).toBe(path + '/cc-camera')
+  expect(permittedPaths(base, 'approval').join(' ')).toBe(path + '/cc /d/school/login /login')
+})
+
+test('a second direct submit cannot overtake the receipt or replace a later edit', async () => {
+  let release!: (s: string) => void
+  let requests = 0
+  const s = createContest(async (action) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A"]}'
+    if (action === 'problem') return '{"label":"A","content":"sum","languages":[{"key":"cc"}]}'
+    if (action === 'submit') {
+      requests++
+      return new Promise<string>((resolve) => {
+        release = resolve
+      })
+    }
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'first' })
+  const sent = s.send()
+  s.edit({ text: 'revised' })
+  await s.send()
+  expect(requests).toBe(1)
+  release('{"state":"received","rid":"600000000000000000000001"}')
+  expect(await sent).toBe('600000000000000000000001')
+  expect(s.draft().sent).toBe('first')
+  expect(s.draft().text).toBe('revised')
+  expect(s.dirty()).toBe(true)
+  await s.leave()
+})
+
+test('a pending code copy is discarded on exit and reconnect never retries it', async () => {
+  let sent = 0
+  const s = createContest(async (action) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A"],"editor":"internal"}'
+    if (action === 'problem') return '{"label":"A","content":"sum","languages":[{"key":"cc"}]}'
+    if (action === 'submit') {
+      sent++
+      return '{"error":"connection lost"}'
+    }
+    if (action === 'history') return '{"records":[],"more":false}'
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'unsure' })
+  await s.send()
+  expect(s.pending()?.code).toBe('unsure')
+  await s.leave()
+  expect(s.pending()).toBe(null)
+  expect(s.draft().text).toBe('')
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.page.set('history')
+  await s.send(true)
+  expect(sent).toBe(1)
+  await s.leave()
+})
+
+test('deadline keeps unresolved receipts, never offers a late retry or invents a rejection', async () => {
+  let count = 0,
+    result = 'unknown'
+  const s = createContest(async (action) => {
+    if (action === 'submit') {
+      count++
+      return '{"error":"offline"}'
+    }
+    if (action === 'status') return '{"stage":"ended","summary":{"count":2}}'
+    if (action === 'receipt') return JSON.stringify({ state: result })
+    return '{}'
+  })
+  s.exam.set({ stage: 'running', problems: ['A'] })
+  s.question.set({
+    label: 'A',
+    title: 'T',
+    content: 'x',
+    languages: [{ key: 'cc', ext: 'cpp', display: 'C++' }],
+  })
+  s.edit({ text: 'int main() {}', lang: 'cc' })
+  await s.send()
+  await s.tick()
+  expect(s.page()).toBe('summary')
+  expect(s.notice().includes('可重试')).toBe(false)
+  expect(!!s.pending()).toBe(true)
+  await s.send(true)
+  expect(count).toBe(1)
+  result = 'rejected'
+  await s.verify()
+  expect(s.pending()).toBe(null)
+  expect(s.confirmation().includes('未交成功')).toBe(true)
+  await s.leave()
+  expect(s.confirmation()).toBe('')
+})
+
+test('offline at zero stops new attempts, preserves the draft and checks for an extension', async () => {
+  let sent = 0
+  const s = createContest(async (op) => {
+    if (op === 'submit') sent++
+    if (op === 'status') throw Error('offline')
+    return '{}'
+  })
+  s.exam.set({ stage: 'running', end: Date.now() - 10 })
+  s.question.set({
+    label: 'A',
+    title: 'T',
+    content: 'x',
+    languages: [{ key: 'cc', display: 'C++', ext: 'cpp' }],
+  })
+  s.edit({ text: 'int main(){}', lang: 'cc' })
+  await s.send()
+  expect(sent).toBe(0)
+  expect(s.atDeadline()).toBe(true)
+  expect(s.draft().text).toBe('int main(){}')
+  s.exam.set({ stage: 'running', end: Date.now() + 50000 })
+  expect(s.atDeadline()).toBe(false)
+})

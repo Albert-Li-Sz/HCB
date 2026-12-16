@@ -25,13 +25,13 @@ export function checkedRuntime(cpu, stage) {
   return file
 }
 
-export function rpm({ target, cpu, version, output, verify }) {
+export function rpm({ target, cpu, version, output, verify, product = 'hcb-desktop', assets = resources }) {
   const top = mkdtempSync(path.join(tmpdir(), 'hcb-rpm-'))
   try {
     for (const dir of ['BUILD', 'BUILDROOT', 'SOURCES', 'SPECS', 'RPMS', 'SRPMS']) dirs(path.join(top, dir))
     run('rpmbuild', ['-bb', '--target', cpu, '--define', '_topdir ' + top,
       '--define', 'hcb_version ' + version, '--define', 'hcb_repo ' + config.updater.github,
-      path.join(resources, 'hcb-desktop.spec')], desktop, { env: { ...process.env, HCB_PACKAGE_DIR: target } })
+      path.join(assets, product + '.spec')], desktop, { env: { ...process.env, HCB_PACKAGE_DIR: target } })
     const folder = path.join(top, 'RPMS', cpu)
     const files = readdirSync(folder).filter(name => name.endsWith('.rpm'))
     assert.equal(files.length, 1)
@@ -40,17 +40,16 @@ export function rpm({ target, cpu, version, output, verify }) {
     rmSync(top, { recursive: true, force: true })
   }
   run('rpm', ['-K', output])
-  assert.equal(read('rpm', ['-qp', '--qf', '%{NAME} %{VERSION} %{ARCH}', output]), 'hcb-desktop ' + version + ' ' + cpu)
+  assert.equal(read('rpm', ['-qp', '--qf', '%{NAME} %{VERSION} %{ARCH}', output]), product + ' ' + version + ' ' + cpu)
   run('bash', ['-o', 'pipefail', '-c', 'rpm2cpio "$1" | cpio -idm --quiet', 'verify', output], verify)
 }
 
-export function appImage({ target, stage, runtime, output, verify }) {
-  const { id } = config
+export function appImage({ target, stage, runtime, output, verify, id = config.id, product = 'hcb-desktop', assets = resources }) {
   const entry = id + '.desktop'
-  copyFileSync(path.join(resources, 'AppRun'), path.join(target, 'AppRun'))
+  copyFileSync(path.join(assets, 'AppRun'), path.join(target, 'AppRun'))
   chmodSync(path.join(target, 'AppRun'), 0o755)
   copyFileSync(path.join(resources, 'AppImage-Type2-runtime.txt'),
-    path.join(target, 'usr/share/doc/hcb-desktop/licenses/AppImage-Type2-runtime.txt'))
+    path.join(target, 'usr/share/doc', product, 'licenses/AppImage-Type2-runtime.txt'))
   symlinkSync('usr/share/applications/' + entry, path.join(target, entry))
   symlinkSync('usr/share/icons/hicolor/1024x1024/apps/' + id + '.png', path.join(target, id + '.png'))
   symlinkSync(id + '.png', path.join(target, '.DirIcon'))

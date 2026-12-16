@@ -12,7 +12,7 @@ export const shiftTime = 8 * 3600_000;
 const reads =
     /^(?:workstations\/seats|station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:workstations\/seats|station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:presence\/data|workstations\/seats|station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -57,6 +57,8 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
     const resource = path.split('/').slice(3).join('/');
     const op = body.operation;
     switch (resource) {
+        case 'presence/data':
+            return op === undefined && body.action === 'review' && typeof body.ref === 'string' && /^[a-f0-9]{24}$/.test(body.ref);
         case 'control':
             return op === 'features' || op === 'unlock';
         case 'jury':

@@ -1114,6 +1114,10 @@ async function runClientPages() {
         headless: true,
         args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen'],
     });
+    if (!mode || mode === 'cc') {
+        await (await import('./check-cc.mjs')).verifyCC(browser, base);
+        await (await import('./check-cc-capture.mjs')).verifyCCCapture(browser, base);
+    }
     // UI_SMOKE=interactions skips the page sweep while working on an interaction.
     if (relayTest && (!mode || mode === 'relay-obs')) await verifyRelayPage(browser, relayTest, base);
     if (mode === 'relay-load') await verifyScale(base + contest);

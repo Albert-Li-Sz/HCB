@@ -1,3 +1,4 @@
+import { SubmitError } from './submit';
 import { currentMachine } from './venue-routes';
 import { isDesk } from './workstations';
 import { createHash } from 'node:crypto';
@@ -13,6 +14,7 @@ import { RecordingStore, serveRecordingMedia, type Clip, type Segment } from './
 import { probeRecordingStorage, recordingTests } from './recording-tests';
 
 interface Hooks extends CaptureHelpers {
+    cc: import('./cc-camera').CCCamera;
     devices: any;
     teamSeats(tdoc: Tdoc): Promise<Map<number, string>>;
     loadSettings(contestKey: string): Promise<CaptureSettings>;
@@ -149,7 +151,7 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
     }
     class RecordingHandler extends Handler {
         async onerror(err: Parameters<Handler['onerror']>[0] | RecordingError) {
-            if (err instanceof RecordingError || err.name === 'CaptureError') {
+            if (err instanceof RecordingError || err instanceof SubmitError || err.name === 'CaptureError') {
                 this.response.status = (err as RecordingError).status || 400;
                 this.response.body = { error: err.message };
                 return;
@@ -221,6 +223,20 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             await this.upload(tdoc!, doc, team);
         }
     }
+    class CCUpload extends Upload {
+        @param('tid', Types.ObjectId)
+        @param('channel', Types.String)
+        async post(_domainId: string, tid: ObjectId, channel: string) {
+            const t = await ContestModel.get(this.domain._id, tid);
+            if (!t) throw new RecordingError('比赛不存在', 404);
+            const { doc, team } = await hooks.cc.resolve(t, channel, {
+                kind: this.args.kind, start: Number(this.args.startMs), end: Number(this.args.endMs),
+            });
+            if (await teamFor(t, doc, true) !== team) throw new RecordingError('本镜头未获录像授权', 403);
+            await this.upload(t, doc, team);
+        }
+    }
+    ctx.Route('hcb_cc_camera_upload', '/contest/:tid/cc-camera/:channel/segments', CCUpload);
     class OwnUpload extends Upload {
         @param('tid', Types.ObjectId)
         async post(_domainId: string, tid: ObjectId) {

@@ -148,6 +148,23 @@ func TestLinuxPackageSelection(t *testing.T) {
 					sig := ed25519.Sign(priv, append([]byte("nsh-updater-manifest\x00"), data...))
 					return verifyLinuxUpdate(cfg, "preview", arch, want, data, []byte(base64.StdEncoding.EncodeToString(sig)))
 				}
+				// Even the same release key must not cause one app to offer
+				// the other app's package.
+				oldID := cfg.ID
+				cfg.ID = "org.hcb.contest-center"
+				if _, err := offer(a, format); err == nil {
+					t.Fatal("CC accepted a Desktop URL")
+				}
+				cc := a
+				cc.URL = fmt.Sprintf("https://github.com/%s/releases/download/v%s/HCB-CC-%s-linux-%s.%s",
+					cfg.Updater.Github, next, next, cpu, ext)
+				if got, err := offer(cc, format); err != nil || got == nil || got.Package != cc {
+					t.Fatal("CC package", format, err)
+				}
+				cfg.ID = oldID
+				if _, err := offer(cc, format); err == nil {
+					t.Fatal("Desktop accepted a CC URL")
+				}
 				got, err := offer(a, format)
 				if err != nil || got == nil || got.Format != ext || got.Package != a {
 					t.Fatal(got, err)

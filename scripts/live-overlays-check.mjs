@@ -78,7 +78,15 @@ export async function liveResync(browser, base, contest) {
             }
             for (const width of [320, 390, 900, 1024, 1200, 1280, 1440]) {
                 await peer.setViewportSize({ width, height: 844 });
-                const scrollWidth = await peer.evaluate(() => document.documentElement.scrollWidth);
+                // A viewport resize can return before the media-query and resize handlers run.
+                // Check the rendered layout at every width, including the first phone breakpoint.
+                const [before, scrollWidth] = await peer.evaluate(async () => {
+                    const initial = document.documentElement.scrollWidth;
+                    await new Promise(requestAnimationFrame);
+                    await new Promise(requestAnimationFrame);
+                    return [initial, document.documentElement.scrollWidth];
+                });
+                if (before > width + 1) console.log('Live controls after resize', { language, width, before, scrollWidth });
                 assert.ok(scrollWidth <= width + 1, language + ' controls: ' + scrollWidth + ' > ' + width);
             }
         }

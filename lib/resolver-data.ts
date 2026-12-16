@@ -3,9 +3,9 @@ import { schoolLogoUrl } from './school-logo-url';
 import type { ResultBoard } from './results';
 import type { SpecialResult } from './special-awards';
 import type { BoardData } from './board';
-import { enhanceBoard, medalPool } from './board';
+import { projectBoards } from './board';
 import type { BoardAwards, BoardSettings, MedalPool } from './settings';
-import { awardsFor, boardMedalCounts, medalCounts } from './settings';
+import { medalCounts } from './settings';
 import type { ResolverBoard, ResolverConfig, ResolverContest, ResolverPayload } from './resolver-types';
 import { buildGame } from '../resolver/server/lib/engine.js';
 import { compareSubmissions } from './submission-order';
@@ -29,15 +29,7 @@ export function verifyPreview(payload: ReturnType<typeof prepareResolver>, versi
 }
 
 export function resolverBoards(data: BoardData, settings: BoardSettings, identity: boolean): ResolverBoard[] {
-    const enhanced = enhanceBoard(data, settings, { identity });
-    const groups = enhanced.contest.group as Record<string, string>;
-    const board = (id: string, name: string, teamIds: string[]): ResolverBoard => {
-        const awards = awardsFor(settings, id);
-        const pool = medalPool(data, teamIds);
-        return { id, name, teamIds, medals: awards.medals, awards, eligible: pool.solved, pool, medalCounts: boardMedalCounts(awards, pool) };
-    };
-    return [board('all', '主榜', data.teams.map((team) => team.team_id)),
-        ...Object.entries(groups).map(([id, name]) => board(id, name, enhanced.teams.filter((team) => team.group.includes(id)).map((team) => team.team_id)))];
+    return projectBoards(data, settings, identity).boards;
 }
 
 /** `pool`: the board's official teams the medal counts rest on (lib/settings.ts MedalBase). */

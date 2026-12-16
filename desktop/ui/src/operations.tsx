@@ -76,6 +76,14 @@ function Presence(props: Props) {
   const s = props.s
   const v = s.d.data,
     only = signal(false)
+  const current = signal(''), message = signal('')
+  const reports = computed(() => rows(v().reports))
+  const checked = computed(() => reports().filter(r => r.check?.replies === 3).length)
+  const send = async (r:RecordData, done:boolean) => {
+    if (!message().trim() || message().length>240) return
+    if (await s.d.act('presence/data', {action:'review',ref:r.ref,previous:r.review?.at||0,text:message().trim(),done},
+      done ? '处理结果已发送' : '已发送给选手')) current.set('')
+  }
   const alerts = computed(() => {
     const descriptions = new Map<number, string[]>()
     for (const item of rows(v().alerts)) {
@@ -103,6 +111,37 @@ function Presence(props: Props) {
           ['异常', v().alerts?.length],
         ]}
       />
+      <If when={Array.isArray(v().reports)}>
+        <Head title="HCB CC · 自测与现场处理" hint="按异常优先显示。网络通过表示三次检测均成功，缺少本机编译器仍可交题。"/>
+        <Stats items={[
+          ['已检测', reports().filter(r=>r.check).length],
+          ['CC 构建', v().buildCount > 1 ? v().buildCount + ' 种 · 请核对' : v().buildCount || '—'],
+          ['未上报', v().unverified || 0],
+          ['网络通过', checked() + ' / ' + v().total],
+          ['需跟进', reports().filter(r => r.attention).length],
+        ]}/>
+        <Table items={reports().filter(r=>!only()||r.attention)} empty="暂无符合条件的自测记录" hint="搜索座位、队伍或异常">
+          {(r) => <View style={{ gap: 6 }}>
+            <Line title={[r().seat,r().name,r().status].filter(Boolean).join(' · ')}
+              hint={[r().client && 'CC '+r().client+' · '+r().build, r().check ? clock(r().check.at)+' 自测 · '+r().check.replies+'/3 · '+r().check.latency+' ms' : '未检测网络',
+                r().check?.missing?.length && '本机缺少 '+r().check.missing.join('、'), r().media,
+                r().gaps?.length && '本机异常记录 '+r().gaps.map((g: RecordData) => clock(g.from)+'–'+clock(g.to)+' '+g.issue).join('，'),
+                r().gap && '最近异常 '+clock(r().gap.from)+' 至 '+(r().gap.to?clock(r().gap.to):'现在')+' · '+r().gap.issue,
+                r().lastSeen && '最后联系 '+clock(+new Date(r().lastSeen)),
+                r().replacement && clock(r().replacement)+' 换机',r().print && clock(r().print)+' 测试打印',
+                r().review && (r().review.done?'已处理':'处理中')+' · '+r().review.text].filter(Boolean).join('  ')}>
+              <Btn label={current()===r().ref?'收起':'跟进'} press={()=>{current.set(current()===r().ref?'':r().ref);message.set('')}}/>
+            </Line>
+            <If when={current()===r().ref}>
+              <View style={row}>
+                <Field id="cc-review" value={message()} set={v=>message.set(v.slice(0,240))} hint="给选手的操作指引或处理结果"/>
+                <Btn label="发送指引" disabled={!message().trim()||s.d.busy()} press={()=>void send(r(),false)}/>
+                <Btn label="处理完成" disabled={!message().trim()||s.d.busy()} primary press={()=>void send(r(),true)}/>
+              </View>
+            </If>
+          </View>}
+        </Table>
+      </If>
       <Table items={seats()} empty="没有匹配的机位" hint="按座位、IP 或队名查找">
         {(x) => (
           <Line

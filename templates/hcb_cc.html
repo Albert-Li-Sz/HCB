@@ -1,0 +1,37 @@
+{% set page_name = 'hcb_cc_auth' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-approval.css">
+<div class="row hcb-approval"><div class="medium-8 medium-centered columns">
+<section class="section visible">
+  <div class="section__header"><h1 class="section__title">HCB CC · 选手端</h1></div>
+  {% if done %}
+  <div class="section__body">
+    <p><strong>{{ title }}</strong> · {{ account }}</p>
+    <p>身份已确认。{% if embedded %}正在返回，请核对队伍和机位。{% else %}请回到 HCB CC 核对队伍和机位，再确认入场。{% endif %}</p>
+  </div>
+  {% else %}
+  <form method="post">
+    <div class="section__body">
+      <p><strong>{{ title }}</strong> · {{ account }}</p>
+      {% if not embedded %}
+      <p>本场请使用 HCB CC 读题和提交。打开选手端，粘贴下方比赛地址，按提示连接。</p>
+      <p>安装后可在确认入场前点「赛前自测」。{% if contact %}断网求助：{{ contact }}{% endif %}</p>
+      <p><a href="https://github.com/Albert-Li-Sz/HCB/releases" rel="noopener noreferrer" target="_blank">查看 HCB CC 发行包</a> · 请使用主办方指定的版本。</p>
+      <input id="hcb-cc-address" class="textbox" readonly aria-label="比赛地址" value="{{ address }}">
+      {% endif %}
+      <input type="hidden" name="nonce" value="{{ nonce }}">
+      <label for="hcb-code">本机 HCB CC 显示的八位授权码</label>
+      {% set codeRequired = true %}
+      {% include "hcb_code_entry.html" %}
+      <small class="supplementary" id="auth-help">仅确认你正在使用的电脑。授权码三分钟内有效，切勿输入他人发来的数字。</small>
+    </div>
+    <footer class="section__footer">
+      <button type="submit" class="button primary rounded">确认账号并授权本机</button>
+      {% if not embedded %}<a class="button rounded" href="{{ contest }}">返回比赛</a>{% endif %}
+    </footer>
+  </form>
+  {% endif %}
+</section></div></div>
+<script type="module" src="{{ codeBase }}/js/hydro-approval.js"></script>
+{% endblock %}

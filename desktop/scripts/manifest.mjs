@@ -32,13 +32,14 @@ export function manifests(app, folder, notes, secret) {
     })
     if (!pub.equals(createPublicKey(key))) throw Error('Signing key does not match embedded public key')
   }
-  const prefix = 'HCB-Desktop-' + version + '-'
+  const cc = id === 'org.hcb.contest-center'
+  const prefix = (cc ? 'HCB-CC-' : 'HCB-Desktop-') + version + '-'
   // DEB retains its original key for clients released before format selection.
   const linuxSuffix = { deb: '', rpm: '-rpm', AppImage: '-appimage', 'tar.gz': '-tar' }
   const platforms = {}
   for (const name of readdirSync(folder).sort()) {
     if (!name.startsWith(prefix)) continue
-    const match = name.slice(prefix.length).match(/^(?:(macos-(?:aarch64|x86_64))\.tar\.gz|(windows-x86_64)\.zip|(linux-(?:x86_64|aarch64))\.(deb|rpm|AppImage|tar\.gz))$/)
+    const match = name.slice(prefix.length).match(/^(?:(macos-(?:aarch64|x86_64))\.tar\.gz|(windows-(?:x86_64|aarch64))\.zip|(linux-(?:x86_64|aarch64))\.(deb|rpm|AppImage|tar\.gz))$/)
     if (!match) continue
     const file = path.join(folder, name)
     const platform = match[1] || match[2] || match[3] + linuxSuffix[match[4]]
@@ -62,7 +63,7 @@ export function manifests(app, folder, notes, secret) {
     assert.deepEqual(JSON.parse(data), expected, 'Unexpected release, notes or platform checksum')
   }
   output(path.join(folder, channel), platforms)
-  if (channel === 'stable') {
+  if (!cc && channel === 'stable') {
     const legacy = { ...platforms }
     // No sha256 means a page link, never an installable archive, on pre-DMG clients.
     for (const os of ['macos-aarch64', 'macos-x86_64']) {

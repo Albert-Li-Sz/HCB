@@ -1,0 +1,39 @@
+export type SessionSummary = {
+  stage?: string
+  can?: { board?: boolean; desk?: boolean; print?: boolean }
+  mediaIssue?: string
+  sharing?: {
+    ready?: boolean
+    screenOn?: boolean
+    webcamOn?: boolean
+    webcam?: boolean
+    blocked?: boolean
+    audioOn?: boolean
+    audio?: boolean
+    recording?: boolean
+    health?: { recording?: boolean; recordIssue?: boolean }
+  }
+  title?: string
+  team?: string
+  account?: string
+  seat?: string
+  unread?: number
+}
+export function menu(e: SessionSummary) {
+  const live = e.stage === 'running',
+    active = live || e.stage === 'waiting'
+  const items: [string, string][] = []
+  if (active) items.push(['detail', '比赛详情'])
+  if (live) items.push(['problems', '题目列表'], ['question', '答题'])
+  if (e.stage === 'ended') items.push(['summary', '比赛结束'])
+  if ((live || e.stage === 'ended') && e.can?.board) items.push(['board', '榜单'])
+  if (live || e.stage === 'ended') items.push(['history', '提交记录'])
+  if (active && e.can?.desk) items.push(['messages', '答疑与求助' + (e.unread ? ' (' + e.unread + ')' : '')])
+  if (live && e.can?.print) items.push(['print', '打印'])
+  if (active && e.sharing)
+    items.push([
+      'share',
+      e.sharing.blocked ? '中转不可用' : e.sharing.ready && !e.mediaIssue ? '共享正常' : '检查共享',
+    ])
+  return items
+}

@@ -84,23 +84,37 @@ export function schoolGroup(name: string): string {
     return `school-${createHash('sha256').update(schoolName(name)).digest('hex').slice(0, 16)}`;
 }
 
-/**
- * The official teams of `teamIds` that medal counts may be based on (lib/settings.ts MedalBase): all of them,
- * those with a submission during the contest, and those with an accepted one among the submissions given.
- */
-export function medalPool(data: Pick<BoardData, 'contest' | 'teams' | 'submissions'>, teamIds: Iterable<string>): MedalPool {
-    const ids = new Set(teamIds);
-    const official = new Set(data.teams.filter((team) => ids.has(team.team_id) && !team.dq && !team.group.includes('unofficial')).map((team) => team.team_id));
-    const duration = (data.contest.end_time - data.contest.start_time) * 1000;
-    const submitted = new Set<string>();
-    const solved = new Set<string>();
-    for (const record of data.submissions) {
-        if (!official.has(record.team_id) || !(record.timestamp >= 0 && record.timestamp < duration)
-            || !(record.problem_id >= 0 && record.problem_id < data.contest.problem_quantity)) continue;
-        submitted.add(record.team_id);
-        if (record.status === 'CORRECT') solved.add(record.team_id);
+type MedalInput = Pick<BoardData, 'contest' | 'teams' | 'submissions'>;
+
+/** Index official teams once for all boards in this snapshot. Never reuse it across freezes or DQ changes. */
+function medalIndex(data: MedalInput) {
+    const official = new Map<string, { submitted: boolean; solved: boolean }>();
+    for (const team of data.teams) {
+        if (!team.dq && !team.group.includes('unofficial')) official.set(team.team_id, { submitted: false, solved: false });
     }
-    return { registered: official.size, submitted: submitted.size, solved: solved.size };
+    const duration = (data.contest.end_time - data.contest.start_time) * 1000;
+    for (const record of data.submissions) {
+        const team = official.get(record.team_id);
+        if (!team || team.solved || !(record.timestamp >= 0 && record.timestamp < duration)
+            || !(record.problem_id >= 0 && record.problem_id < data.contest.problem_quantity)) continue;
+        team.submitted = true;
+        if (record.status === 'CORRECT') team.solved = true;
+    }
+    return (teamIds: Iterable<string>): MedalPool => {
+        const pool = { registered: 0, submitted: 0, solved: 0 };
+        for (const id of new Set(teamIds)) {
+            const team = official.get(id);
+            if (!team) continue;
+            pool.registered++;
+            if (team.submitted) pool.submitted++;
+            if (team.solved) pool.solved++;
+        }
+        return pool;
+    };
+}
+
+export function medalPool(data: MedalInput, teamIds: Iterable<string>): MedalPool {
+    return medalIndex(data)(teamIds);
 }
 
 /** Automatic sub-boards derived from public identity fields. */
@@ -115,10 +129,11 @@ export function reservedBoardNames(teams: BoardTeam[], settings: BoardSettings):
         ...(settings.schoolBoards ? [...new Set(teams.map((team) => `${schoolName(team.organization)}榜`))] : [])];
 }
 
-export function automaticBoards(teams: BoardTeam[]) {
+export function automaticBoards(teams: BoardTeam[], includeSchools = true) {
+    const schools = includeSchools ? [...new Set(teams.map(team => schoolName(team.organization)))] : [];
     return [{ id: 'girl', name: '女队', kind: 'identity' }, { id: 'official', name: '正式参赛', kind: 'participation' },
         { id: 'unofficial', name: '非正式参赛', kind: 'participation' },
-        ...[...new Set(teams.map((team) => schoolName(team.organization)))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+        ...schools.sort((a, b) => a.localeCompare(b, 'zh-CN'))
             .map((school) => ({ id: schoolGroup(school), name: `${school}榜`, kind: 'school' }))];
 }
 
@@ -129,14 +144,22 @@ export function migrateBoards(settings: BoardSettings, teams: BoardTeam[]) {
     const awards = { ...settings.boardAwards };
     const remap = new Map<string, string>();
     const names = new Set(boards.map(b => b.name.normalize('NFKC').toLowerCase()));
-    for (const b of automaticBoards(teams)) {
-        if (b.kind === 'school' && !settings.schoolBoards) continue;
+    const used = new Set(boards.map(b => b.id));
+    const schools = new Map<string, string[]>();
+    if (settings.schoolBoards) for (const team of teams) {
+        const id = schoolGroup(team.organization || '');
+        const ids = schools.get(id);
+        if (ids) ids.push(team.team_id);
+        else schools.set(id, [team.team_id]);
+    }
+    for (const b of automaticBoards(teams, settings.schoolBoards)) {
         if (b.kind === 'participation' && !settings.participationBoards) continue;
         if (b.kind === 'identity' && (!settings.showIdentity || !teams.some(t => t.girl))) continue;
-        const ids = teams.filter(t => b.kind === 'school' ? schoolGroup(schoolName(t.organization)) === b.id
-            : b.kind === 'identity' ? t.girl : t.group.includes(b.id)).map(t => t.team_id);
+        const ids = b.kind === 'school' ? schools.get(b.id)!
+            : teams.filter(t => b.kind === 'identity' ? t.girl : t.group.includes(b.id)).map(t => t.team_id);
         let id = 'legacy-' + b.id;
-        for (let n = 2; boards.some(other => other.id === id); n++) id = 'legacy-' + b.id + '-' + n;
+        for (let n = 2; used.has(id); n++) id = 'legacy-' + b.id + '-' + n;
+        used.add(id);
         let name = b.name.slice(0, 64);
         for (let n = 2; names.has(name.normalize('NFKC').toLowerCase()); n++) name = b.name.slice(0, 55) + ' (' + n + ')';
         names.add(name.normalize('NFKC').toLowerCase());
@@ -150,7 +173,7 @@ export function migrateBoards(settings: BoardSettings, teams: BoardTeam[]) {
 }
 
 /** Group membership is additive; it never changes Hydro's official/unofficial flag. */
-export function enhanceBoard(data: BoardData, settings: BoardSettings, { identity = true } = {}): BoardData {
+export function projectBoards(data: BoardData, settings: BoardSettings, identity: boolean) {
     // Without identity the school is private: no school column, no school boards.
     const schoolBoards = settings.schoolBoards && identity;
     const groups: Record<string, string> = {};
@@ -160,13 +183,28 @@ export function enhanceBoard(data: BoardData, settings: BoardSettings, { identit
     }
     const profiles = settings.showIdentity && identity;
     if (!settings.manualOnly && profiles && data.teams.some((team) => team.girl)) groups.girl = '女队';
-    const manual = settings.manualBoards.filter(b => !b.identityOnly || identity);
-    const membership = new Map(manual.map((board) => [board.id, new Set(board.teamIds)]));
-    // Hand-made boards come before the school list, which can run to hundreds of entries.
-    for (const board of manual) groups[`manual-${board.id}`] = board.name;
-    const schools = [...new Set(data.teams.map((team) => schoolName(team.organization)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    const membership = new Map<string, string[]>();
+    for (const board of settings.manualBoards) {
+        if (board.identityOnly && !identity) continue;
+        const id = `manual-${board.id}`;
+        groups[id] = board.name;
+        for (const team of board.teamIds) {
+            const list = membership.get(team);
+            if (list) list.push(id);
+            else membership.set(team, [id]);
+        }
+    }
+    const schoolIds = new Map<string, string>();
+    function schoolId(name: string) {
+        const cached = schoolIds.get(name);
+        if (cached) return cached;
+        const id = schoolGroup(name);
+        schoolIds.set(name, id);
+        return id;
+    }
     if (schoolBoards) {
-        for (const school of schools) groups[schoolGroup(school)] = `${school}榜`;
+        const schools = [...new Set(data.teams.map((team) => schoolName(team.organization)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        for (const school of schools) groups[schoolId(school)] = `${school}榜`;
     }
     const teams = data.teams.map(({ girl, coaches, location, ...team }) => ({
         ...team,
@@ -177,25 +215,38 @@ export function enhanceBoard(data: BoardData, settings: BoardSettings, { identit
             ...(Array.isArray(team.tag) ? team.tag.filter((tag) => typeof tag === 'string' && tag !== AWARD_EXEMPT_TAG && tag !== DQ_TAG && !tag.startsWith(SCHOOL_TAG)) : []),
             ...(team.dq ? [DQ_TAG] : []),
             ...(team.group.includes('unofficial') ? [AWARD_EXEMPT_TAG] : []),
-            `${SCHOOL_TAG}${team.school_key ?? (team.organization?.trim() ? schoolGroup(team.organization).slice('school-'.length) : `#${team.team_id}`)}`,
+            `${SCHOOL_TAG}${team.school_key ?? (team.organization?.trim() ? schoolId(team.organization).slice('school-'.length) : `#${team.team_id}`)}`,
         ],
         organization: identity ? schoolName(team.organization) : '',
         group: [...new Set([
             ...team.group.filter((id) => id !== 'girl'),
             ...(!settings.manualOnly && profiles && girl ? ['girl'] : []),
-            ...(schoolBoards ? [schoolGroup(schoolName(team.organization))] : []),
-            ...manual.filter((board) => membership.get(board.id)!.has(team.team_id)).map((board) => `manual-${board.id}`),
+            ...(schoolBoards ? [schoolId(schoolName(team.organization))] : []),
+            ...(membership.get(team.team_id) ?? []),
         ])],
     }));
+    const members = new Map(Object.keys(groups).map(id => [id, [] as string[]]));
+    for (const team of teams) {
+        for (const id of team.group) members.get(id)?.push(team.team_id);
+    }
+    const poolFor = medalIndex(data);
+    const board = (id: string, name: string, teamIds: string[]) => {
+        const awards = awardsFor(settings, id);
+        const pool = poolFor(teamIds);
+        return { id, name, teamIds, medals: awards.medals, awards, eligible: pool.solved, pool, medalCounts: boardMedalCounts(awards, pool) };
+    };
+    const boards = [board('all', '主榜', teams.map(team => team.team_id))];
+    for (const [id, ids] of members) boards.push(board(id, groups[id], ids));
+    return { groups, teams, boards };
+}
+
+export function enhanceBoard(data: BoardData, settings: BoardSettings, { identity = true } = {}): BoardData {
+    const { groups, teams, boards } = projectBoards(data, settings, identity);
     // CCPC 新榜单模式 (lib/ccpc-board.ts): columns from here on are positions in each team's row, not problems.
     const { hiddenFrom } = data;
     const medal: Record<string, Medals & { hydroAwards: ReturnType<typeof awardsFor> & { hiddenFrom?: number } }> = {};
-    const allGroups = ['all', ...Object.keys(groups)];
-    for (const id of allGroups) {
-        const members = teams.filter((team) => id === 'all' || team.group.includes(id));
-        const awards = awardsFor(settings, id);
-        const pool = medalPool(data, members.map((team) => team.team_id));
-        medal[id] = { ...boardMedalCounts(awards, pool), hydroAwards: hiddenFrom === undefined ? awards : { ...awards, hiddenFrom } };
+    for (const { id, awards, medalCounts } of boards) {
+        medal[id] = { ...medalCounts, hydroAwards: hiddenFrom === undefined ? awards : { ...awards, hiddenFrom } };
     }
     return {
         ...data,

@@ -20,6 +20,18 @@ recording.addEventListener('xcpcio-recording-saved', event => {
 });
 const phases = { before: ['未开始', ''], running: ['进行中', 'manage-tag--ok'], frozen: ['封榜中', 'manage-tag--warn'], sealed: ['已结束 · 封榜中', 'manage-tag--warn'], ended: ['已结束', ''] };
 let data = null;
+// A draft belongs to this page and revision only. Never persist a contest configuration in the browser.
+let featureDraft = null;
+function featureProfile({ services, contest, balloons }) {
+    const current = services.current;
+    return current.revision ? current : { ...current, features: {
+        ...current.features, print: contest.allowPrint, balloons: balloons.enabled,
+    } };
+}
+function showDraft() {
+    const badge = $('control-draft');
+    badge.hidden = !featureDraft || location.hash === '#features';
+}
 
 const retry = $('control-retry'), reload = $('control-reload');
 const savebar = $('control-savebar');
@@ -32,6 +44,10 @@ async function load(message = '') {
         const state = await get();
         if (request !== loading) return;
         data = constrain(state);
+        if (featureDraft && featureDraft.revision !== state.services.current.revision) {
+            featureDraft = null;
+            message = '本场功能已由其他工作站更新，请重新核对设置。';
+        }
         failed = null;
         root.inert = false;
         retry.hidden = reload.hidden = true;
@@ -55,6 +71,7 @@ async function save(operation, payload, message = '已保存') {
     notify(status, '保存中…');
     try {
         await post(operation, { ...payload, _versions: data.versions });
+        if (operation === 'features' || operation === 'feature_preset') featureDraft = null;
         await load(message);
     } catch (error) {
         failed = { operation, payload, message };
@@ -79,7 +96,7 @@ retry.onclick = () => {
 reload.onclick = () => {
     if (!failed || confirm('重新加载会丢弃本次未保存的输入，确认继续？')) load('已重新加载');
 };
-addEventListener('beforeunload', event => { if (failed || saving) event.preventDefault(); });
+addEventListener('beforeunload', event => { if (failed || saving || featureDraft) event.preventDefault(); });
 
 const check = (text, checked, onchange, attrs = {}) => {
     const box = el('input', { type: 'checkbox', checked, ...attrs });
@@ -109,16 +126,80 @@ function group(title, ...children) {
 }
 const row = (...children) => el('div', { class: 'control-row' }, ...children);
 
-function featurePanel({ services, contest, balloons }) {
+const action = (text, onclick, primary = false) => el('button', { class: primary ? 'button primary' : 'button', type: 'button', text, onclick });
+
+function entryPanel(entry) {
+    if (!entry) return null;
+    let { mode } = entry;
+    const locked = entry.locked || data.contest.phase === 'ended';
+    const modeChoice = choose('参赛方式', mode, [['web', 'Web + Agent'], ['cc', 'HCB CC 选手端']], value => {
+        mode = value;
+        update();
+    }, { disabled: locked });
+    const explanation = note('');
+    const options = (name, label, placeholder, type = 'text') => {
+        const input = el('input', { class: 'textbox', type, 'aria-label': label, value: entry[name] || '', placeholder, disabled: locked });
+        input.addEventListener('input', update);
+        return input;
+    };
+    const warmup = options('warmup', '自测题数字编号', '选填，独立公开题', 'number');
+    const retention = options('retention', '录像保存与删除安排', '例：赛后 7 天由组委会删除');
+    const contact = options('contact', '断网求助方式', '例：举手或拨打赛场电话');
+    const settings = row(...[warmup, contact, retention].map(input =>
+        el('label', { class: 'control-field' }, input.getAttribute('aria-label'), input)));
+    const reminder = note('');
+    const limits = note('');
+    const preview = action('预览选手通知', () => openDialog({ title: '选手赛前通知', confirm: '知道了',
+        body: [note(explanation.textContent), note(address), note(reminder.textContent)], submit: () => Promise.resolve() }));
+    const address = new URL(runtime.base.split('?')[0].replace(/\/control$/, ''), location.origin).href;
+    const url = el('input', { class: 'textbox', 'aria-label': '选手比赛地址', value: address, readonly: true });
+    url.addEventListener('focus', () => url.select());
+    const confirm = action('保存参赛方式', () => openDialog({
+        title: '确认本场参赛方式', confirm: '确认保存',
+        body: [note(mode === 'cc' ? '所有队伍须使用 HCB CC。网页和独立 Submit 不能交题。' : '全部选手改用网页参赛，CC 授权将失效。'),
+            note('请重新通知选手。首支队伍正式入场后，参赛方式锁定。')],
+        submit: () => save('participation', { mode, revision: entry.revision, warmup: warmup.value ? Number(warmup.value) : null, retention: retention.value, contact: contact.value }, '参赛方式已保存'),
+    }), true);
+    function update() {
+        explanation.textContent = mode === 'cc'
+            ? '选手在 HCB CC 内查看题目和榜单。可在 Hydro 在线编程区直接编写、粘贴和修改代码，按题选择语言，不能上传文件交题。打印时可粘贴文本或选择文件。'
+            : '选手从网页答题。使用命令行等功能时按需安装 Agent。';
+        const f = featureProfile(data).features;
+        settings.hidden = mode !== 'cc';
+        limits.hidden = mode !== 'cc' || !entry.sharedLimit;
+        limits.textContent = limits.hidden ? '' : '机房提醒：当前 Hydro 按 IP 限制提交，同一出口每分钟最多 ' + entry.sharedLimit
+            + ' 次。多人共用出口时，请站点管理员核对 limit.by_user 并在测试赛演练集中交题。';
+        reminder.textContent = mode === 'cc' ? [
+            warmup.value ? '确认入场前可用自测题连接评测机，不会计入正赛。' : '未配置独立自测题，仅支持本机试运行。',
+            !f.presence ? '机位与在线状态已关闭，Desktop 无法查看自测报告。' : '',
+            f.capture ? '请预览屏幕和本场要求的摄像头。' : '',
+            f.recording ? '录制须接入 Relay。' + (retention.value || '请补充录像删除安排。') : '',
+            contact.value ? '断网求助：' + contact.value : '建议预留断网求助方式。',
+        ].join(' ') : f.submit ? '命令行交题需安装 HCB Agent，其他选手可直接使用浏览器。' : '直接使用浏览器，无需安装 Agent。';
+        confirm.disabled = locked || (mode === entry.mode && (mode !== 'cc' ||
+            (Number(warmup.value) === (entry.warmup || 0) && retention.value === (entry.retention || '') && contact.value === (entry.contact || ''))));
+    }
+    update();
+    return group('选手参赛方式', row(modeChoice, preview), explanation, settings, limits, reminder, url,
+        locked ? note('本场入口已锁定。管理员仍可在机位分配中调整登录方式。')
+            : el('footer', { class: 'section__footer control-links' }, confirm, note('独立保存，套用预设不会更改入口。')));
+}
+
+function featurePanel({ services, contest, balloons, participation }) {
     const { presets, builtins, names, prerequisites, kinds, canManage } = services;
-    const current = { ...services.current, features: { ...services.current.features } };
-    if (!current.revision) Object.assign(current.features, { print: contest.allowPrint, balloons: balloons.enabled });
+    const current = featureProfile({ services, contest, balloons });
     const choices = [...builtins, ...presets];
-    let kind = current.kind;
-    let selected;
+    let kind = featureDraft?.kind || current.kind;
+    let selected = choices.find(p => p.id === featureDraft?.preset);
     const boxes = {};
-    const description = el('p', { class: 'help-text', role: 'status' });
+    const description = el('span', { class: 'supplementary', role: 'status', id: 'control-preview' });
     const title = el('input', { type: 'text', class: 'textbox', maxLength: 48, placeholder: '例如 校级程序设计赛', 'aria-label': '预设名称' });
+    const nameError = el('p', { class: 'manage-error', id: 'control-name-error', role: 'alert', hidden: true });
+    function clearNameError() {
+        nameError.hidden = true;
+        title.removeAttribute('aria-invalid');
+        title.removeAttribute('aria-describedby');
+    }
     const read = () => Object.fromEntries(Object.entries(boxes).map(([key, node]) => [key, node.checked]));
     const fields = [
         ['榜单与赛后', ['board', 'resolver', 'screens', 'results', 'archive']],
@@ -129,23 +210,40 @@ function featurePanel({ services, contest, balloons }) {
     function refresh() {
         const flags = read();
         const changes = Object.keys(flags).filter(k => flags[k] !== current.features[k]);
+        const nameChanged = title.value !== (selected?.revision ? selected.name : '');
+        const modified = changes.length || kind !== current.kind;
+        featureDraft = modified || nameChanged ? {
+            revision: current.revision, features: flags, preset: selected?.id, kind, title: title.value,
+        } : null;
+        showDraft();
+        restore.hidden = !featureDraft && !selected;
         description.textContent = kinds[kind] + ' · 开启 ' + Object.values(flags).filter(Boolean).length + ' 项'
-            + (changes.length ? ' · 将变更 ' + changes.map(k => names[k]).join('、') : '');
+            + (modified ? ' · 尚未应用' : '');
+        for (const [key, input] of Object.entries(boxes)) {
+            input.closest('label').classList.toggle('changed', changes.includes(key));
+        }
     }
-    const options = fields.map(([title, keys]) => group(title, el('div', { class: 'control-options' }, ...keys.map(key => {
-        const label = check(names[key], current.features[key], on => {
-            const parent = prerequisites[key];
-            if (on && parent) boxes[parent].checked = true;
-            if (!on) for (const [child, base] of Object.entries(prerequisites)) if (base === key) boxes[child].checked = false;
-            refresh();
-        }, { 'data-feature': key });
-        boxes[key] = label.querySelector('input');
-        return label;
-    }))));
-    const action = (text, onclick, primary = false) => el('button', { class: primary ? 'button primary' : 'button', type: 'button', text, onclick });
+    const options = fields.map(([title, keys]) => el('div', { class: 'control-category', role: 'group', 'aria-label': title },
+        el('strong', { text: title }), el('div', { class: 'control-options' }, ...keys.map(key => {
+            const label = check(names[key], (featureDraft || current).features[key], on => {
+                const parent = prerequisites[key];
+                if (on && parent) boxes[parent].checked = true;
+                if (!on) for (const [child, base] of Object.entries(prerequisites)) if (base === key) boxes[child].checked = false;
+                refresh();
+            }, { 'data-feature': key });
+            label.classList.add('checkbox');
+            boxes[key] = label.querySelector('input');
+            return label;
+        }))));
     const manage = (action, label) => {
         const name = title.value.trim();
-        if (!name && action !== 'delete') { title.focus(); notify(status, '请填写预设名称', true); savebar.hidden = false; return; }
+        if (!name && action !== 'delete') {
+            notify(nameError, '请填写预设名称', true);
+            title.setAttribute('aria-invalid', 'true');
+            title.setAttribute('aria-describedby', nameError.id);
+            title.focus();
+            return;
+        }
         const payload = { action, name, kind, features: read() };
         if (action !== 'create') Object.assign(payload, { id: selected.id, revision: selected.revision });
         openDialog({ title: label, confirm: label, body: [note('只修改当前域的预设库。已经套用预设的比赛保持原配置。')],
@@ -153,8 +251,14 @@ function featurePanel({ services, contest, balloons }) {
     };
     const overwrite = action('覆盖预设', () => manage('update', '覆盖预设'));
     const remove = action('删除预设', () => manage('delete', '删除预设'));
-    overwrite.hidden = remove.hidden = true;
-    const picker = choose('套用预设', '', [['', '当前配置'], ...choices.map(p => [p.id, (p.revision ? '域内 · ' : '') + p.name])], id => {
+    overwrite.hidden = remove.hidden = !selected?.revision;
+    title.value = featureDraft?.title ?? '';
+    title.addEventListener('input', () => {
+        if (title.value.trim()) clearNameError();
+        refresh();
+    });
+    function selectPreset(id) {
+        clearNameError();
         selected = choices.find(p => p.id === id);
         const model = selected || current;
         kind = model.kind;
@@ -162,6 +266,15 @@ function featurePanel({ services, contest, balloons }) {
         overwrite.hidden = remove.hidden = !selected?.revision;
         title.value = selected?.revision ? selected.name : '';
         refresh();
+    }
+    const picker = choose('套用预设', selected?.id || '', [
+        ['', '当前配置'], ...choices.map(p => [p.id, (p.revision ? '域内 · ' : '') + p.name]),
+    ], selectPreset);
+    const restore = action('恢复当前配置', () => {
+        const select = picker.querySelector('select');
+        select.value = '';
+        selectPreset('');
+        select.focus({ preventScroll: true });
     });
     picker.classList.add('control-preset-picker');
     title.classList.add('control-preset-name');
@@ -175,10 +288,12 @@ function featurePanel({ services, contest, balloons }) {
             submit: () => save('features', { kind, features, revision: current.revision }, '本场比赛功能已更新') });
     }, true);
     refresh();
-    return [group('比赛类型与功能', row(picker, apply), description,
-        note('切换预设后可逐项调整，确认应用后生效。命令行 Submit 不影响网页提交。录像、采集与公开权限仍须单独授权。')),
-        ...options, canManage ? group('当前域的自定义预设', row(title, action('保存为新预设', () => manage('create', '保存预设')), overwrite, remove),
-            note('只保存比赛类型与功能开关。赛制、奖项和名单在每场比赛独立设置。')) : null];
+    return [entryPanel(participation), group('比赛类型与功能', row(picker, description),
+        note('切换预设后可以逐项调整，标记的选项将在确认后变更。命令行 Submit 不影响网页提交。'),
+        ...options, el('footer', { class: 'section__footer control-links control-apply' }, apply, restore,
+            el('span', { class: 'supplementary', text: '录像、采集和公开直播须单独授权。' }))),
+        canManage ? group('当前域的自定义预设', row(title, action('保存为新预设', () => manage('create', '保存预设')), overwrite, remove), nameError,
+            note('预设只保存比赛类型与功能开关。赛制、奖项和名单在每场比赛独立设置。')) : null];
 }
 
 function constrain(state) {
@@ -422,8 +537,10 @@ function render() {
         else a.removeAttribute('aria-current');
     }
     $('control-phase').replaceChildren(contestBlock());
-    const { current: profile, kinds } = data.services;
-    $('control-kind').textContent = kinds[profile.kind] + ' · 已启用 ' + Object.values(flags).filter(Boolean).length + ' 项功能';
+    const { kinds } = data.services;
+    const profile = featureProfile(data);
+    showDraft();
+    $('control-kind').textContent = kinds[profile.kind] + ' · 已启用 ' + Object.values(profile.features).filter(Boolean).length + ' 项功能';
     const quick = ['rules', 'awards', 'access', 'venue', 'media'].includes(key);
     $('control-save-hint').hidden = !quick;
     savebar.hidden = !quick && status.hidden;

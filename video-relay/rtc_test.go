@@ -199,8 +199,43 @@ func TestSFU(t *testing.T) {
 			t.Fatal("starved subscriber")
 		}
 	}
+	if a, b := r.count(); a != publishers || b != len(counters) {
+		t.Fatalf("wrong live counts: publishers=%d viewers=%d", a, b)
+	}
+	// A failed negotiation must not leave a phantom subscriber in the index.
+	first := fmt.Sprintf("%032x", 1)
+	if _, err := r.control(ctx, command{Op: "watch", ID: fmt.Sprintf("%032x", 9999), Source: first, SDP: "bad"}); err == nil {
+		t.Fatal("accepted invalid offer")
+	}
+	viewer := fmt.Sprintf("%032x", 10000)
+	r.remove(viewer, nil)
+	r.remove(viewer, nil)
+	if a, b := r.count(); a != publishers || b != len(counters)-1 {
+		t.Fatalf("wrong counts after viewer disconnect: %d/%d", a, b)
+	}
+	r.remove(first, nil)
+	if a, b := r.count(); a != publishers-1 || b != (publishers-1)*fanout {
+		t.Fatalf("publisher removal crossed streams: %d/%d", a, b)
+	}
 	r.sweep(time.Now().Add(time.Minute))
 	if a, b := r.count(); a+b != 0 {
 		t.Fatal("peer leaked")
+	}
+}
+
+func TestRenewedSessionSurvivesSweepAndStaleCallback(t *testing.T) {
+	now := time.Now()
+	current := &peer{deadline: now.Add(-time.Minute)}
+	r := &router{peers: map[string]*peer{"live": current}}
+	reply, err := r.control(context.Background(), command{Op: "lease", IDs: []string{"live", "gone"}})
+	result, _ := reply.(map[string]any)
+	missing, _ := result["missing"].([]string)
+	if err != nil || len(missing) != 1 || missing[0] != "gone" {
+		t.Fatalf("unexpected renewal result: %v %v", reply, err)
+	}
+	r.remove("live", &peer{})
+	r.sweep(now)
+	if r.peers["live"] != current || !current.deadline.After(now) {
+		t.Fatal("lost the renewed session")
 	}
 }

@@ -106,8 +106,8 @@ body.fullscreen.idle #screen { cursor: none; }
 }
 
 #screen-pair { position: fixed; inset: 0; display: grid; place-content: center; }
-#screen-pair .section { min-width: min(28rem, 95vw); margin: 0; }
-#screen-code { display: block; font: 700 clamp(3rem, 10vw, 10rem)/1.25 var(--code-font-family, monospace); }
+#screen-pair .section { max-width: 96vw; min-width: min(28rem, 95vw); margin: 0; }
+#screen-code { display: block; user-select: all; font: 700 clamp(2.2rem, 10vw, 10rem)/1.25 var(--code-font-family, monospace); }
 #screen-identify { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 90%; text-align: center; overflow-wrap: anywhere; font-size: clamp(2rem, 8vw, 9rem); pointer-events: none; }
 #screen-style-controls:not([hidden]) { position: fixed; top: 1rem; left: 1rem; display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; max-width: calc(100vw - 8rem); }
 #screen-style-controls label { display: flex; gap: .5rem; align-items: center; }

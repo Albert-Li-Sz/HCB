@@ -1,0 +1,160 @@
+/* Hydro supplies section, form, rich text and button styles. Adapt only the
+   space needed by the native file picker, local preview and the task pane. */
+.main.cc-desk {
+  box-sizing: border-box;
+  display: grid;
+  height: 100vh;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 380px !important;
+  gap: 16px;
+}
+.cc-desk > .section {
+  margin: 0 !important;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.cc-desk .section__header,
+.cc-buttons,
+.cc-desk .section__tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cc-desk .section__header {
+  justify-content: space-between;
+}
+.cc-desk .section__tools {
+  position: static;
+}
+.cc-desk .section__header .section__title {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.cc-desk .button:not(.codicon) {
+  margin: 0;
+  white-space: nowrap;
+}
+.cc-desk .button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.cc-desk .button:focus-visible,
+.cc-desk #preview:focus-visible {
+  outline: 2px solid #3894db;
+  outline-offset: 2px;
+}
+.cc-desk .cc-compose .section__body,
+.cc-compose .section__body > .row,
+.cc-compose .form__item:last-child,
+.cc-compose .form__item:last-child label,
+#printKioskContainer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.cc-desk .cc-compose .section__body > .row {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+.cc-compose .form__item {
+  padding: 0;
+  margin: 0;
+}
+.cc-desk .cc-compose .section__title {
+  flex: none;
+}
+.cc-topic {
+  min-width: 0;
+  flex: 1 1 145px;
+  padding-left: 8px;
+}
+.cc-topic label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.cc-desk #topic {
+  appearance: auto;
+  min-width: 0;
+  flex: 1;
+  max-width: 21em;
+  margin: 0;
+}
+@media (max-height: 590px) {
+  .main.cc-desk {
+    padding: 8px !important;
+  }
+  .cc-desk .cc-compose .section__header {
+    padding-top: 8px;
+  }
+  .cc-desk .cc-compose .section__body {
+    padding-top: 2px;
+    padding-bottom: 10px;
+  }
+}
+.cc-desk #ask,
+.cc-desk #preview,
+.cc-desk #print-code,
+#printKioskContainer pre {
+  box-sizing: border-box;
+  flex: 1;
+  width: 100%;
+  min-height: 130px;
+  overflow: auto;
+  resize: none;
+  padding: 10px 12px;
+  margin: 4px 0 12px;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.cc-desk #preview {
+  border: 1px solid #ddd;
+  overflow-wrap: anywhere;
+}
+.cc-buttons .supplementary {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.main.cc-desk.print-page {
+  grid-template-columns: minmax(0, 1.9fr) minmax(220px, 1fr);
+}
+.cc-desk #print-code,
+#printKioskContainer pre {
+  font-family: SFMono-Regular, Consolas, monospace;
+  tab-size: 4;
+  white-space: pre;
+}
+.cc-desk #tasks .item {
+  padding: 10px 0;
+  border-bottom: 1px solid #eee;
+}
+@media (max-width: 720px) {
+  .main.cc-desk.print-page {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .cc-desk #print-code,
+  #printKioskContainer pre {
+    flex: none;
+    height: 42vh;
+  }
+  .cc-desk .button:not(.codicon) {
+    padding: 0 12px;
+  }
+  .cc-desk .section__tools {
+    margin-left: auto;
+  }
+  .cc-topic {
+    padding-left: 0;
+  }
+  .print-page .cc-buttons .supplementary {
+    flex-basis: 100%;
+  }
+}

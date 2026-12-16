@@ -75,40 +75,76 @@ export function contestOverview(input: OverviewInput) {
     const colors = (data.contest.balloon_color as { background_color?: string }[] | undefined) || [];
     const teamById = new Map(data.teams.map((team) => [team.team_id, team]));
     const unofficial = (teamId: string) => !!teamById.get(teamId)?.group.includes('unofficial');
-    const submissions = [...new Map(data.submissions.map((record) => [record.submission_id, record])).values()]
+    // Keep the last judgement for each submission, even when it is now out of bounds.
+    const latest = new Map<string, BoardData['submissions'][number]>();
+    for (const record of data.submissions) latest.set(record.submission_id, record);
+    const submissions = [...latest.values()]
         .filter((record) => teamById.has(record.team_id) && record.timestamp >= 0 && record.timestamp < duration
             && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problemCount)
         .sort(compareSubmissions);
-    const accepted = submissions.filter((record) => record.status === 'CORRECT');
     const official = data.teams.filter((team) => !team.group.includes('unofficial'));
     const schoolOf = (teamId: string) => (teamById.get(teamId)?.organization || '').trim();
-    const schools = new Set(data.teams.map((team) => schoolOf(team.team_id)).filter((name) => !unsetSchool(name)));
     const status = now < input.beginAt ? 'before' : now >= input.endAt ? 'ended'
         : input.lockAt !== null && !input.unlocked && now >= input.lockAt ? 'frozen' : 'running';
     const rate = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 10 : 0);
     const elapsed = Math.max(0, Math.min(now, input.endAt) - input.beginAt);
 
-    // Per team and problem: first accept, and the penalised runs before it.
-    const cells = new Map<string, { solvedAt: number | null; tries: number }>();
-    for (const record of submissions) {
-        const key = `${record.team_id}/${record.problem_id}`;
-        const cell = cells.get(key) || { solvedAt: null, tries: 0 };
-        cells.set(key, cell);
-        if (cell.solvedAt !== null || pendingStatuses.has(record.status)) continue;
-        if (record.status === 'CORRECT') cell.solvedAt = record.timestamp;
-        else if (!exempt.has(record.status)) cell.tries++;
-    }
-    // Penalty in seconds: whole seconds per accepted time under Hydro's rule, whole minutes under the
-    // ICPC and CCPC rules; ICPC then ranks the earlier last accept first (resolver/public/js/standings.js).
     const icpc = input.tieBreak === 'icpc';
     const minutes = icpc || input.tieBreak === 'ccpc';
     const scores = new Map(data.teams.map((team) => [team.team_id, { solved: 0, penalty: 0, last: -1 }]));
-    for (const [key, cell] of cells) {
-        if (cell.solvedAt === null) continue;
-        const score = scores.get(key.slice(0, key.lastIndexOf('/')))!;
+    const firstSolve = new Map<number, (typeof submissions)[number]>();
+    const byProblem = Array.from({ length: problemCount }, () => ({
+        // Number of penalised runs, or -1 once solved. Keep counting all later submissions.
+        tries: new Map<string, number>(), solvedTeams: 0, submissions: 0, accepted: 0,
+    }));
+    const statuses = new Map<string, number>();
+    const steps = elapsed ? Math.min(60, Math.max(1, Math.ceil(elapsed / 60_000))) : 0;
+    const width = steps ? elapsed / steps : 0;
+    const trend = Array.from({ length: steps }, (_, index) => ({ minute: Math.round(((index + 1) * width) / 60_000), submissions: 0, accepted: 0 }));
+    // Only the last eight accepted runs up to the current contest clock are displayed.
+    const lastAccepted: typeof submissions = [];
+    let pending = 0, recentSubmissions = 0, recentAccepted = 0;
+    for (const record of submissions) {
+        const { problem_id: id, team_id: team, status, timestamp } = record;
+        const problem = byProblem[id];
+        problem.submissions++;
+        statuses.set(status, (statuses.get(status) ?? 0) + 1);
+        const correct = status === 'CORRECT';
+        if (timestamp <= elapsed) {
+            if (timestamp >= elapsed - RECENT_WINDOW) {
+                recentSubmissions++;
+                if (correct) recentAccepted++;
+            }
+            if (steps) {
+                const point = trend[Math.min(steps - 1, Math.floor(timestamp / width))];
+                point.submissions++;
+                if (correct) point.accepted++;
+            }
+            if (correct) {
+                if (lastAccepted.length === RECENT) lastAccepted.shift();
+                lastAccepted.push(record);
+            }
+        }
+        if (correct) {
+            problem.accepted++;
+            if (!firstSolve.has(id) && (input.firstSolveIds ? input.firstSolveIds.has(record.submission_id)
+                : !unofficial(team) || input.unofficialFirstSolve)) firstSolve.set(id, record);
+        }
+        const waiting = pendingStatuses.has(status);
+        if (waiting) pending++;
+        const tries = problem.tries.get(team) ?? 0;
+        if (tries < 0) continue;
+        if (!correct) {
+            problem.tries.set(team, tries + Number(!waiting && !exempt.has(status)));
+            continue;
+        }
+        problem.tries.set(team, -1);
+        problem.solvedTeams++;
+        const score = scores.get(team)!;
         score.solved++;
-        score.penalty += (minutes ? Math.floor(cell.solvedAt / 60_000) * 60 : Math.floor(cell.solvedAt / 1000)) + cell.tries * PENALTY_SECONDS;
-        score.last = Math.max(score.last, Math.floor(cell.solvedAt / 60_000));
+        // Hydro sums whole seconds. ICPC and CCPC sum whole minutes.
+        score.penalty += (minutes ? Math.floor(timestamp / 60_000) * 60 : Math.floor(timestamp / 1000)) + tries * PENALTY_SECONDS;
+        score.last = Math.max(score.last, Math.floor(timestamp / 60_000));
     }
     const order = (a: { solved: number; penalty: number; last: number }, b: typeof a) => b.solved - a.solved || a.penalty - b.penalty
         || (icpc ? a.last - b.last : 0);
@@ -126,25 +162,15 @@ export function contestOverview(input: OverviewInput) {
         solved: row.solved, penaltyMinutes: Math.floor(row.penalty / 60),
     }));
 
-    // First solves, following the board's eligibility for starred teams.
-    const firstSolve = new Map<number, (typeof submissions)[number]>();
-    for (const record of accepted) {
-        if (firstSolve.has(record.problem_id)) continue;
-        if (input.firstSolveIds ? !input.firstSolveIds.has(record.submission_id) : unofficial(record.team_id) && !input.unofficialFirstSolve) continue;
-        firstSolve.set(record.problem_id, record);
-    }
-    const byProblem = Array.from({ length: problemCount }, (): typeof submissions => []);
-    for (const run of submissions) byProblem[run.problem_id].push(run);
-    const problems = byProblem.map((runs, index) => {
-        const solvedBy = new Set(runs.filter((record) => record.status === 'CORRECT').map((record) => record.team_id));
+    const problems = byProblem.map((problem, index) => {
         const first = firstSolve.get(index);
         return {
             label: labels[index] ?? alphabeticId(index),
             color: colors[index]?.background_color || null,
-            solvedTeams: solvedBy.size,
-            attemptedTeams: new Set(runs.map((record) => record.team_id)).size,
-            submissions: runs.length,
-            accepted: runs.filter((record) => record.status === 'CORRECT').length,
+            solvedTeams: problem.solvedTeams,
+            attemptedTeams: problem.tries.size,
+            submissions: problem.submissions,
+            accepted: problem.accepted,
             firstSolve: first ? { minute: Math.floor(first.timestamp / 60_000), team: teamById.get(first.team_id)!.name, school: schoolOf(first.team_id) } : null,
         };
     });
@@ -171,32 +197,21 @@ export function contestOverview(input: OverviewInput) {
     for (const score of scores.values()) histogram[score.solved].teams++;
 
     const groups = input.masked ? maskedVerdictGroups : verdictGroups;
-    const verdicts = groups.map(([key, label, statuses]) => ({
-        key, label, count: submissions.filter((record) => statuses.includes(record.status)).length,
+    const verdicts = groups.map(([key, label, codes]) => ({
+        key, label, count: codes.reduce((sum, code) => sum + (statuses.get(code) ?? 0), 0),
     }));
     verdicts.splice(verdicts.length - 1, 0, {
         key: 'other', label: '其他',
-        count: submissions.filter((record) => !groups.some(([, , statuses]) => statuses.includes(record.status))).length,
+        count: submissions.length - verdicts.reduce((sum, row) => sum + row.count, 0),
     });
 
-    const recentAccepts = accepted.filter((record) => record.timestamp <= elapsed).slice(-RECENT).reverse().map((record) => ({
+    const accepted = statuses.get('CORRECT') ?? 0;
+    const recentAccepts = lastAccepted.reverse().map((record) => ({
         minute: Math.floor(record.timestamp / 60_000), team: teamById.get(record.team_id)!.name, school: schoolOf(record.team_id),
         problem: problems[record.problem_id].label, color: problems[record.problem_id].color,
         firstSolve: input.firstSolveIds?.has(record.submission_id) ?? (firstSolve.get(record.problem_id) === record), unofficial: unofficial(record.team_id),
     }));
-    const recentFrom = elapsed - RECENT_WINDOW;
-    const recent = submissions.filter((record) => record.timestamp >= recentFrom && record.timestamp <= elapsed);
-
     // Cumulative submissions and accepted runs, in up to 60 steps over the elapsed contest time.
-    const steps = elapsed ? Math.min(60, Math.max(1, Math.ceil(elapsed / 60_000))) : 0;
-    const width = steps ? elapsed / steps : 0;
-    const trend = Array.from({ length: steps }, (_, index) => ({ minute: Math.round(((index + 1) * width) / 60_000), submissions: 0, accepted: 0 }));
-    for (const record of submissions) {
-        if (!steps || record.timestamp > elapsed) continue;
-        const index = Math.min(steps - 1, Math.floor(record.timestamp / width));
-        trend[index].submissions++;
-        if (record.status === 'CORRECT') trend[index].accepted++;
-    }
     for (let index = 1; index < trend.length; index++) {
         trend[index].submissions += trend[index - 1].submissions;
         trend[index].accepted += trend[index - 1].accepted;
@@ -214,21 +229,20 @@ export function contestOverview(input: OverviewInput) {
         teams: data.teams.length,
         officialTeams: official.length,
         unofficialTeams: data.teams.length - official.length,
-        schools: schools.size,
+        schools: schoolRows.size,
         problems: problemCount,
         solvedProblems: problems.filter((problem) => problem.solvedTeams).length,
         submissions: submissions.length,
-        accepted: accepted.length,
-        pending: submissions.filter((record) => pendingStatuses.has(record.status)).length,
+        accepted,
+        pending,
         /** Percent, one decimal. */
-        acceptRate: rate(accepted.length, submissions.length),
+        acceptRate: rate(accepted, submissions.length),
         solvedTeams,
         solvedTeamsRate: rate(solvedTeams, data.teams.length),
         /** Problems solved per team, one decimal. */
         averageSolved: data.teams.length ? Math.round((totalSolved / data.teams.length) * 10) / 10 : 0,
         /** The last ten minutes of contest time. */
-        recentSubmissions: recent.length,
-        recentAccepted: recent.filter((record) => record.status === 'CORRECT').length,
+        recentSubmissions, recentAccepted,
         topTeams,
         problemStats: problems,
         schoolStats: schoolList.slice(0, TOP_SCHOOLS),

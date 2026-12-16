@@ -1,0 +1,300 @@
+//! A contest-scoped transport. Browser cookies and site credentials never enter CC.
+mod attachment;
+mod reader;
+mod runner;
+#[cfg(target_os = "linux")]
+mod update_pipe;
+use nsh_base as _;
+use nsh_core::prelude::*;
+use serde_json::{Value, json};
+use std::{sync::Mutex, time::Duration};
+use url::Url;
+
+#[native_module("hcb/contest")]
+fn native(registry: &mut Registry) {
+    registry.module::<Contest>();
+}
+
+#[derive(Default)]
+struct Session {
+    base: String,
+    proof: String,
+    agent: Option<ureq::Agent>,
+}
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+fn contest_url(input: &str) -> Result<String, &'static str> {
+    let mut url = Url::parse(input.trim()).map_err(|_| "请粘贴 Hydro 比赛完整地址")?;
+    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || !url.has_host()
+        || !(url.scheme() == "https" || local && url.scheme() == "http")
+    {
+        return Err("请使用 HTTPS 比赛地址，本机调试可使用回环地址");
+    }
+    let parts: Vec<_> = url.path().trim_end_matches('/').split('/').collect();
+    let tid = match parts.as_slice() {
+        ["", "contest", id] | ["", "contest", id, "cc" | "problems"] => *id,
+        ["", "d", domain, "contest", id] | ["", "d", domain, "contest", id, "cc" | "problems"]
+            if !domain.is_empty() =>
+        {
+            *id
+        }
+        _ => "",
+    };
+    if tid.len() != 24 || !tid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("请复制比赛详情页地址，地址中应包含 /contest/ 和比赛编号");
+    }
+    let path = format!(
+        "{}/contest/{}",
+        url.path().split("/contest/").next().unwrap_or(""),
+        tid.to_ascii_lowercase()
+    );
+    url.set_path(&path);
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url.to_string())
+}
+
+fn preset() -> String {
+    let configured = std::env::var("HCB_CC_CONTEST").ok().or_else(|| {
+        let file = if cfg!(windows) {
+            std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("HCB CC/contest.txt")
+        } else {
+            std::path::PathBuf::from(std::env::var_os("HOME")?).join(".config/hcb-cc/contest.txt")
+        };
+        let meta = file.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > 4096 {
+            return None;
+        }
+        std::fs::read_to_string(file).ok()
+    });
+    configured
+        .and_then(|s| contest_url(s.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default()
+}
+
+fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
+    let mut arg: Value = serde_json::from_str(data).map_err(|_| "请求内容无效")?;
+    if action == "home" {
+        return Ok(json!({"address":preset(),"version":env!("CARGO_PKG_VERSION")}));
+    }
+    #[cfg(target_os = "linux")]
+    if action == "linuxUpdate" {
+        return update_pipe::call(&arg);
+    }
+    if action == "tools" {
+        return Ok(runner::tools());
+    }
+    if action == "pdfSearch" {
+        return reader::search(&arg);
+    }
+    if action == "pdfPage" {
+        return reader::page(&arg, None);
+    }
+    if matches!(action, "run" | "stop") {
+        return runner::dispatch(action, &arg);
+    }
+    let mut lock = SESSION.lock().map_err(|_| "请重新启动 HCB CC")?;
+    let session = lock.get_or_insert_with(Session::default);
+    if matches!(action, "connect" | "exit") {
+        reader::clear();
+    }
+    if action == "theme" && !session.proof.is_empty() {
+        let filename = arg["name"]
+            .as_str()
+            .filter(|s| {
+                s.starts_with("theme-")
+                    && s.ends_with(".css")
+                    && s.len() < 90
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+            .ok_or("主题名称无效")?;
+        let url = Url::parse(&session.base)
+            .and_then(|u| u.join(&format!("/{filename}")))
+            .map_err(|_| "主题地址无效")?;
+        let mut response = session
+            .agent
+            .as_ref()
+            .ok_or("请先连接比赛")?
+            .get(url.as_str())
+            .call()
+            .map_err(|_| "无法加载 Hydro 主题")?;
+        if !response.status().is_success() {
+            return Err("站点没有提供对应的 Hydro 主题");
+        }
+        let mut css = response
+            .body_mut()
+            .with_config()
+            .limit(4 << 20)
+            .read_to_string()
+            .map_err(|_| "主题加载失败")?;
+        // Only the installed theme's fixed icon font may cross into the isolated frame.
+        // Do not resolve arbitrary CSS URLs or forward the contest credential to static assets.
+        use base64::prelude::*;
+        let font = url
+            .join("/hydro-icons.woff2")
+            .ok()
+            .and_then(|u| session.agent.as_ref()?.get(u.as_str()).call().ok())
+            .filter(|r| r.status().is_success())
+            .and_then(|mut r| {
+                r.body_mut()
+                    .with_config()
+                    .limit(512 << 10)
+                    .read_to_vec()
+                    .ok()
+            })
+            .filter(|bytes| bytes.starts_with(b"wOF2"));
+        match font {
+            Some(bytes) => css.push_str(&format!("@font-face{{font-family:hydro-icons;src:url(data:font/woff2;base64,{}) format('woff2');font-weight:400;font-style:normal}}",BASE64_STANDARD.encode(bytes))),
+            None => css.push_str(".icon:before{display:none!important}"),
+        }
+        return Ok(json!({"css":css}));
+    }
+    match action {
+        "connect" => {
+            let base = contest_url(arg["address"].as_str().unwrap_or(""))?;
+            *session = Session {
+                base,
+                proof: String::new(),
+                agent: Some(
+                    ureq::Agent::config_builder()
+                        .max_redirects(0)
+                        .timeout_global(Some(Duration::from_secs(15)))
+                        .http_status_as_error(false)
+                        .build()
+                        .into(),
+                ),
+            };
+            arg = json!({"manual":arg["manual"]==true,"client":env!("CARGO_PKG_VERSION"),"build":arg["build"],"protocol":2});
+        }
+        "exit" if session.proof.is_empty() => {
+            *lock = None;
+            return Ok(json!({"exited":true}));
+        }
+        "urgent" | "enter" | "status" | "board" | "page" | "problem" | "submit" | "receipt"
+        | "history" | "exit" | "messages" | "read" | "ask" | "print" | "printStatus" | "file"
+        | "capture" | "closeCapture" | "ping" | "check" | "trial" | "trialPrint"
+        | "trialResult" | "trialConfig"
+            if !session.proof.is_empty() => {}
+        _ => return Err("请先连接本场比赛"),
+    }
+    let agent = session.agent.as_ref().ok_or("请先连接比赛")?;
+    let mut request = agent
+        .post(format!("{}/cc/{}", session.base, action))
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .header("Referer", &session.base);
+    if !session.proof.is_empty() {
+        request = request.header("X-HCB-CC", &session.proof);
+    }
+    let response = request.send(arg.to_string());
+    if action == "exit" {
+        *session = Session::default();
+    }
+    let mut response = response.map_err(|_| "暂时无法连接 Hydro，请检查网络和比赛地址")?;
+    let status = response.status();
+    if status.is_redirection() {
+        return Err("比赛地址发生跳转，请直接填写最终的 Hydro 比赛地址");
+    }
+    let content = response
+        .body_mut()
+        .with_config()
+        .limit(if action == "file" { 32 << 20 } else { 8 << 20 })
+        .read_to_string()
+        .map_err(|_| "服务器回复中断或内容过大")?;
+    let mut reply: Value = serde_json::from_str(&content)
+        .map_err(|_| "无法读取服务器回复，请检查站点是否安装新版 HCB 插件")?;
+    if !status.is_success() || !reply.is_object() || reply.get("error").is_some() {
+        if action == "status" && status.as_u16() == 403 {
+            reader::clear();
+        }
+        let reason = reply["error"]
+            .as_str()
+            .or_else(|| reply["error"]["message"].as_str())
+            .unwrap_or("请求失败，请检查参赛权限和插件版本");
+        return Ok(json!({"error":reason,"status":status.as_u16()}));
+    }
+    if action == "connect" {
+        if reply["protocol"] != 2 {
+            return Err("本站插件与当前 CC 版本不匹配，请联系工作人员升级插件");
+        }
+        let proof = reply["proof"].take();
+        session.proof = proof
+            .as_str()
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or("站点未返回有效授权")?
+            .to_owned();
+        reply["base"] = json!(session.base);
+    }
+    if matches!(action, "capture" | "board") {
+        let secret = reply["ticket"].take();
+        let ticket = secret
+            .as_str()
+            .filter(|s| s.len() == 64 && s.bytes().all(|v| v.is_ascii_hexdigit()))
+            .ok_or("未收到本场临时授权")?;
+        let page = if action == "capture" {
+            "cc-camera"
+        } else {
+            "cc-board?connect=1"
+        };
+        let link = format!("{}/{}#{}", session.base, page, ticket);
+        reply["url"] = json!(link);
+    }
+    if action == "file" && arg["view"] == true {
+        let book = reader::receive(&reply)?;
+        drop(lock);
+        return reader::page(&arg, Some(book));
+    }
+    if action == "file" {
+        return attachment::download(&session.base, &reply);
+    }
+    Ok(reply)
+}
+
+/// Private connection to the selected competition.
+#[module]
+pub struct Contest;
+
+#[module]
+impl Contest {
+    /// Send a single command without replaying interrupted submissions.
+    pub async fn request(action: String, arg: String) -> String {
+        blocking(move || dispatch(&action, &arg))
+            .await
+            .unwrap_or(Err("本机连接异常，请重新连接"))
+            .unwrap_or_else(|s| json!({"error":s}))
+            .to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn links() {
+        let tid = "1234567890abcdef12345678";
+        let base = format!("https://oj.example.org/d/demo/contest/{tid}");
+        assert_eq!(
+            contest_url(&format!("{base}/problems?x=1#v")).unwrap(),
+            base
+        );
+        assert!(contest_url(&format!("http://127.0.0.1:18888/contest/{tid}")).is_ok());
+        for url in [
+            "http://oj.example.org",
+            "https://user@oj.example.org",
+            "file:///tmp",
+            "https://oj.example.org/wrong",
+        ] {
+            assert!(contest_url(&format!("{url}/contest/{tid}")).is_err());
+        }
+    }
+    #[test]
+    fn rejects_code_storage() {
+        for action in ["load", "store", "save", "folder"] {
+            assert!(dispatch(action, r#"{"code":"private"}"#).is_err());
+        }
+    }
+}

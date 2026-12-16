@@ -141,7 +141,10 @@ export function applyDesktop(ctx: Context) {
                 ? await grants.find({ domain, uid: this.user._id, expires: valid() }).sort({ created: -1 }).limit(50).toArray()
                 : [];
             const nonce = desktopSecret();
-            if (!login) Object.assign(this.session, { hcbConfirm: desktopId(nonce) });
+            const receipt = (this.session as any).hcbApprovalResult;
+            const done = !login && receipt?.domain === domain && receipt.uid === this.user._id
+                && receipt.action === this.args.done ? receipt.action : '';
+            if (!login) Object.assign(this.session, { hcbConfirm: desktopId(nonce), hcbApprovalResult: null });
             this.response.template = 'xcpcio_desktop.html';
             this.response.body = {
                 login,
@@ -149,7 +152,7 @@ export function applyDesktop(ctx: Context) {
                 domain,
                 nonce,
                 user: this.user.uname,
-                done: this.args.done,
+                codeBase: resolverCodeBase(pkg.version), done,
                 active: active.map((d) => ({
                     id: d._id,
                     ip: d.ip,
@@ -172,6 +175,7 @@ export function applyDesktop(ctx: Context) {
             if (isSecret(revoke)) {
                 const removed = await grants.deleteOne({ _id: revoke, domain, uid });
                 if (removed.deletedCount) await Promise.all([lenses.deleteMany({ owner: revoke }), stopStation(revoke)]);
+                Object.assign(this.session, { hcbApprovalResult: { uid, domain, action: 'revoked' } });
                 this.response.redirect = page + '?done=revoked';
                 return;
             }
@@ -183,6 +187,7 @@ export function applyDesktop(ctx: Context) {
                 { $set: { uid, scope: String(this.user.scope) }, $unset: { code: '' } },
             );
             if (!updated.matchedCount) throw new ValidationError('code', '授权码错误或已过期');
+            Object.assign(this.session, { hcbApprovalResult: { uid, domain, action: 'approved' } });
             this.response.redirect = page + '?done=approved';
         }
     }
@@ -202,12 +207,17 @@ export function applyDesktop(ctx: Context) {
                 await grants.insertOne({ _id, domain, code: desktopId(code), created: new Date(now), ip: this.request.ip, expires });
                 this.response.body = { code, expires: expires.getTime() };
             } else if (action === 'poll') {
-                const expires = new Date(now + shiftTime);
-                await grants.updateOne(
-                    { _id, domain, uid: { $exists: true }, expires: valid(), active: { $ne: true } },
-                    { $set: { active: true, expires } },
-                );
-                const doc = await grants.findOne({ _id, domain, expires: valid() });
+                // Waiting and already active sessions only need a read. The first poll after
+                // approval starts the shift exactly once, even when two polls overlap.
+                let doc = await grants.findOne({ _id, domain, expires: valid() });
+                if (doc?.uid && !doc.active) {
+                    const approved = { _id, domain, uid: doc.uid };
+                    doc = await grants.findOneAndUpdate(
+                        { ...approved, expires: valid(), active: { $ne: true } },
+                        { $set: { active: true, expires: new Date(now + shiftTime) } },
+                        { returnDocument: 'after' },
+                    ) ?? await grants.findOne({ ...approved, expires: valid(), active: true });
+                }
                 if (!doc) throw deny();
                 const user = doc.active ? await UserModel.getById(domain, doc.uid!, doc.scope) : null;
                 if (doc.active && !user?.hasPriv(PRIV.PRIV_USER_PROFILE)) throw deny();

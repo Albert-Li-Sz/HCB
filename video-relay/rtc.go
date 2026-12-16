@@ -20,12 +20,13 @@ import (
 // The Hydro process that owns the device starts one publisher per requested
 // track, regardless of how many other Hydro workers have connected viewers.
 type router struct {
-	api    *webrtc.API
-	mux    ice.UDPMux
-	mu     sync.Mutex
-	peers  map[string]*peer
-	limit  int
-	rx, tx atomic.Uint64
+	api     *webrtc.API
+	mux     ice.UDPMux
+	mu      sync.Mutex
+	peers   map[string]*peer
+	viewers int
+	limit   int
+	rx, tx  atomic.Uint64
 }
 type peer struct {
 	pc           *webrtc.PeerConnection
@@ -36,7 +37,8 @@ type peer struct {
 	video, audio *webrtc.TrackLocalStaticRTP
 	ssrc         atomic.Uint32
 	lastPLI      atomic.Int64
-	listeners    atomic.Int64
+	subscribers  map[string]*peer // guarded by router.mu, allocated only when watched
+	listeners    atomic.Int64     // read on the RTP path without the router lock
 }
 
 type command struct {
@@ -121,6 +123,27 @@ func (p *peer) keyframe() {
 	}
 	_ = p.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}})
 }
+
+// Detach exactly this session and its subscribers under the same lock as lease
+// renewal. Closing a peer can call back into the router and must happen after unlock.
+func (r *router) detachLocked(id string, p *peer, dead []*peer) []*peer {
+	delete(r.peers, id)
+	dead = append(dead, p)
+	if p.parent != nil {
+		delete(p.parent.subscribers, id)
+		p.parent.listeners.Add(-1)
+		r.viewers--
+		return dead
+	}
+	for key, sub := range p.subscribers {
+		delete(r.peers, key)
+		dead = append(dead, sub)
+	}
+	r.viewers -= len(p.subscribers)
+	p.subscribers = nil
+	p.listeners.Store(0)
+	return dead
+}
 func (r *router) remove(id string, owner *peer) {
 	r.mu.Lock()
 	p := r.peers[id]
@@ -128,18 +151,7 @@ func (r *router) remove(id string, owner *peer) {
 		r.mu.Unlock()
 		return
 	}
-	dead := []*peer{p}
-	delete(r.peers, id)
-	if p.parent == nil {
-		for key, s := range r.peers {
-			if s.parent == p {
-				delete(r.peers, key)
-				dead = append(dead, s)
-			}
-		}
-	} else {
-		p.parent.listeners.Add(-1)
-	}
+	dead := r.detachLocked(id, p, nil)
 	r.mu.Unlock()
 	for _, s := range dead {
 		_ = s.pc.Close()
@@ -147,28 +159,21 @@ func (r *router) remove(id string, owner *peer) {
 }
 func (r *router) sweep(now time.Time) {
 	r.mu.Lock()
-	dead := map[string]*peer{}
+	var dead []*peer
 	for id, s := range r.peers {
 		if now.After(s.deadline) {
-			dead[id] = s
+			dead = r.detachLocked(id, s, dead)
 		}
 	}
 	r.mu.Unlock()
-	for id, s := range dead {
-		r.remove(id, s)
+	for _, s := range dead {
+		_ = s.pc.Close()
 	}
 }
 func (r *router) count() (pub, sub int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, s := range r.peers {
-		if s.parent == nil {
-			pub++
-		} else {
-			sub++
-		}
-	}
-	return
+	return len(r.peers) - r.viewers, r.viewers
 }
 func (r *router) control(ctx context.Context, c command) (any, error) {
 	if c.Op == "lease" {
@@ -177,9 +182,10 @@ func (r *router) control(ctx context.Context, c command) (any, error) {
 		}
 		missing := []string{}
 		r.mu.Lock()
+		deadline := time.Now().Add(35 * time.Second)
 		for _, id := range c.IDs {
 			if p := r.peers[id]; p != nil {
-				p.deadline = time.Now().Add(35 * time.Second)
+				p.deadline = deadline
 			} else {
 				missing = append(missing, id)
 			}
@@ -259,7 +265,12 @@ func (r *router) open(ctx context.Context, c command) (reply any, err error) {
 			pc.Close()
 			return nil, errors.New("publisher unavailable")
 		}
+		if p.parent.subscribers == nil {
+			p.parent.subscribers = make(map[string]*peer)
+		}
+		p.parent.subscribers[c.ID] = p
 		p.parent.listeners.Add(1)
+		r.viewers++
 		p.answerReady = true
 	}
 	r.peers[c.ID] = p
@@ -295,16 +306,22 @@ func (r *router) open(ctx context.Context, c command) (reply any, err error) {
 			var packet rtp.Packet
 			for {
 				n, _, e := in.Read(buf)
-				packet = rtp.Packet{}
-				if e != nil || packet.Unmarshal(buf[:n]) != nil {
+				if e != nil {
 					return
 				}
-				size := uint64(packet.MarshalSize())
-				r.rx.Add(size)
+				r.rx.Add(uint64(n))
+				listeners := p.listeners.Load()
+				if listeners == 0 {
+					continue
+				}
+				packet = rtp.Packet{}
+				if packet.Unmarshal(buf[:n]) != nil {
+					continue
+				}
 				packet.Extension = false
 				packet.Extensions = nil
 				if e = out.WriteRTP(&packet); e == nil {
-					r.tx.Add(size * uint64(p.listeners.Load()))
+					r.tx.Add(uint64(packet.MarshalSize()) * uint64(listeners))
 				}
 			}
 		})

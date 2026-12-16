@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore: ['.github/desktop-updates/**']
+    paths-ignore: ['.github/desktop-updates/**', '.github/cc-updates/**']
   pull_request:
 
 permissions:
@@ -141,11 +141,11 @@ jobs:
           CHROME_PATH="$(command -v google-chrome)" pnpm test:ui
 
   desktop:
-    name: NSH Desktop on ${{ matrix.os }}
+    name: HCB apps on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04, ubuntu-24.04-arm]
+        os: [macos-latest, windows-latest, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -159,6 +159,12 @@ jobs:
         with:
           go-version-file: desktop/go.mod
           cache-dependency-path: desktop/go.sum
+      - name: Select native Windows ARM64 tools
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          if ((node -p process.arch) -ne 'arm64') { throw 'Native ARM Node required' }
+          rustup set default-host aarch64-pc-windows-msvc
       - run: rustup toolchain install stable --profile minimal --component rustfmt
       - run: rustup default stable
       - uses: actions/cache@v4
@@ -167,10 +173,12 @@ jobs:
             ~/.cargo/registry
             ~/.nsh/nshms
             desktop/.tooling
+            cc/target/runner
+            cc/target/release
             desktop/ui/target
-          key: hcb-nsh-0.8.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/ui/Cargo.lock', 'desktop/ui/nsh.lock', 'desktop/scripts/tools.mjs') }}
+          key: hcb-nsh-0.8.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/ui/Cargo.lock', 'desktop/ui/nsh.lock', 'cc/Cargo.lock', 'cc/nsh.lock', 'desktop/scripts/tools.mjs') }}
       - run: cargo fmt --manifest-path desktop/ui/Cargo.toml -- --check
-      - if: runner.os == 'macOS'
+      - if: runner.os != 'Linux'
         run: pnpm install --frozen-lockfile
       - name: Linux desktop and test dependencies
         if: runner.os == 'Linux'
@@ -190,6 +198,10 @@ jobs:
           export CHROME_PATH
           pnpm desktop:setup
           pnpm test:desktop
+      - name: Contest Center native modules, entry and submission tests
+        run: |
+          cargo fmt --manifest-path cc/Cargo.toml -- --check
+          pnpm test:cc
       - name: Locate the Windows installer compiler
         if: runner.os == 'Windows'
         shell: pwsh
@@ -197,13 +209,70 @@ jobs:
           if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
+      - name: Package Contest Center
+        run: pnpm package:cc
+      - name: Validate CC offline install package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/cc/*-Setup.exe
+          $row = Get-Content dist/cc/*SHA256SUMS.txt | Where-Object { $_.EndsWith("  " + $setup.Name) }
+          $checksum = ($row -split '\s+')[0]
+          ./cc/install-lab.ps1 -Mode Check -Package $setup.FullName -Sha256 $checksum
+          $dest = Join-Path $env:RUNNER_TEMP "Contest Center installation"
+          $uninstall = Join-Path $dest 'unins000.exe'
+          try {
+            ./cc/install-lab.ps1 -Mode Install -Package $setup.FullName -Sha256 $checksum -InstallDir $dest
+            if (!(Test-Path $uninstall) -or !(Test-Path (Join-Path $dest 'CC-Web-Licenses.txt'))) {
+              throw 'Missing CC installation or notices at selected path'
+            }
+            if (!(Get-ChildItem $dest -Filter '*.exe' | Where-Object { $_.Name -notlike 'unins*' })) {
+              throw 'Missing CC runner'
+            }
+          } finally {
+            if (Test-Path $uninstall) {
+              $removal = Start-Process -FilePath $uninstall -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+              if ($removal.ExitCode -ne 0) { throw 'CC uninstallation failed' }
+            }
+          }
+          if (Test-Path (Join-Path $dest 'CC-Web-Licenses.txt')) { throw 'CC installation remains' }
+      - name: Validate CC offline install package
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          (cd dist/cc && shasum -a 256 -c *SHA256SUMS.txt)
+          for package in dist/cc/*.dmg dist/cc/*.deb dist/cc/*.rpm; do
+            [ -f "$package" ] || continue
+            sha=$(awk -v name="$(basename "$package")" '$2 == name {print $1}' dist/cc/*SHA256SUMS.txt)
+            bash cc/install-lab.sh --check "$package" "$sha"
+          done
+      - name: Open and close installed and portable CC windows
+        if: runner.os == 'Linux'
+        run: |
+          deb=(dist/cc/*-linux-"$(uname -m)".deb)
+          sha=$(awk -v name="$(basename "$deb")" '$2 == name {print $1}' dist/cc/*SHA256SUMS.txt)
+          sudo bash cc/install-lab.sh --install "$deb" "$sha"
+          bash cc/linux/smoke.sh /usr/bin/hcb-cc
+          sudo apt-get remove -y hcb-cc
+          test ! -e /usr/bin/hcb-cc
+          portable=$(mktemp -d)
+          tar -xzf dist/cc/*.tar.gz -C "$portable"
+          bash cc/linux/smoke.sh "$portable/HCB CC/HCBCC"
+          bash cc/linux/smoke.sh dist/cc/*.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hcb-cc-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          path: dist/cc/HCB-CC-*
       - uses: actions/setup-python@v5
+        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel'
         with:
           python-version: '3.12'
       - run: python -m pip install -r media-worker/requirements.txt
-      - if: runner.os == 'macOS'
+        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel'
+      - if: runner.os == 'macOS' && matrix.os != 'macos-15-intel'
         run: command -v ffmpeg || brew install ffmpeg
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && matrix.os != 'windows-11-arm'
         shell: pwsh
         run: |
           if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
@@ -211,6 +280,7 @@ jobs:
           $binary = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffmpeg.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($binary) { $binary.DirectoryName | Out-File $env:GITHUB_PATH -Encoding utf8 -Append }
       - name: Verify two-source rendering and package Desktop
+        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel'
         env:
           HCB_PYTHON: python
           PYTHONUTF8: "1"
@@ -256,15 +326,45 @@ jobs:
               apt-get remove -y hcb-desktop
               test ! -e /usr/bin/hcb-desktop'
       - name: Native components, pairing, SQLite and print recovery
-        if: runner.os == 'macOS'
+        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (runner.os == 'macOS')
         run: pnpm test:desktop
       - name: Check the Windows worker and NSH project
-        if: runner.os == 'Windows'
+        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (runner.os == 'Windows')
         run: |
           pnpm desktop:setup
           go test -C desktop ./...
+      - name: Install Windows Desktop in a custom directory and verify upgrade
+        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (runner.os == 'Windows')
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $setup = @(Get-ChildItem -Path 'dist/desktop/*/*-Setup.exe' -File)
+          if ($setup.Count -ne 1) { throw 'Expected one Windows installer' }
+          $dir = Join-Path $env:RUNNER_TEMP 'HCB 自定义目录\HCB Desktop'
+          $uninstall = Join-Path $env:LOCALAPPDATA 'HCB\Uninstall\unins000.exe'
+          if ((Test-Path $dir) -or (Test-Path $uninstall)) { throw 'Expected a clean Windows runner' }
+          function Invoke-DesktopSetup([string]$exe, [string[]]$options) {
+            $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $options
+            $process = Start-Process -FilePath $exe -ArgumentList $flags -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$exe exited with $($process.ExitCode)" }
+          }
+          $worker = Join-Path $dir 'hcb-worker.exe'
+          $renderer = Join-Path $dir 'hcb-renderer.exe'
+          try {
+            Invoke-DesktopSetup $setup[0].FullName @('/DIR="' + $dir + '"')
+            foreach ($file in @($worker, $renderer, $uninstall)) {
+              if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+            }
+            # The next unattended install must restore the worker in the same folder without /DIR.
+            Move-Item -LiteralPath $worker -Destination (Join-Path $env:RUNNER_TEMP 'hcb-worker.first.exe')
+            Invoke-DesktopSetup $setup[0].FullName @()
+            if (!(Test-Path $worker)) { throw 'Upgrade ignored the custom install location' }
+          } finally {
+            if (Test-Path $uninstall) { Invoke-DesktopSetup $uninstall @() }
+          }
+          if ((Test-Path $worker) -or (Test-Path $renderer)) { throw 'Uninstall left Desktop binaries behind' }
       - name: Preserve installers and archives for offline release signing
-        if: github.event_name != 'pull_request'
+        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (github.event_name != 'pull_request')
         uses: actions/upload-artifact@v4
         with:
           name: HCB-Desktop-${{ runner.os }}-${{ runner.arch }}

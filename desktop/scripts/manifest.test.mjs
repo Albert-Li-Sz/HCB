@@ -7,6 +7,15 @@ import test from 'node:test'
 import { manifests } from './manifest.mjs'
 import { config } from './tools.mjs'
 
+test('Windows setup offers a folder on install and upgrade without changing the per-user identity', () => {
+  const setup = readFileSync(new URL('../packaging/windows.iss', import.meta.url), 'utf8')
+  for (const directive of ['DisableDirPage=no', 'UsePreviousAppDir=yes', 'AlwaysShowDirOnReadyPage=yes',
+    'PrivilegesRequired=lowest', 'AppId=org.hcb.desktop']) {
+    assert.ok(setup.split(/\r?\n/).includes(directive), directive)
+  }
+  assert.match(setup, /DestDir: "\{app\}"/)
+})
+
 test('NSH update channels, legacy macOS and tamper rejection', () => {
   const top = mkdtempSync(join(tmpdir(), 'hcb-feeds-'))
   const seed = randomBytes(32)
@@ -55,5 +64,37 @@ test('NSH update channels, legacy macOS and tamper rejection', () => {
     assert.throws(() => manifests(app, top, 'notes'), /checksum/)
   } finally {
     rmSync(top, { recursive: true, force: true })
+  }
+})
+
+test('CC uses signed, separate stable and preview manifests for 12 platform archives', () => {
+  const cc = JSON.parse(readFileSync(new URL('../../cc/nsh.json', import.meta.url)))
+  const dir = mkdtempSync(join(tmpdir(), 'hcb-cc-manifest-'))
+  const seed = randomBytes(32)
+  const key = createPrivateKey({ format: 'der', type:'pkcs8',
+    key: Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),seed]) })
+  cc.updater.publicKey = createPublicKey(key).export({ type:'spki',format:'der' }).subarray(-32).toString('base64')
+  const systems = ['windows-x86_64.zip', 'windows-aarch64.zip', ...['aarch64','x86_64'].flatMap(arch =>
+    ['macos-'+arch+'.tar.gz', ...['deb','rpm','AppImage','tar.gz'].map(format=>'linux-'+arch+'.'+format)])]
+  try {
+    for (const version of ['0.2.0','0.3.0-rc.1']) {
+      const app = {...cc, version}
+      for (const system of systems) writeFileSync(join(dir,'HCB-CC-'+version+'-'+system), system)
+      writeFileSync(join(dir,'HCB-Desktop-'+version+'-windows-x86_64.zip'), 'other')
+      const channel = manifests(app, dir, 'CC', seed.toString('base64'))
+      assert.equal(channel, version.includes('-')?'preview':'stable')
+      assert.ok(cc.updater.channels[channel].endsWith('/cc-updates/'+channel+'/latest.json'))
+      const manifest = join(dir,channel,'latest.json')
+      const data=JSON.parse(readFileSync(manifest))
+      assert.equal(data.id,'org.hcb.contest-center')
+      assert.equal(Object.keys(data.platforms).length,12)
+      assert.match(data.platforms['windows-x86_64'].url,/\/HCB-CC-/)
+      manifests(app,dir,'CC')
+      writeFileSync(manifest,JSON.stringify(data))
+      assert.throws(()=>manifests(app,dir,'CC'),/signature/)
+    }
+    assert.equal(existsSync(join(dir,'latest.json')),false)
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
   }
 })

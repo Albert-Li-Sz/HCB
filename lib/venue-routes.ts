@@ -17,6 +17,7 @@ import { autoAccount, emptyVenue, editSeats, seatChanges, loginPolicy, jobs, rol
 import { resolverCodeBase } from './resolver-data';
 import { normalizeIp, validIp } from './onsite';
 import { enabled } from './contest-features';
+import { entryOf } from './contest-entry';
 import pkg from '../package.json';
 
 interface Machine {
@@ -136,10 +137,10 @@ export function applyVenue(ctx: Context) {
     const base = (domain: string, tid: string) => '/d/' + encodeURIComponent(domain) + '/contest/' + tid;
     const read = async (domain: string, tid: string) =>
         (await venues.findOne({ _id: venueKey(domain, tid) })) || emptyVenue(domain, tid);
-    async function bind(h: Handler | ConnectionHandler, t: Tdoc, team: number, expected?: number) {
+    async function bind(h: Handler | ConnectionHandler, t: Tdoc, team: number, expected?: number, ccDevice?: string) {
         const key = venueKey(t.domainId, String(t.docId)),
             _id = machineKey(key, team);
-        const device = userDevice(h),
+        const device = ccDevice ?? userDevice(h),
             uid = h.user._id,
             ip = normalizeIp(h.request.ip);
         const old = await machines.findOne({ _id });
@@ -188,7 +189,7 @@ export function applyVenue(ctx: Context) {
             return;
         const domain = h.domain._id;
         const t = await ContestModel.get(domain, new ObjectId(tid));
-        if (!t || t.rule !== 'acm' || Date.now() > +t.endAt) return;
+        if (!t || t.rule !== 'acm' || Date.now() > +t.endAt || entryOf(t).mode === 'cc') return;
         const rawWindow = /^live-capture\/me(?:\/|$)/.test(section) && h.context.cookies.get('hcb_agent_window', { signed: false });
         if (isSecret(rawWindow)) {
             const window = desktopId(rawWindow);
@@ -275,6 +276,7 @@ export function applyVenue(ctx: Context) {
                 old: old && { ip: old.ip, revision: old.revision, revoked: !old.device },
                 team,
                 nonce,
+                codeBase: resolverCodeBase(pkg.version),
                 account: this.user.uname,
                 needsCode: state.needsCode,
                 seat,
@@ -486,6 +488,8 @@ export function applyVenue(ctx: Context) {
             if (action === 'start') {
                 await this.limitRate('hcb_agent', 60, 600);
                 if (!idFormat.test(tid)) throw new ValidationError('tid', '请用 --tid 指定比赛编号');
+                if (entryOf(await ContestModel.get(domain, new ObjectId(tid))).mode === 'cc')
+                    throw new ForbiddenError('本场请使用 HCB CC 参赛');
                 const code = desktopCode();
                 await agents.insertOne({
                     _id,
@@ -511,7 +515,7 @@ export function applyVenue(ctx: Context) {
                 if (!['heartbeat', 'poll', 'window', 'close'].includes(action) || (tid && tid !== grant.tid)) throw conflict();
                 const key = venueKey(domain, grant.tid);
                 const t = await ContestModel.get(domain, new ObjectId(grant.tid));
-                if (!t || !grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
+                if (!t || entryOf(t).mode === 'cc' || !grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
                     throw conflict();
                 if (action === 'close') {
                     await agents.updateOne({ _id }, { $unset: { capture: '', ticket: '', until: '', windowSeen: '' } });
@@ -616,6 +620,7 @@ export function applyVenue(ctx: Context) {
                 tdoc: state.t,
                 agent: true,
                 nonce,
+                codeBase: resolverCodeBase(pkg.version),
                 account: this.user.uname,
                 contest: base(this.domain._id, String(state.t.docId)),
                 team: state.team,
@@ -666,4 +671,5 @@ export function applyVenue(ctx: Context) {
     });
     ctx.Route('hcb_agent_handshake', '/hcb-agent', AgentHandshake);
     ctx.Route('hcb_agent_authorize', '/contest/:tid/agent', AgentConfirm);
+    return { bind };
 }

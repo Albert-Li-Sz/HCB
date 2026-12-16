@@ -1,0 +1,69 @@
+import { SubmitError } from './submit';
+
+export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; locked?: boolean; warmup?: number; retention?: string; contact?: string };
+const fallback: Participation = { mode: 'web', editor: 'both', revision: 0 };
+export function entryOf(doc: unknown): Participation {
+    const entry = (doc as { hcbEntry?: Participation } | null)?.hcbEntry || fallback;
+    // Old contests can still have the original 'file' or 'internal' setting.
+    return entry.mode === 'cc' ? { ...entry, editor: 'internal' } : entry;
+}
+
+export function nextEntry(doc: unknown, input: Record<string, unknown>): Participation {
+    const current = entryOf(doc);
+    if (current.locked) throw new SubmitError('已有队伍正式入场，参赛方式已锁定', 409);
+    if (input.revision !== current.revision) throw new SubmitError('参赛方式已更新，请重新加载后核对', 409);
+    const { mode, editor } = input;
+    if ((mode !== 'web' && mode !== 'cc') || (editor !== undefined && editor !== 'paste' && editor !== 'both' && editor !== 'internal' && editor !== 'file'))
+        throw new SubmitError('请核对参赛方式和代码来源');
+    const result: Participation = { mode, editor: mode === 'cc' ? 'internal' : 'both', revision: current.revision + 1 };
+    if (mode === 'cc') {
+        if (input.warmup != null && input.warmup !== '') {
+            if (!Number.isSafeInteger(input.warmup) || Number(input.warmup) < 1) throw new SubmitError('请填写公开自测题的数字编号');
+            result.warmup = Number(input.warmup);
+        }
+        for (const name of ['retention', 'contact'] as const) {
+            const value = input[name];
+            if (value == null || value === '') continue;
+            if (typeof value !== 'string' || value.length > 160 || /[\u0000-\u001f]/.test(value)) throw new SubmitError('保留期限和求助方式各限 160 字');
+            if (value.trim()) result[name] = value.trim();
+        }
+    }
+    return result;
+}
+
+export function entryMatch(doc: unknown) {
+    const { revision } = entryOf(doc);
+    return { 'hcbEntry.revision': revision || { $exists: false }, 'hcbEntry.locked': { $ne: true } };
+}
+
+export function contestantPath(path: string, tid: unknown) {
+    const clean = path.split('?')[0].replace(/^\/d\/[^/]+/, '');
+    const hit = /^\/contest\/([\da-f]{24})\/(problems?|file|print|api\/printing\/team|machine|agent|submit-client|presence\/beat|live-capture\/me|code)(?:\/|$)/i.exec(clean);
+    if (hit) return hit[1].toLowerCase();
+    if (/^\/(?:p\/|record(?:-conn)?\/?$)/i.test(clean) && /^[\da-f]{24}$/i.test(String(tid))) return String(tid).toLowerCase();
+    return null;
+}
+
+export const objectIdPattern = /^[a-f0-9]{24}$/;
+export function submissionKey(domain: string, tid: string, team: number, nonce: unknown, uid = team) {
+    if (typeof nonce !== 'string' || !/^[a-f0-9]{32}$/.test(nonce)) throw new SubmitError('提交编号无效');
+    return JSON.stringify([domain, tid, team, uid, nonce]);
+}
+
+export function entryStage(start: Date, end: Date, status: { startAt?: Date; endAt?: Date }, duration?: number, now = Date.now()) {
+    const until = Math.min(+end, status.endAt ? +status.endAt : Infinity,
+        duration && status.startAt ? +status.startAt + duration * 3600000 : Infinity);
+    const from = Math.max(+start, status.startAt ? +status.startAt : 0);
+    return { now, begin: from, end: until, stage: now >= until ? 'ended' : now < from ? 'waiting' : 'running' };
+}
+
+// Only a recording already in progress may finish uploading after this team's deadline.
+// No new capture, live connection, or test footage is authorized by this grace period.
+export const ccUploadGraceMs = 90_000;
+export type CCRecordingWindow = { kind: string; start: number; end: number };
+export function ccUploadAllowed(clock: ReturnType<typeof entryStage>, part: CCRecordingWindow, lastSeen: number) {
+    if (clock.stage !== 'ended') return clock.now - lastSeen < 30_000;
+    return clock.now < clock.end + ccUploadGraceMs && lastSeen >= clock.end - 30_000 && lastSeen <= clock.end
+        && (part.kind === 'archive' || part.kind === 'clip') && Number.isSafeInteger(part.start) && Number.isSafeInteger(part.end)
+        && part.start >= clock.begin && part.start < part.end && part.end <= clock.end;
+}

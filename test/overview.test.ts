@@ -9,6 +9,23 @@ const overview = (now: number, data = demoData()) => contestOverview({
 });
 
 describe('contest overview', () => {
+    it('counts rejudged records only once and keeps later runs out of the solved penalty', () => {
+        const data = demoData();
+        const run = { team_id: '1', problem_id: 0, timestamp: 60_000, submission_id: 'a', status: 'CORRECT' };
+        data.submissions = [
+            run, { ...run, status: 'WRONG_ANSWER' },
+            { ...run, submission_id: 'b', timestamp: 120_000, status: 'FROZEN' },
+            { ...run, submission_id: 'c', timestamp: 180_000 },
+            { ...run, submission_id: 'd', timestamp: 240_000 },
+            { ...run, submission_id: 'e', timestamp: 250_000, status: 'PENDING' },
+            { ...run, submission_id: 'f', timestamp: 30_000 },
+            { ...run, submission_id: 'f', timestamp: 300 * 60_000 },
+        ];
+        const result = overview(at(300), data);
+        expect(result).toMatchObject({ submissions: 5, accepted: 2, pending: 2, solvedTeams: 1 });
+        expect(result.problemStats[0]).toMatchObject({ attemptedTeams: 1, solvedTeams: 1, firstSolve: { minute: 3 } });
+        expect(result.topTeams[0]).toMatchObject({ solved: 1, penaltyMinutes: 23 });
+    });
     it('follows the contest clock: before, running, frozen, ended', () => {
         expect(overview(at(-5)).status).toBe('before');
         expect(overview(at(100)).status).toBe('running');

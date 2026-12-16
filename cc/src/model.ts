@@ -1,0 +1,787 @@
+import { batch, computed, signal } from 'nsh'
+
+export type Request = (action: string, arg: string) => Promise<string>
+import { examples, practice } from './practice'
+type Message = {
+  id: string
+  time: number
+  text: string
+  replies: string[]
+  announcement: boolean
+  topic: string
+  claimed: boolean
+  unread: boolean
+}
+type Task = { id: string; title: string; status: string; time: number }
+type Stage = 'home' | 'pending' | 'confirm' | 'waiting' | 'running' | 'ended'
+type Sharing = {
+  webcam: boolean
+  audio: boolean
+  audioOn?: boolean
+  archive?: boolean
+  clips?: boolean
+  health?: { recording?: boolean; recordIssue?: boolean; backlog?: number }
+  recording: boolean
+  broadcast: boolean
+  relay: boolean
+  blocked: boolean
+  screenOn: boolean
+  webcamOn: boolean
+  ready: boolean
+}
+type Book = { image: string; id: string; index: number; total: number; ratio: number }
+type Exam = {
+  warmup?: number
+  helpEnabled?: boolean
+  help?: number
+  contact?: string
+  retention?: string
+  trial?: string
+  testPrintEnabled?: boolean
+  testPrint?: number
+  review?: { at: number; text: string; done: boolean }
+  summary?: {
+    withheld?: boolean
+    count?: number
+    time?: number
+    rid?: string
+    problem?: string
+    verdict?: string
+  }
+  mediaIssue?: string
+  sharing?: Sharing
+  returning?: boolean
+  stage: Stage
+  can?: { board: boolean; desk: boolean; print: boolean }
+  unread?: number
+  title?: string
+  team?: string
+  account?: string
+  editor?: 'internal'
+  problems?: string[]
+  seat?: string
+  takeover?: boolean
+  revision?: number
+  begin?: number
+  end?: number
+  now?: number
+}
+type Language = { key: string; display: string; ext: string }
+type Problem = {
+  label: string
+  title: string
+  content: string
+  languages: Language[]
+  books?: string[]
+  pictures?: { name: string; src: string }[]
+  html?: boolean
+  translations?: string[]
+  language?: string
+  files?: { name: string; size: number }[]
+}
+type Draft = {
+  text: string
+  lang: string
+  sent?: string
+}
+type RecordRow = {
+  rid: string
+  problem: string
+  lang: string
+  language?: string
+  time: number
+  text: string
+  pending: boolean
+  code?: string
+}
+type Receipt = {
+  receivedAt?: number
+  state: 'received' | 'pending' | 'unknown' | 'rejected'
+  rid?: string
+  reason?: string
+}
+type Send = {
+  nonce: string
+  problem: string
+  lang: string
+  code: string
+  origin: 'internal'
+}
+type Page =
+  | 'summary'
+  | 'work'
+  | 'history'
+  | 'exit'
+  | 'practice'
+  | 'run'
+  | 'messages'
+  | 'print'
+  | 'tools'
+  | 'share'
+const empty = (): Draft => ({ text: '', lang: '' })
+const errorText = (error: unknown) => (error instanceof Error ? error.message : '连接失败，请重试')
+export function duration(ms: number) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000))
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((x) => String(x).padStart(2, '0'))
+    .join(':')
+}
+export function time(ms: number) {
+  const d = new Date(ms)
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':')
+}
+export function statement(content: string) {
+  try {
+    const all = JSON.parse(content)
+    if (all && typeof all === 'object') {
+      const first = all.zh || all['zh-CN'] || all.en || Object.values(all)[0]
+      if (typeof first === 'string') return first
+    }
+  } catch {
+    /* Most Hydro statements are already Markdown. */
+  }
+  return content
+}
+export function syntax(ext?: string) {
+  const aliases: Record<string, string> = {
+    py: 'python',
+    py3: 'python',
+    cc: 'cpp',
+    cxx: 'cpp',
+    rs: 'rust',
+    js: 'javascript',
+    kt: 'kotlin',
+    cs: 'csharp',
+  }
+  return ext && Object.hasOwn(aliases, ext) ? aliases[ext] : ext || 'text'
+}
+export function createContest(request: Request, nonce = () => crypto.randomUUID().replaceAll('-', '')) {
+  const address = signal(''),
+    base = signal(''),
+    auth = signal(''),
+    expires = signal(0)
+  const exam = signal<Exam>({ stage: 'home' }),
+    stage = computed(() => exam().stage)
+  const busy = signal(false),
+    error = signal(''),
+    notice = signal(''),
+    offline = signal(false)
+  const timeNow = signal(Date.now()),
+    offset = signal(0),
+    page = signal<Page>('work')
+  const question = signal<Problem | null>(null),
+    draft = signal<Draft>(empty())
+  const focus = signal<'split' | 'read' | 'write'>('split')
+  const pending = signal<Send | null>(null)
+  const confirmation = signal('')
+  const last = signal(''),
+    revoked = signal(false)
+  const marked = signal<string[]>([])
+  const drafts = new Map<string, Draft>()
+  const questions = new Map<string, Problem>()
+  const label = computed(() => question()?.label || '')
+  const language = computed(() => question()?.languages.find((l) => l.key === draft().lang))
+  const left = computed(() =>
+    duration((stage() === 'waiting' ? exam().begin : exam().end || 0)! - timeNow() - offset()),
+  )
+  const atDeadline = () => stage() === 'running' && !!exam().end && Date.now() + offset() >= exam().end!
+  const countdown = computed(() => duration(expires() - timeNow()))
+  const dirty = computed(() => !!draft().text && draft().text !== draft().sent)
+  const lab = practice(request)
+  const book = signal<Book | null>(null),
+    bookName = signal(''),
+    pdfZoom = signal(100)
+  const sharing = computed(() => exam().sharing),
+    shareReady = computed(() => !sharing() || exam().returning || (sharing()?.ready && !sharing()?.blocked))
+  const scrolls = new Map<string, number>()
+  const bookPages = new Map<string, number>()
+  const shareTitle = computed(() =>
+    !sharing()
+      ? ''
+      : sharing()?.blocked
+        ? '中转不可用'
+        : exam().mediaIssue
+          ? '检查共享'
+          : sharing()?.ready
+            ? '共享正常'
+            : '检查共享',
+  )
+  const bookList = computed(() => question()?.books || [])
+  function resetBook() {
+    book.set(null)
+    bookName.set('')
+    pdfZoom.set(100)
+  }
+  async function showPDF(name: string, index?: number) {
+    const problem = label(),
+      key = problem + '/' + name
+    const old = book()
+    const at = index ?? bookPages.get(key) ?? 0
+    const next =
+      old && bookName() === name
+        ? await call<Book>('pdfPage', { id: old.id, index: at })
+        : await call<Book>('file', { problem, name, view: true, index: at })
+    if (!next.image || !next.total) throw Error('无法打开 PDF 题册')
+    bookPages.set(key, next.index)
+    bookName.set(name)
+    book.set(next)
+  }
+  function openBook(name: string, index?: number) {
+    if (!name) {
+      resetBook()
+      return
+    }
+    return run(async () => {
+      await showPDF(name, index)
+      page.set('work')
+      if (focus() === 'write') focus.set('split')
+    })
+  }
+  function stopShare() {
+    return run(async () => {
+      await call('closeCapture', { slot: 'main' })
+      await status()
+    })
+  }
+  const tests = computed(() => examples(statement(question()?.content || '')))
+  const zoom = signal(15)
+  const inbox = signal<Message[]>([]),
+    tasks = signal<Task[]>([])
+  const askText = signal(''),
+    topic = signal(''),
+    printCode = signal(''),
+    printName = signal('')
+  const unread = computed(() => exam().unread || 0)
+  const filePath = signal(''),
+    viewChanged = signal(''),
+    verdicts = signal<Record<string, string>>({})
+  const latestResults = signal<RecordRow[]>([])
+  const unsubmitted = () => [...drafts].filter(([, d]) => d.text && d.text !== d.sent).map(([id]) => id)
+  let previousPage: Page = 'work'
+  let preferredLanguage = 'cc'
+  let polling = false
+  let epoch = 0
+  let refreshResultsAt = 0
+  // The old machine must never retain the team's code after a confirmed handover.
+  function revoke() {
+    lab.clear()
+    clearServices()
+    drafts.clear()
+    questions.clear()
+    batch(() => {
+      revoked.set(true)
+      notice.set('')
+      last.set('')
+      marked.set([])
+      auth.set('')
+      pending.set(null)
+      draft.set(empty())
+      question.set(null)
+      exam.set({ stage: stage() })
+      previousPage = 'work'
+      page.set('work')
+    })
+  }
+  async function call<T>(action: string, payload: object = {}): Promise<T> {
+    const current = epoch
+    const reply = JSON.parse(await request(action, JSON.stringify(payload)))
+    if (current !== epoch) throw Error('操作已取消')
+    if (reply.error) {
+      if (reply.status === 403 && action === 'status' && stage() !== 'home') revoke()
+      throw Error(reply.error)
+    }
+    return reply as T
+  }
+  async function run(job: () => Promise<void>) {
+    if (busy()) return
+    // Foreground actions take priority over a late background refresh.
+    epoch++
+    busy.set(true)
+    error.set('')
+    notice.set('')
+    try {
+      await job()
+    } catch (err) {
+      error.set(errorText(err))
+    } finally {
+      busy.set(false)
+    }
+  }
+  function edit(change: Partial<Draft>) {
+    if (!label() || revoked() || stage() !== 'running') return
+    const next = { ...draft(), ...change }
+    if (change.lang) preferredLanguage = change.lang
+    drafts.set(label(), next)
+    draft.set(next)
+  }
+  async function loadProblem(problem: string, language?: string, refresh = false) {
+    if (revoked() || stage() !== 'running') return
+    const session = epoch
+    const cached = questions.get(problem)
+    const q =
+      offline() && cached && !refresh
+        ? cached
+        : await call<Problem>('problem', { problem, language: language || cached?.language })
+    if (!q) throw Error('请先选择本场题目')
+    if (q.label !== problem || !Array.isArray(q.languages) || typeof q.content !== 'string')
+      throw Error('题面格式无效，请联系工作人员')
+    if (problem !== label() || refresh) resetBook()
+    questions.set(problem, q)
+    if (refresh && cached && cached.language !== q.language) {
+      viewChanged.set('')
+      notice.set('')
+    } else if (refresh && cached) {
+      viewChanged.set(cached.content !== q.content ? cached.content : '')
+      notice.set(cached.content !== q.content ? '题面已更新，可在题目工具中查看上一版' : '已核对最新题面')
+    } else viewChanged.set('')
+    const old = drafts.get(problem) || empty()
+    batch(() => {
+      question.set(q)
+      draft.set({
+        ...old,
+        lang:
+          q.languages.find((l) => l.key === (old.lang || preferredLanguage))?.key ||
+          q.languages[0]?.key ||
+          '',
+      })
+      page.set('work')
+    })
+    if (
+      !q.content.trim() &&
+      q.books?.length &&
+      !book() &&
+      !revoked() &&
+      !offline() &&
+      stage() === 'running'
+    ) {
+      try {
+        await showPDF(q.books[0])
+      } catch (e) {
+        if (session === epoch) error.set(errorText(e))
+      }
+    }
+    if (session !== epoch) return
+    if (!q.languages.length) error.set('该题暂无可用的单文件编程语言，请联系裁判')
+  }
+  function pick(problem: string) {
+    return run(() => loadProblem(problem))
+  }
+  function moveProblem(delta: number) {
+    const problems = exam().problems || []
+    if (busy() || page() !== 'work' || !problems.length) return
+    const index = problems.indexOf(label())
+    if (index < 0 || index + delta < 0 || index + delta >= problems.length) return
+    return pick(problems[index + delta])
+  }
+  async function applyExam(next: Exam) {
+    if (!['pending', 'confirm', 'waiting', 'running', 'ended'].includes(next.stage))
+      throw Error('无法识别比赛状态，请核对插件版本')
+    const session = epoch
+    if (
+      (page() === 'share' && !next.sharing) ||
+      (page() === 'print' && !next.can?.print) ||
+      (page() === 'messages' && !next.can?.desk)
+    ) {
+      if (!next.can?.print) {
+        tasks.set([])
+        printCode.set('')
+        printName.set('')
+      }
+      if (!next.can?.desk) inbox.set([])
+      page.set('work')
+    }
+    if (next.review && next.review.at !== exam().review?.at)
+      notice.set((next.review.done ? '工作人员已处理 · ' : '工作人员提示 · ') + next.review.text)
+    const lost =
+      next.stage === 'running' &&
+      stage() === 'running' &&
+      next.sharing &&
+      !next.sharing.ready &&
+      sharing()?.ready
+    if (lost)
+      notice.set(
+        [
+          !next.sharing?.screenOn && '屏幕',
+          next.sharing?.webcam && !next.sharing?.webcamOn && '摄像头',
+          next.sharing?.audio && !next.sharing?.audioOn && '麦克风',
+        ]
+          .filter(Boolean)
+          .join('、') + '共享中断。可继续交题，请打开「检查共享」重新连接。',
+      )
+    if (!lost && next.mediaIssue && next.mediaIssue !== exam().mediaIssue)
+      notice.set(next.mediaIssue + '。可继续答题，请检查共享或联系工作人员。')
+    if (next.now) offset.set(next.now - Date.now())
+    timeNow.set(Date.now())
+    const justEnded = stage() !== 'ended'
+    const ended = next.stage === 'ended'
+    exam.set(ended ? { ...next, problems: exam().problems || [...questions.keys()] } : next)
+    if (offline()) error.set('')
+    offline.set(false)
+    if (next.stage !== 'pending') auth.set('')
+    if (next.stage === 'running' && page() === 'practice') lab.clear()
+    if (next.stage === 'running' && page() !== 'exit' && !question() && next.problems?.length)
+      await loadProblem(next.problems[0])
+    if (session !== epoch) return
+    if (ended) {
+      if (justEnded) lab.clear()
+      if (page() === 'exit') previousPage = 'summary'
+      else if (justEnded || !['history', 'summary'].includes(page())) page.set('summary')
+    }
+  }
+  async function status() {
+    await applyExam(await call<Exam>('status'))
+  }
+  function connect(manual = false) {
+    return run(async () => {
+      const reply = await call<{ code?: string; base: string; expires: number }>('connect', {
+        address: address().trim(),
+        manual,
+      })
+      auth.set(reply.code || '')
+      expires.set(reply.expires)
+      base.set(reply.base)
+      exam.set({ stage: 'pending' })
+      revoked.set(false)
+      await status()
+    })
+  }
+  function enter() {
+    return run(async () => {
+      if (stage() !== 'confirm') return
+      await applyExam(await call<Exam>('enter', { revision: exam().revision, takeover: !!exam().takeover }))
+    })
+  }
+  function toggleMark() {
+    const id = label()
+    marked.set(marked().includes(id) ? marked().filter((v) => v !== id) : [...marked(), id])
+  }
+  function resolved(s: Send, result: Receipt) {
+    if (result.state === 'rejected') {
+      pending.set(null)
+      const reason =
+        stage() === 'ended'
+          ? '已截止，未交成功，可联系裁判'
+          : result.reason || '本次提交被拒绝，请核对后重新提交'
+      confirmation.set(s.problem + ' 题 · ' + reason)
+      error.set(confirmation())
+      notice.set('')
+    } else if (result.state === 'received') {
+      const d = drafts.get(s.problem)
+      if (d) {
+        drafts.set(s.problem, { ...d, sent: s.code })
+      }
+      refreshResultsAt = 0
+      verdicts.set({ ...verdicts(), [s.problem]: '已收' })
+      if (s.problem === label()) edit({ sent: s.code })
+      pending.set(null)
+      const text = s.problem + ' 题 · Hydro 已收到' + (result.rid ? ' #' + result.rid : '，编号暂未公开')
+      last.set(text + (result.receivedAt ? ' · ' + time(result.receivedAt) : ''))
+      confirmation.set(last())
+      error.set('')
+      // Keep the receipt in the status bar without repeating it above the result.
+      notice.set(result.rid ? '' : text)
+    } else
+      notice.set(
+        result.state === 'unknown' && stage() === 'running'
+          ? '暂未查到收件记录，可重试同一份代码'
+          : '正在核对 Hydro 收件结果，请勿重复提交',
+      )
+  }
+  async function send(retry = false) {
+    if (busy() || stage() !== 'running' || revoked() || (retry ? !pending() : pending())) return
+    if (atDeadline()) {
+      notice.set('倒计时已结束，正在向 Hydro 核对截止时间和收件记录。')
+      await tick()
+      return
+    }
+    let received: string | undefined
+    await run(async () => {
+      const d = draft()
+      if (!retry && (!label() || !d.text.trim() || !language())) throw Error('请选择题目、编程语言和非空代码')
+      const s: Send = retry
+        ? pending()!
+        : {
+            problem: label(),
+            nonce: nonce(),
+            lang: d.lang,
+            code: d.text,
+            origin: 'internal',
+          }
+      confirmation.set('')
+      pending.set(s)
+      try {
+        const result = JSON.parse(await request('submit', JSON.stringify(s)))
+        if (result.error) {
+          if (!retry && result.status >= 400 && result.status < 500 && result.status !== 408) {
+            pending.set(null)
+          }
+          throw Error(result.error)
+        }
+        resolved(s, result)
+        if (result.state === 'received') received = result.rid
+      } catch (err) {
+        if (pending()) throw Error('尚未确认 Hydro 是否收到，先核对回执。' + errorText(err))
+        throw err
+      }
+    })
+    return received
+  }
+  async function verify() {
+    const sent = pending()
+    if (sent && !revoked()) resolved(sent, await call<Receipt>('receipt', { nonce: sent.nonce }))
+  }
+  function updateVerdicts(rows: RecordRow[]) {
+    const latest = { ...verdicts() }
+    // Hydro returns newest first. A page of older history never replaces a newer result.
+    const seen = new Set<string>()
+    for (const r of rows) {
+      if (seen.has(r.problem)) continue
+      seen.add(r.problem)
+      latest[r.problem] = r.pending ? '评测中' : r.code === 'HIDDEN' ? '待公布' : r.text
+    }
+    verdicts.set(latest)
+  }
+  async function refreshResults() {
+    if (stage() !== 'running' || pending() || Date.now() < refreshResultsAt) return
+    const result = await call<{ records: RecordRow[]; more: boolean }>('history')
+    if (!Array.isArray(result.records)) return
+    latestResults.set(result.records)
+    updateVerdicts(result.records)
+    refreshResultsAt = Date.now() + (result.records.some((r) => r.pending) ? 3000 : 60000)
+  }
+  function clearServices() {
+    confirmation.set('')
+    resetBook()
+    bookPages.clear()
+    scrolls.clear()
+    inbox.set([])
+    tasks.set([])
+    askText.set('')
+    topic.set('')
+    printCode.set('')
+    printName.set('')
+    filePath.set('')
+    viewChanged.set('')
+    latestResults.set([])
+    verdicts.set({})
+    refreshResultsAt = 0
+  }
+  async function messages() {
+    const m = await call<{ items: Message[]; unread: number }>('messages')
+    inbox.set(m.items)
+    exam.set({ ...exam(), unread: m.unread })
+  }
+  async function queue() {
+    const t = await call<{ tasks: Task[] }>('printStatus')
+    tasks.set(t.tasks)
+  }
+  function service(p: 'messages' | 'print') {
+    if (revoked()) return
+    return run(async () => {
+      if (p === 'messages') {
+        if (!askText() && page() !== 'messages') topic.set(label())
+        await messages()
+      }
+      if (p === 'print') await queue()
+      page.set(p)
+    })
+  }
+  function read(id: string) {
+    return run(async () => {
+      await call('read', { id })
+      await messages()
+    })
+  }
+  function ask() {
+    return run(async () => {
+      if (stage() !== 'running' || revoked() || !exam().can?.desk) return
+      if (!askText().trim()) throw Error('请先填写问题描述')
+      await call('ask', { content: askText().trim(), problem: topic() })
+      askText.set('')
+      notice.set('已送达工作人员，回复将在这里显示')
+      await messages()
+    })
+  }
+  function previewPrint(code: string, name = '', editing = false) {
+    if (page() !== 'print' || stage() !== 'running' || revoked() || !exam().can?.print) return
+    if ((!editing && !code.trim()) || /[\u0000\ufffd]/.test(code))
+      throw Error('请选择非空 UTF-8 文本文件或粘贴代码')
+    if (code.length > 65535) throw Error('打印内容不能超过 65535 个字符')
+    printName.set(code ? name || 'code.txt' : '')
+    printCode.set(code)
+    error.set('')
+  }
+  function print() {
+    return run(async () => {
+      if (page() !== 'print' || stage() !== 'running' || revoked() || !exam().can?.print) return
+      const code = printCode()
+      if (!code.trim()) return
+      await call('print', { code, filename: printName() })
+      printName.set('')
+      printCode.set('')
+      notice.set('打印任务已排队，请勿重复发送')
+      await queue()
+    })
+  }
+  function file(name: string) {
+    return run(async () => {
+      const reply = await call<{ path: string }>('file', { name, problem: label() })
+      filePath.set(reply.path)
+      notice.set('附件已下载到 ' + reply.path)
+    })
+  }
+  function execute(idx = -1) {
+    const inputs = idx === -2 ? [{ input: lab.custom() }] : idx < 0 ? tests() : [tests()[idx]]
+    const version = (language()?.display || '').match(/(20|23)(?!\d)/)
+    return lab.start(label() + ' 题', draft().text, syntax(language()?.ext), inputs, version?.[1])
+  }
+  async function tick() {
+    timeNow.set(Date.now())
+    if (busy() || polling || revoked() || stage() === 'home') return
+    polling = true
+    const current = epoch
+    try {
+      await status()
+      if (epoch === current && pending() && stage() !== 'waiting' && !busy()) await verify()
+      if (epoch !== current || busy() || revoked() || stage() === 'ended') return
+      if (page() === 'messages' && exam().can?.desk) await messages()
+      if (page() === 'print' && exam().can?.print) await queue()
+      if (epoch === current && !busy()) {
+        // A history read is optional. Its failure does not turn a successful heartbeat into an outage.
+        try {
+          await refreshResults()
+        } catch {
+          if (epoch === current) refreshResultsAt = Date.now() + 15000
+        }
+      }
+    } catch (err) {
+      if (epoch !== current) return
+      if (!revoked()) offline.set(true)
+      error.set(errorText(err) + (exam().contact ? ' · 断网求助 ' + exam().contact : ''))
+    } finally {
+      polling = false
+    }
+  }
+  function askExit() {
+    if (busy()) return
+    epoch++
+    if (page() !== 'exit') previousPage = page()
+    page.set('exit')
+  }
+  function stay() {
+    page.set(previousPage)
+  }
+  async function leave() {
+    if (busy()) return
+    epoch++
+    busy.set(true)
+    notice.set('')
+    try {
+      if ((await call<{ deferred?: boolean }>('exit'))?.deferred) {
+        busy.set(false)
+        return false
+      }
+    } catch {
+      notice.set('本机已断开，服务器未确认退出。下次入场请核对机位。')
+    }
+    lab.clear()
+    clearServices()
+    zoom.set(15)
+    drafts.clear()
+    preferredLanguage = 'cc'
+    questions.clear()
+    batch(() => {
+      exam.set({ stage: 'home' })
+      auth.set('')
+      base.set('')
+      question.set(null)
+      draft.set(empty())
+      address.set('')
+      pending.set(null)
+      offline.set(false)
+      revoked.set(false)
+      last.set('')
+      offset.set(0)
+      expires.set(0)
+      marked.set([])
+      error.set('')
+      busy.set(false)
+      page.set('work')
+      focus.set('split')
+    })
+  }
+  return {
+    book,
+    bookList,
+    openBook,
+    bookName,
+    pdfZoom,
+    sharing,
+    shareReady,
+    shareTitle,
+    stopShare,
+    scrolls,
+    lab,
+    tests,
+    zoom,
+    inbox,
+    tasks,
+    askText,
+    topic,
+    unread,
+    service,
+    read,
+    ask,
+    print,
+    previewPrint,
+    printCode,
+    printName,
+    file,
+    execute,
+    filePath,
+    viewChanged,
+    unsubmitted,
+    verdicts,
+    latestResults,
+    confirmation,
+    updateProblem: (lang?: string) => run(() => loadProblem(label(), lang, true)),
+    address,
+    base,
+    auth,
+    exam,
+    stage,
+    busy,
+    error,
+    notice,
+    offline,
+    page,
+    question,
+    draft,
+    focus,
+    pending,
+    marked,
+    label,
+    language,
+    left,
+    countdown,
+    atDeadline,
+    dirty,
+    last,
+    revoked,
+    edit,
+    pick,
+    moveProblem,
+    connect,
+    enter,
+    refresh: () => run(status),
+    toggleMark,
+    send,
+    verify: () => run(verify),
+    tick,
+    askExit,
+    stay,
+    leave,
+    timeNow,
+  }
+}
+export type Store = ReturnType<typeof createContest>

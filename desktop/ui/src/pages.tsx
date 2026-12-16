@@ -1,4 +1,5 @@
-import { Clipboard, computed, Image, Scroll, Text, View } from 'nsh'
+import { copyText } from './clipboard'
+import { computed, Image, Scroll, Text, View } from 'nsh'
 import brand from './brand.png'
 import { Dialog } from 'nsh/base'
 import { Icon } from 'nsh-icon'
@@ -9,6 +10,7 @@ import {
   ChevronRight,
   ChartColumn,
   Clock3,
+  Copy,
   Users,
   Send,
   CircleCheck,
@@ -109,11 +111,6 @@ export function Confirm(props: Props) {
     </Dialog>
   )
 }
-export function copy(s: Props['s'], v: string) {
-  void Clipboard.writeText(v)
-    .then(() => s.say('已复制'))
-    .catch(() => s.say('无法访问剪贴板'))
-}
 function Connection(props: Props) {
   const s = props.s
   const d = s.d,
@@ -137,7 +134,7 @@ function Connection(props: Props) {
                 id="authorize"
                 label="在浏览器中授权"
                 icon={Link2}
-                disabled={d.busy() || !d.site()}
+                disabled={d.busy() || !d.site().trim()}
                 press={() => void d.login()}
               />
             </View>
@@ -146,15 +143,19 @@ function Connection(props: Props) {
         <If when={!!d.code()}>
           <View style={{ padding: 20, gap: 12 }}>
             <Small>{d.base()}</Small>
-            <H2>在浏览器的授权页输入下面的八位数字</H2>
-            <Text class="text-primary" style={{ fontSize: 34, fontWeight: 650 }}>
-              {d.code().slice(0, 4) + '  ' + d.code().slice(4)}
-            </Text>
-            <Small>三分钟内有效。请勿把号码发给其他人。</Small>
+            <H2>将授权码粘贴到 Hydro，确认后自动进入比赛列表</H2>
+            <View style={row}>
+              <Text class="text-primary" style={{ fontSize: 34, fontWeight: 650 }}>
+                {d.code().slice(0, 4) + '  ' + d.code().slice(4)}
+              </Text>
+              <Btn id="copy-auth-code" primary label="复制授权码" icon={Copy} disabled={!d.remaining()}
+                press={() => void d.copyCode()} />
+            </View>
+            <Small>{'剩余 ' + d.remaining() + ' 秒 · 请勿将授权码发送给他人'}</Small>
             <View style={row}>
               <Btn label="重新打开" press={() => void d.approve()} />
-              <Btn label="复制授权页地址" press={() => copy(s, link())} />
-              <Btn label="我已确认" primary id="check-auth" press={() => void d.checkAuth()} />
+              <Btn label="复制授权页地址" press={() => void copyText(link(), s.say, '已复制授权页地址')} />
+              <Btn label="检查授权" id="check-auth" press={() => void d.checkAuth(true)} />
               <Btn label="取消" press={() => void d.disconnect()} />
             </View>
           </View>

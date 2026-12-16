@@ -1,8 +1,9 @@
 import { isDesk } from './workstations';
 import { enabled } from './contest-features';
+import { entryOf } from './contest-entry';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ContestModel, Context, Handler, NotFoundError, ObjectId, param, PERM, PRIV, Tdoc, Types, UserModel } from 'hydrooj';
+import { ContestModel, Context, ForbiddenError, Handler, NotFoundError, ObjectId, param, PERM, PRIV, Tdoc, Types, UserModel } from 'hydrooj';
 import { type CaptureDevice, isCaptureOnline } from './live/capture';
 import { applyBeat, BEAT_MS, type PresenceDoc, presenceSnapshot, type PresenceTeam } from './presence';
 import { applyIpCollection } from './ip-collect-routes';
@@ -94,7 +95,7 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
         const tdoc = (handler.response?.body as { tdoc?: Tdoc } | undefined)?.tdoc;
         // 选手视角 (lib/perspective.ts): a manager looking through a team's eyes is not that team.
         if ((handler as { xcpcioPerspective?: unknown }).xcpcioPerspective) return;
-        if (!tdoc || tdoc.rule !== 'acm' || !enabled(tdoc, 'presence') || !tdoc.docId || !handler.user?._id || handler.user._id <= 1 || !handler.UiContext) return;
+        if (!tdoc || tdoc.rule !== 'acm' || entryOf(tdoc).mode === 'cc' || !enabled(tdoc, 'presence') || !tdoc.docId || !handler.user?._id || handler.user._id <= 1 || !handler.UiContext) return;
         if (Date.now() >= new Date(tdoc.endAt).getTime() || isStaff(handler, tdoc)) return;
         try {
             const team = await participation(tdoc, handler.user._id);
@@ -153,15 +154,38 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
         const members = memberIds(tdoc, entries);
         const uids = [...entries.map((entry) => entry.uid), ...members];
         const venueRead = ctx.db.collection('hcb.venues').findOne({ _id: contestKey(tdoc) }, { projection: { seats: 1 } });
-        const [users, seatMap, docs, venue, machines] = await Promise.all([
+        const cc = entryOf(tdoc);
+        const [users, seatMap, docs, venue, machines, grants] = await Promise.all([
             UserModel.getList(tdoc.domainId, uids),
             loadSeats(ctx.db, uids, tdoc, venueRead.then(doc => doc?.seats ?? [])),
             records.find({ contest: contestKey(tdoc) }).toArray(),
             venueRead,
             ctx.db.collection('hcb.machines').find({ key: contestKey(tdoc) }).toArray(),
+            cc.mode === 'cc' ? ctx.db.collection('hcb.cc.grants').find({
+                domain: tdoc.domainId, tid: String(tdoc.docId), version: cc.revision,
+                team: { $exists: true }, expires: { $gt: new Date() },
+            }, { projection: { boardTicket: 0, code: 0 } }).sort({lastSeen: -1}).toArray() : [],
+
         ]);
         const assigned = new Map(venue?.seats.map(s => [s.uid,s]));
         const active = new Map(machines.map(m => [m.team,m]));
+        const latest = new Map<number, typeof grants[number]>();
+        for (const grant of grants) {
+            if (!grant.team || !grant.lastSeen) continue;
+            const machine = active.get(grant.team);
+            if (grant.machine && (machine?.device !== grant._id || machine.revision !== grant.machine)) continue;
+            const old = latest.get(grant.team);
+            if (old && (old.machine || !grant.machine)) continue;
+            latest.set(grant.team, grant);
+        }
+        if (cc.mode === 'cc') {
+            docs.length = 0;
+            for (const [uid, grant] of latest) {
+                if (!grant.machine || !grant.lastSeen) continue;
+                const doc = applyBeat(null, {contest: contestKey(tdoc), uid, member: grant.uid!, ip: grant.ip, ua:'HCB CC'}, grant.lastSeen);
+                if (doc) docs.push(doc);
+            }
+        }
         const seatOfTeam = new Map(entries.map((entry) => [entry.uid, seatOf(seatMap, entry.uid, isTeamEntry(entry) ? entry.members : [])]));
         const capture = await captureStatus(tdoc, seatOfTeam, now);
         const list: PresenceTeam[] = entries.flatMap((entry) => {
@@ -179,7 +203,25 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
                 capture: capture ? capture.get(entry.uid) ?? 'disconnected' : null,
             }];
         });
-        return presenceSnapshot(list, docs, tdoc, now);
+        const base = presenceSnapshot(list, docs, tdoc, now);
+        if (cc.mode !== 'cc') return base;
+        const reports = list.flatMap(team => {
+            const g = latest.get(team.uid);
+            if (!g?.ref) return [];
+            const reviewAt = g.review?.at || 0;
+            const help = !!g.help && g.help > reviewAt;
+            const ticket = g.testPrint && g.testPrint > reviewAt;
+            const change = g.replacement && g.replacement > reviewAt;
+            const delayed = !!g.machine && !!g.lastSeen && now - +g.lastSeen > 45000 && base.phase !== 'ended';
+            const status = [help && '紧急求助', delayed && '连接中断', g.signal, ticket && '测试打印待确认', change && '换机待核对',
+                !g.machine && '入场前', g.trialResult && '自测评测 · ' + g.trialResult].filter(Boolean).join(' · ');
+            const attention = !!(help || delayed || g.signal || ticket || change || (g.review && !g.review.done) || (g.check && g.check.replies < 3));
+            return [{ uid: team.uid, name: team.name, seat: team.seat, ref: g.ref, check: g.check, review: g.review,
+                status, attention, help, client: g.client, build: g.build, gaps: g.gaps, media: g.media, gap: g.gap, lastSeen: g.lastSeen, changed: g.changed, replacement:g.replacement, print:g.testPrint }];
+        }).sort((a,b) => Number(b.help)-Number(a.help) || Number(b.attention)-Number(a.attention));
+        const versions = new Set(reports.map(r => r.client + '/' + r.build));
+        return { ...base, reports, buildCount: versions.size, unverified: list.length - reports.length };
+
     }
 
     abstract class ManagerHandler extends Handler {
@@ -227,6 +269,23 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
     const cache = new Map<string, { expires: number; value: ReturnType<typeof snapshot> }>();
     class PresenceDataHandler extends ManagerHandler {
         notUsage = true;
+        async post() {
+            const t = this.tdoc, entry = entryOf(t);
+            const { ref, previous, action, text, done } = this.request.body;
+            if (!isDesk(this, t, 'presence') || entry.mode !== 'cc' || action !== 'review' ||
+                typeof ref !== 'string' || !/^[a-f0-9]{24}$/.test(ref) || !Number.isSafeInteger(previous) ||
+                typeof text !== 'string' || !text.trim() || text.length > 240 || typeof done !== 'boolean')
+                throw new ForbiddenError('请用本场机位岗位处理，填写 1 至 240 字');
+            const result = await ctx.db.collection('hcb.cc.grants').updateOne({
+                ref, domain: t.domainId, tid: String(t.docId), version: entry.revision,
+                expires: { $gt: new Date() }, 'review.at': previous || { $exists: false },
+            }, { $set: { review: { by: this.user._id, at: Math.max(Date.now(), previous + 1), text: text.trim(), done } } });
+            cache.delete(contestKey(t));
+            if (!result.matchedCount) {
+                this.response.status = 409;
+                this.response.body = { error: '机位或处理状态已变化，请刷新' };
+            } else this.response.body = { ok: true };
+        }
 
         async get() {
             const key = contestKey(this.tdoc);

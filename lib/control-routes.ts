@@ -1,13 +1,14 @@
 import { isDesk, deskGrant } from './workstations';
 import { enabled as serviceEnabled, profileOf, featureNames, featureState } from './contest-features';
 import { featureStore } from './feature-store';
+import { entryMatch, entryOf, nextEntry } from './contest-entry';
 import { checkRevision, contestFields, contestHistory, editReason, revisions } from './contest-ops';
 import type { ReviewState } from './contest-health';
 import { timeZone } from './time-zone';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-    ContestModel, type Context, Handler, NotFoundError, ObjectId, param, PERM, PRIV, type Tdoc, Types, ValidationError,
+    ContestModel, type Context, DocumentModel, Handler, ProblemModel, SystemModel, NotFoundError, ObjectId, param, PERM, PRIV, type Tdoc, Types, ValidationError,
 } from 'hydrooj';
 import type { BoardData } from './board';
 import { type BalloonSettings } from './balloons';
@@ -144,6 +145,32 @@ export function applyControl(ctx: Context, dependencies: {
     }
 
     class ControlHandler extends ControlBase {
+        @param('payload', Types.String)
+        async postParticipation(_domainId: string, input: string) {
+            const t = this.tdoc;
+            if (isDesk(this, t) || !(this.user.role === 'root' || this.user.own(t) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
+                throw new ControlError('请使用本场管理员账号在 Hydro 设置参赛方式', 403);
+            const { patch, reason } = this.input(input, '选择选手参赛方式');
+            const before = entryOf(t);
+            const next = nextEntry(t, patch);
+            if (next.warmup) {
+                const task = await ProblemModel.get(t.domainId, next.warmup);
+                if (!task || t.pids.includes(task.docId) || task.hidden || task.reference ||
+                    typeof task.config !== 'object' || task.config?.type !== 'default')
+                    throw new ControlError('请单独准备一道非本场、公开且可运行的普通编程题用于自测', 400);
+            }
+            if (ContestModel.isDone(t) || (before.mode === 'web' && await ContestModel.getMultiStatus(t.domainId, {
+                docId: t.docId, attend: 1, startAt: { $type: 'date' },
+            }).limit(1).hasNext())) throw new ControlError('比赛已结束或已有选手在网页正式入场', 409);
+            const result = await ctx.db.collection('document').updateOne({
+                docType: DocumentModel.TYPE_CONTEST, domainId: t.domainId, docId: t.docId, ...entryMatch(t),
+            }, { $set: { hcbEntry: next } });
+            if (!result.matchedCount) throw new ControlError('入口已变更或锁定，请刷新后重试', 409);
+            await history.write(t, this.user._id, '参赛方式', reason, { mode: before.mode, editor: before.editor },
+                { mode: next.mode, editor: next.editor });
+            this.response.body = { ok: true };
+        }
+
         async get() {
             const base = `${contestBase(this.tdoc)}/control`;
             this.response.template = 'xcpcio_control.html';
@@ -294,7 +321,10 @@ export function applyControl(ctx: Context, dependencies: {
             }
             const value = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
                 this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
-            this.response.body = { ...value, jobs: grant?.roles };
+            this.response.body = { ...value, jobs: grant?.roles, participation: grant ? undefined : {
+                ...entryOf(this.tdoc),
+                sharedLimit: SystemModel.get('limit.by_user') ? null : Number(SystemModel.get('limit.add_record') || SystemModel.get('limit.submission')),
+            } };
         }
     }
 

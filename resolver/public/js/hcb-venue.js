@@ -1,5 +1,7 @@
+import { bindCopyCode } from './short-code.js';
 const get = (id) => document.getElementById('hv-' + id);
 const root = document.getElementById('hcb-venue');
+const showCode = bindCopyCode(get('code'), get('copy'), get('copied'));
 const url = root.dataset.base + '/workstations/data';
 const policies = {
     manual: '仅使用选手登录的账号。',
@@ -183,7 +185,7 @@ function show(data, section) {
         root.querySelector('input[value="' + data.policy + '"]').checked = true;
         get('rows').value = toCsv(data.seats);
         get('current').textContent = '全场默认 · ' + modes[data.policy];
-        get('code').textContent = '';
+        showCode('');
         fillSeat();
         showSeats();
         mode();
@@ -208,7 +210,7 @@ async function request(body) {
             status('正在保存…');
             const res = await fetchJSON({ method: 'POST', body: JSON.stringify({ ...body, revision: saved.revision }) });
             if (res.code) {
-                get('code').textContent = res.code;
+                showCode(res.code);
                 status('机位码已生成，仅可使用一次。');
                 return;
             }
@@ -319,9 +321,19 @@ get('import').onsubmit = (e) => {
 get('rows').oninput = count;
 get('policies').onchange = mode;
 get('codeuid').oninput = () => {
-    get('code').textContent = '';
+    showCode('');
 };
-get('issue').onclick = () => request({ action: 'code', uid: Number(get('codeuid').value) });
+get('issue').onclick = () => {
+    const input = get('codeuid');
+    const uid = Number(input.value);
+    if (!/^[1-9]\d*$/.test(input.value.trim()) || !saved?.seats.some(seat => seat.uid === uid)) {
+        status('请输入本场已导入的选手账号 UID。', true);
+        input.focus();
+        return;
+    }
+    showCode('');
+    void request({ action: 'code', uid });
+};
 get('file').onchange = async () => {
     const file = get('file').files[0];
     if (!file) return;

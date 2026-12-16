@@ -68,7 +68,10 @@
           <div class="section__body">
             <p>仅用于绑定电脑，10 分钟内有效。选手仍需登录。</p>
             <label>已导入的 UID<input class="textbox" id="hv-codeuid" inputmode="numeric"></label>
-            <div class="hv-row"><button class="button rounded" type="button" id="hv-issue">生成机位码</button><output id="hv-code" aria-live="polite"></output></div>
+            <div class="hv-row"><button class="button rounded" type="button" id="hv-issue">生成机位码</button><output id="hv-code" aria-live="polite"></output>
+              <button class="button rounded" type="button" id="hv-copy" hidden>复制机位码</button>
+              <small id="hv-copied" class="supplementary" role="status"></small>
+            </div>
             <p><a href="{{ base }}/machine">选手机位确认入口</a></p>
           </div>
         </section>

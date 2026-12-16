@@ -262,7 +262,7 @@ export async function recordSegment(source, quality, durationMs, signal, serverN
             // Persist a good probe as an ordinary segment. A lying or unavailable encoder
             // can cost a short probe, never a whole minute on every segment rotation.
             const duration = source.archiveHd && mime !== preferred ? Math.min(2000, remaining) : remaining;
-            const result = await encodeSegment(source.stream, quality, duration, signal, serverNow, test, mime);
+            const result = await encodeSegment(source.stream, quality, duration, signal, serverNow, test, mime, source.onStarted);
             if (!result) {
                 if (signal.aborted) return null;
                 throw new Error('编码器没有生成视频');
@@ -297,7 +297,7 @@ export async function recordSegment(source, quality, durationMs, signal, serverN
     throw new Error(reason);
 }
 
-function encodeSegment(stream, quality, durationMs, signal, serverNow, test, mimeType) {
+function encodeSegment(stream, quality, durationMs, signal, serverNow, test, mimeType, started) {
     return new Promise((resolve, reject) => {
         const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: quality.kbps * 1000 });
         const startMs = serverNow();
@@ -367,6 +367,7 @@ function encodeSegment(stream, quality, durationMs, signal, serverNow, test, mim
                 resolve({ blob, mime, reportedMime, startMs, endMs, dropRate });
             } catch (error) { reject(error); }
         };
+        if (started) recorder.onstart = started;
         try { recorder.start(); } catch (error) { cleanup(); reject(error); }
     });
 }

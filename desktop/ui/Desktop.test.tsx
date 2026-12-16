@@ -3,6 +3,45 @@ import { checkDue, activity, blank, blockUpdate, createStore, subset, type Job }
 import { workspace } from './src/workspace'
 import { linuxUpdates } from './src/linux'
 
+test('a small workstation can copy a pending code and check its status without signing in', async () => {
+  const app = await open('./AuthHarness.tsx', { width: 820, height: 620 })
+  await app.waitFor('id:copy-auth-code')
+  await app.press('id:copy-auth-code')
+  await app.waitFor('已复制八位授权码，请在 Hydro 授权页粘贴')
+  await app.press('id:check-auth')
+  await app.waitFor('尚未收到确认，请在 Hydro 授权页完成授权')
+  expect(app.shows('id:sign-out')).toBe(false)
+}, 20000)
+
+test('copy only the live eight digits and keep printing when cancelling a pending login', async () => {
+  const writes: string[] = []
+  const messages: string[] = []
+  let stops = 0
+  const d = workspace(async () => '{"data":{}}', () => 'services', () => {},
+    (msg) => messages.push(msg), async () => { stops++ })
+  d.base.set('https://oj.example.org/d/demo')
+  d.code.set('00123456')
+  d.expires.set(Date.now() + 180000)
+  const write = async (v: string) => { writes.push(v); return 'written' as const }
+  await d.copyCode(write)
+  expect(writes.join()).toBe('00123456')
+  await d.copyCode(async () => { throw Error('denied') })
+  expect(messages.at(-1)?.includes('手动输入')).toBe(true)
+  await d.copyCode(async () => 'requested')
+  expect(messages.at(-1)?.includes('核对')).toBe(true)
+  await d.copyCode(async () => 'failed')
+  expect(messages.at(-1)?.includes('手动输入')).toBe(true)
+  d.expires.set(Date.now() - 1)
+  await d.copyCode(write)
+  expect(writes.length).toBe(1)
+  await d.disconnect()
+  expect(d.code()).toBe('')
+  expect(stops).toBe(0)
+  d.user.set('staff')
+  await d.disconnect()
+  expect(stops).toBe(1)
+})
+
 test('Linux installer uses the verified version and reports actual bytes before handoff', async () => {
   const calls: string[] = []
   const updates = linuxUpdates(async (name, arg) => {

@@ -33,3 +33,8 @@ video-relay/dist/
 /desktop/build/worker/
 /desktop/build/staging/
 *.secret
+
+# HCB Contest Center
+/cc/.nsh/
+/cc/target/
+/cc/src/shell.generated.ts

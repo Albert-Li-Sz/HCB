@@ -1,3 +1,4 @@
+import { copyText, type Writer } from './clipboard'
 import { batch, cleanup, computed, openUrl, signal, Storage } from 'nsh'
 import { groupFor, landing, needs, permittedPage, printPage, type Page } from './navigation'
 
@@ -101,6 +102,7 @@ export function workspace(
     domain = signal('system'),
     base = signal(''),
     code = signal(''),
+    remaining = signal(0),
     user = signal(''),
     expires = signal(0)
   const contest = signal<Contest | null>(null),
@@ -178,6 +180,7 @@ export function workspace(
     authId++
     reset()
     code.set('')
+    remaining.set(0)
     user.set('')
     base.set('')
     expires.set(0)
@@ -212,11 +215,12 @@ export function workspace(
     error.set('')
     try {
       const r = await rpc('start', { site: site().trim(), domain: domain().trim() })
-      if (!/^\d{8}$/.test(r.code)) throw Error('未收到八位授权码，请检查站点')
+      if (typeof r.code !== 'string' || !/^\d{8}$/.test(r.code)) throw Error('未收到八位授权码，请检查站点')
       batch(() => {
         base.set(r.base)
         code.set(r.code)
         expires.set(r.expires)
+        remaining.set(Math.max(0, Math.ceil((r.expires - Date.now()) / 1000)))
         latency.set(r.ms)
       })
       void Storage.setItem('hcb.lastSite', r.base).catch(() => {})
@@ -236,19 +240,30 @@ export function workspace(
     }
   }
   async function disconnect(reason = '', expired = false) {
+    const signedIn = !!user()
     invalidate()
     go('services')
     try {
-      await Promise.all([rpc(expired ? 'expire' : 'end'), expired ? undefined : stopStation?.()])
+      await Promise.all([rpc(expired ? 'expire' : 'end'), !expired && signedIn ? stopStation?.() : undefined])
     } catch {
       notify('本机已断开。可在浏览器授权页再次核对撤销状态。')
     }
     if (reason) error.set(reason)
   }
-  async function checkAuth() {
+  async function copyCode(write?: Writer) {
+    const digits = code()
+    if (!/^\d{8}$/.test(digits) || expires() <= Date.now()) {
+      notify('授权码已失效，请重新连接')
+      return
+    }
+    await copyText(digits, (message) => {
+      if (code() === digits) notify(message)
+    }, '已复制八位授权码，请在 Hydro 授权页粘贴', '无法访问剪贴板，请在浏览器手动输入八位数字', write)
+  }
+  async function checkAuth(manual = false) {
     if (!base() || polling || busy()) return
     if (expires() <= Date.now()) {
-      void disconnect('登录已过期，已接入的打印服务仍可值守。请重新连接。', true)
+      void disconnect(code() ? '授权码已过期，请重新连接获取新码。' : '登录已过期，已接入的打印服务仍可值守。请重新连接。', true)
       return
     }
     polling = true
@@ -258,12 +273,13 @@ export function workspace(
       if (initial && r.active) {
         batch(() => {
           code.set('')
+          remaining.set(0)
           user.set(r.user)
           expires.set(r.expires)
           error.set('')
         })
         go('events')
-      }
+      } else if (initial && manual) notify('尚未收到确认，请在 Hydro 授权页完成授权')
     } catch (e) {
       if (base()) error.set((e as Error).message)
     } finally {
@@ -638,6 +654,7 @@ export function workspace(
     let ticks = 0
     const timer = setInterval(() => {
       ticks++
+      if (code()) remaining.set(Math.max(0, Math.ceil((expires() - Date.now()) / 1000)))
       if (code() || ticks % 15 === 0) void checkAuth()
       if (ticks % 2 === 0) void checkOutputs()
       const p = page()
@@ -684,6 +701,8 @@ export function workspace(
     domain,
     base,
     code,
+    remaining,
+    copyCode,
     user,
     expires,
     contest,

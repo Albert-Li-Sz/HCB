@@ -1,6 +1,7 @@
 import { autoAccount, venueKey } from './workstations';
 import { agentSession, loginVenue } from './agent-session';
 import { enabled } from './contest-features';
+import { entryOf } from './contest-entry';
 import type { Context, ContestStatusDoc, Handler as HydroHandler, Tdoc } from 'hydrooj';
 import type { ContestPrintHandler } from 'hydrooj/src/handler/contest';
 import type { ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
@@ -16,7 +17,8 @@ import pkg from '../package.json';
 interface Entry { title: string; tid: string; tdoc: Tdoc; status: ContestStatusDoc }
 const downloadPath = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}/submit-client`;
 
-export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loadJury: (tdoc: Tdoc) => Promise<JuryState | null>) {
+export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loadJury: (tdoc: Tdoc) => Promise<JuryState | null>,
+    onEntry?: (ctx: Context, tdoc: Tdoc) => Promise<void>) {
     const { ContestModel, DocumentModel, Handler, NotFoundError, ObjectId, PERM, PRIV, ProblemModel, RecordModel, SettingModel, SystemModel, UserModel } = host;
     const scoped = new WeakMap<object, {tid:string; team:number}>();
     async function participantContests(handler: HydroHandler): Promise<Entry[]> {
@@ -26,7 +28,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
         const groups = contests.some(c => c.assign?.length) ? (await UserModel.listGroup(domain, uid)).map(g => g.name) : [];
         const entries: Entry[] = [];
         for (const tdoc of contests) {
-            if (!enabled(tdoc, 'submit')) continue;
+            if (entryOf(tdoc).mode === 'cc' || !enabled(tdoc, 'submit')) continue;
             const binding = scoped.get(handler);
             if (binding && binding.tid !== String(tdoc.docId)) continue;
             if (!binding) {
@@ -143,6 +145,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                 const problem = problemByLabel(tdoc.pids, input.problem);
                 if (!problem) throw new SubmitError('该比赛没有这个题号');
                 if (!submission) throw new SubmitError('Hydro 提交服务尚未就绪', 503);
+                if (tdoc.rule === 'acm') await onEntry?.(ctx, tdoc);
                 if (!status.startAt) {
                     // Starting from the CLI is equivalent to opening the contest problems page.
                     // Never upsert a status or move a teammate's existing start time.
@@ -219,6 +222,6 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
     ctx.Route('contest_xcpcio_submit_download', '/contest/:tid/submit-client/:platform', SubmitDownloadHandler, PERM.PERM_VIEW_CONTEST);
     ctx.on('handler/after/ContestProblemList', (h: HydroHandler) => {
         const tdoc: Tdoc | undefined = h.response.body?.tdoc;
-        if (tdoc && tdoc.rule !== 'homework' && (enabled(tdoc, 'submit') || enabled(tdoc,'presence') || enabled(tdoc,'capture'))) h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
+        if (tdoc && entryOf(tdoc).mode === 'web' && tdoc.rule !== 'homework' && (enabled(tdoc, 'submit') || enabled(tdoc,'presence') || enabled(tdoc,'capture'))) h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
     });
 }

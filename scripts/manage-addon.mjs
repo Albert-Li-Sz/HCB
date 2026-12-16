@@ -43,7 +43,7 @@ function options(args) {
             if (arg === '--dir') result.target = path.resolve(value);
             if (arg === '--service') result.service = value;
             if (arg === '--version') {
-                if (!/^v?\d+\.\d+\.\d+$/.test(value)) throw Error('请指定 HCB 正式版，例如 v0.2.1');
+                if (!/^v?\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(value)) throw Error('请指定 HCB 版本，例如 v0.5.0 或 v0.6.0-rc.1');
                 result.version = 'tags/v' + value.replace(/^v/, '');
             }
         } else throw Error('未知参数 ' + arg);
@@ -75,10 +75,11 @@ async function fromRelease(version, dir) {
         '--retry', '3', '--connect-timeout', '15', '--max-time', '900', '-o', dest, url]);
     curl('https://api.github.com/repos/' + repo + '/releases/' + version, json);
     const release = readJson(json);
-    const name = release.assets?.find(item => /^hydro-scoreboard-xcpcio-plus-\d+\.\d+\.\d+\.tgz$/.test(item.name))?.name;
-    if (!name || !release.assets.some(item => item.name === name + '.sha256') || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)
+    const name = release.assets?.find(item => /^hydro-scoreboard-xcpcio-plus-\d+\.\d+\.\d+(?:-rc\.\d+)?\.tgz$/.test(item.name))?.name;
+    if (!name || !release.assets.some(item => item.name === name + '.sha256') || !/^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(release.tag_name)
         || (version !== 'latest' && version !== 'tags/' + release.tag_name)
-        || release.draft || release.prerelease) throw Error('发行版缺少插件包或校验文件');
+        || release.draft || Boolean(release.prerelease) !== (version !== 'latest' && version.includes('-rc.'))
+        || name.includes('-rc.') !== Boolean(release.prerelease)) throw Error('发行版缺少插件包或校验文件');
     const url = 'https://github.com/' + repo + '/releases/download/' + release.tag_name + '/' + name;
     console.log('正在下载 ' + release.tag_name + ' · ' + name);
     const archive = path.join(dir, name);

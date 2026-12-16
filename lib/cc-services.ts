@@ -1,0 +1,117 @@
+import { ContestModel, Handler, PERM, StorageModel, type Tdoc, type Context, type ContestStatusDoc } from 'hydrooj';
+import type { ContestPrintHandler, ContestProblemListHandler } from 'hydrooj/src/handler/contest';
+import { enabled } from './contest-features';
+import { desktopId } from './desktop-access';
+import { labelOf, MAX_PRINT_CHARS, parsePrint, problemByLabel, SubmitError } from './submit';
+
+interface ReadState { _id: string; seen: string[]; expires: Date }
+declare module 'hydrooj' {
+    interface Collections { 'hcb.cc.read': ReadState }
+}
+const keyOf = (t: Tdoc) => t.domainId + '/' + t.docId;
+export function clarificationId(d: { docId: unknown; content: string; reply?: { content: string }[] }) {
+    return desktopId(JSON.stringify([d.docId, d.content, (d.reply || []).map(r => r.content)]));
+}
+export function ccServices(ctx: Context) {
+    const reads = ctx.db.collection('hcb.cc.read');
+    ctx.on('app/started', async () => { await reads.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }); });
+    let printing: ContestPrintHandler, questions: ContestProblemListHandler;
+    ctx.withHandlerClass('ContestProblemList', cls => { questions = cls.prototype as ContestProblemListHandler; });
+    ctx.withHandlerClass('ContestPrint', cls => { printing = cls.prototype as ContestPrintHandler; });
+
+    function availability(h: Handler, t: Tdoc, running: boolean) {
+        return {
+            board: (running || ContestModel.isDone(t)) && enabled(t, 'board') && h.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD)
+                && ContestModel.canShowScoreboard.call(h, t, false),
+            desk: enabled(t, 'desk'), print: running && enabled(t, 'print') && !!t.allowPrint,
+        };
+    }
+    const members = (h: Handler, t: Tdoc, status: ContestStatusDoc) =>
+        t.allowTeam && status.members?.includes(h.user._id) ? status.members : [h.user._id];
+    async function inbox(h: Handler, t: Tdoc, status: ContestStatusDoc, running: boolean, brief = false) {
+        const contest = keyOf(t), _id = contest + '/' + status.uid;
+        const [docs, state, claimed] = await Promise.all([
+            ContestModel.getMultiClarification(t.domainId, t.docId, members(h, t, status)),
+            reads.findOne({ _id }),
+            brief ? [] : ctx.db.collection('xcpcio.clarification.claims').find({ contest, until: { $gt: Date.now() } }).project({ _id: 1 }).toArray(),
+        ]);
+        const claims = new Set(claimed.map(row => row._id));
+        const seen = new Set(state?.seen);
+        const items = docs.filter(d => running || !d.subject || d.subject < 0).map(d => {
+            const replies = (d.reply || []).map(r => r.content);
+            const id = clarificationId(d);
+            const subject = d.subject || 0;
+            return {
+                id, time: d.docId.getTimestamp().getTime(), text: d.content, replies, announcement: !d.owner,
+                topic: subject < 0 ? '设备求助' : subject ? labelOf(t.pids, subject) + ' 题' : '全场',
+                claimed: claims.has(contest + '/' + d.docId), unread: (!d.owner || replies.length > 0) && !seen.has(id),
+            };
+        });
+        return { _id, items, unread: items.filter(x => x.unread).length };
+    }
+    async function service(h: Handler, t: Tdoc, status: ContestStatusDoc, action: string, running: boolean) {
+        const body = h.request.body, domain = t.domainId, tid = t.docId;
+        const can = availability(h, t, running);
+        if (can.desk && (action === 'messages' || action === 'read')) {
+            const { _id, items, unread } = await inbox(h, t, status, running);
+            if (action === 'messages') return { items, unread };
+            if (!items.some(row => row.id === body.id)) throw new SubmitError('通知已更新，请刷新后确认', 409);
+            await reads.updateOne({ _id }, { $addToSet: { seen: body.id }, $set: { expires: new Date(+t.endAt + 86400000) } }, { upsert: true });
+            return { read: true };
+        }
+        if (can.desk && running && action === 'ask') {
+            if (!questions) throw new SubmitError('Hydro 赛时答疑尚未就绪', 503);
+            const content = typeof body.content === 'string' && body.content.trim();
+            if (!content || content.length > 4000) throw new SubmitError('请填写 1 至 4000 字');
+            const technical = body.problem === 'technical';
+            const problem = !technical && body.problem && problemByLabel(t.pids, body.problem);
+            if (!technical && body.problem && !problem) throw new SubmitError('无效的比赛题号');
+            const handler = h as unknown as ContestProblemListHandler;
+            await questions.__prepare.call(handler, domain, tid);
+            await questions.prepare.call(handler, domain, tid);
+            await questions.postClarification.call(handler, domain, tid, content, technical ? -1 : problem?.pid || 0);
+            delete h.response.redirect;
+            delete h.response.template;
+            return { sent: true };
+        }
+        if (can.print && (action === 'printStatus' || action === 'print')) {
+            if (!printing) throw new SubmitError('Hydro 打印服务尚未就绪', 503);
+            const handler = h as unknown as ContestPrintHandler;
+            await printing.__prepare.call(handler, domain, tid);
+            await printing.prepare.call(handler, { domainId: domain }, tid);
+            if (action === 'printStatus') {
+                await printing.postGetPrintTask.call(handler, domain, tid);
+                type Task = { _id: { getTimestamp(): Date }; owner: number; title: string; status: string };
+                const rows = (h.response.body.tasks as Task[]).filter(row => row.owner === h.user._id).slice(-100).reverse();
+                return { tasks: rows.map(row => ({ id: String(row._id), time: row._id.getTimestamp().getTime(), title: row.title, status: row.status })) };
+            }
+            const input = parsePrint({ ...body, tid: String(tid) });
+            if (body.code.length > MAX_PRINT_CHARS || body.code.includes('\0')) throw new SubmitError('请提供不超过 65535 字符的文本');
+            // Preserve the preview exactly, including indentation at the start of the first line.
+            await printing.postPrint.call(handler, domain, tid, input.filename, body.code);
+            delete h.response.redirect;
+            delete h.response.template;
+            return { queued: true };
+        }
+        throw new SubmitError('本场暂未开放这项服务', 403);
+    }
+    return { availability, service, inbox };
+}
+
+export async function attachment(domain: string, pid: number, label: string, files: { name: string; size?: number }[], name: unknown) {
+    const f = files.find(a => a.name === name);
+    if (!f || !f.name || /[/\\\0]/.test(f.name) || /^\.{1,2}$/.test(f.name)) throw new SubmitError('未找到本题附件', 404);
+    const max = 20 * 1024 * 1024;
+    if ((f.size || 0) > max) throw new SubmitError('单个附件不能超过 20 MiB', 413);
+    const stream = await StorageModel.get('problem/' + domain + '/' + pid + '/additional_file/' + f.name);
+    if (!stream) throw new SubmitError('附件已失效', 404);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of stream) {
+        const b = Buffer.from(chunk);
+        size += b.length;
+        if (size > max) throw new SubmitError('附件过大', 413);
+        chunks.push(b);
+    }
+    return { name: f.name, problem: label, data: Buffer.concat(chunks).toString('base64') };
+}

@@ -124,6 +124,10 @@ describe('安装脚本', () => {
             'licenses/Resolver-Web-Apache-2.0.txt', 'licenses/Resolver-original-MIT.txt',
             'public/hydro-resolver/assets/font/ContestHeros-Regular.otf', 'licenses/GUST-FONT-LICENSE.txt',
             'licenses/ICPC-Software-License.txt',
+            'templates/hcb_code_entry.html',
+            `public${resolverCodeBase(pkg.version)}/hydro-approval.css`,
+            `public${resolverCodeBase(pkg.version)}/js/hydro-approval.js`,
+            `public${resolverCodeBase(pkg.version)}/js/short-code.js`,
             `public${resolverCodeBase(pkg.version)}/js/play.js`,
             `public/hydro-xcpcio/${boardBase}/board-ui.js`,
         ]));

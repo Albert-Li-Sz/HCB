@@ -25,6 +25,12 @@ export async function contestFeatures(browser, base) {
     try {
         await page.goto(base + '/control#features');
         const before = await state();
+        const entry = page.getByLabel('参赛方式', { exact: true });
+        assert.equal(await entry.inputValue(), 'web');
+        await entry.selectOption('cc');
+        assert.equal(await page.getByLabel('编写代码', { exact: true }).count(), 0);
+        await confirm('保存参赛方式', '确认保存');
+        assert.deepEqual((await state()).participation, { mode: 'cc', editor: 'internal', revision: 1 });
         await picker.selectOption('online');
         assert.equal(await input('recording').isChecked(), false);
         await input('capture').uncheck();
@@ -41,6 +47,9 @@ export async function contestFeatures(browser, base) {
         await picker.selectOption(preset.id);
         await apply();
         const applied = await state();
+        assert.deepEqual(applied.participation, { mode: 'cc', editor: 'internal', revision: 1 });
+        await entry.selectOption('web');
+        await confirm('保存参赛方式', '确认保存');
         assert.ok(applied.contest.allowPrint && applied.balloons.enabled);
         assert.deepEqual(applied.balloons.first, before.balloons.first);
         assert.deepEqual(applied.capture, before.capture);

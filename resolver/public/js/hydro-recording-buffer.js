@@ -46,8 +46,12 @@ export function segmentsFor(request, rows) {
 }
 
 export function nextUpload(jobs, now) {
-    return jobs.filter((j) => (j.retryAt || 0) <= now)
-        .sort((a, b) => a.priority - b.priority || a.created - b.created)[0];
+    let next;
+    for (const job of jobs) {
+        if ((job.retryAt || 0) > now) continue;
+        if (!next || job.priority < next.priority || (job.priority === next.priority && job.created < next.created)) next = job;
+    }
+    return next;
 }
 
 export function openBuffer(name) {

@@ -102,7 +102,11 @@ func verifyLinuxUpdate(cfg linuxConfig, channel, arch, format string, raw, signa
 	if !ok {
 		return nil, nil
 	}
-	expected := fmt.Sprintf("https://github.com/%s/releases/download/v%s/HCB-Desktop-%s-%s.%s", cfg.Updater.Github, doc.Version, doc.Version, platform, format)
+	product := "HCB-Desktop"
+	if cfg.ID == "org.hcb.contest-center" {
+		product = "HCB-CC"
+	}
+	expected := fmt.Sprintf("https://github.com/%s/releases/download/v%s/%s-%s-%s.%s", cfg.Updater.Github, doc.Version, product, doc.Version, platform, format)
 	digest, err := hex.DecodeString(asset.SHA256)
 	if err != nil || len(digest) != 32 || asset.URL != expected || asset.Size <= 0 || asset.Size > 2<<30 {
 		return nil, invalid
@@ -182,7 +186,11 @@ func saveLinuxPackage(ctx context.Context, asset artifact, meter *downloadMeter)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(cache, "org.hcb.desktop", "updates")
+	var cfg linuxConfig
+	if json.Unmarshal(desktopConfig, &cfg) != nil || (cfg.ID != "org.hcb.desktop" && cfg.ID != "org.hcb.contest-center") {
+		return "", invalid
+	}
+	dir := filepath.Join(cache, cfg.ID, "updates")
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}

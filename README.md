@@ -23,6 +23,8 @@
 
 [![HCB Desktop 赛事总览，显示队伍、提交、评测和设备状态。点击打开桌面端手册。](docs/images/hcb-desktop.png)](desktop/README.md)
 
+**HCB CC 选手端正在本地预览。** 新版插件允许主办方按场选择「网页 + Agent」或「HCB CC」。CC 直接在客户端内使用 Hydro 题面、在线编程、个人提交记录和榜单，无需另外运行 Agent。试赛需要同一版本的插件和客户端，详见[选手端操作与机房部署](cc/README.md)。
+
 ## 我需要装什么
 
 **从 Hydro 插件开始。** 网页和服务端随插件一起安装。[V0.5.0](docs/releases/v0.5.0.md) 配套 Hydro 插件 2.4.0，支持取消和恢复参赛资格，并提供 Linux 图形工作站测试包。详见[多工作站办赛指南](docs/workstations.md)。

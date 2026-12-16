@@ -97,6 +97,18 @@ const contentTypes: Record<string, string> = { '.webp': 'image/webp', '.ttf': 'f
 const server = http.createServer(async (request, response) => {
     try {
         const url = new URL(request.url || '/', 'http://localhost');
+        if (process.env.HCB_UI_SMOKE === '1' && request.method === 'GET' && url.pathname === '/hcb-desktop') {
+            // Presentation only. No session, credentials or grant is created by the preview server.
+            const page = '/hcb-desktop';
+            const dark = url.searchParams.has('dark');
+            response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(
+                env.render('xcpcio_desktop.html', {
+                    ...defaults, page, codeBase: resolverCodeBase(pluginVersion), domain: 'system', user: '比赛工作人员',
+                    handler: { user: { theme: dark ? 'dark' : 'default' } }, done: url.searchParams.get('done'),
+                    active: [{ id: 'demo', ip: '192.0.2.10', createdLabel: '10:00', expiresLabel: '18:00' }],
+                }));
+            return;
+        }
         if(process.env.HCB_UI_SMOKE === '1' && url.pathname === '/hcb-desktop/picture') {
             if(request.method === 'POST') response.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({contest:'demo'}));
             else response.writeHead(200,{'Content-Type':'text/html;charset=utf-8'}).end(

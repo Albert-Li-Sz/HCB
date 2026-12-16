@@ -100,15 +100,16 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 return 'HCB_TRIAL_COMPLETE';
             `;
             const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, 'cli', 'execute', createContests], {
-                cwd: home, timeout: process.env.HCB_UI_CAPTURE_DIR ? 75000 : 35000,
+                cwd: home, timeout: process.env.HCB_CC_LOAD ? 480000 : process.env.HCB_UI_CAPTURE_DIR ? 75000 : 35000,
                 env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
                     HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName,
+                    CC_REVIEW_DIR: process.env.CC_REVIEW_DIR ? resolve(process.env.CC_REVIEW_DIR) : undefined, HCB_CC_LOAD: process.env.HCB_CC_LOAD,
                     CHROME_PATH: process.env.CHROME_PATH, HCB_PROFILE_SAMPLE: process.env.HCB_PROFILE_SAMPLE,
                     HCB_UI_CAPTURE_DIR: process.env.HCB_UI_CAPTURE_DIR ? resolve(process.env.HCB_UI_CAPTURE_DIR) : undefined },
             });
 
             expect(stdout + stderr).toContain('HCB_TRIAL_COMPLETE');
-            if (process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE) {
+            if (process.env.HCB_CC_LOAD || process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE) {
                 for (const line of stdout.split('\n')) {
                     if (/^(OK |Profile HTTP )/.test(line)) console.log(line);
                 }
@@ -119,7 +120,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     }
     it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
         await hydroTrial(`await require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/desktop-hydro.cjs')(ctx);`);
-    }, process.env.HCB_UI_CAPTURE_DIR ? 80000 : 40000);
+    }, process.env.HCB_CC_LOAD ? 495000 : process.env.HCB_UI_CAPTURE_DIR ? 80000 : 40000);
     it('loads the addon in Hydro CLI, defaults only ACM to training and migrates old boards once on simultaneous reads', async () => {
         await hydroTrial(`
                 const now = new Date(), end = new Date(+now + 3600000);

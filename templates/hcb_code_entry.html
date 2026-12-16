@@ -1,0 +1,7 @@
+<div class="auth-entry">
+  <input id="hcb-code" type="text" name="code" autocomplete="off" inputmode="numeric" maxlength="24"
+    pattern="[0-9]{8}" title="请输入八位数字" aria-describedby="auth-help hcb-code-status"
+    class="textbox" {% if codeRequired %}required{% endif %}>
+  <button id="hcb-paste" type="button" class="button rounded" hidden>粘贴</button>
+</div>
+<small id="hcb-code-status" role="status"></small>

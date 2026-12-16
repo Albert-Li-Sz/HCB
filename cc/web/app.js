@@ -1,0 +1,1220 @@
+import { createContest, time } from '../src/model'
+import { updateDialog } from './updates'
+import { checks } from './checks'
+import { sampleCode } from '../src/practice'
+import { request, nonce } from './runtime'
+import { escape as x, pages, markup } from './pages'
+const s = createContest(request, nonce),
+  lab = s.lab
+const $ = (id) => document.getElementById(id)
+const button = (action, text, arg = '', cls = '', disabled = false) =>
+  '<button type="button" data-do="' +
+  action +
+  '" data-arg="' +
+  x(arg) +
+  '" class="' +
+  cls +
+  '" ' +
+  (disabled ? 'disabled' : '') +
+  '>' +
+  x(text) +
+  '</button>'
+const select = (id, items, current) =>
+  '<select aria-label="' +
+  ({ lang: '语言', translate: '题面语言', filter: '筛选题号', topic: '问题类型' }[id] || id) +
+  '" id="' +
+  id +
+  '">' +
+  items
+    .map(
+      ([v, label]) =>
+        '<option value="' + x(v) + '" ' + (v === current ? 'selected' : '') + '>' + x(label) + '</option>',
+    )
+    .join('') +
+  '</select>'
+const center = (html) => '<div class="center"><section class="card">' + html + '</section></div>'
+const two = (a, b, className = '') =>
+  '<div class="wrap columns ' +
+  className +
+  '"><section class="card">' +
+  a +
+  '</section><section class="card">' +
+  b +
+  '</section></div>'
+// The HTML parser consumes the first line break immediately inside pre and textarea.
+const pre = (v) => '<pre>\n' + x(v) + '</pre>'
+const status = () => s.stage()
+const running = () => status() === 'running'
+const issue = (text) => {
+  s.error.set(text)
+  info()
+}
+const hydro = pages(s, go, issue),
+  sidebar = pages(s, go, issue)
+let lastToolbar = '',
+  route = 'detail',
+  painted = '',
+  filters = { number: 1 },
+  recordId = '',
+  force = false,
+  printConfirm = false,
+  messageMode = 'edit',
+  quitting = false,
+  uploadState = '',
+  waitingExit = false,
+  revision = 0
+const back = () => button('back', '返回')
+const labels = () => s.exam().problems || []
+const actions = (...items) => '<div class="actions">' + items.join('') + '</div>'
+const line = (...items) => '<div class="line">' + items.join('') + '</div>'
+const head = (...items) => '<div class="head">' + items.join('') + '</div>'
+const title = (text) => '<h2>' + x(text) + '</h2>'
+const item = (html) => '<div class="item">' + html + '</div>'
+const para = (text) => '<p>' + x(text) + '</p>'
+const primary = (action, text, disabled = false) => button(action, text, '', 'primary', disabled)
+const choices = (action, items, current) =>
+  items.map(([v, title]) => button(action, title, v, v === current ? 'sel' : '')).join('')
+function textIfChanged(node, value) {
+  if (node.textContent !== value) node.textContent = value
+}
+let receiptKey = ''
+function info() {
+  const e = s.exam(),
+    alert = s.error() || s.notice() || (e.review && !e.review.done ? '工作人员提示 · ' + e.review.text : '')
+  if ($('notice').hidden === !!alert) $('notice').hidden = !alert
+  $('notice').classList.toggle('err', !!s.error())
+  textIfChanged($('notice').firstElementChild, alert)
+  textIfChanged(
+    $('network'),
+    s.revoked()
+      ? '已离场'
+      : s.offline()
+        ? '正在重试'
+        : s.busy()
+          ? '正在处理…'
+          : status() === 'home'
+            ? '准备就绪'
+            : '已连接',
+  )
+  $('network').classList.toggle('err', !!(s.revoked() || s.offline()))
+  textIfChanged(
+    $('save'),
+    s.last() || (running() && !s.revoked() ? '代码仅本次有效，已交版本可在提交记录中查看' : ''),
+  )
+  $('needHelp').hidden = !e.helpEnabled || !['waiting','running'].includes(status()) || s.revoked() || s.page() === 'exit'
+  textIfChanged($('scope'), e.title || 'Contest Center')
+  const pending = s.pending()
+  const retry = running() && !s.atDeadline()
+  const key = !pending || s.revoked() || s.page() === 'exit' ? '' : pending.problem + '/' + retry
+  if (receiptKey !== key) {
+    receiptKey = key
+    $('retry').hidden = !key
+    $('retry').innerHTML = key
+      ? x(pending.problem) +
+        ' 题正在核对收件 ' +
+        button('receipt', '核对回执') +
+        (retry ? button('retry', '重试原提交') : '')
+      : ''
+  }
+  if ($('countdown')) textIfChanged($('countdown'), s.countdown())
+  const current = s.page() === 'work' ? route : s.page()
+  const toolbar = JSON.stringify({
+    current,
+    clock: running() || status() === 'waiting' ? s.left() : status() === 'ended' ? '已结束' : '',
+    locked: s.busy() || s.page() === 'exit',
+  })
+  if (toolbar !== lastToolbar) {
+    lastToolbar = toolbar
+    void request('toolbar', toolbar).catch(() => {})
+  }
+}
+const diagnostic = checks(s, { button, line, item, para, x, info })
+const updater = updateDialog(s, { x, button, line })
+function welcome(e) {
+  if (status() === 'home')
+    return center(
+      '<div class="kicker">CONTEST CENTER</div><h1>连接比赛</h1>' +
+        para('粘贴本场 Hydro 比赛链接。已分配机位的选手可直接核对参赛信息。') +
+        '<small>构建 ' + x(window.__ccBuild) + '</small>' +
+        '<label for="address">比赛链接</label><input id="address" autocomplete="off" spellcheck="false" placeholder="https://oj.example.com/d/main/contest/…" value="' +
+        x(s.address()) +
+        '">' +
+        actions(
+          primary('connect', '连接比赛'),
+          button('manual', '使用账号授权'),
+          button('practice', '赛前自测', '', 'push'),
+          button('update', '版本与更新'),
+        ),
+    )
+  if (status() === 'pending')
+    return center(
+      title('确认参赛账号') +
+        para('在客户端内登录 Hydro，用下方授权码确认本机。授权成功后自动返回。') +
+        line(
+          '<span class="code">' + x(s.auth()) + '</span>',
+          button('copy', '复制授权码'),
+          '<span id="countdown">' + s.countdown() + '</span>',
+        ) +
+        actions(primary('approve', '打开授权页'), button('refresh', '检查授权'), button('quit', '取消')),
+    )
+  return center(
+    '<div class="kicker">核对参赛信息</div>' +
+      title(e.title) +
+      item('参赛账号　' + x([e.account, e.team].filter(Boolean).join(' · '))) +
+      item('机房座位　' + x(e.seat || '未分配')) +
+      item('交题方式　Hydro 在线编程，可输入或粘贴代码') +
+      para('草稿只保留到离场或关闭。已提交的代码可从 Hydro 的提交记录找回。') +
+      (e.contact ? para('断网求助 · ' + e.contact) : '') +
+      (e.takeover ? para('接替后原电脑会离场并清除未提交的代码。请先核对原电脑的提交记录。') : '') +
+      actions(
+        primary('enter', e.takeover ? '确认接替原机位' : '确认入场', !s.shareReady()),
+        button('practice', '赛前自测'),
+        s.sharing() ? button('share', s.shareTitle()) : '',
+        button('refresh', '刷新'),
+        button('quit', '返回'),
+      ),
+  )
+}
+function sharing(p) {
+  return center(
+    title('本机共享') +
+      para('在客户端内授权共享比赛屏幕。返回答题时，已开启的共享将继续。') +
+      (s.exam().mediaIssue ? item(x(s.exam().mediaIssue)) : '') +
+      item('屏幕　' + (p.screenOn ? (status() === 'confirm' ? '预览已就绪' : '已共享') : '等待授权')) +
+      (p.webcam
+        ? item(
+            '电脑摄像头　' + (p.webcamOn ? (status() === 'confirm' ? '预览已就绪' : '已共享') : '等待授权'),
+          )
+        : '') +
+      item(
+        [
+          p.audio ? '含音频' : '无音频',
+          p.broadcast ? '允许直播' : '不公开直播',
+          p.recording ? '本场录像' : '本场不录像',
+          p.relay ? '经过 Relay' : '直连',
+        ].join(' · '),
+      ) +
+      para(
+        '经本场授权的监考岗位可查看画面。' +
+          (p.broadcast ? '授权的导播可选择画面公开播出。' : '不会用于公开直播。'),
+      ) +
+      (p.recording
+        ? para(
+            '录像由 Relay 保存，仅授权岗位可在 Desktop 回放。' +
+              (s.exam().retention || '删除日期未公布，请向主办方确认。'),
+          )
+        : '') +
+      (p.blocked ? para('中转服务暂时不可用，请联系工作人员。') : '') +
+      actions(
+        primary('capture', p.screenOn || p.webcamOn ? '查看共享' : '选择共享设备', p.blocked),
+        button('refresh', '刷新'),
+        p.screenOn || p.webcamOn ? button('main-stop', '停止共享', '', 'danger') : '',
+        button('back', status() === 'confirm' ? '返回入场' : '返回答题'),
+      ),
+  )
+}
+function runPanel(trial) {
+  const busy = lab.running()
+  const tests = trial ? lab.cases : s.tests()
+  const setup = trial
+    ? line(
+        choices(
+          'pick-demo',
+          [
+            ['cpp', 'C++'],
+            ['c', 'C'],
+            ['java', 'Java'],
+            ['python', 'Python'],
+          ],
+          lab.picked(),
+        ),
+      ) +
+      '<label for="sample">两数之和</label><textarea id="sample" class="mono" spellcheck="false">' +
+      x(lab.sample()) +
+      '</textarea>' +
+      para('运行全部样例只使用本机。')
+    : tests
+        .map((t, i) =>
+          item(
+            line(
+              '样例 ' + (i + 1),
+              button('example', '运行', i, '', busy),
+              button('copy-example', '复制到输入框', i),
+            ) +
+              pre(t.input) +
+              (t.expected != null ? '预期输出' + pre(t.expected) : ''),
+          ),
+        )
+        .join('') +
+      '<label for="custom">自定义输入</label><textarea id="custom">' +
+      x(lab.custom()) +
+      '</textarea>' +
+      button('custom', '运行自定义输入', '', '', busy)
+  return two(
+    title(trial ? '赛前自测' : s.label() + ' 题 · 本机运行') +
+      para('程序以当前用户权限在本机试运行。编译目录在运行结束后清理，请只运行自己信任的代码。') +
+      line(
+        back(),
+        primary('run-all', '运行全部样例', busy || !tests.length),
+        busy ? button('stop', '停止') : '',
+      ) +
+      item(setup),
+    (trial ? '<div id="checks">' + diagnostic.html() + '</div>' : '') +
+      title('运行结果') +
+      (lab.message() ? pre(lab.message()) : para('运行后在这里核对输出。')) +
+      lab
+        .output()
+        .map((r, i) =>
+          item(
+            i +
+              1 +
+              ' · ' +
+              x(r.match) +
+              ' · ' +
+              r.ms +
+              ' ms' +
+              pre(r.out) +
+              (r.err ? pre(r.err) : '') +
+              (r.expected != null ? '预期输出' + pre(r.expected) : ''),
+          ),
+        )
+        .join(''),
+  )
+}
+function messages() {
+  return (
+    s
+      .inbox()
+      .map((m) =>
+        item(
+          line(
+            '<b>' + x(m.announcement ? '公告' : m.topic || '答疑') + '</b>',
+            time(m.time),
+            m.claimed ? '已受理' : '',
+            m.unread ? button('read', '标记已读', m.id) : '',
+          ) +
+            markup(m.text) +
+            m.replies.map((r) => '<blockquote>' + markup(r) + '</blockquote>').join(''),
+        ),
+      )
+      .join('') || para('暂无消息')
+  )
+}
+function tasks() {
+  return (
+    s
+      .tasks()
+      .map((t) =>
+        item(
+          x(t.title) +
+            ' · ' +
+            time(t.time) +
+            ' · ' +
+            x(
+              {
+                pending: '等待打印',
+                processing: '正在打印',
+                printing: '正在打印',
+                done: '已打印',
+                printed: '已打印',
+                failed: '打印失败',
+                canceled: '已取消',
+              }[t.status] || t.status,
+            ),
+        ),
+      )
+      .join('') || para('暂无打印任务')
+  )
+}
+function printMeta() {
+  const code = s.printCode()
+  let lines = 1
+  for (let i = code.indexOf('\n'); i !== -1; i = code.indexOf('\n', i + 1)) lines++
+  return code ? s.printName() + ' · ' + lines + ' 行 · ' + code.length + ' 字符' : ''
+}
+function history() {
+  return (
+    '<section class="pane" style="height:100%">' +
+    head(
+      recordId ? button('list', '返回提交记录') : '<b>提交记录</b>',
+      recordId
+        ? '<small>#' + x(recordId) + '</small>'
+        : '<small>仅本场比赛 · ' + x(s.exam().account) + '</small>',
+      !recordId && filters.number > 1
+        ? button('prev-records', '上一页') + '<small>第 ' + filters.number + ' 页</small>'
+        : '',
+      button('reload', '刷新', '', 'push'),
+      running() ? back() : '',
+    ) +
+    frame() +
+    '</section>'
+  )
+}
+function services() {
+  const mail = s.page() === 'messages'
+  const inbox = !running() || messageMode === 'inbox'
+  const tabs = mail
+    ? head(
+        '<b>答疑与求助</b>',
+        running() ? button('compose', '写问题', '', !inbox ? 'sel' : '') : '',
+        button('inbox', '公告与回复' + (s.unread() ? ' (' + s.unread() + ')' : ''), '', inbox ? 'sel' : ''),
+        inbox ? button('inbox', '刷新', '', 'push') : '<span class="push"></span>',
+        back(),
+      )
+    : head('<b>打印</b>', button('print', '刷新', '', 'push'), back())
+  // Before the start Hydro denies access to the problem list. Only general announcements are allowed.
+  const panel =
+    mail && !running() ? '<section class="card inbox" id="messages">' + messages() + '</section>' : frame()
+  return '<section class="mail">' + tabs + panel + '</section>'
+}
+const queueKey = () => JSON.stringify(s.tasks().map((t) => [t.id, t.status, t.title]))
+const inboxKey = () => JSON.stringify(s.inbox().map((m) => [m.id, m.unread, m.claimed]))
+function mountService(node, page) {
+  const mail = page === 'messages'
+  const inbox = mail && messageMode === 'inbox'
+  if (inbox) node.dataset.inbox = inboxKey()
+  if (!mail) node.dataset.queue = queueKey()
+  const post = (data) => node.contentWindow.postMessage(data, '*')
+  const handle = (action, value) => {
+    if (mail) {
+      if (inbox) {
+        if (action === 'read' && s.inbox().some((m) => m.id === value && m.unread)) void go('read', value)
+        return
+      }
+      if (action === 'topic' && ['', 'technical', ...labels()].includes(value)) s.topic.set(value)
+      if (action === 'ask' && typeof value === 'string' && value.length <= 4000) s.askText.set(value)
+      if (action === 'preview') post({ markdown: markup(s.askText()) || para('还没有内容可预览') })
+      if (action === 'send-message' && s.askText().trim()) void go('send-message')
+    } else if (printConfirm) {
+      if (action === 'confirm-print') void go('queue-print')
+      if (action === 'cancel-print') void go('cancel-print')
+    } else if (action === 'print-code' && typeof value === 'string') {
+      try {
+        s.previewPrint(value, s.printName(), true)
+        post({ meta: printMeta() })
+        info()
+      } catch (e) {
+        post({ restore: s.printCode() })
+        issue(e.message)
+      }
+    } else if (['pick-print', 'clear-print', 'queue-print'].includes(action)) void go(action)
+  }
+  void hydro.mount(node, page, inbox, mail ? { inbox } : {}, {
+    inbox,
+    handle,
+    confirm: printConfirm,
+    meta: mail ? '' : printMeta(),
+    tasks: mail ? '' : tasks(),
+  })
+}
+const frame = (id = 'hydro') =>
+  '<div class="load" role="status">正在加载 Hydro 比赛页…</div><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="' +
+  (id === 'submission' ? 'Hydro 在线编程' : 'Hydro 比赛内容') +
+  '" class="frame" id="' +
+  id +
+  '"></iframe>'
+function correction(old, current) {
+  const before = old.split('\n'),
+    after = current.split('\n')
+  let start = 0,
+    suffix = 0
+  while (start < before.length && before[start] === after[start]) start++
+  while (
+    suffix < Math.min(before.length, after.length) - start &&
+    before.at(-suffix - 1) === after.at(-suffix - 1)
+  )
+    suffix++
+  return (
+    '<details open><summary>题面更正 · 从第 ' +
+    (start + 1) +
+    ' 行起</summary>' +
+    '<del>' +
+    pre(before.slice(start, before.length - suffix).join('\n')) +
+    '</del>' +
+    '<ins>' +
+    pre(after.slice(start, after.length - suffix).join('\n')) +
+    '</ins></details>'
+  )
+}
+let searchTimer
+async function search(step = 0) {
+  const field = $('search'),
+    result = $('matches')
+  if (!field || !result) return
+  const term = field.value.trim()
+  const pdf = s.book()
+  if (!pdf) {
+    $('hydro')?.contentWindow?.postMessage({ term, step }, '*')
+    return
+  }
+  if (!term) {
+    result.textContent = ''
+    return
+  }
+  result.textContent = '正在查找…'
+  try {
+    const reply = JSON.parse(await request('pdfSearch', JSON.stringify({ id: pdf.id, term })))
+    if (!field.isConnected || field.value.trim() !== term) return
+    if (reply.error) throw Error(reply.error)
+    result.innerHTML =
+      reply.hits
+        .map(
+          (h) =>
+            '<div>' +
+            button('pdf-hit', '第 ' + (h.index + 1) + ' 页 · ' + h.count + ' 处', h.index) +
+            x(h.before) +
+            '<mark>' +
+            x(term) +
+            '</mark>' +
+            x(h.after) +
+            '</div>',
+        )
+        .join('') || '未找到匹配文字'
+  } catch (e) {
+    result.textContent = e.message
+  }
+}
+function reader(q) {
+  const pdf = s.book()
+  const controls = head(
+    q.content ? button('native', 'Hydro 题面', '', pdf ? '' : 'sel') : '',
+    s
+      .bookList()
+      .map((n, i) =>
+        button(
+          'pdf',
+          'PDF 题面' + (s.bookList().length > 1 ? ' ' + (i + 1) : ''),
+          n,
+          n === s.bookName() ? 'sel' : '',
+        ),
+      )
+      .join(''),
+    button('mark', s.marked().includes(q.label) ? '★ 已标记' : '☆ 标记'),
+    button('tools', '题目工具', '', 'push'),
+  )
+  const tools =
+    '<div id="statementTools" hidden>' +
+    line(
+      q.translations?.length > 1
+        ? select(
+            'translate',
+            q.translations.map((l) => [l, l]),
+            q.language,
+          )
+        : '',
+      button('check-statement', '核对最新题面'),
+      button('font', '字号 −', '-1'),
+      button('font', '字号 +', '1'),
+    ) +
+    (s.viewChanged() ? correction(s.viewChanged(), q.content) : '') +
+    (q.files || []).map((f) => button('attachment', '下载 ' + f.name, f.name)).join('') +
+    line(
+      '<input type="search" id="search" maxlength="100" placeholder="搜索题面文本" aria-label="搜索题面文本">',
+      pdf ? button('find', '全文搜索') : button('find-prev', '上一处') + button('find-next', '下一处'),
+    ) +
+    '<div role="status" id="matches"></div>' +
+    '</div>'
+  return (
+    '<section class="pane card" id="readPane">' +
+    controls +
+    tools +
+    (pdf
+      ? head(
+          button('prev', '上一页', '', '', !pdf.index),
+          pdf.index + 1 + ' / ' + pdf.total,
+          button('next', '下一页', '', '', pdf.index + 1 >= pdf.total),
+          button('zoom', '缩小', '-25'),
+          button('zoom', '放大', '25'),
+        ) +
+        '<div id="book"><img width="' +
+        s.pdfZoom() +
+        '%" style="width:' +
+        s.pdfZoom() +
+        '%" alt="PDF 第 ' +
+        (pdf.index + 1) +
+        ' 页" src="' +
+        x(pdf.image) +
+        '"></div>'
+      : frame()) +
+    '</section>'
+  )
+}
+function work() {
+  const q = s.question(),
+    enabled = running() && !s.revoked()
+  if (route !== 'question' && !s.revoked())
+    return (
+      '<section class="pane" style="height:100%">' +
+      (status() === 'waiting'
+        ? head(
+            '<b>等待开赛</b>',
+            '开赛后自动进入题目列表',
+            button('practice', '赛前自测'),
+            button('refresh', '刷新'),
+          )
+        : head(
+            '<b>' + x({ detail: '比赛详情', problems: '题目列表' }[route]) + '</b>',
+            button('refresh-page', '刷新', '', 'push'),
+          )) +
+      frame() +
+      '</section>'
+    )
+  if (!q)
+    return center(
+      title(s.revoked() ? '本机已离场' : '题面暂不可用') +
+        (enabled ? button('problems', '返回题目列表') : '') +
+        button('leave', '离场'),
+    )
+  return (
+    '<div class="pane" style="height:100%">' +
+    head(
+      choices(
+        'question',
+        labels().map((l) => [l, (s.marked().includes(l) ? '★ ' : '') + l]),
+        s.label(),
+      ),
+      '<span class="tag" id="verdict">' + x(s.verdicts()[q.label]) + '</span>',
+      enabled
+        ? '<span class="push"></span>' +
+            choices(
+              'focus',
+              [
+                ['read', '题面'],
+                ['split', '分栏'],
+                ['write', '代码'],
+              ],
+              s.focus(),
+            )
+        : '答题已结束',
+    ) +
+    '<div class="workspace" style="flex:1;min-height:0">' +
+    (s.focus() !== 'write' && enabled ? reader(q) : '') +
+    (s.focus() === 'read' && enabled
+      ? ''
+      : '<section class="pane card" id="writePane">' + frame('submission') + '</section>') +
+    '</div></div>'
+  )
+}
+function summary(e) {
+  const result = e.summary
+  const check = (key, value) =>
+    '<div class="review"><span>' + x(key) + '</span><strong>' + x(value) + '</strong></div>'
+  return center(
+    '<div class="kicker">比赛结束</div>' +
+      title(e.title || '本场比赛已结束') +
+      para([e.team, e.seat].filter(Boolean).join(' · ')) +
+      (!result || result.withheld
+        ? para('本场提交明细暂未开放。')
+        : check('本账号正式提交', result.count + ' 次') +
+          (result.rid
+            ? check('最后提交', result.problem + ' 题 · ' + time(result.time)) +
+              check('提交编号', '#' + result.rid) +
+              check('评测状态', result.verdict)
+            : '')) +
+      check(
+        '回执',
+        s.pending()
+          ? s.pending().problem + ' 题 · 核对中，请先留场'
+          : s.confirmation() || '本机没有待核对的提交',
+      ) +
+      check('屏幕与摄像头', '已停止共享') +
+      (uploadState ? check('录像', uploadState) : '') +
+      para('离场后无法重新进入本场。请先核对记录，按需复制已交版本。') +
+      actions(
+        primary('history', '提交记录'),
+        e.can?.board ? button('board', '查看榜单') : '',
+        button('refresh', '重新核对'),
+        button('leave', '离场', '', 'push'),
+      ),
+  )
+}
+function content() {
+  const e = s.exam(),
+    page = s.page()
+  if (s.revoked())
+    return center(
+      title('本机已离场') +
+        para('本次授权已失效，题面和代码已清除。重新入场后可从提交记录查看已交版本。') +
+        primary('quit', '返回连接页'),
+    )
+  if (page === 'exit')
+    return center(
+      title('确认离场？') +
+        para(
+          s.unsubmitted().length
+            ? '尚未提交的草稿　' + s.unsubmitted().join('、')
+            : '离场会断开本机与比赛的连接。',
+        ) +
+        (s.pending() ? para('有一份提交尚未收到回执，请先返回核对。') : '') +
+        para(
+          status() === 'ended'
+            ? '离场后将清除本次草稿。比赛已结束，无法重新入场。需要的代码请先从提交记录复制。'
+            : '离场后将清除本次草稿。未提交的改动无法找回，已提交的代码可在重新入场后从提交记录查看。',
+        ) +
+        (uploadState ? para('录像 · ' + uploadState) : '') +
+        (uploadState === '正在上传尾段'
+          ? actions(primary('wait-upload', waitingExit ? '等待上传完成…' : '上传完成后离场', waitingExit), button('stay', '继续留场'))
+          : actions(primary('stay', '继续留场'), button('quit', '确认离场', '', 'danger'))),
+    )
+  if (page === 'practice' || page === 'run') return runPanel(page === 'practice')
+  if (page === 'share' && s.sharing()) return sharing(s.sharing())
+  if (['home', 'pending', 'confirm'].includes(status())) return welcome(e)
+  if (page === 'summary') return summary(e)
+  if (page === 'history') return history()
+  if (page === 'messages' || page === 'print') return services()
+  return work()
+}
+function resetPages() {
+  diagnostic.clear()
+  hydro.clear()
+  sidebar.clear()
+  recordId = ''
+  filters = { number: 1 }
+  messageMode = 'edit'
+  printConfirm = false
+}
+// Preserve iframe identity, undo state, selection, and the reader's scroll position.
+function focusPane(mode) {
+  const workspace = document.querySelector('.workspace')
+  if (!workspace || !running() || !s.question() || !['read', 'write', 'split'].includes(mode)) return
+  s.focus.set(mode)
+  if (mode !== 'write' && !$('readPane')) {
+    workspace.insertAdjacentHTML('afterbegin', reader(s.question()))
+    if ($('hydro')) void hydro.mount($('hydro'), 'problem', false)
+    restoreBook()
+  }
+  if (mode !== 'read' && !$('writePane')) {
+    workspace.insertAdjacentHTML(
+      'beforeend',
+      '<section class="pane card" id="writePane">' + frame('submission') + '</section>',
+    )
+    void sidebar.mount($('submission'), 'submit', true)
+  }
+  if ($('readPane')) $('readPane').hidden = mode === 'write'
+  if ($('writePane')) $('writePane').hidden = mode === 'read'
+  for (const control of document.querySelectorAll('[data-do=focus]')) {
+    const current = control.dataset.arg === mode
+    control.classList.toggle('sel', current)
+    control.setAttribute('aria-pressed', String(current))
+  }
+}
+function refreshReader(force = false) {
+  if (s.error() || !$('readPane') || !s.question() || !running()) return
+  const hidden = $('readPane').hidden
+  $('readPane').outerHTML = reader(s.question())
+  $('readPane').hidden = hidden
+  if ($('hydro')) void hydro.mount($('hydro'), 'problem', force)
+  restoreBook()
+}
+function render() {
+  info()
+  const page = s.page()
+  $('root').toggleAttribute(
+    'data-local',
+    ['practice', 'run', 'summary', 'exit'].includes(page) || s.revoked(),
+  )
+  $('root').innerHTML = content()
+  $('root').scrollTop = 0
+  if ($('hydro')) {
+    if (page === 'messages' || page === 'print') mountService($('hydro'), page)
+    else if (page === 'history') {
+      void hydro.mount(
+        $('hydro'),
+        recordId ? 'record' : 'records',
+        true,
+        recordId ? { rid: recordId } : filters,
+      )
+    } else {
+      const view = route === 'question' ? 'problem' : route
+      void hydro.mount($('hydro'), view, force)
+    }
+    force = false
+  }
+  if ($('submission')) void sidebar.mount($('submission'), 'submit', true)
+  restoreBook()
+  if ($('address')) $('address').focus()
+  painted = paintKey()
+}
+function restoreBook() {
+  if ($('book')) {
+    const book = $('book'),
+      key = 'pdf/' + s.label() + '/' + s.bookName() + '/' + s.book().index
+    const restore = () => {
+      book.scrollTop = s.scrolls.get(key) || 0
+    }
+    if (book.firstElementChild.complete) restore()
+    else book.firstElementChild.addEventListener('load', restore, { once: true })
+    book.addEventListener('scroll', () => s.scrolls.set(key, book.scrollTop))
+  }
+}
+function paintKey() {
+  const p = (s.page() === 'share' || status() === 'confirm') && s.sharing()
+  return [
+    status(),
+    s.page(),
+    s.revoked(),
+    p && JSON.stringify(p),
+    p && s.exam().mediaIssue,
+    s.exam().revision,
+    status() === 'confirm' &&
+      JSON.stringify([
+        s.exam().review?.at,
+        s.exam().seat,
+        s.exam().team,
+        s.exam().account,
+        s.exam().title,
+        s.exam().retention,
+        s.exam().takeover,
+        s.exam().returning,
+      ]),
+    s.label(),
+    route,
+    s.page() === 'summary' && JSON.stringify([s.exam().summary, !!s.pending(), s.confirmation()]),
+  ].join('|')
+}
+async function go(a, b = '') {
+  if (!a || (s.busy() && a !== 'stop')) return
+  if (s.revoked() && !['dismiss', 'leave', 'quit', 'stay', 'back'].includes(a)) return
+  const can = s.exam().can || {}
+  if (s.page() === 'exit' && !['stay', 'quit', 'dismiss', 'wait-upload'].includes(a)) return
+  try {
+    if (a === 'stay' && s.page() !== 'exit') return
+    if (s.page() === 'print' && ['back', 'history', 'question', 'detail', 'problems', 'messages'].includes(a))
+      printConfirm = false
+    if (a === 'urgent' && s.exam().helpEnabled && !s.revoked()) {
+      const result = JSON.parse(await request('urgent'))
+      if (result.error || !result.at) return issue(result.error || '求助未确认，请直接联系工作人员')
+      s.notice.set('已通知机位工作人员，请留意回复。')
+      info()
+      return
+    }
+    if (a === 'dismiss') {
+      s.notice.set('')
+      s.error.set('')
+      info()
+      return
+    }
+    if (a === 'update' && status() === 'home') return updater.open()
+    if (a === 'connect' || a === 'manual') {
+      s.address.set($('address').value)
+      await s.connect(a === 'manual')
+    } else if (a === 'copy') {
+      await request('copy', JSON.stringify({ value: s.auth() }))
+      s.notice.set('授权码已复制')
+      info()
+      return
+    } else if (a === 'approve') {
+      const result = JSON.parse(await request('approval'))
+      if (result.error) throw Error(result.error)
+      return
+    } else if (a === 'media-change' || a === 'refresh') {
+      if (a === 'media-change') await s.tick()
+      else await s.refresh()
+      if (painted === paintKey() && s.page() === 'work' && route === 'question') {
+        info()
+        return
+      }
+      if (a === 'media-change' && painted === paintKey()) {
+        info()
+        return
+      }
+    } else if (a === 'enter') {
+      if (!s.shareReady()) return
+      route = 'detail'
+      await s.enter()
+    } else if (a === 'leave') {
+      if (s.revoked()) return go('quit')
+      if (status() === 'home') return void request('quit')
+      if (['pending', 'confirm'].includes(status())) return go('quit')
+      s.askExit()
+    } else if (a === 'wait-upload') {
+      waitingExit = uploadState === '正在上传尾段'
+    } else if (a === 'stay') {
+      waitingExit = false
+      quitting = false
+      s.stay()
+    } else if (a === 'quit') {
+      revision++
+      if (uploadState === '正在上传尾段' && !s.revoked()) return
+      if ((await s.leave()) === false) return render()
+      uploadState = ''
+      waitingExit = false
+      route = 'detail'
+      resetPages()
+      if (quitting) void request('quit')
+    } else if (a === 'summary' && status() === 'ended') s.page.set('summary')
+    else if (a === 'board' && can.board && (running() || status() === 'ended') && !s.revoked()) {
+      const result = JSON.parse(await request('board'))
+      if (result.error) throw Error(result.error)
+      return
+    } else if (((a === 'problems' && running()) || a === 'detail') && !s.revoked()) {
+      route = a
+      force = true
+      s.page.set('work')
+    } else if (a === 'question' || a === 'submit-page') {
+      if (!running() || (b && !labels().includes(b))) return
+      if (!s.label() && !b) b = labels()[0]
+      if (b && b !== s.label()) await s.pick(b)
+      if (b && s.label() !== b) {
+        info()
+        return
+      }
+      route = 'question'
+      if (a === 'submit-page') s.focus.set('write')
+      s.page.set('work')
+    } else if (a === 'refresh-page') force = true
+    else if (a === 'focus') {
+      return focusPane(b)
+    } else if (a === 'back') {
+      if (s.page() === 'run') route = 'question'
+      if (s.page() === 'practice') {
+        lab.clear()
+        diagnostic.clear()
+      }
+      s.page.set(status() === 'ended' ? 'summary' : 'work')
+    } else if (a === 'history' && (running() || status() === 'ended')) {
+      recordId = ''
+      filters = { number: 1, problem: b && labels().includes(b) ? b : '' }
+      s.page.set('history')
+    } else if (a === 'record' && /^[0-9a-f]{24}$/.test(b) && (running() || status() === 'ended')) {
+      if (s.page() !== 'history') filters = { number: 1 }
+      recordId = b
+      s.page.set('history')
+    } else if (a === 'filter' && s.page() === 'history') {
+      filters = { number: 1, problem: b.problem || '', lang: b.lang || '', status: b.status }
+    } else if (a === 'list' && s.page() === 'history') recordId = ''
+    else if (a === 'reload') force = true
+    else if (a === 'next-records') filters.number++
+    else if (a === 'prev-records') filters.number = Math.max(1, filters.number - 1)
+    else if (a === 'submit' || a === 'retry') {
+      if (a === 'submit' && (!running() || !$('submission') || s.page() !== 'work' || route !== 'question'))
+        return
+      const delivery = s.send(a === 'retry')
+      info()
+      const rid = await delivery
+      if (rid && /^[a-f0-9]{24}$/.test(rid) && running() && !s.revoked()) {
+        filters = { number: 1 }
+        recordId = rid
+        s.page.set('history')
+      }
+    } else if (a === 'receipt') await s.verify()
+    else if (a === 'mark' && $('readPane')) {
+      s.toggleMark()
+      const marked = s.marked().includes(s.label())
+      const mark = document.querySelector('[data-do=mark]')
+      mark.textContent = marked ? '★ 已标记' : '☆ 标记'
+      mark.setAttribute('aria-pressed', String(marked))
+      const current = document.querySelector('[data-do=question].sel')
+      if (current) current.textContent = (marked ? '★ ' : '') + s.label()
+      return
+    } else if (a === 'copy-record' && s.page() === 'history' && recordId && typeof b === 'string') {
+      const result = JSON.parse(await request('copyRecord', JSON.stringify({ value: b })))
+      if (result.error) throw Error(result.error)
+      s.notice.set('已复制代码')
+      info()
+      return
+    } else if (a === 'font') {
+      s.zoom.set(Math.min(26, Math.max(12, s.zoom() + Number(b))))
+      hydro.resize()
+      return
+    } else if (a === 'pick-print') {
+      const active = revision,
+        root = $('root').firstChild
+      if (!running() || !can.print || s.page() !== 'print' || printConfirm) return
+      const reply = JSON.parse(await request('pick'))
+      if (
+        !root?.isConnected ||
+        active !== revision ||
+        s.revoked() ||
+        !running() ||
+        !s.exam().can?.print ||
+        s.busy()
+      )
+        return
+      if (reply.error) throw Error(reply.error)
+      if (!reply.name) return
+      s.previewPrint(reply.text, reply.name)
+    } else if (a === 'move' && running() && s.page() === 'work' && route === 'question') {
+      await s.moveProblem(b)
+    } else if (a === 'found') {
+      if ($('matches'))
+        $('matches').textContent = !$('search')?.value
+          ? ''
+          : b.count
+            ? b.at + ' / ' + b.count + (b.count === 500 ? '+' : '')
+            : '未找到匹配文字'
+      return
+    } else if (['find', 'find-next', 'find-prev'].includes(a))
+      return search(a === 'find-prev' ? -1 : a === 'find-next' ? 1 : 0)
+    else if (a === 'pdf-hit' && s.book()) await s.openBook(s.bookName(), Number(b))
+    else if (a === 'tools' || a === 'search') {
+      if (!$('statementTools')) return
+      $('statementTools').hidden = a === 'tools' && !$('statementTools').hidden
+      if (a === 'search') $('search')?.focus()
+      return
+    } else if (a === 'check-statement' || a === 'translation') {
+      const languages = () =>
+        JSON.stringify(s.question()?.languages.map(({ key, display, ext }) => [key, display, ext]))
+      const languageKey = languages()
+      await s.updateProblem(b || undefined)
+      if (!s.error() && $('readPane') && s.question() && running()) {
+        refreshReader(true)
+        if ($('submission') && languageKey !== languages()) {
+          $('writePane').innerHTML = frame('submission')
+          void sidebar.mount($('submission'), 'submit', true)
+        }
+        if ($('statementTools')) $('statementTools').hidden = false
+        info()
+        return
+      }
+      force = true
+    } else if (a === 'attachment') {
+      await s.file(b)
+      info()
+      return
+    } else if (a === 'native') await s.openBook('')
+    else if (a === 'pdf' && s.bookList().includes(b)) await s.openBook(b)
+    else if (a === 'next' || a === 'prev')
+      await s.openBook(s.bookName(), s.book().index + (a === 'next' ? 1 : -1))
+    else if (a === 'zoom') {
+      s.pdfZoom.set(Math.min(300, Math.max(100, s.pdfZoom() + Number(b))))
+      $('book').firstElementChild.style.width = s.pdfZoom() + '%'
+      return
+    } else if (a === 'messages' || a === 'inbox') {
+      if (!can.desk) return
+      messageMode = a === 'inbox' || !running() ? 'inbox' : 'edit'
+      await s.service('messages')
+    } else if (a === 'compose' && s.page() === 'messages') messageMode = 'edit'
+    else if (a === 'read') await s.read(b)
+    else if (a === 'send-message' && s.page() === 'messages' && running() && can.desk) {
+      await s.ask()
+      if (!s.askText()) messageMode = 'inbox'
+    } else if (a === 'print' && can.print) {
+      printConfirm = false
+      await s.service('print')
+    } else if (a === 'clear-print' && s.page() === 'print') {
+      s.printCode.set('')
+      s.printName.set('')
+    } else if (a === 'cancel-print') {
+      printConfirm = false
+    } else if (a === 'queue-print' && can.print && s.page() === 'print') {
+      if (printConfirm) {
+        printConfirm = false
+        await s.print()
+      } else printConfirm = true
+    } else if (a === 'share' && s.sharing()) s.page.set('share')
+    else if (a === 'capture') {
+      const result = JSON.parse(await request('capture', JSON.stringify({ slot: 'main' })))
+      if (result.error) throw Error(result.error)
+      return
+    } else if (a === 'main-stop') await s.stopShare()
+    else if (a === 'run-now' && running() && !lab.running()) {
+      s.page.set('run')
+      if (s.tests().length) return go('run-all')
+      lab.message.set('本题没有可直接运行的样例，请填写自定义输入。')
+      lab.output.set([])
+    } else if (a === 'practice' || a === 'run') {
+      s.page.set(a)
+      if (!lab.running()) {
+        lab.message.set('')
+        lab.output.set([])
+      }
+    } else if (a === 'pick-demo' && Object.hasOwn(sampleCode, b)) {
+      lab.picked.set(b)
+      lab.sample.set(sampleCode[b])
+    } else if (['trial-submit', 'trial-print', 'trial-result', 'diagnose'].includes(a))
+      return diagnostic.run(a)
+    else if (a === 'copy-example') lab.custom.set(s.tests()[Number(b)].input)
+    else if (a === 'stop') {
+      lab.stop()
+      return
+    } else if (['run-all', 'custom', 'example'].includes(a) && !lab.running()) {
+      const current = s.page()
+      const task =
+        current === 'practice'
+          ? lab.start('赛前自测', lab.sample(), lab.picked(), lab.cases)
+          : s.execute(a === 'custom' ? -2 : a === 'example' ? Number(b) : -1)
+      render()
+      await task
+      if (s.page() !== current) return
+    } else return
+    if (['pdf', 'pdf-hit', 'native', 'next', 'prev'].includes(a) && $('readPane')) {
+      refreshReader()
+      info()
+      return
+    }
+    render()
+  } catch (e) {
+    issue(e.message)
+  }
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('a')) e.preventDefault()
+  const v = e.target.closest('button[data-do]')
+  if (v && !v.disabled) void go(v.dataset.do, v.dataset.arg)
+})
+document.addEventListener('input', ({ target: t }) => {
+  if (t.id === 'address') s.address.set(t.value)
+  if (t.id === 'custom') lab.custom.set(t.value)
+  if (t.id === 'sample') lab.sample.set(t.value)
+  if (t.id === 'search') {
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => {
+      if (t.isConnected) void search()
+    }, 200)
+  }
+})
+document.addEventListener('change', async ({ target: t }) => {
+  if (t.id === 'translate') await go('translation', t.value)
+})
+document.addEventListener('keydown', (e) => {
+  if (e.isComposing) return
+  if (e.target.id === 'search' && e.key === 'Enter') {
+    e.preventDefault()
+    clearTimeout(searchTimer)
+    void search(s.book() || !$('matches').textContent ? 0 : e.shiftKey ? -1 : 1)
+    return
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'f' && $('statementTools')) {
+    e.preventDefault()
+    void go('search')
+    return
+  }
+  if (e.isComposing) return
+  if (e.key === 'Enter' && e.target.id === 'address') {
+    e.preventDefault()
+    void go('connect')
+  }
+  if (
+    (e.metaKey || e.ctrlKey) &&
+    ['PageUp', 'PageDown'].includes(e.key) &&
+    route === 'question' &&
+    s.page() === 'work'
+  ) {
+    e.preventDefault()
+    void s.moveProblem(e.key === 'PageUp' ? -1 : 1)?.then(render)
+  }
+})
+window.addEventListener('cc-nav', (e) => {
+  if (e.detail === 'cc-draining') {
+    if (!s.revoked() && status() !== 'home') {
+      uploadState = '正在上传尾段'
+      if (['exit','summary'].includes(s.page())) render()
+    }
+    return
+  }
+  if (e.detail === 'cc-uploaded' || e.detail === 'cc-incomplete') {
+    if (s.revoked() || status() === 'home') return
+    uploadState = e.detail === 'cc-uploaded' ? '已确认上传' : '上传未确认，请联系工作人员'
+    const leave = waitingExit && e.detail === 'cc-uploaded' && s.page() === 'exit'
+    waitingExit = false
+    if (leave && !s.busy()) return void go('quit')
+    if (['exit','summary'].includes(s.page())) render()
+    s.notice.set(
+      e.detail === 'cc-uploaded'
+        ? '采集已停止，录像队列已处理完毕。'
+        : '采集已停止，部分录像未能确认上传。请联系工作人员。',
+    )
+    info()
+    return
+  }
+  void go(e.detail)
+})
+window.addEventListener('cc-close', () => {
+  if (!s.busy()) {
+    quitting = true
+    void go('leave')
+  }
+})
+window.addEventListener('dragover', (e) => e.preventDefault())
+window.addEventListener('drop', (e) => e.preventDefault())
+let n = 0,
+  stoppedAt = 0
+setInterval(async () => {
+  s.timeNow.set(Date.now())
+  const cutoff = s.atDeadline()
+  const reached = cutoff && stoppedAt !== s.exam().end
+  if (reached) {
+    stoppedAt = s.exam().end
+    // Release devices locally even if Hydro is unreachable. Only its reply can settle submissions.
+    if (s.sharing()) void request('finishCapture').catch(() => {})
+    s.notice.set('倒计时已结束，正在核对比赛时间与提交记录。')
+  } else if (!cutoff) stoppedAt = 0
+  info()
+  if (
+    !reached &&
+    ++n %
+      (status() === 'ended' && !s.pending()
+        ? 30
+        : running() &&
+            !cutoff &&
+            !s.pending() &&
+            !Object.values(s.verdicts()).some((v) => v === '评测中' || v === '已收')
+          ? 12
+          : 3)
+  )
+    return
+  const before = status(),
+    previous = s.latestResults(),
+    recordFrame = $('hydro'),
+    awaiting = s.pending()
+  await s.tick()
+  if (before === 'running' && status() === 'ended') {
+    recordId = ''
+    filters = { number: 1 }
+  }
+  if (
+    !s.busy() &&
+    !s.revoked() &&
+    running() &&
+    s.page() === 'history' &&
+    recordFrame?.isConnected &&
+    recordFrame.dataset.verdicts &&
+    !recordFrame.dataset.dirty &&
+    previous !== s.latestResults()
+  ) {
+    // Compare the lightweight heartbeat results. Never re-download the source on every poll.
+    const old = JSON.parse(recordFrame.dataset.verdicts)
+    if (s.latestResults().some((r) => old[r.rid] && old[r.rid] !== r.code)) render()
+  }
+  if (awaiting && !s.pending() && !s.busy() && $('submission') && !s.revoked()) render()
+  if (s.revoked()) resetPages()
+  const pane = $('hydro')
+  if (pane?.dataset.loaded === 'print') {
+    const queue = queueKey()
+    if (pane.dataset.queue !== queue) {
+      pane.dataset.queue = queue
+      pane.contentWindow.postMessage({ tasks: tasks() }, '*')
+    }
+  }
+  if (
+    pane?.dataset.loaded === 'messages' &&
+    pane.dataset.inbox &&
+    pane.dataset.inbox !== inboxKey() &&
+    !s.busy()
+  )
+    render()
+  if ($('messages') && !$('messages').contains(document.activeElement)) {
+    const html = messages()
+    if ($('messages').innerHTML !== html) $('messages').innerHTML = html
+  }
+  if ($('verdict')) $('verdict').textContent = s.verdicts()[s.label()] || ''
+  if (before === 'waiting' && running()) {
+    route = 'problems'
+    diagnostic.clear()
+  }
+  if (s.revoked()) route = 'question'
+  if (!s.busy() && painted !== paintKey()) render()
+  else info()
+}, 1000)
+render()
+void request('ready')
+  .then((reply) => {
+    const { address, version } = JSON.parse(reply)
+    if (address && $('address') && !$('address').value && !s.address()) {
+      s.address.set(address)
+      $('address').value = address
+    }
+    if (version) void updater.init(version)
+  })
+  .catch(() => {})

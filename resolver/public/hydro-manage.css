@@ -124,6 +124,7 @@
 .xcpcio-control .control-links .button, .xcpcio-control .control-status .button { margin: 0; }
 .xcpcio-control .control-field { display: grid; gap: .25rem; max-width: 100%; }
 .xcpcio-control .control-row:has(.control-preset-picker) { align-items: end; }
+.xcpcio-control #control-preview { line-height: 2.2rem; }
 .xcpcio-control .control-preset-picker { min-width: min(15rem, 100%); }
 .xcpcio-control .control-row:has(.control-preset-picker, .control-preset-name) .button { margin: 0; }
 .xcpcio-control .control-row .control-preset-name { width: min(100%, 18rem); margin: 0; }
@@ -159,11 +160,28 @@
 .theme--dark .xcpcio-control #control-phase .manage-tag--ok { color: #89e1ab; }
 .xcpcio-control .control-heading a, .xcpcio-control .control-links > a:not(.button) { color: #247bb5; }
 .theme--dark .xcpcio-control .control-heading a, .theme--dark .xcpcio-control .control-links > a:not(.button) { color: #90caf9; }
-.xcpcio-control .control-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.25rem), 1fr)); gap: .4rem; }
-.xcpcio-control .control-options .control-check { gap: .55rem; padding: .6rem .5rem; margin: 0; cursor: pointer; line-height: 1.45; }
-.xcpcio-control .control-options .control-check:hover { background: #5f9fd612; }
-.xcpcio-control .control-options .control-check:has(input:checked) { background: #5f9fd61f; }
-.xcpcio-control .control-options input { flex-shrink: 0; accent-color: #247bb5; }
+.xcpcio-control .control-category {
+    display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: .4rem;
+    align-items: baseline; border-top: 1px solid var(--manage-line); padding: .6rem 0;
+}
+.xcpcio-control .control-category > strong { font-size: .9rem; line-height: 1.6; }
+.xcpcio-control .control-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.7rem), 1fr)); gap: .2rem; }
+.xcpcio-control .control-options .checkbox {
+    /* Hydro gives .checkbox a muted color and field margins even in dense groups. */
+    padding: .55rem .25rem; margin: 0 !important; color: inherit !important; overflow-wrap: anywhere;
+}
+.xcpcio-control .control-options .checkbox:is(:hover, :focus-within) { background: #5f9fd612; }
+.xcpcio-control .control-options .checkbox:focus-within { outline: 2px solid #5f9fd6; outline-offset: -2px; }
+.xcpcio-control .control-options .changed { background: #5f9fd61f; }
+.xcpcio-control .control-options .changed span { text-decoration: underline dotted; text-underline-offset: .25em; }
+.xcpcio-control .control-apply { position: sticky; bottom: 0; z-index: 2; background: #fff; }
+.theme--dark .xcpcio-control .control-apply { background: #323334; }
+.xcpcio-control .control-apply .supplementary { line-height: 1.5; }
+.xcpcio-control .control-apply .button { white-space: normal; }
+.xcpcio-control :is(.button, .menu__link):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+@media (max-width: 999px) {
+    .xcpcio-control .control-category { grid-template-columns: minmax(0, 1fr); }
+}
 .xcpcio-control .control-summary { font-size: .9rem; line-height: 1.5; margin-bottom: .6rem; }
 .xcpcio-control .control-summary button { margin: 0; }
 .xcpcio-control .control-stages { gap: .4rem; }
@@ -177,9 +195,15 @@
 @media (max-width: 599px) {
     .xcpcio-control .control-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .xcpcio-control .control-stages .button { width: 100%; }
-    .xcpcio-control .control-options { grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: .875rem; }
+    .xcpcio-control .control-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .xcpcio-control .control-options .checkbox { min-height: 2.75rem; padding-block: .8rem; }
+    .xcpcio-control .control-preset-picker { flex: 1 1 100%; }
+    .xcpcio-control .control-apply { gap: .5rem; }
+    .xcpcio-control .control-apply .button { padding-inline: .7rem; }
+    .xcpcio-control #control-preview { line-height: 1.6; }
 }
 .xcpcio-control #control-savebar { position: sticky; bottom: 0; z-index: 6; box-shadow: 0 -2px 9px #0001; }
+.xcpcio-control #manage-root:has(+ #control-savebar:not([hidden])) .control-apply { position: static; }
 .xcpcio-control #control-savebar .control-row { align-items: center; margin-bottom: 0; padding-block: .75rem; }
 .xcpcio-control #control-savebar :is(.button, .help-text) { margin: 0; }
 .xcpcio-control #control-status { overflow-wrap: anywhere; }

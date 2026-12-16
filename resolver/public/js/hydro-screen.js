@@ -1,6 +1,7 @@
 // Hydro big-screen page. Draws one program item with the ICPC Tools presentation ports from
 // Resolver-Web v1.4.0 (PresentationView) or, for the resolver item, follows a resolver session
 // read-only like Resolver-Web's watch.js. Data comes from the plugin's tokenised data endpoint.
+import { bindCopyCode } from './short-code.js';
 import { PresentationView } from './render/presentation-view.js';
 import { ResolverStage, rendererControls } from './render/renderer.js';
 import { HydroScreenExtras } from './hydro-screen-extras.js';
@@ -18,6 +19,7 @@ let identifyUntil = 0;
 let reloadAt = 0;
 const pairPanel = document.getElementById('screen-pair');
 const identify = document.getElementById('screen-identify');
+const showCode = pairPanel && bindCopyCode(document.getElementById('screen-code'), document.getElementById('screen-copy'), document.getElementById('screen-copied'));
 
 let state = null;          // last presentation payload
 let offset = 0;            // server clock minus local clock
@@ -163,7 +165,7 @@ async function requestPair() {
     releaseProgram(); type = null;
     identify.hidden = true; pairPanel.hidden = false;
     document.body.dataset.program = 'pair'; document.title = '大屏配对';
-    document.getElementById('screen-code').textContent = data.code;
+    if (document.getElementById('screen-code').textContent !== data.code) showCode(data.code);
     document.getElementById('screen-site').textContent = location.host;
     status(''); failures = 0;
     return false;

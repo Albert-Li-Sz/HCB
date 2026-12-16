@@ -31,7 +31,7 @@ module.exports = async function checkVenue(host, base, sid, out) {
                     '</div></body></html>',
             }),
         );
-        for (const file of ['hcb-venue.css', 'js/hcb-venue.js'])
+        for (const file of ['hcb-venue.css', 'js/hcb-venue.js', 'js/short-code.js'])
             await page.route(host + '/assets/' + file, (r) =>
                 r.fulfill({ path: path.join(__dirname, '../resolver/public', file) }),
             );

@@ -1,0 +1,512 @@
+import {
+  cleanup,
+  Picker,
+  Clipboard,
+  View,
+  Text,
+  Image,
+  signal,
+  computed,
+  mount,
+  WebView,
+  type WebViewRef,
+} from 'nsh'
+import { Application, currentWindow } from 'nsh/desktop'
+import { Contest } from 'hcb/contest'
+import { menu, type SessionSummary } from './src/navigation'
+import { guardFor, originOf, panelNames, type Panel } from './src/internal'
+import logo from './src/brand.png'
+import { updates } from './src/updates'
+import html from './src/shell.generated'
+
+const actions = new Set([
+  'connect',
+  'urgent',
+  'status',
+  'enter',
+  'page',
+  'problem',
+  'file',
+  'pdfPage',
+  'pdfSearch',
+  'submit',
+  'receipt',
+  'history',
+  'exit',
+  'messages',
+  'read',
+  'ask',
+  'print',
+  'printStatus',
+  'capture',
+  'board',
+  'closeCapture',
+  'run',
+  'stop',
+  'theme',
+  'tools',
+  'ping',
+  'check',
+  'trial',
+  'trialConfig',
+  'trialPrint',
+  'trialResult',
+])
+function App() {
+  const updater = updates((op, arg) => Contest.request(op, arg))
+  let connecting = false
+  const seal = crypto.randomUUID()
+  const win = currentWindow()
+  let captureFrame: WebViewRef | undefined
+  const finishing = signal(false)
+  let releaseTimer: ReturnType<typeof setTimeout> | undefined
+  let frame: WebViewRef | undefined,
+    base = '',
+    ready = false
+  let serial = 0,
+    loadingBoard = false
+  const panel = signal<Panel | null>(null)
+  const code = signal(''),
+    extra = signal(''),
+    camera = signal(''),
+    failure = signal('')
+  const hide = () => {
+    panel.set(null)
+    extra.set('')
+    failure.set('')
+    serial++
+  }
+  const closeCapture = () => {
+    clearTimeout(releaseTimer)
+    finishing.set(false)
+    captureFrame = undefined
+    camera.set('')
+    if (panel() === 'capture') hide()
+  }
+  const finishCapture = () => {
+    if (finishing()) return
+    if (!captureFrame || !camera() || !exam().sharing?.recording) return closeCapture()
+    finishing.set(true)
+    frame?.postMessage(JSON.stringify({ seal, action: 'cc-draining' }))
+    if (panel() === 'capture') hide()
+    captureFrame.postMessage('cc-finish')
+    releaseTimer = setTimeout(() => {
+      closeCapture()
+      frame?.postMessage(JSON.stringify({ seal, action: 'cc-incomplete' }))
+    }, 88000)
+  }
+  const show = (kind: Panel, url: string) => {
+    failure.set('')
+    if (kind === 'capture') camera.set(url)
+    else extra.set(url)
+    panel.set(kind)
+  }
+  const fail = () => failure.set('这个页面暂时无法打开，请返回后重新尝试。')
+  const selectedItem = () => (panel() === 'board' ? 'board' : panel() === 'capture' ? 'share' : selected())
+  const exam = signal<SessionSummary>({}),
+    selected = signal(''),
+    clock = signal(''),
+    locked = signal(false),
+    revoked = signal(false)
+  const items = computed(() => (revoked() ? [] : menu(exam())))
+  const command = (action: string) => {
+    if (locked() || !items().some((i) => i[0] === action)) return
+    if (panel() === 'board' && action === 'board') return
+    hide()
+    if (action === 'share' && camera()) {
+      panel.set('capture')
+      return
+    }
+    frame?.postMessage(JSON.stringify({ seal, action }))
+  }
+  const source = html.replace('@SEAL@', seal)
+  win.set({ closeOnPress: false })
+  const close = () => {
+    hide()
+    if (!ready && !base) return Application.quit()
+    frame?.postMessage(JSON.stringify({ seal, close: true }))
+  }
+  cleanup(win.on('closePress', close))
+  cleanup(Application.on('quitRequest', close))
+  async function handle(data: string) {
+    let id = 0
+    let result = ''
+    try {
+      const packet = JSON.parse(data)
+      if (packet.seal !== seal || !Number.isSafeInteger(packet.id) || typeof packet.arg !== 'string') return
+      id = packet.id
+      const { action, arg } = packet
+      if (action === 'ready') {
+        ready = true
+        result = await Contest.request('home', '{}')
+      } else if (action === 'update' && !base && !exam().stage && !connecting && !locked()) {
+        const { op, version } = JSON.parse(arg)
+        result = JSON.stringify(await updater.run(op, version))
+      } else if (action === 'toolbar') {
+        const v = JSON.parse(arg)
+        selected.set(v.current)
+        clock.set(v.clock)
+        locked.set(!!v.locked)
+        result = '{}'
+      } else if (action === 'copy' && exam().stage === 'pending') {
+        await Clipboard.writeText(JSON.parse(arg).value)
+        result = '{}'
+      } else if (action === 'quit' && !base) {
+        Application.quit()
+        return
+      } else if (
+        action === 'copyRecord' &&
+        !panel() &&
+        selected() === 'history' &&
+        !revoked() &&
+        (exam().stage === 'running' || exam().stage === 'ended')
+      ) {
+        const value = JSON.parse(arg).value
+        if (typeof value !== 'string' || !value || value.length > 8 * 1024 * 1024) throw Error()
+        await Clipboard.writeText(value)
+        result = '{}'
+      } else if (
+        action === 'pick' &&
+        !panel() &&
+        selected() === 'print' &&
+        exam().can?.print &&
+        exam().stage === 'running' &&
+        !revoked()
+      ) {
+        const stamp = serial
+        const picked = (await Picker.pickFiles({ maxSize: 1048576 }))[0]
+        if (!picked || stamp !== serial || revoked() || selected() !== 'print' || !exam().can?.print)
+          result = '{}'
+        else if (!picked.file) result = JSON.stringify({ error: '请选择不超过 1 MiB 的文本文件' })
+        else result = JSON.stringify({ name: picked.name, text: await picked.file.text() })
+      } else if (action === 'finishCapture') {
+        finishCapture()
+        result = '{}'
+      } else if (action === 'approval' && base && exam().stage === 'pending') {
+        show('approval', base + '/cc?embedded=1')
+        result = '{}'
+      } else if (action === 'board' || action === 'capture') {
+        const board = action === 'board'
+        if (!base || revoked() || (board ? !items().some((i) => i[0] === 'board') : !exam().sharing))
+          throw Error()
+        if (!board && camera()) {
+          panel.set('capture')
+          result = '{}'
+        } else if (loadingBoard) {
+          result = '{}'
+        } else {
+          const stamp = serial
+          loadingBoard = true
+          try {
+            const data = JSON.parse(await Contest.request(action, board ? '{}' : '{"slot":"main"}'))
+            const prefix = base + (board ? '/cc-board?connect=1#' : '/cc-camera#')
+            if (data.error) result = JSON.stringify({ error: data.error })
+            else if (stamp !== serial) result = '{}'
+            else {
+              if (!data.url?.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(data.url.slice(prefix.length)))
+                throw Error()
+              show(board ? 'board' : 'capture', data.url)
+              result = '{}'
+            }
+          } finally {
+            loadingBoard = false
+          }
+        }
+      } else if (actions.has(action)) {
+        if (action === 'connect' && (connecting || updater.applying())) throw Error()
+        // Last line of defence if the native deadline wins a race with the exit dialog.
+        if (action === 'exit' && finishing()) {
+          frame?.postMessage(JSON.stringify({ seal, action: 'cc-draining' }))
+          frame?.postMessage(JSON.stringify({ seal, id, result: '{"deferred":true}' }))
+          return
+        }
+        if (action === 'exit' || action === 'connect') {
+          hide()
+          closeCapture()
+          base = ''
+          code.set('')
+          exam.set({})
+          revoked.set(false)
+        }
+        if (action === 'closeCapture') closeCapture()
+        const current = base
+        if (action === 'connect') connecting = true
+        try {
+          result = await Contest.request(action, arg)
+        } finally {
+          if (action === 'connect') connecting = false
+        }
+        if (action === 'connect') {
+          const c = JSON.parse(result)
+          base = c.base || ''
+          code.set(c.code || '')
+          if (base) exam.set({ stage: 'pending' })
+        }
+        if (current === base && base && (action === 'status' || action === 'enter')) {
+          const e = JSON.parse(result)
+          if (e.stage) {
+            if (e.stage === 'ended' && camera()) finishCapture()
+            exam.set(e)
+            if (e.stage !== 'pending') {
+              code.set('')
+              if (panel() === 'approval') hide()
+            }
+            if (!e.sharing && !(e.stage === 'ended' && finishing())) closeCapture()
+            else if (action === 'enter' && camera() && (e.stage === 'waiting' || e.stage === 'running')) {
+              captureFrame?.postMessage('cc-activate')
+            }
+            if (panel() === 'board' && !e.can?.board) hide()
+          }
+          if (action === 'status' && e.status === 403) {
+            revoked.set(true)
+            hide()
+            closeCapture()
+          }
+        }
+      } else throw Error('未开放的操作')
+    } catch {
+      result = JSON.stringify({ error: '本机操作未完成，请检查连接或文件权限' })
+    }
+    frame?.postMessage(JSON.stringify({ seal, id, result }))
+  }
+  const sharingLabel = computed(() => {
+    const p = exam().sharing
+    if (finishing()) return '已停采 · 录像上传中'
+    if (!p || !camera()) return ''
+    if (p.health?.recordIssue) return '录像异常 · 检查共享'
+    if (exam().mediaIssue || p.blocked) return '检查共享'
+    if (!p.ready) return exam().stage === 'confirm' ? '设备授权' : '正在连接'
+    const sources = ['屏幕', p.webcamOn && '摄像头', p.audioOn && '麦克风'].filter(Boolean).join(' + ')
+    const mode = exam().stage === 'confirm' ? '预览' : p.health?.recording ? '● 录像中' : '共享'
+    return mode + ' · ' + sources
+  })
+  const active = () => ['running', 'waiting', 'ended'].includes(exam().stage || '')
+  return (
+    <View style={{ flex: 1, backgroundColor: '#f4f5f7' }}>
+      <View
+        style={{
+          height: 51,
+          backgroundColor: '#fff',
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          paddingHorizontal: 16,
+          borderBottomWidth: 1,
+          borderColor: '#dae2e8',
+        }}
+      >
+        <Image src={logo} style={{ width: 27, height: 27 }} />
+        <Text style={{ fontSize: 16, fontWeight: 650, color: '#263442' }}>HCB CC</Text>
+        <Text style={{ flex: 1, fontSize: 13, color: '#56687a', numberOfLines: 1, textOverflow: 'ellipsis' }}>
+          {[exam().title, exam().team, exam().seat].filter(Boolean).join('   /   ') || 'Contest Center'}
+        </Text>
+        <If when={!!sharingLabel()}>
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={sharingLabel()}
+            onPress={() => {
+              if (!locked() && !finishing()) {
+                hide()
+                panel.set('capture')
+              }
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: exam().sharing?.ready && !exam().mediaIssue ? '#15714d' : '#a75210',
+              }}
+            >
+              {sharingLabel()}
+            </Text>
+          </View>
+        </If>
+        <Text style={{ fontSize: 15, fontWeight: 650, color: '#1566aa' }}>{clock()}</Text>
+        <If when={active()}>
+          <View
+            role="button"
+            focusable
+            testID="leave"
+            accessibilityLabel="离场"
+            class="hover:bg-muted"
+            style={{ padding: 8 }}
+            onPress={() => {
+              hide()
+              frame?.postMessage(JSON.stringify({ seal, action: 'leave' }))
+            }}
+          >
+            <Text style={{ fontSize: 13, color: '#374557' }}>离场</Text>
+          </View>
+        </If>
+      </View>
+      <View style={{ flex: 1, minHeight: 0, flexDirection: 'row' }}>
+        <If when={items().length > 0}>
+          <View
+            style={{
+              width: 107,
+              backgroundColor: '#fff',
+              borderRightWidth: 1,
+              borderColor: '#dae2e8',
+              padding: 7,
+              gap: 3,
+            }}
+          >
+            <Each of={items()} key={(i) => i[0]}>
+              {(item) => (
+                <View
+                  role="button"
+                  testID={item()[0]}
+                  focusable
+                  accessibilityLabel={item()[1]}
+                  accessibilityState={{ disabled: locked() }}
+                  class="hover:bg-muted focus-visible:ring-2"
+                  onPress={() => command(item()[0])}
+                  style={{
+                    paddingHorizontal: 10,
+                    height: 40,
+                    justifyContent: 'center',
+                    borderRadius: 5,
+                    opacity: locked() ? 0.6 : 1,
+                    backgroundColor: selectedItem() === item()[0] ? '#e2f1fc' : '#fff',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 550,
+                      color: selectedItem() === item()[0] ? '#0865a9' : '#304355',
+                    }}
+                  >
+                    {item()[1]}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <If when={!!panel()}>
+            <View
+              style={{
+                height: 46,
+                gap: 14,
+                paddingHorizontal: 14,
+                backgroundColor: '#fff',
+                borderBottomWidth: 1,
+                borderColor: '#dae2e8',
+                alignItems: 'center',
+                flexDirection: 'row',
+              }}
+            >
+              <View
+                testID="back-panel"
+                role="button"
+                focusable
+                accessibilityLabel="返回"
+                onPress={() => {
+                  const sharing = panel() === 'capture'
+                  hide()
+                  if (sharing) frame?.postMessage(JSON.stringify({ seal, action: 'refresh' }))
+                }}
+                class="hover:bg-muted"
+                style={{ padding: 7 }}
+              >
+                <Text style={{ color: '#176eb0', fontSize: 14, fontWeight: 600 }}>‹ 返回</Text>
+              </View>
+              <Text style={{ color: '#263442', fontSize: 14, fontWeight: 600 }}>
+                {panelNames[panel() || 'board']}
+              </Text>
+              <If when={panel() === 'approval'}>
+                <Text style={{ fontSize: 15, color: '#1166a7' }}>授权码　{code()}</Text>
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel="复制授权码"
+                  onPress={() => void Clipboard.writeText(code())}
+                >
+                  <Text style={{ fontSize: 13, color: '#176eb0' }}>复制授权码</Text>
+                </View>
+              </If>
+              <Text
+                style={{
+                  color: '#627082',
+                  fontSize: 12,
+                  flex: 1,
+                  numberOfLines: 1,
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {originOf(base)}
+              </Text>
+            </View>
+          </If>
+          <View style={{ flex: 1, display: panel() ? 'none' : 'flex' }}>
+            <WebView
+              testID="hydro"
+              incognito
+              zoomable
+              html={source}
+              style={{ flex: 1 }}
+              ref={(v) => {
+                frame = v
+              }}
+              onMessage={(e) => void handle(e.data)}
+            />
+          </View>
+          <If when={!!failure()}>
+            <Text style={{ fontSize: 15, color: '#ad3525', padding: 30 }}>{failure()}</Text>
+          </If>
+          <If when={!!extra() && !failure()}>
+            <WebView
+              testID="contest-panel"
+              incognito
+              zoomable
+              allowOrigin={originOf(extra())}
+              src={extra()}
+              injectedJavaScriptBeforeContentLoaded={guardFor(base, panel() || 'board')}
+              onError={fail}
+              onMessage={(e) => {
+                if (e.data === 'blocked') fail()
+              }}
+              style={{ flex: 1 }}
+            />
+          </If>
+          <If when={!!camera()}>
+            <WebView
+              testID="contest-capture"
+              ref={(v) => {
+                captureFrame = v
+              }}
+              incognito
+              allowOrigin={originOf(camera())}
+              src={camera()}
+              injectedJavaScriptBeforeContentLoaded={guardFor(base, 'capture')}
+              onError={() => {
+                if (panel() === 'capture') fail()
+                captureFrame = undefined
+                camera.set('')
+              }}
+              onMessage={(e) => {
+                if (e.data === 'cc-finishing') {
+                  finishCapture()
+                } else if (e.data === 'cc-uploaded' || e.data === 'cc-incomplete') {
+                  closeCapture()
+                  frame?.postMessage(JSON.stringify({ seal, action: e.data }))
+                } else if (camera() && (e.data === 'cc-preview-ready' || (e.data === 'cc-media-change' && active()))) {
+                  frame?.postMessage(JSON.stringify({ seal, action: 'media-change' }))
+                } else if (e.data === 'blocked' || e.data === 'capture-stopped') {
+                  closeCapture()
+                  frame?.postMessage(JSON.stringify({ seal, action: 'refresh' }))
+                }
+              }}
+              style={{ flex: 1, display: panel() === 'capture' ? 'flex' : 'none' }}
+            />
+          </If>
+        </View>
+      </View>
+    </View>
+  )
+}
+mount(App)

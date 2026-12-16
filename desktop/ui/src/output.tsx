@@ -1,4 +1,5 @@
-import { cleanup, Clipboard, computed, effect, signal, Text, View, WebView } from 'nsh'
+import { copyText } from './clipboard'
+import { cleanup, computed, effect, signal, Text, View, WebView } from 'nsh'
 import { configurable, Highlights, Materials, TeamMixer, WidgetSettings } from './director'
 import { guard, layoutKey, screenNumber } from './display'
 import { linux } from './linux'
@@ -550,11 +551,7 @@ export function Broadcast(props: Props) {
             label="复制浏览器源"
             primary
             disabled={!src()}
-            press={() =>
-              void Clipboard.writeText(src())
-                .then(() => s.say('已复制浏览器源'))
-                .catch(() => s.say('复制失败'))
-            }
+            press={() => void copyText(src(), s.say, '已复制浏览器源', '复制失败，请检查剪贴板权限')}
           />
         </Head>
         <Table items={rows(v().overlays)} empty="还没有连接的 OBS 画面">

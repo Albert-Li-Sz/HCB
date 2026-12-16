@@ -88,9 +88,10 @@ export function nsh(...args) {
 }
 export function invokeNsh(args, opts) {
   cli ??= setup()
-  const rust = dirs(path.join(ui, '.nsh', 'rust'))
+  const project = opts?.cwd || ui
+  const rust = dirs(path.join(project, '.nsh', 'rust'))
   if (!existsSync(path.join(rust, 'Cargo.lock')))
-    copyFileSync(path.join(ui, 'Cargo.lock'), path.join(rust, 'Cargo.lock'))
+    copyFileSync(path.join(project, 'Cargo.lock'), path.join(rust, 'Cargo.lock'))
   process.env.CARGO_BUILD_JOBS ??= '4'
   process.env.CARGO_PROFILE_DEV_DEBUG ??= '0'
   process.env.CARGO_PROFILE_RUNNER_LTO ??= 'off'

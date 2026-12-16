@@ -1,6 +1,8 @@
 import { currentMachine, ownsMachine, isAgentWindow } from '../venue-routes';
 import { isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
+import { ccCamera } from '../cc-camera';
+import { entryOf } from '../contest-entry';
 /**
  * 画面采集 in Hydro: the management page, the capture page each contestant computer opens, and
  * the websockets that carry the WebRTC handshake (lib/live/capture.ts) for devices and viewers.
@@ -217,6 +219,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         await history.write(tdoc, uid, '直播与录制', reason, update.previous, update.settings);
         const previous = effective(update.previous, tdoc);
         const settings = effective(update.settings, tdoc);
+        if (entryOf(tdoc).mode === 'cc') await cc.reconcile(tdoc, settings);
         const now = Date.now();
         if (!settings.enabled) {
             for (const doc of await devices.find({ contestKey }).project({ _id: 1 }).toArray()) relay.kickDevice(doc._id, '本场比赛已停用画面采集，重新启用后会自动连接', 4005, contestKey);
@@ -503,7 +506,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             if (this.closed) { await this.cleanup(); return; }
             relay.attachDevice(doc._id, this.endpoint);
             relay.devicesChanged(contestKey);
-            this.send({ type: 'config', name: doc.name, seat: doc.seat, ...captureProfile(settings), viaRelay: relayEnabled(), stunPort, serverTime: Date.now(), beginAt: +tdoc.beginAt, endAt: +tdoc.endAt, deviceId: doc._id, teamUid: this.recordingTeam });
+            this.send({ type: 'config', name: doc.name, seat: doc.seat, ...captureProfile(settings),
+                viaRelay: relayEnabled(), stunPort, serverTime: Date.now(), beginAt: +tdoc.beginAt, endAt: +tdoc.endAt, deviceId: doc._id, teamUid: this.recordingTeam });
             if (this.recordingTeam !== null) await recording.resume(tdoc, doc, this.recordingTeam, settings);
             if (this.closed) { await this.cleanup(); return; }
             // An incoming socket event also works while the browser throttles background timers.
@@ -713,7 +717,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         const tdoc = (handler.response?.body as { tdoc?: Tdoc } | undefined)?.tdoc;
         // 选手视角 (lib/perspective.ts): a manager looking through a team's eyes is not that team.
         if ((handler as { xcpcioPerspective?: unknown }).xcpcioPerspective) return;
-        if (!tdoc || tdoc.rule !== 'acm' || !tdoc.docId || !featureEnabled(tdoc, 'capture') || !handler.user?._id || handler.user._id <= 1 || !handler.UiContext) return;
+        if (!tdoc || tdoc.rule !== 'acm' || !tdoc.docId || entryOf(tdoc).mode === 'cc' || !featureEnabled(tdoc, 'capture') || !handler.user?._id || handler.user._id <= 1 || !handler.UiContext) return;
         if (handler.response.template === 'xcpcio_live_capture_device.html' || Date.now() >= new Date(tdoc.endAt).getTime()) return;
         // Contest staff manage capture; they are not asked to capture themselves.
         if (handler.user.own(tdoc) || handler.user.hasPerm(PERM.PERM_EDIT_CONTEST)) return;
@@ -741,7 +745,33 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         } catch { /* the contest page works without the prompt */ }
     });
 
-    const recording = applyRecording(ctx, { ...helpers, loadSettings, devices, teamSeats, participantDevice, contestantContext,
+    const cc = ccCamera(ctx, {
+        ...helpers, loadSettings, lookup: id => devices.findOne({ _id: id }),
+        kick: (key, id) => relay.kickDevice(id, '本机共享授权已结束', 4004, key),
+        device: participantDevice,
+    });
+    class CCConnection extends DeviceConnectionHandler {
+        noCheckPermView = true;
+        token = '';
+        @param('tid', Types.ObjectId)
+        @param('channel', Types.String)
+        async prepare(_domainId: string, tid: ObjectId, channel: string) {
+            const t = await ContestModel.get(this.domain._id, tid);
+            if (!t) throw new CaptureError('未找到比赛', 404);
+            const { doc, team } = await cc.resolve(t, channel);
+            this.token = channel;
+            await this.start(t, doc, team);
+        }
+        async stillValid(doc: CaptureDevice | null) {
+            if (!doc || !this.recordingContest) return false;
+            const t = await ContestModel.get(this.recordingContest.domainId, this.recordingContest.docId);
+            if (!t) return false;
+            try { return (await cc.resolve(t, this.token)).doc._id === doc._id; }
+            catch { return false; }
+        }
+    }
+    ctx.Connection('hcb_cc_camera_connection', '/contest/:tid/cc-camera/:channel/ws', CCConnection);
+    const recording = applyRecording(ctx, { ...helpers, loadSettings, devices, teamSeats, participantDevice, contestantContext, cc,
         send: (id, message) => relay.toDevice(id, message) });
 
     // ---------------------------------------------------------------- Viewers
@@ -845,7 +875,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     }
 
     return {
-        mediasFor,
+        cc, mediasFor,
         directorStatus,
         settings: { get: (tdoc: Tdoc) => rawSettings(helpers.key(tdoc)), save: saveSettings },
         /** The contest's capture links (lib/links.ts): one per device. */

@@ -1,0 +1,26 @@
+{
+  "name": "HCB CC",
+  "id": "org.hcb.contest-center",
+  "version": "0.6.0-rc.1",
+  "build": 3,
+  "rust": ".",
+  "singleInstance": true,
+  "capabilities": {
+    "webview": { "hosts": [], "runtimeOrigin": true, "media": ["camera", "microphone"] },
+    "application": true, "windows": true, "clipboard": true, "picker": true
+  },
+  "updater": {
+    "github": "Albert-Li-Sz/HCB",
+    "channels": {
+      "stable": "https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/.github/cc-updates/stable/latest.json",
+      "preview": "https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/.github/cc-updates/preview/latest.json"
+    },
+    "publicKey": "hHLB7NDoh1rJMboXEuer7/k3FZGqqOnENFtxwWEN4HE="
+  },
+  "window": {
+    "defaultSize": { "width": 1230, "height": 798 },
+    "minSize": { "width": 840, "height": 590 },
+    "restoreBounds": true
+  },
+  "dependencies": { "nsh-icon": "0.2.4", "nsh-icon-lucide": "0.2.4" }
+}

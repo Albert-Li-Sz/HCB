@@ -1,4 +1,5 @@
 import { featureState, namedPreset, parseProfile, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
+import { entryOf, nextEntry } from '../lib/contest-entry';
 import { changesBetween, checkRevision, contestFields, editReason, revisions } from '../lib/contest-ops';
 import { timeZone } from '../lib/time-zone';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -26,8 +27,10 @@ export function createControlPreview(env: Environment, version: string, demo: ()
     const entries: object[] = [];
     const custom: NamedPreset[] = [];
     let profile: ProfileDocument | undefined;
+    let participation = entryOf(null);
     let nextId = 1;
     const values = () => ({
+        participation,
         board: board.get(), balloons: modules.balloons.get(), capture: modules.capture.get(), print: { allowPrint },
         reactions: { publicEnabled: !!reactions?.summary().publicEnabled }, unlock: { unlocked },
         features: { kind: profile?.kind || 'legacy', ...profile?.features },
@@ -46,7 +49,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         const balloons = modules.balloons.get(), capture = modules.capture.get();
         const contest = times(phase);
         return {
-            services: featureState(profile, custom, true),
+            services: featureState(profile, custom, true), participation,
             fields: contestFields, canVerdict: true, systemAdmin: true,
             versions: Object.fromEntries(Object.entries(values()).map(([key, value]) => [key, revisions(value)])),
             contest: { title: demo().contest.contest_name, ...contest, phase: contestPhase(contest, Date.now()), allowPrint },
@@ -110,7 +113,9 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             const before = structuredClone(values());
             const modulesChanged = (operation === 'preset' ? ['board', 'balloons'] : operation === 'features' ? ['balloons', 'print', 'features'] : [operation]) as (keyof typeof before)[];
             for (const key of modulesChanged) if (before[key]) checkRevision(before[key], (_versions as Record<string, unknown>)?.[key]);
-            if (operation === 'features') {
+            if (operation === 'participation') {
+                participation = nextEntry({ hcbEntry: participation }, payload);
+            } else if (operation === 'features') {
                 if (payload.revision !== (profile?.revision ?? 0)) throw new Error('功能已变化，请刷新');
                 const proposed = parseProfile(payload);
                 modules.balloons.save({ enabled: proposed.features.balloons });

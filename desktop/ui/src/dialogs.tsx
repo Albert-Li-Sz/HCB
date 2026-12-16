@@ -1,6 +1,7 @@
+import { copyText } from './clipboard'
 import { currentWindow } from 'nsh/desktop'
 import { linux } from './linux'
-import { Clipboard, computed, openUrl, Scroll, keymap, platform, signal, Text, View } from 'nsh'
+import { computed, openUrl, Scroll, keymap, platform, signal, Text, View } from 'nsh'
 import { Dialog, Input } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import {
@@ -140,13 +141,10 @@ function Palette(props: { s: Store }) {
 function Details(props: { s: Store }) {
   const s = props.s
   const job = computed(() => s.view().jobs.find((j) => j.id === s.target()))
-  const copy = () =>
-    void Clipboard.writeText(s.target())
-      .then(() => {
-        s.open('')
-        s.say('已复制任务编号')
-      })
-      .catch(() => s.say('无法写入剪贴板'))
+  const copy = async () => {
+    const target = s.target()
+    if (await copyText(target, s.say, '已复制任务编号') && s.target() === target) s.open('')
+  }
   return (
     <View style={{ gap: 12 }}>
       <If when={!job()}>

@@ -1,4 +1,5 @@
 import { applyVenue } from './lib/venue-routes';
+import { applyContestCenter } from './lib/cc-routes';
 // Derived from hydro-dev/Hydro/packages/scoreboard-xcpcio (AGPL-3.0-or-later).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -278,7 +279,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     };
     const archiveData: typeof loadData = (tdoc, realtime, identity, results, settings) =>
         loadData(tdoc, realtime, identity, results, settings, 'archive');
-    const respond = async (handler: Handler, tdoc: Tdoc, realtime: boolean, json: boolean, view: 'member' | 'audience' | 'public' = 'member', saved?: BoardSettings) => {
+    const respond = async (handler: Handler, tdoc: Tdoc, realtime: boolean, json: boolean, view: 'member' | 'audience' | 'public' | 'contestant' = 'member', saved?: BoardSettings) => {
         if (!enabled(tdoc, 'board')) throw new NotFoundError('本场比赛未启用 XCPCIO 榜单');
         // Hydro's scoreboard route also calls its path parameter "view"; read the query itself.
         const perspective = new URLSearchParams(handler.request.querystring).get('view');
@@ -303,7 +304,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
         if (realtime && !handler.user.own(tdoc)) handler.checkPerm(PERM.PERM_VIEW_CONTEST_HIDDEN_SCOREBOARD);
         handler.response.addHeader('Cache-Control', 'no-store');
         // Same rule as Hydro's native board, plus the per-contest opt-in for everyone else.
-        const identity = settings.showIdentity || (!publicView && handler.user.hasPerm(PERM.PERM_VIEW_USER_PRIVATE_INFO));
+        const identity = settings.showIdentity || (view !== 'contestant' && !publicView && handler.user.hasPerm(PERM.PERM_VIEW_USER_PRIVATE_INFO));
         const ended = ContestModel.isDone(tdoc);
         const frozen = ContestModel.isLocked(tdoc) && !realtime;
         const board = async () => {
@@ -324,6 +325,16 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
                 publicCache.set(key, entry);
             }
             handler.response.body = await entry.body;
+            return;
+        }
+        if (view === 'contestant') {
+            const base = contestBase(tdoc);
+            handler.response.template = 'xcpcio_plus_board.html';
+            handler.response.body = {
+                ccBoard: true, title: tdoc.title, tdoc: { title: tdoc.title }, hideSubmissions: true,
+                runtimeJson: toScriptJson({ dataSource: `${base}/cc-board?json=true#allInOne=true`, refreshInterval: config.refreshInterval }),
+                assetBase: manifest.base, js: manifest.js, css: manifest.css,
+            };
             return;
         }
         const owner = handler.user.own(tdoc);
@@ -510,7 +521,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     applyResolver(ctx, { links, loadSettings, loadData: archiveData, qualification, sessionDays: config.resolverSessionDays ?? 0 });
     const history = contestHistory(ctx);
     applyDesktop(ctx);
-    applyVenue(ctx);
+    const ccVenue = applyVenue(ctx);
     const monitor = applyMonitor(ctx);
     // 气球配送: its balloons feed the 气球配送图 screen, its tickets the print servers' receipt printers.
     // Links that work without a Hydro login register here, so they can be revoked after the contest.
@@ -539,6 +550,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const live = config.live !== false
         ? applyLive(ctx, { loadSettings, loadData: (tdoc, identity) => loadData(tdoc, false, identity, 'live'), capture: config.liveCapture !== false, publicVideos: reactions?.publicVideos, staffReplay: reactions?.staffReplay, captureStunPort: config.liveCaptureStunPort ?? 3478, links })
         : null;
+    applyContestCenter(ctx, ccVenue.bind, jury.load, (h, t, json) => respond(h, t, false, json, 'contestant'), live?.cc);
     applyClarificationDesk(ctx, { links, liveTicker: live?.announceOnTicker });
     const inspect = async (tdoc: Tdoc) => {
         const [data, state] = await Promise.all([loadData(tdoc, true, false, true), jury.load(tdoc)]);

@@ -17,13 +17,26 @@ SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
-DisableDirPage=yes
+DisableDirPage=no
+UsePreviousAppDir=yes
+AlwaysShowDirOnReadyPage=yes
 CloseApplications=no
 RestartApplications=no
 
 [Messages]
 WelcomeLabel1=安装 [name]
 WelcomeLabel2=向导将为当前用户安装工作台与打印服务。%n%n升级前请先暂停接单，处理未回报与待核对任务，再选择「停止后台并退出」。已保存的配对与打印记录会保留。
+WizardSelectDir=选择安装位置
+SelectDirDesc=将 [name] 安装到哪里？
+SelectDirLabel3=[name] 将安装到以下文件夹。
+SelectDirBrowseLabel=可直接输入路径或点击「浏览」选择当前用户有写入权限的文件夹。升级时建议保留原目录。
+ButtonWizardBrowse=浏览(&R)…
+BrowseDialogTitle=选择安装文件夹
+BrowseDialogLabel=请选择文件夹，然后点击「确定」。
+ButtonNewFolder=新建文件夹(&M)
+ButtonOK=确定
+DiskSpaceMBLabel=至少需要 [mb] MB 可用磁盘空间。
+ReadyMemoDir=安装位置
 ReadyLabel1=即将为当前用户安装 [name]。
 FinishedLabel=安装完成。打开工作台即可配对或进入演练。
 ButtonNext=下一步(&N) >

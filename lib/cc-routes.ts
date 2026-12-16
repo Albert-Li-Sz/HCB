@@ -1,0 +1,659 @@
+import { enabled } from './contest-features';
+import * as Hydro from 'hydrooj';
+import {
+    ContestModel, DocumentModel, Handler, ObjectId, PERM, PRIV, ProblemModel, RecordModel, SettingModel, SystemModel, UserModel,
+    type Context, type Tdoc,
+} from 'hydrooj';
+import type { ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
+import { entryOf, entryStage, objectIdPattern, submissionKey } from './contest-entry';
+import { ccPath, guardContestEntries, lockEntry } from './cc-guard';
+import { desktopCode, desktopSecret, desktopId, requestTime, isSecret } from './desktop-access';
+import { type JuryState, heldProblems } from './jury';
+import { normalizeIp } from './onsite';
+import { resolverCodeBase } from './resolver-data';
+import { alphabeticId, describeLanguage, labelOf, parseSubmit, problemByLabel, statusOf, SubmitError } from './submit';
+import { currentMachine, type applyVenue } from './venue-routes';
+import { autoAccount, emptyVenue, loginPolicy, venueKey } from './workstations';
+import { loginVenue } from './agent-session';
+import { ccPages, textLanguages } from './cc-pages';
+import { attachment, ccServices } from './cc-services';
+import type { CCCamera } from './cc-camera';
+import pkg from '../package.json';
+
+export interface CheckResult { at: number; latency: number; replies: number; tools: string[]; missing: string[] }
+export interface Review { at: number; by: number; text: string; done: boolean }
+interface Grant {
+    client?: string; build?: string; help?: number; gaps?: { from: number; to?: number; issue: string }[];
+    ref?: string; check?: CheckResult; trial?: string; trialResult?: string; testPrint?: number; replacement?: number;
+    signal?: string; changed?: number; review?: Review;
+    media?: string; gap?: { from: number; to?: number; issue: string };
+    _id: string; domain: string; tid: string; ip: string; version: number; expires: Date;
+    boardTicket?: string; boardUntil?: Date;
+    lastSeen?: Date; code?: string; uid?: number; team?: number; machine?: number; venue?: number; automatic?: boolean;
+}
+interface Receipt {
+    _id: string; domain: string; tid: string; team: number; created: Date; digest: string;
+    receivedAt?: Date; state: 'pending' | 'received' | 'rejected'; rid?: string; reason?: string;
+}
+declare module 'hydrooj' {
+    interface Collections { 'hcb.cc.grants': Grant; 'hcb.cc.receipts': Receipt }
+}
+const reject = (message = '本机授权已失效，请重新连接并确认队伍'): never => { throw new SubmitError(message, 403); };
+const stale = () => new SubmitError('机位已变化，请刷新后重新确认', 409);
+
+export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVenue>['bind'], loadJury: (t: Tdoc) => Promise<JuryState | null>,
+    scoreboard: (h: Handler, t: Tdoc, json: boolean) => Promise<void>, camera?: CCCamera) {
+    const services = ccServices(ctx);
+    const page = ccPages(ctx, loadJury);
+    guardContestEntries(ctx);
+    ctx.on('handler/after/ContestDetail', (h: Handler) => {
+        const t: Tdoc | undefined = h.response.body?.tdoc;
+        if (t && t.rule === 'acm' && entryOf(t).mode === 'cc' && !ContestModel.isDone(t))
+            h.UiContext.hcbContestCenter = ccPath(t);
+    });
+    const grants = ctx.db.collection('hcb.cc.grants');
+    const receipts = ctx.db.collection('hcb.cc.receipts');
+    let submit: ProblemSubmitHandler;
+    ctx.withHandlerClass('ProblemSubmit', cls => { submit = cls.prototype as ProblemSubmitHandler; });
+    ctx.on('app/started', async () => {
+        await Promise.all([
+            grants.createIndex({ ref: 1 }, { sparse: true }),
+            grants.createIndex({ domain: 1, tid: 1, version: 1, lastSeen: -1 }),
+            grants.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+            grants.createIndex({ domain: 1, tid: 1, code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } }),
+            grants.createIndex({ boardTicket: 1 }, { sparse: true }),
+            receipts.createIndex({ domain: 1, tid: 1, team: 1, created: -1 }),
+        ]);
+    });
+    async function clear(domain: string, tid?: string) {
+        const filter = tid ? { domain, tid } : { domain };
+        await Promise.all([grants.deleteMany(filter), receipts.deleteMany(filter)]);
+    }
+    ctx.on('contest/del', (domain, id) => clear(domain, String(id)));
+    ctx.on('domain/delete', domain => clear(domain));
+
+    async function contestant(h: Handler, t: Tdoc, uid: number, automatic: boolean) {
+        const actor = await UserModel.getById(t.domainId, uid);
+        if (!actor || !actor.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'root' || actor.own(t)
+            || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM))
+            return reject('请使用本场选手账号，管理账号不能代为答题');
+        h.user = await actor.private();
+        if (!actor.hasPriv(PRIV.PRIV_VIEW_ALL_DOMAIN)) h.checkPerm(PERM.PERM_VIEW);
+        h.checkPerm(PERM.PERM_VIEW_CONTEST);
+        if (t.assign?.length && !actor.hasPerm(PERM.PERM_VIEW_HIDDEN_CONTEST)) {
+            const groups = await UserModel.listGroup(t.domainId, uid);
+            if (!groups.some(g => t.assign?.includes(g.name))) return reject('本账号不在参赛范围内');
+        }
+        const team = (t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) || uid;
+        const ip = normalizeIp(h.request.ip);
+        const key = venueKey(t.domainId, String(t.docId));
+        const [status, venue] = await Promise.all([
+            ContestModel.getStatus(t.domainId, t.docId, team), loginVenue(ctx, key, ip, uid),
+        ]);
+        if (!status?.attend) return reject('请先在 Hydro 报名参加这场比赛');
+        if (automatic || (venue && loginPolicy(venue, ip, uid) === 'ip')) {
+            if (!venue || autoAccount(venue, ip, 0) !== uid) return reject('当前 IP 与机位不匹配，请联系管理员核对');
+        }
+        return { status, team, venue: venue?.revision ?? 0 };
+    }
+
+    // Browser authorization confirms identity only. It never takes the active machine.
+    class Approval extends Handler {
+        notUsage = true;
+        contest!: Tdoc;
+        async prepare() {
+            await this.limitRate('hcb_cc_approval', 60, 40, '{{ip}}@{{user}}');
+            this.response.addHeader('Cache-Control', 'private, no-store');
+            const tid = String(this.request.params.tid);
+            if (!objectIdPattern.test(tid)) return reject('比赛地址无效');
+            this.contest = await ContestModel.get(this.domain._id, new ObjectId(tid));
+            if (!this.contest || this.contest.rule !== 'acm' || entryOf(this.contest).mode !== 'cc') return reject('本场使用网页参赛');
+            this.checkPriv(PRIV.PRIV_USER_PROFILE);
+            if (this.session.ipLoggedIn || this.session.sudoUid) return reject('请使用自己的 Hydro 账号登录');
+        }
+        page(done = false) {
+            this.response.template = 'hcb_cc.html';
+            const nonce = desktopSecret();
+            this.session.hcbCCNonce = desktopId(nonce);
+            const contest = ccPath(this.contest).slice(0, -3);
+            const origin = new URL(this.context.protocol + '://' + this.request.host).origin;
+            this.response.body = { title: this.contest.title, account: this.user.uname, done, nonce, embedded: this.request.query.embedded === '1',
+                contact: entryOf(this.contest).contact, codeBase: resolverCodeBase(pkg.version), contest, address: origin + contest };
+        }
+        async get() { this.page(); }
+        async post() {
+            const { code, nonce } = this.request.body;
+            if (!isSecret(nonce) || desktopId(nonce) !== this.session.hcbCCNonce || typeof code !== 'string' || !/^\d{8}$/.test(code))
+                return reject('请刷新页面，核对本机八位授权码');
+            delete this.session.hcbCCNonce;
+            await this.limitRate('hcb_cc_authorize', 60, 8, '{{user}}');
+            const t = this.contest, uid = this.user._id;
+            const { team, venue } = await contestant(this, t, uid, false);
+            const result = await grants.updateOne({ domain: t.domainId, tid: String(t.docId), version: entryOf(t).revision,
+                code, ip: normalizeIp(this.request.ip), expires: { $gt: new Date() }, uid: { $exists: false } },
+            { $unset: { code: '' }, $set: { uid, team, venue, expires: new Date(Date.now() + requestTime) } });
+            if (!result.matchedCount) return reject('授权码无效、已过期或不在同一网络');
+            this.page(true);
+        }
+    }
+
+    class ContestClient extends Handler {
+        // A lab may have hundreds of PCs behind a single address. Bound the authenticated
+        // command stream by grant and rate-limit invalid credentials separately by IP.
+        notUsage = true;
+        noCheckPermView = true;
+        async post() {
+            this.response.type = 'application/json';
+            this.response.addHeader('Cache-Control', 'private, no-store');
+            const headers = this.request.headers;
+            const body = this.request.body;
+            if (headers.cookie || headers.authorization || headers.origin || headers['x-hcb-agent'] || headers['x-hcb-desktop']
+                || headers['content-type']?.split(';')[0] !== 'application/json' || !body || typeof body !== 'object'
+                || Array.isArray(body) || 'operation' in body || Object.keys(this.request.files || {}).length) return reject('请从 HCB CC 连接比赛');
+            const domain = this.domain._id, tid = String(this.request.params.tid), action = this.request.params.action;
+            const ip = normalizeIp(this.request.ip);
+            if (action !== 'connect' && !isSecret(headers['x-hcb-cc'])) {
+                await this.limitRate('hcb_cc_unknown', 60, 120);
+                return reject();
+            }
+            if (!objectIdPattern.test(tid)) return reject('比赛地址无效');
+            const t = await ContestModel.get(domain, new ObjectId(tid));
+            if (!t || t.rule !== 'acm') return reject('找不到本场 ACM 比赛，请核对地址');
+            const entry = entryOf(t);
+            if (entry.mode !== 'cc') return reject('本场使用 Web + Agent，请打开比赛网页');
+            const key = venueKey(domain, tid);
+            const scope = { domain, tid, ip, version: entry.revision };
+            if (action === 'connect') {
+                if (ContestModel.isDone(t)) return reject('比赛已结束');
+                const { client, build, protocol } = body;
+                if (protocol !== 2 || typeof client !== 'string' || !/^0\.(?:[6-9]|[1-9]\d{1,3})\.\d{1,5}(?:-rc\.[1-9]\d{0,3})?$/.test(client)
+                    || typeof build !== 'string' || !/^\d{1,8}\.[0-9a-f]{12}$/.test(build))
+                    return reject('请升级至 HCB CC 0.6.0-rc.1 或更新的兼容版本，旧版不能入场');
+                // Simultaneous first requests can collide when Hydro upserts its first counter
+                // for a new minute. Recheck the same counter once, never bypass the limit.
+                try {
+                    await this.limitRate('hcb_cc_connect', 60, 1200);
+                } catch (e) {
+                    if (!(e instanceof Hydro.OpcountExceededError)) throw e;
+                    await this.limitRate('hcb_cc_connect', 60, 1200);
+                }
+                const proof = desktopSecret();
+                const venue = await loginVenue(ctx, key, ip) || emptyVenue(domain, tid);
+                const uid = !body.manual && autoAccount(venue, ip, 0);
+                const initial: Grant = { client, build, _id: desktopId(proof), ref: desktopSecret().slice(0, 24), ...scope, expires: new Date(Date.now() + requestTime) };
+                if (uid) {
+                    const identity = await contestant(this, t, uid, true);
+                    Object.assign(initial, { uid, team: identity.team, venue: identity.venue, automatic: true });
+                } else initial.code = desktopCode();
+                await grants.insertOne(initial);
+                this.response.body = { protocol: 2, plugin: pkg.version, proof, code: initial.code, expires: +initial.expires };
+                return;
+            }
+            const proof = headers['x-hcb-cc'];
+            if (!isSecret(proof)) return reject();
+            const _id = desktopId(proof);
+            const grant = await grants.findOne({ _id, ...scope, expires: { $gt: new Date() } });
+            if (!grant) {
+                await this.limitRate('hcb_cc_unknown', 60, 120);
+                return reject();
+            }
+            await this.limitRate('hcb_cc_commands', 10, 90, _id);
+            if (action === 'exit') {
+                await grants.deleteOne({ _id });
+                await camera?.close(_id);
+                await ctx.db.collection('hcb.machines').updateOne({ key, device: _id }, { $inc: { revision: 1 }, $set: { device: '', updatedAt: new Date() } });
+                this.response.body = { exited: true };
+                return;
+            }
+            if (!grant.uid || !grant.team) {
+                if (action !== 'status') return reject('请先在 HCB CC 内确认授权');
+                this.response.body = { stage: 'pending', expires: +grant.expires };
+                return;
+            }
+            const [{ status, team, venue }, current] = await Promise.all([
+                contestant(this, t, grant.uid, !!grant.automatic),
+                currentMachine(ctx, t, grant.team),
+            ]);
+            if (grant.team !== team) return reject();
+            const clock = entryStage(t.beginAt, t.endAt, status, t.duration);
+            const seatOf = async () => {
+                const seat = (await ctx.db.collection('hcb.venues').findOne({ _id: key },
+                    { projection: { seats: { $elemMatch: { uid: grant.uid } } } }))?.seats?.[0];
+                return seat && [seat.room, seat.zone, seat.seat].filter(Boolean).join(' · ');
+            };
+            if (grant.machine && (current?.device !== _id || current.revision !== grant.machine || current.uid !== grant.uid)) return reject();
+            if (!grant.machine && venue !== grant.venue) return reject('机位表已调整，请重新核对身份');
+            if (action === 'urgent') {
+                if (!grant.machine || clock.stage === 'ended' || !enabled(t, 'presence')) return reject('本场未启用机位求助，请联系裁判');
+                await this.limitRate('hcb_cc_help', 60, 3, _id);
+                const now = Date.now();
+                await grants.updateOne({ _id, machine: grant.machine }, { $set: { help: now, lastSeen: new Date(now) } });
+                this.response.body = { at: now };
+                return;
+            }
+            if (['ping', 'check', 'trialConfig', 'trial', 'trialResult', 'trialPrint'].includes(action)) {
+                if (clock.stage === 'ended' || (grant.machine && clock.stage !== 'waiting') || (clock.stage !== 'waiting' && (action === 'trial' || action === 'trialConfig'))) return reject('自测只在确认入场前及候考时可用');
+                await this.limitRate('hcb_cc_probes', 60, 32, _id);
+                const at = Date.now();
+                const save = async (values: Partial<Grant>) => grants.updateOne({ _id }, { $set: {
+                    ...values, lastSeen: new Date(), ...(!grant.machine ? { expires: new Date(Math.min(at + 600000, +t.endAt)) } : {}),
+                } });
+                if (action === 'ping') this.response.body = { now: at };
+                if (action === 'check') {
+                    const list = (raw: unknown) => Array.isArray(raw) ? [...new Set(raw.filter(v =>
+                        typeof v === 'string' && /^[a-z0-9+#.-]{1,24}$/i.test(v)))].slice(0, 32) as string[] : [];
+                    if (!Number.isInteger(body.latency) || body.latency < 0 || body.latency > 120000 ||
+                        !Number.isInteger(body.replies) || body.replies < 1 || body.replies > 3) throw new SubmitError('网络检测数据无效');
+                    const check = { at, latency: body.latency, replies: body.replies, tools: list(body.tools), missing: list(body.missing) };
+                    await save({ check });
+                    this.response.body = { check };
+                }
+                if (action === 'trialPrint') {
+                    if (!enabled(t, 'print') || !t.allowPrint) return reject('本场未启用打印');
+                    // A staff acknowledgement of a test ticket never reaches a physical queue.
+                    await save({ testPrint: at });
+                    this.response.body = { queued: true, at };
+                }
+                if (action === 'trialResult') {
+                    if (!grant.trial) return reject('请先提交自测');
+                    const row = await RecordModel.coll.findOne({ _id: new ObjectId(grant.trial), domainId: domain,
+                        uid: grant.uid, contest: RecordModel.RECORD_PRETEST }, { projection: { status: 1 } });
+                    if (!row) throw new SubmitError('自测记录不存在', 404);
+                    const result = statusOf(row.status, true);
+                    await save({ trialResult: result.text });
+                    this.response.body = result;
+                }
+                if (action === 'trial' || action === 'trialConfig') {
+                    if (!entry.warmup || t.pids.includes(entry.warmup) || !submit) return reject('本场未配置独立的公开自测题');
+                    this.checkPerm(PERM.PERM_VIEW_PROBLEM);
+                    this.checkPerm(PERM.PERM_SUBMIT_PROBLEM);
+                    const h = this as unknown as ProblemSubmitHandler;
+                    await submit._prepare.call(h, domain, entry.warmup);
+                    await submit.prepare.call(h, domain);
+                    await submit.get.call(h);
+                    if (h.pdoc.hidden || h.pdoc.reference || h.pdoc.docId !== entry.warmup || typeof h.pdoc.config !== 'object' ||
+                        h.pdoc.config?.type !== 'default') return reject('请联系管理员核对公开自测题');
+                    const allowed = textLanguages(h);
+                    if (action === 'trialConfig') {
+                        delete this.response.template;
+                        this.response.body = { languages: allowed.map(k => describeLanguage(k, SettingModel.langs[k])) };
+                        return;
+                    }
+                    await this.limitRate('hcb_cc_trial', 60, 4, domain + ':' + grant.uid);
+                    if (!allowed.includes(body.lang) || typeof body.code !== 'string'
+                        || !body.code.trim() || body.code.length > 16384) return reject('请核对自测题和语言，代码上限 16384 字符');
+                    await submit.post.call(h, domain, body.lang, body.code, true, ['2 3', '-4 8']);
+                    const rid = String(this.response.body.rid);
+                    delete this.response.template;
+                    delete this.response.redirect;
+                    if (!objectIdPattern.test(rid)) throw new SubmitError('自测未返回记录编号', 503);
+                    await save({ trial: rid, trialResult: '等待评测' });
+                    this.response.body = { rid };
+                }
+                return;
+            }
+            if (action === 'capture' || action === 'closeCapture') {
+                if (!camera || clock.stage === 'ended' || body.slot !== 'main') return reject('此时无法共享画面');
+                await grants.updateOne({ _id }, { $set: { lastSeen: new Date() } });
+                if (action === 'capture') this.response.body = await camera.issue(t, _id, team, body.slot, !!grant.machine);
+                else {
+                    await camera.close(_id, body.slot);
+                    this.response.body = { stopped: true };
+                }
+                return;
+            }
+            let joining = false;
+            if ((action === 'status' || action === 'enter') && clock.stage === 'ended') await camera?.close(_id, undefined, clock.end);
+            const detail = { helpEnabled: enabled(t, 'presence'), help: grant.help, plugin: pkg.version, contact: entry.contact, retention: entry.retention, warmup: clock.stage === 'waiting' ? entry.warmup : undefined,
+                trial: grant.trial, testPrint: grant.testPrint, review: grant.review, testPrintEnabled: enabled(t, 'print') && !!t.allowPrint };
+            if (!grant.machine) {
+                if (clock.stage === 'ended') return reject('比赛已结束，无法重新入场');
+                if (action === 'status') {
+                    const [sharing, seat] = await Promise.all([
+                        camera?.inspect(t, _id, false), seatOf(),
+                        grants.updateOne({ _id }, { $set: { lastSeen: new Date() } }),
+                    ]);
+                    this.response.body = { ...clock, ...detail, stage: 'confirm', sharing, returning: !!current?.revision, title: t.title, account: this.user.uname,
+                        team: status.displayName || this.user.uname, editor: entry.editor,
+                        seat,
+                        revision: current?.revision ?? 0, takeover: !!current?.device };
+                    return;
+                }
+                if (action !== 'enter' || clock.stage === 'ended') return reject('请先确认队伍，比赛结束后不能重新入场');
+                if (body.revision !== (current?.revision ?? 0) || (current?.device && body.takeover !== true)) throw stale();
+                const sharing = await camera?.inspect(t, _id, false);
+                if (!current?.revision && sharing && (!sharing.ready || sharing.blocked))
+                    throw new SubmitError('请先完成本场要求的共享预览', 409);
+                joining = !!sharing?.ready;
+                await lockEntry(ctx, t);
+                const active = await bind(this, t, team, body.revision, _id);
+                if (current?.device && current.device !== _id) await camera?.close(current.device);
+                const result = await grants.updateOne({ _id, machine: { $exists: false } }, {
+                    $set: { lastSeen: new Date(), machine: active.revision, ...(current?.device ? { replacement: Date.now() } : {}), expires: new Date(+t.endAt + 3600000) },
+                });
+                if (!result.matchedCount) throw stale();
+            }
+            const running = clock.stage === 'running' && ContestModel.isOngoing(t, status);
+            if (action === 'status' || action === 'enter') {
+                const can = services.availability(this, t, running);
+                const [seat, inbox, summary, sharing] = await Promise.all([seatOf(), can.desk && clock.stage !== 'ended'
+                    ? services.inbox(this, t, status, running, true) : undefined,
+                clock.stage === 'ended' ? this.finish(t) : undefined,
+                clock.stage !== 'ended' ? camera?.inspect(t, _id, true) : null]);
+                const health = sharing?.health;
+                const signal = !sharing ? '' : sharing.blocked ? '中转不可用' : joining ? '' : [
+                    !sharing.screenOn ? '屏幕中断' : health?.screen === 'stalled' && '屏幕传输停滞',
+                    sharing.webcam && (!sharing.webcamOn ? '摄像头中断' : health?.webcam === 'stalled' && '摄像头传输停滞'),
+                    sharing.audio && sharing.webcamOn && !sharing.audioOn && '麦克风中断',
+                    health?.recordIssue && '录像异常', health && health.backlog >= 30 && '录像积压超过 30 秒',
+                ].filter(Boolean).join('、');
+                const media = !sharing ? '' : [
+                    health?.screen === 'sending' && '屏幕发送中',
+                    health?.webcam === 'sending' && '摄像头发送中',
+                    sharing.audioOn && '麦克风已开启',
+                    health?.recording && !health.recordIssue && '录像中',
+                    health?.backlog && '录像待传 ' + health.backlog + ' 秒',
+                ].filter(Boolean).join(' · ');
+                const changed = (grant.signal || '') !== signal;
+                if (changed || (grant.media || '') !== media) {
+                    const now = Date.now();
+                    const gap = signal ? { from: grant.gap && !grant.gap.to ? grant.gap.from : now, issue: signal }
+                        : grant.gap && !grant.gap.to ? { ...grant.gap, to: now } : grant.gap;
+                    await grants.updateOne({ _id }, { $set: { lastSeen: new Date(), signal, media,
+                        ...(changed ? { changed: now } : {}), ...(gap ? { gap } : {}) },
+                        ...(changed && grant.gap && !grant.gap.to && !signal && gap
+                            ? { $push: { gaps: { $each: [gap], $slice: -24 } } } : {}) });
+                } else if (grant.machine) await grants.updateOne({ _id }, { $set: { lastSeen: new Date() } });
+                this.response.body = { ...clock, ...detail, title: t.title, account: this.user.uname, team: status.displayName || this.user.uname,
+                    sharing, mediaIssue: signal,
+                    seat, can, summary, unread: inbox?.unread || 0,
+                    editor: entry.editor, problems: clock.stage === 'running' ? t.pids.map((_, i) => alphabeticId(i)) : [] };
+                return;
+            }
+            if (action === 'board') {
+                if (!services.availability(this, t, running).board) return reject('本场榜单暂未开放');
+                const ticket = desktopSecret();
+                const issued = await grants.updateOne({ _id, machine: grant.machine },
+                    { $set: { boardTicket: desktopId(ticket), boardUntil: new Date(Date.now() + 30000) } });
+                if (!issued.matchedCount) return reject();
+                this.response.body = { ticket };
+                return;
+            }
+            if (action === 'page') {
+                const history = body.view === 'records' || body.view === 'record';
+                if (history && !running && clock.stage !== 'ended') return reject('请等待比赛开赛');
+                if (!history && clock.stage === 'ended') return reject('比赛已结束');
+                if (body.view === 'messages' || body.view === 'print') {
+                    const can = services.availability(this, t, running);
+                    if (!running || !(body.view === 'print' ? can.print : can.desk)) return reject('本场暂未开放这项服务');
+                }
+                this.response.body = await page(this, t, running);
+                return;
+            }
+            if (['ask', 'messages', 'read', 'print', 'printStatus'].includes(action)) {
+                if (clock.stage === 'ended') return reject('比赛已结束');
+                this.response.body = await services.service(this, t, status, action, running);
+                return;
+            }
+            if (action === 'help') return reject('请从答疑与求助中选择技术问题');
+            if (clock.stage === 'waiting') return reject('请等待比赛开赛');
+            if (action === 'receipt') {
+                const id = submissionKey(domain, tid, team, body.nonce, this.user._id);
+                // Claim a missing nonce atomically at the deadline. An in-flight submit
+                // must claim this same key BEFORE writing to Hydro. Never reject a pending write.
+                const receipt = clock.stage === 'ended'
+                    ? await receipts.findOneAndUpdate({ _id: id }, { $setOnInsert: {
+                        domain, tid, team, created: new Date(), state: 'rejected', digest: '', reason: '已截止，未交成功，可联系裁判',
+                    } }, { upsert: true, returnDocument: 'after', includeResultMetadata: false })
+                    : await receipts.findOne({ _id: id });
+                this.response.body = { state: receipt?.state ?? 'unknown', rid: receipt?.rid,
+                    receivedAt: receipt?.receivedAt?.getTime(), reason: receipt?.reason };
+                return;
+            }
+            if (action === 'history' || action === 'source') {
+                await this.history(t, action === 'source');
+                return;
+            }
+            if (clock.stage !== 'running' || !ContestModel.isOngoing(t, status)) return reject('不在本队答题时间内');
+            const problem = problemByLabel(t.pids, body.problem);
+            if (!problem) throw new SubmitError('题号无效');
+            if (!status.startAt) {
+                await DocumentModel.collStatus.updateOne({ domainId: domain, docType: DocumentModel.TYPE_CONTEST,
+                    docId: t.docId, uid: team, attend: 1, startAt: null }, { $set: { startAt: new Date() } });
+            }
+            if (action === 'problem' || action === 'file') {
+                const p = await ProblemModel.get(domain, problem.pid);
+                if (!p) return reject('题目不存在');
+                const owner = p.reference ? await ProblemModel.get(p.reference.domainId, p.reference.pid) : p;
+                if (!owner) return reject('原题不可用');
+                const files = owner.additional_file || [];
+                if (action === 'file') {
+                    this.response.body = await attachment(owner.domainId, owner.docId, problem.label, files, body.name);
+                    return;
+                }
+                const [languages, statements] = await Promise.all([this.prepareSubmit(t, problem.pid), ProblemModel.getStatements(p)]);
+                // Hydro 5 stores statements separately, including translated and referenced problems.
+                // Only send the authored text. Compiled HTML and storage metadata stay on the server.
+                const texts = statements.filter(s => s.content?.trim() || s.file);
+                const preferred = this.user.viewLang || 'zh';
+                const translations = [...new Set(texts.map(s => s.lang).filter(Boolean))];
+                const lang = translations.find(k => k === body.language) || (texts.find(s => s.lang === preferred) || texts.find(s => s.lang?.startsWith(preferred))
+                    || texts[0])?.lang;
+                const selected = texts.filter(s => s.lang === lang);
+                const parts: string[] = [], books = new Set<string>();
+                const include = (name: string) => {
+                    if (/\.pdf$/i.test(name) && files.some(f => f.name === name)) books.add(name);
+                };
+                const html = selected.some(s => /\.html?$/i.test(s.name));
+                for (const s of selected) {
+                    if (s.file && /\.pdf$/i.test(s.file)) include(s.file);
+                    else if (s.file && /\.(md|txt|html?)$/i.test(s.file)) {
+                        const data = await attachment(owner.domainId, owner.docId, problem.label, files, s.file);
+                        parts.push(Buffer.from(data.data, 'base64').toString('utf8'));
+                    } else if (s.content) parts.push(s.content);
+                }
+                const content = (parts.join('\n\n') || (!texts.length ? p.content : '') || '').replace(
+                    /@\[PDF\]\(file:\/\/([^)\n]+\.pdf)\)/gi, (original, f) => {
+                        try { include(decodeURIComponent(f)); } catch { return original; }
+                        return books.has(decodeURIComponent(f)) ? '' : original;
+                    },
+                ).trim();
+                if (!content && !books.size && files.filter(f => /\.pdf$/i.test(f.name)).length === 1)
+                    include(files.find(f => /\.pdf$/i.test(f.name))!.name);
+                // Only embed local image attachments, never fetch external statement URLs from a contestant's machine.
+                const pictures: { name: string; src: string }[] = [];
+                let remaining = 3 << 20;
+                for (const f of files) {
+                    const ext = /\.(png|jpe?g|webp|gif)$/i.exec(f.name)?.[1];
+                    if (!ext || !f.size || f.size > remaining || pictures.length >= 16 ||
+                        (!content.includes('file://' + f.name) && !content.includes('file://' + encodeURIComponent(f.name)))) continue;
+                    const pic = await attachment(owner.domainId, owner.docId, problem.label, files, f.name).catch(() => null);
+                    if (!pic) continue;
+                    remaining -= Math.ceil(pic.data.length * 0.75);
+                    if (remaining < 0) break;
+                    pictures.push({ name: f.name, src: 'data:image/' + ext.toLowerCase().replace(/^jpg$/, 'jpeg') + ';base64,' + pic.data });
+                }
+                this.response.body = { ...problem, title: p.title, translations, language: lang, html, pictures, books: [...books],
+                    files: files.map(({ name, size }) => ({ name, size })),
+                    content: content || (books.size ? '' : '这道题暂时没有可显示的题面，请联系裁判核对附件。'),
+                    languages: languages.map(k => describeLanguage(k, SettingModel.langs[k])) };
+                return;
+            }
+            if (action !== 'submit') throw new SubmitError('没有此操作', 404);
+            await this.sendCode(t, team, _id, grant.machine!, problem.pid);
+        }
+
+        async finish(t: Tdoc) {
+            // The final review follows the same visibility and embargo rules as history.
+            if (!ContestModel.canShowSelfRecord.call(this, t)) return { withheld: true };
+            const filter = { domainId: t.domainId, contest: t.docId, uid: this.user._id, pid: { $in: t.pids } };
+            const [count, last, jury] = await Promise.all([
+                RecordModel.coll.countDocuments(filter),
+                RecordModel.coll.findOne(filter, { sort: { _id: -1 }, projection: { pid: 1, status: 1 } }),
+                loadJury(t),
+            ]);
+            if (!last) return { count };
+            const time = +last._id.getTimestamp();
+            const result = statusOf(last.status, time < (heldProblems(jury, +t.beginAt).get(last.pid) ?? Infinity));
+            return { count, rid: String(last._id), problem: labelOf(t.pids, last.pid), time,
+                verdict: result.code === 'HIDDEN' ? '待公布' : result.text };
+        }
+
+        async history(t: Tdoc, source: boolean) {
+            const body = this.request.body;
+            const visible = ContestModel.canShowSelfRecord.call(this, t);
+            if (ContestModel.isDone(t) && !visible) return reject('本场赛后提交记录暂未开放');
+            const query = { contest: t.docId, uid: this.user._id, pid: { $in: t.pids } };
+            if (source) {
+                if (typeof body.rid !== 'string' || !objectIdPattern.test(body.rid)) throw new SubmitError('提交编号无效');
+                const record = await RecordModel.getMulti(t.domainId, { ...query, _id: new ObjectId(body.rid) },
+                    { projection: { pid: 1, code: 1, lang: 1 } }).next();
+                if (!record || typeof record.code !== 'string' || !record.code)
+                    throw new SubmitError('找不到本账号这次提交的代码', 404);
+                this.response.body = { problem: labelOf(t.pids, record.pid), rid: body.rid, code: record.code,
+                    lang: describeLanguage(record.lang, SettingModel.langs[record.lang]) };
+                return;
+            }
+            if (body.before && (typeof body.before !== 'string' || !objectIdPattern.test(body.before))) throw new SubmitError('分页位置无效');
+            const problem = body.problem && problemByLabel(t.pids, body.problem);
+            if (body.problem && !problem) throw new SubmitError('请选择本场题目');
+            const [holds, rows] = await Promise.all([
+                loadJury(t).then(j => heldProblems(j, +t.beginAt)),
+                RecordModel.getMulti(t.domainId, { ...query, ...(problem ? { pid: problem.pid } : {}),
+                    ...(body.before ? { _id: { $lt: new ObjectId(body.before) } } : {}) },
+                { projection: { pid: 1, lang: 1, status: 1 } }).sort({ _id: -1 }).limit(31).toArray(),
+            ]);
+            const records = rows.slice(0, 30).map(r => {
+                const time = +r._id.getTimestamp();
+                return { rid: String(r._id), problem: labelOf(t.pids, r.pid), time, lang: r.lang, language: describeLanguage(r.lang, SettingModel.langs[r.lang]).display,
+                    ...statusOf(r.status, !!visible && time < (holds.get(r.pid) ?? Infinity)) };
+            });
+            this.response.body = { records, more: rows.length > 30 };
+        }
+
+        async prepareSubmit(t: Tdoc, pid: number) {
+            const h = this as unknown as ProblemSubmitHandler;
+            const domain = t.domainId;
+            if (!submit) throw new SubmitError('Hydro 提交服务尚未就绪', 503);
+            await submit.__prepare.call(h, domain, t.docId);
+            await submit._prepare.call(h, domain, pid, t.docId);
+            await submit.prepare.call(h, domain, t.docId);
+            await submit.get.call(h);
+            delete this.response.template;
+            delete this.response.redirect;
+            return textLanguages(h);
+        }
+
+        async sendCode(t: Tdoc, team: number, device: string, revision: number, pid: number) {
+            this.checkPerm(PERM.PERM_SUBMIT_PROBLEM);
+            const body = this.request.body;
+            if (!['internal', 'paste'].includes(body.origin) || 'filename' in body || 'file' in body || 'files' in body)
+                return reject('交题仅支持在线编写或粘贴的代码，不能上传文件');
+            const input = parseSubmit(body, SystemModel.get('limit.codelength') || 128 * 1024);
+            const domain = t.domainId, tid = String(t.docId);
+            const _id = submissionKey(domain, tid, team, body.nonce, this.user._id);
+            const digest = desktopId(JSON.stringify([pid, input.lang, input.code]));
+            const h = this as unknown as ProblemSubmitHandler;
+            if (!(await this.prepareSubmit(t, pid)).includes(input.lang)) return reject('请重新选择 Hydro 允许的语言');
+            if ((h.team ?? this.user._id) !== team || !h.tsdoc?.attend || (typeof h.pdoc.config === 'object' &&
+                ['objective', 'submit_answer'].includes(h.pdoc.config.type)) || SettingModel.langs[input.lang]?.isBinary)
+                return reject('请核对本场参赛队伍与单文件题类型');
+            const current = await currentMachine(ctx, t, team);
+            if (current?.device !== device || current.revision !== revision) return reject();
+            if (entryStage(t.beginAt, t.endAt, h.tsdoc, t.duration).stage !== 'running')
+                return reject('已截止，请核对提交记录');
+            try {
+                await receipts.insertOne({ _id, domain, tid, team, digest, created: new Date(), state: 'pending' });
+            } catch (err) {
+                if ((err as { code?: number }).code !== 11000) throw err;
+                const old = await receipts.findOne({ _id });
+                if (old?.state === 'rejected' && !old.digest) {
+                    this.response.body = { state: 'rejected', reason: old.reason };
+                    return;
+                }
+                if (old?.digest !== digest) throw new SubmitError('提交编号已用于其他内容，请重新核对代码', 409);
+                this.response.body = { state: old.state, rid: old.rid, receivedAt: old.receivedAt?.getTime(), reason: old.reason };
+                return;
+            }
+            try {
+                await submit.post.call(h, domain, input.lang, input.code, false, [], t.docId);
+            } catch (err) {
+                const code = Number((err as { code?: number }).code);
+                if (code >= 400 && code < 500) {
+                    await receipts.updateOne({ _id }, { $set: { state: 'rejected', reason: 'Hydro 拒绝本次提交，请检查语言和提交频率' } });
+                }
+                throw err;
+            }
+            const rid = this.response.body?.rid ? String(this.response.body.rid) : undefined;
+            delete this.response.redirect;
+            delete this.response.template;
+            // A hidden verdict can also suppress rid. Do not guess from the last submission.
+            const receivedAt = rid && objectIdPattern.test(rid) ? new ObjectId(rid).getTimestamp() : new Date();
+            await receipts.updateOne({ _id }, { $set: { state: 'received', receivedAt, ...(rid ? { rid } : {}) } });
+            this.response.body = { state: 'received', rid, receivedAt: +receivedAt };
+        }
+
+        async onerror(error: any) {
+            delete this.response.redirect;
+            delete this.response.template;
+            if (error instanceof Hydro.OpcountExceededError) {
+                this.response.type = 'application/json';
+                this.response.status = 429;
+                this.response.body = { error: '操作太频繁，请稍后再试。机房多人同时遇到时，请联系工作人员检查 Hydro 的限流设置。' };
+                return;
+            }
+            const code = error instanceof SubmitError ? error.status : Number(error?.code);
+            this.response.status = code >= 400 && code < 600 ? code : 500;
+            this.response.type = 'application/json';
+            this.response.body = { error: this.response.status >= 500 ? '服务器暂时无法确认，请核对提交记录'
+                : error instanceof SubmitError ? error.message : error.msg?.() || '请核对参赛权限和输入' };
+        }
+    }
+    // The isolated scoreboard carries no general Hydro login or CC proof. Its cookie only
+    // references a read grant. Recheck the seat, competition clock and board policy on every poll.
+    class Board extends Handler {
+        notUsage = true;
+        noCheckPermView = true;
+        async prepare() {
+            this.response.addHeader('Cache-Control', 'private, no-store');
+            this.response.addHeader('Referrer-Policy', 'no-referrer');
+        }
+        async post() {
+            const ticket = this.request.body?.ticket;
+            if (!isSecret(ticket)) throw new Hydro.ForbiddenError('请从 HCB CC 打开榜单');
+            const now = new Date();
+            const g = await grants.findOneAndUpdate({
+                boardTicket: desktopId(ticket), boardUntil: { $gt: now }, expires: { $gt: now },
+                tid: this.request.params.tid, domain: this.domain._id, ip: normalizeIp(this.request.ip),
+            }, { $unset: { boardTicket: '', boardUntil: '' } });
+            if (!g?.machine) throw new Hydro.ForbiddenError('榜单凭证已失效，请重新打开');
+            this.session.hcbCCBoard = g._id;
+            this.response.body = { ok: true };
+        }
+        async get() {
+            const tid = String(this.request.params.tid);
+            if (this.request.query.connect === '1') {
+                this.response.template = 'hcb_cc_board.html';
+                this.response.body = {};
+                return;
+            }
+            const deny = () => { throw new Hydro.ForbiddenError('请在 HCB CC 中重新打开本场榜单'); };
+            if (!objectIdPattern.test(tid) || !isSecret(this.session.hcbCCBoard)) return deny();
+            const g = await grants.findOne({ _id: this.session.hcbCCBoard, domain: this.domain._id, tid,
+                ip: normalizeIp(this.request.ip), expires: { $gt: new Date() } });
+            if (!g?.uid || !g.team || !g.machine || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
+            const t = await ContestModel.get(this.domain._id, new ObjectId(tid));
+            if (!t || t.rule !== 'acm' || entryOf(t).mode !== 'cc' || entryOf(t).revision !== g.version) return deny();
+            const machine = await currentMachine(ctx, t, g.team);
+            if (machine?.device !== g._id || machine.revision !== g.machine || machine.uid !== g.uid) return deny();
+            const { status, team } = await contestant(this, t, g.uid, !!g.automatic).catch(deny);
+            const active = ContestModel.isOngoing(t, status) && entryStage(t.beginAt, t.endAt, status, t.duration).stage === 'running';
+            if (team !== g.team || !services.availability(this, t, active).board) return deny();
+            await scoreboard(this, t, this.request.query.json === 'true');
+        }
+    }
+    ctx.Route('hcb_cc_board', '/contest/:tid/cc-board', Board);
+    ctx.Route('hcb_cc_auth', '/contest/:tid/cc', Approval);
+    ctx.Route('hcb_cc_action', '/contest/:tid/cc/:action', ContestClient);
+    ctx.i18n.load('zh', { hcb_cc_auth: '授权 HCB CC' });
+}

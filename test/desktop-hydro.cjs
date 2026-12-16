@@ -87,6 +87,10 @@ module.exports = async function desktopTrial(ctx) {
                 await response.arrayBuffer();
                 return response.status;
             }
+            if (endpoint.includes('/cc/') && status === 200 && response.status !== status) {
+                const data = await response.json();
+                throw Error('CC ' + (body?.view || '') + ' ' + response.status + ' ' + data.error);
+            }
             assert.equal(response.status, status, endpoint + ' expected ' + status + ' received ' + response.status);
             if (status !== 200) return null;
             if (endpoint === '/hcb-agent/capture') {
@@ -113,10 +117,16 @@ module.exports = async function desktopTrial(ctx) {
         assert.ok((await request(confirm, {})).login);
         assert.equal((await request(device, app, { action: 'poll' })).active, false);
         await request(list, app, undefined, 403);
-        const page = await request(confirm, browser);
+        const page = await request(confirm + '?done=approved', browser);
+        assert.equal(page.done, '');
+        assert.ok(page.codeBase);
         await request(confirm, browser, { code: start.code, nonce: 'bad' }, 403);
         await request(confirm, browser, { code: start.code, nonce: page.nonce });
-        assert.equal((await request(device, app, { action: 'poll' })).active, true);
+        assert.equal((await request(confirm + '?done=approved', browser)).done, 'approved');
+        assert.equal((await request(confirm + '?done=approved', browser)).done, '');
+        const polls = await Promise.all(Array.from({ length: 3 }, () => request(device, app, { action: 'poll' })));
+        assert.ok(polls.every((p) => p.active && p.expires === polls[0].expires && p.expires > start.expires));
+        assert.equal((await request(device, app, { action: 'poll' })).expires, polls[0].expires);
         await request(list, app, undefined, 403, 'elsewhere');
         assert.equal((await request(list)).contests[0].id, String(tid));
         await request(path + 'jury', app, { operation: 'verdict' }, 403);
@@ -767,6 +777,7 @@ module.exports = async function desktopTrial(ctx) {
         await request(list, app, undefined, 403);
         await request(device, app, { action: 'poll' }, 403);
         await request(device, app, { action: 'end' });
+        await require('./cc-hydro.cjs')({ ctx, request, browser, host, WS, staff: await connect(browser) });
     } finally {
         server.close();
     }

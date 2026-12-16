@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>HCB CC · 比赛榜单</title>
+<style>body{font:15px system-ui;color:#33465c;background:#f4f5f7;display:grid;place-items:center;height:94vh}</style>
+<p role="status">正在连接本场榜单…</p>
+<script>
+(async () => {
+    const ticket = location.hash.slice(1);
+    history.replaceState(null, '', location.pathname);
+    try {
+        if (!/^[a-f0-9]{64}$/.test(ticket)) throw Error();
+        const r = await fetch(location.pathname, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ ticket }),
+        });
+        if (!r.ok || !(await r.json()).ok) throw Error();
+        location.replace(location.pathname);
+    } catch {
+        document.querySelector('p').textContent = '连接失败，请返回答题区后重新打开榜单。';
+    }
+})();
+</script></html>

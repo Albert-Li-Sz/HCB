@@ -60,7 +60,8 @@ const reducedQuality = (quality) => ({ ...quality, preset: 'custom', height: Mat
     fps: Math.max(0.5, quality.fps / 2), kbps: Math.max(30, Math.round(quality.kbps / 2)) });
 
 export class CaptureRecorder {
-    constructor({ uploadUrl, send, show, sources }) {
+    constructor({ uploadUrl, send, show, sources, contestWindow = false }) {
+        this.contestWindow = contestWindow;
         this.uploadUrl = uploadUrl;
         this.send = send;
         this.show = show;
@@ -79,7 +80,7 @@ export class CaptureRecorder {
     clock() { this.send({ type: 'clock', clientTime: Date.now() }); }
     warn(error) { this.error = error?.message || String(error); this.display(); }
     display() {
-        this.show({ active: this.loops.size > 0, enabled: !!(this.settings?.clips?.enabled || this.settings?.archive?.enabled),
+        this.show({ active: [...this.loops.values()].some(entry => entry.encoding), enabled: !!(this.settings?.clips?.enabled || this.settings?.archive?.enabled),
             backlogBytes: this.backlogBytes || 0, backlogSeconds: this.backlogSeconds, failures: this.failures,
             error: this.recordingError() || this.error, testing: !!this.test, supported: this.supported });
     }
@@ -116,7 +117,7 @@ export class CaptureRecorder {
         this.clock();
         if (!this.db && !this.opening) {
             // Strip a shared device's secret. Rotating it preserves its own retry queue.
-            const scope = this.uploadUrl.split('/live-capture/')[0];
+            const scope = this.uploadUrl.split(/\/(?:live-capture|cc-camera)\//, 1)[0];
             this.opening = openBuffer(scope + '/' + binding);
             try {
                 const db = await this.opening;
@@ -130,6 +131,7 @@ export class CaptureRecorder {
     }
 
     reset() {
+        clearTimeout(this.nextStart);
         this.binding = '';
         this.opening = null;
         for (const entry of this.loops.values()) entry.abort.abort();
@@ -159,6 +161,7 @@ export class CaptureRecorder {
             const now = Date.now();
             if (Number.isFinite(message.clientTime) && now - message.clientTime >= 0 && now - message.clientTime < 5000) {
                 this.offset = message.serverTime - (now + message.clientTime) / 2;
+                if (this.nextStart) this.sync();
             }
         } else if (message.type === 'record-error') {
             this.warn(message.message || message.error || '录制请求失败');
@@ -174,14 +177,22 @@ export class CaptureRecorder {
     }
 
     sync() {
+        if (this.finishing) return;
+        clearTimeout(this.nextStart);
+        this.nextStart = null;
+        let delay = Infinity;
         const desired = new Map();
         if (this.settings && this.db && Number.isSafeInteger(this.teamUid)) {
             for (const kind of ['clip', 'archive']) {
                 const group = this.settings[kind === 'clip' ? 'clips' : kind];
                 const now = this.now();
-                const before = kind === 'clip' ? group?.beforeSeconds * 1000 : 0;
-                const after = kind === 'clip' ? 120000 : 0;
-                if (!group?.enabled || now < this.begin - before || now >= this.end + after) continue;
+                const before = !this.contestWindow && kind === 'clip' ? group?.beforeSeconds * 1000 : 0;
+                const after = !this.contestWindow && kind === 'clip' ? 120000 : 0;
+                if (!group?.enabled || now >= this.end + after) continue;
+                if (now < this.begin - before) {
+                    delay = Math.min(delay, this.begin - before - now);
+                    continue;
+                }
                 for (const stream of ['screen', 'webcam']) {
                     const source = this.sources()[stream];
                     const quality = group[stream];
@@ -200,6 +211,8 @@ export class CaptureRecorder {
                 }
             }
         }
+        // Do not wait for the next queue scan when a scheduled recording becomes due.
+        if (Number.isFinite(delay)) this.nextStart = setTimeout(() => this.sync(), Math.min(delay, 2147483647));
         for (const [key, failure] of this.blocked) {
             const want = desired.get(key);
             if (want?.source === failure.source && want.configured === failure.configured) desired.delete(key);
@@ -213,7 +226,7 @@ export class CaptureRecorder {
         for (const [key, options] of desired) {
             const entry = { ...options, abort: new AbortController() };
             this.loops.set(key, entry);
-            this.recordLoop(entry, this.db).catch((e) => {
+            entry.done = this.recordLoop(entry, this.db).catch((e) => {
                 if (entry.abort.signal.aborted) return;
                 if (e instanceof ArchiveEncoderUnavailable) {
                     this.blocked.set(key, { source: entry.source, configured: entry.configured, message: archiveFailure(entry.stream, e) });
@@ -226,12 +239,46 @@ export class CaptureRecorder {
         this.display();
     }
 
+    // Stop encoders synchronously, then allow only the sealed blobs to drain.
+    // Do not hold sources open while waiting for IndexedDB or the relay.
+    async finish() {
+        this.finishing = true;
+        clearTimeout(this.nextStart);
+        this.test?.abort.abort();
+        const entries = [...this.loops.values()];
+        for (const entry of entries) {
+            entry.abort.abort();
+            entry.release?.();
+        }
+        const db = this.db;
+        if (!db) return !entries.length && !this.error;
+        await Promise.all(entries.map(entry => entry.done));
+        const until = performance.now() + 80_000;
+        while (this.db === db && performance.now() < until) {
+            if (!this.busy) {
+                await this.tick();
+                if (this.db !== db) return false;
+                if (!this.busy && !(await db.read('jobs')).length && !this.pendingRequests.size) {
+                    return !this.error && !this.blocked.size;
+                }
+            }
+            await new Promise(resolve => setTimeout(resolve, 350));
+        }
+        return false;
+    }
+
     async recordLoop(entry, db) {
         const { kind, stream, quality, reduced, abort } = entry;
         // A contest may be shortened or extended while the browser is live. sync() rotates
         // the encoder on a schedule change; the finishing segment also sees the new boundary.
-        const cutoff = () => this.end + (kind === 'clip' ? 120000 : 0);
+        const cutoff = () => this.end + (!this.contestWindow && kind === 'clip' ? 120000 : 0);
         const source = await recordingSource(entry.source, quality, stream === 'webcam', entry.fixedOutput, entry.archiveHd, () => this.now() < cutoff());
+        entry.release = source.close;
+        source.onStarted = () => {
+            if (entry.encoding || abort.signal.aborted || db !== this.db) return;
+            entry.encoding = true;
+            this.display();
+        };
         if (kind === 'archive') source.onLost = (from, to) => {
             if (db !== this.db) return;
             const row = { id: crypto.randomUUID(), stream, startMs: from, endMs: to };
@@ -320,24 +367,33 @@ export class CaptureRecorder {
                 }
             }
             // Keep queued test segments until their upload finishes; archive eviction stays bounded by the cap.
-            const protectedIds = new Set(jobs.filter((j) => j.rid || rows.some((row) => row.id === j.segment && row.kind === 'test')).map((j) => j.segment));
+            const byId = new Map(rows.map((row) => [row.id, row]));
+            const protectedIds = new Set(jobs.filter((j) => j.rid || byId.get(j.segment)?.kind === 'test').map((j) => j.segment));
             const expired = evictedSegments(rows, this.now(), protectedIds, archiveLimit(this.settings?.archive, this.quota));
-            for (const row of expired) {
-                const entries = [['segments', row.id], ['blobs', row.id], ...jobs.filter((j) => j.segment === row.id).map((j) => ['jobs', j.id])];
-                if (row.kind === 'archive') entries.push(this.gap(row, 'evicted'));
-                await db.write(entries);
-            }
             if (expired.length) {
-                const ids = new Set(expired.map((row) => row.id));
-                jobs = jobs.filter((job) => !ids.has(job.segment));
-                rows = rows.filter((row) => !ids.has(row.id));
+                const ids = new Set(expired.map(row => row.id));
+                const entries = [];
+                for (const row of expired) {
+                    entries.push(['segments', row.id], ['blobs', row.id]);
+                    if (row.kind === 'archive') entries.push(this.gap(row, 'evicted'));
+                }
+                jobs = jobs.filter(job => {
+                    if (!ids.has(job.segment)) return true;
+                    entries.push(['jobs', job.id]);
+                    return false;
+                });
+                await db.write(entries);
             }
             for (const gap of gaps) {
                 if (this.send({ type: 'record-status', gap })) await db.write([['gaps', gap.id]]);
             }
-            const byId = new Map(rows.map((row) => [row.id, row]));
-            this.backlogBytes = jobs.reduce((sum, j) => sum + (byId.get(j.segment)?.bytes || 0), 0);
-            this.backlogSeconds = jobs.length ? Math.floor((Date.now() - Math.min(...jobs.map((j) => j.created))) / 1000) : 0;
+            let oldest = Date.now(), bytes = 0;
+            for (const job of jobs) {
+                bytes += byId.get(job.segment)?.bytes || 0;
+                oldest = Math.min(oldest, job.created);
+            }
+            this.backlogBytes = bytes;
+            this.backlogSeconds = Math.floor((Date.now() - oldest) / 1000);
             if (Date.now() - (this.lastStatus || 0) >= 5000) {
                 this.send({ type: 'record-status', backlogBytes: this.backlogBytes, backlogSeconds: this.backlogSeconds, failures: this.failures, recordingError: this.recordingError() });
                 this.lastStatus = Date.now();

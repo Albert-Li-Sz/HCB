@@ -1,7 +1,7 @@
 .capture-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .875rem; }
 .capture-tiles figure { margin: 0; }
 .capture-tiles video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
-.capture-device #record-test[hidden] { display: none !important; }
+.capture-device [hidden] { display: none !important; }
 .capture-window .main { padding-block: 1rem; }
 
 /* Management page */
@@ -28,3 +28,14 @@
 
 #manage-root .section__footer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 #manage-root .section__footer > .button { margin: 0; }
+.cc-sharing .main { padding: 1rem 0; }
+.cc-sharing #capture-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; }
+.cc-sharing #capture-actions :is(button, select, label) { margin:0; }
+.cc-sharing #cc-stop { margin-left:auto; }
+.cc-sharing #cc-device { max-width:18rem; }
+.cc-sharing #status[data-tone="warn"] { color:#a94905; }
+.cc-sharing .capture-tiles figcaption { padding:.55rem 0; }
+.cc-sharing .capture-tiles figure[data-on=true] figcaption { color:#137442; }
+.cc-sharing #device-contest { overflow-wrap:anywhere; }
+.cc-sharing #capture-transport { margin-block:.5rem; }
+.cc-sharing #recording { margin-bottom:.5rem; }

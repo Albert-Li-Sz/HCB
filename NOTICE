@@ -112,5 +112,13 @@ The CCPCOJ 一代 and CCPCOJ 二代 resolver styles follow the layout of the ran
 (https://github.com/SZTU-ACM/CCPCOJ-2). They are drawn with this plugin's own Canvas 2D code;
 no CCPCOJ source code, images or other assets are included.
 
+HCB Contest Center (cc/)
+The online programming pane uses the Hydro Scratchpad editor and toolbar from
+@hydrooj/ui-default 4.58.5 (https://github.com/hydro-dev/Hydro), distributed
+under AGPL-3.0. See licenses/Hydro-AGPL-3.0.txt. The CC integration supplies
+a session-only store and scoped contest operations in cc/web/scratchpad*.js.
+The client packages include CC-Web-Licenses.txt with licenses for the bundled
+web components, including Monaco Editor, Prism, React and Redux.
+
 The optional Hydro video relay uses Pion WebRTC and the Go components listed in
 video-relay/THIRD_PARTY.txt. Its optional rclone executable is installed separately.

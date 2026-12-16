@@ -119,21 +119,29 @@ func (s *storage) admit(n int64) bool {
 
 // Coalesce short network reads, including the already checked media header.
 // Limit retained buffers so a spike cannot pin one per device indefinitely.
-var uploadBuffers = make(chan *[128 << 10]byte, 64)
+type segmentBuffer [256 << 10]byte
+
+var segmentBuffers = make(chan *segmentBuffer, 32)
+
+func borrowBuffer() *segmentBuffer {
+	select {
+	case b := <-segmentBuffers:
+		return b
+	default:
+		return new(segmentBuffer)
+	}
+}
+
+func recycleBuffer(b *segmentBuffer) {
+	select {
+	case segmentBuffers <- b:
+	default:
+	}
+}
 
 func writeSegment(dst io.Writer, head []byte, src io.Reader, size int64) error {
-	var buf *[128 << 10]byte
-	select {
-	case buf = <-uploadBuffers:
-	default:
-		buf = new([128 << 10]byte)
-	}
-	defer func() {
-		select {
-		case uploadBuffers <- buf:
-		default:
-		}
-	}()
+	buf := borrowBuffer()
+	defer recycleBuffer(buf)
 	offset := copy(buf[:], head)
 	for size > 0 {
 		n := min(size, int64(len(buf)))
@@ -223,7 +231,9 @@ func verifiedSegment(path string, expected int64) (int64, string, error) {
 		return 0, "", errors.New("invalid segment size")
 	}
 	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(f, info.Size()+1))
+	buf := borrowBuffer()
+	defer recycleBuffer(buf)
+	n, err := io.CopyBuffer(hash, io.LimitReader(f, info.Size()+1), buf[:])
 	if err != nil || n != info.Size() || hex.EncodeToString(hash.Sum(nil)) != string(digest) {
 		return 0, "", errors.New("segment checksum mismatch")
 	}
