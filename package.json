@@ -52,6 +52,7 @@
     "scripts/install-relay.py",
     "video-relay/playback.go",
     "video-relay/playback_test.go",
+    "video-relay/router_bench_test.go",
     "video-relay/rotation_test.go",
     "video-relay/rtc.go",
     "video-relay/storage.go",

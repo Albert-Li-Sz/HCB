@@ -1,9 +1,11 @@
+import { prefs, settings, splitter, compare, confirmRestore, forgetRecords } from './preferences'
+import { mountBook, stopBook } from './pdf'
 import { createContest, time } from '../src/model'
 import { updateDialog } from './updates'
 import { checks } from './checks'
 import { sampleCode } from '../src/practice'
 import { request, nonce } from './runtime'
-import { escape as x, pages, markup } from './pages'
+import { escape as x, pages, markup, richText } from './pages'
 const s = createContest(request, nonce),
   lab = s.lab
 const $ = (id) => document.getElementById(id)
@@ -77,6 +79,25 @@ const choices = (action, items, current) =>
 function textIfChanged(node, value) {
   if (node.textContent !== value) node.textContent = value
 }
+function statuses() {
+  if (!$('verdict')) return
+  const results = s.verdicts()
+  textIfChanged($('verdict'), results[s.label()] || '未提交')
+  for (const n of document.querySelectorAll('[data-do=question]')) {
+    const result = results[n.dataset.arg] || '未提交'
+    if (n.dataset.status === result) continue
+    n.title = n.dataset.arg + ' 题 · ' + result
+    n.dataset.status = result
+    n.dataset.state =
+      /通过|Accepted|^AC$/.test(result) && !/未通过|不通过/.test(result)
+        ? 'ok'
+        : /评测|待公布|已收|等待/.test(result)
+          ? 'wait'
+          : result === '未提交'
+            ? 'none'
+            : 'error'
+  }
+}
 let receiptKey = ''
 function info() {
   const e = s.exam(),
@@ -101,8 +122,18 @@ function info() {
     $('save'),
     s.last() || (running() && !s.revoked() ? '代码仅本次有效，已交版本可在提交记录中查看' : ''),
   )
-  $('needHelp').hidden = !e.helpEnabled || !['waiting','running'].includes(status()) || s.revoked() || s.page() === 'exit'
+  $('needHelp').hidden =
+    !e.helpEnabled || !['waiting', 'running'].includes(status()) || s.revoked() || s.page() === 'exit'
   textIfChanged($('scope'), e.title || 'Contest Center')
+  const ending = running() && /^00:00:/.test(s.left()) && !s.revoked()
+  $('save').classList.toggle('final-minute', ending)
+  if (ending)
+    textIfChanged(
+      $('save'),
+      (s.pending() ? '尚未确认 · ' : '最后一分钟 · ') + (s.confirmation() || '还没有收件回执'),
+    )
+  if (s.revoked() || status() === 'home' || s.page() === 'exit') forgetRecords()
+  statuses()
   const pending = s.pending()
   const retry = running() && !s.atDeadline()
   const key = !pending || s.revoked() || s.page() === 'exit' ? '' : pending.problem + '/' + retry
@@ -135,7 +166,9 @@ function welcome(e) {
     return center(
       '<div class="kicker">CONTEST CENTER</div><h1>连接比赛</h1>' +
         para('粘贴本场 Hydro 比赛链接。已分配机位的选手可直接核对参赛信息。') +
-        '<small>构建 ' + x(window.__ccBuild) + '</small>' +
+        '<small>构建 ' +
+        x(window.__ccBuild) +
+        '</small>' +
         '<label for="address">比赛链接</label><input id="address" autocomplete="off" spellcheck="false" placeholder="https://oj.example.com/d/main/contest/…" value="' +
         x(s.address()) +
         '">' +
@@ -261,7 +294,7 @@ function runPanel(trial) {
       item(setup),
     (trial ? '<div id="checks">' + diagnostic.html() + '</div>' : '') +
       title('运行结果') +
-      (lab.message() ? pre(lab.message()) : para('运行后在这里核对输出。')) +
+      (lab.message() ? errorButton() + pre(lab.message()) : para('运行后在这里核对输出。')) +
       lab
         .output()
         .map((r, i) =>
@@ -378,12 +411,13 @@ function mountService(node, page) {
   const handle = (action, value) => {
     if (mail) {
       if (inbox) {
+        if (action === 'related' && labels().includes(value)) void go('question', value)
         if (action === 'read' && s.inbox().some((m) => m.id === value && m.unread)) void go('read', value)
         return
       }
       if (action === 'topic' && ['', 'technical', ...labels()].includes(value)) s.topic.set(value)
       if (action === 'ask' && typeof value === 'string' && value.length <= 4000) s.askText.set(value)
-      if (action === 'preview') post({ markdown: markup(s.askText()) || para('还没有内容可预览') })
+      if (action === 'preview') post({ markdown: richText(s.askText()) || para('还没有内容可预览') })
       if (action === 'send-message' && s.askText().trim()) void go('send-message')
     } else if (printConfirm) {
       if (action === 'confirm-print') void go('queue-print')
@@ -522,7 +556,17 @@ function reader(q) {
       ? head(
           button('prev', '上一页', '', '', !pdf.index),
           pdf.index + 1 + ' / ' + pdf.total,
-          button('next', '下一页', '', '', pdf.index + 1 >= pdf.total),
+          button('next', '下一页', '', '', pdf.index + (s.pdfMode() === 'pair' ? 2 : 1) >= pdf.total),
+          select(
+            'pdf-mode',
+            [
+              ['page', '单页'],
+              ['scroll', '连续'],
+              ['pair', '双页'],
+              ['thumb', '缩略图'],
+            ],
+            s.pdfMode(),
+          ),
           button('zoom', '缩小', '-25'),
           button('zoom', '放大', '25'),
         ) +
@@ -538,6 +582,11 @@ function reader(q) {
       : frame()) +
     '</section>'
   )
+}
+function errorButton() {
+  const match = lab.message()?.match(/:(\d+)(?::\d+)?:\s*(?:fatal |error|warning)|\bline (\d+)\b/i)
+  const line = Number(match?.[1] || match?.[2])
+  return s.page() === 'run' && line > 0 ? button('error-line', '跳到第 ' + line + ' 行', String(line)) : ''
 }
 function work() {
   const q = s.question(),
@@ -576,6 +625,7 @@ function work() {
       '<span class="tag" id="verdict">' + x(s.verdicts()[q.label]) + '</span>',
       enabled
         ? '<span class="push"></span>' +
+            button('settings', '设置') +
             choices(
               'focus',
               [
@@ -653,7 +703,10 @@ function content() {
         ) +
         (uploadState ? para('录像 · ' + uploadState) : '') +
         (uploadState === '正在上传尾段'
-          ? actions(primary('wait-upload', waitingExit ? '等待上传完成…' : '上传完成后离场', waitingExit), button('stay', '继续留场'))
+          ? actions(
+              primary('wait-upload', waitingExit ? '等待上传完成…' : '上传完成后离场', waitingExit),
+              button('stay', '继续留场'),
+            )
           : actions(primary('stay', '继续留场'), button('quit', '确认离场', '', 'danger'))),
     )
   if (page === 'practice' || page === 'run') return runPanel(page === 'practice')
@@ -665,6 +718,8 @@ function content() {
   return work()
 }
 function resetPages() {
+  forgetRecords()
+  stopBook()
   diagnostic.clear()
   hydro.clear()
   sidebar.clear()
@@ -692,6 +747,7 @@ function focusPane(mode) {
   }
   if ($('readPane')) $('readPane').hidden = mode === 'write'
   if ($('writePane')) $('writePane').hidden = mode === 'read'
+  splitter()
   for (const control of document.querySelectorAll('[data-do=focus]')) {
     const current = control.dataset.arg === mode
     control.classList.toggle('sel', current)
@@ -733,12 +789,16 @@ function render() {
   if ($('submission')) void sidebar.mount($('submission'), 'submit', true)
   restoreBook()
   if ($('address')) $('address').focus()
+  statuses()
   painted = paintKey()
 }
 function restoreBook() {
+  stopBook()
+  splitter()
   if ($('book')) {
     const book = $('book'),
       key = 'pdf/' + s.label() + '/' + s.bookName() + '/' + s.book().index
+    if (mountBook(book, s, request, go)) return
     const restore = () => {
       book.scrollTop = s.scrolls.get(key) || 0
     }
@@ -778,6 +838,45 @@ async function go(a, b = '') {
   const can = s.exam().can || {}
   if (s.page() === 'exit' && !['stay', 'quit', 'dismiss', 'wait-upload'].includes(a)) return
   try {
+    if (document.querySelector('dialog.cc-modal[open]') && !['leave', 'quit'].includes(a)) return
+    if (a === 'settings' && running() && s.page() === 'work')
+      return settings(() => {
+        sidebar.resize()
+        info()
+      })
+    if (
+      (a === 'restore-record' || a === 'compare-record') &&
+      s.page() === 'history' &&
+      recordId &&
+      b?.id === recordId &&
+      labels().includes(b.problem)
+    ) {
+      if (a === 'compare-record') {
+        s.notice.set(compare(b))
+        info()
+        return
+      }
+      if (!running() || s.atDeadline()) return issue('比赛已结束，无法替换草稿')
+      return confirmRestore(b, async () => {
+        if (s.revoked() || !running() || s.busy() || s.page() !== 'history' || recordId !== b.id) return
+        await s.pick(b.problem)
+        if (s.revoked() || !running() || s.atDeadline() || s.label() !== b.problem || s.error()) return info()
+        if (!s.question()?.languages.some((l) => l.key === b.lang))
+          return issue('该题当前不支持此语言，草稿未更改')
+        s.edit({ text: b.text, lang: b.lang })
+        s.focus.set('split')
+        route = 'question'
+        s.page.set('work')
+        sidebar.clear()
+        s.notice.set('已恢复到 ' + b.problem + ' 题草稿，未提交。')
+        render()
+      })
+    }
+    if (a === 'error-line' && running() && s.page() === 'run') {
+      sidebar.jump(Number(b))
+      s.focus.set('split')
+      return go('back')
+    }
     if (a === 'stay' && s.page() !== 'exit') return
     if (s.page() === 'print' && ['back', 'history', 'question', 'detail', 'problems', 'messages'].includes(a))
       printConfirm = false
@@ -892,6 +991,10 @@ async function go(a, b = '') {
       const delivery = s.send(a === 'retry')
       info()
       const rid = await delivery
+      if (rid && prefs.stay && a === 'submit' && running() && $('submission') && !s.revoked()) {
+        info()
+        return
+      }
       if (rid && /^[a-f0-9]{24}$/.test(rid) && running() && !s.revoked()) {
         filters = { number: 1 }
         recordId = rid
@@ -975,7 +1078,16 @@ async function go(a, b = '') {
     } else if (a === 'native') await s.openBook('')
     else if (a === 'pdf' && s.bookList().includes(b)) await s.openBook(b)
     else if (a === 'next' || a === 'prev')
-      await s.openBook(s.bookName(), s.book().index + (a === 'next' ? 1 : -1))
+      await s.openBook(
+        s.bookName(),
+        Math.max(
+          0,
+          Math.min(
+            s.book().total - 1,
+            s.book().index + (a === 'next' ? 1 : -1) * (s.pdfMode() === 'pair' ? 2 : 1),
+          ),
+        ),
+      )
     else if (a === 'zoom') {
       s.pdfZoom.set(Math.min(300, Math.max(100, s.pdfZoom() + Number(b))))
       $('book').firstElementChild.style.width = s.pdfZoom() + '%'
@@ -1065,10 +1177,14 @@ document.addEventListener('input', ({ target: t }) => {
   }
 })
 document.addEventListener('change', async ({ target: t }) => {
+  if (t.id === 'pdf-mode' && s.book()) {
+    s.pdfMode.set(t.value)
+    refreshReader()
+  }
   if (t.id === 'translate') await go('translation', t.value)
 })
 document.addEventListener('keydown', (e) => {
-  if (e.isComposing) return
+  if (e.isComposing || document.querySelector('dialog.cc-modal[open]')) return
   if (e.target.id === 'search' && e.key === 'Enter') {
     e.preventDefault()
     clearTimeout(searchTimer)
@@ -1099,7 +1215,7 @@ window.addEventListener('cc-nav', (e) => {
   if (e.detail === 'cc-draining') {
     if (!s.revoked() && status() !== 'home') {
       uploadState = '正在上传尾段'
-      if (['exit','summary'].includes(s.page())) render()
+      if (['exit', 'summary'].includes(s.page())) render()
     }
     return
   }
@@ -1109,7 +1225,7 @@ window.addEventListener('cc-nav', (e) => {
     const leave = waitingExit && e.detail === 'cc-uploaded' && s.page() === 'exit'
     waitingExit = false
     if (leave && !s.busy()) return void go('quit')
-    if (['exit','summary'].includes(s.page())) render()
+    if (['exit', 'summary'].includes(s.page())) render()
     s.notice.set(
       e.detail === 'cc-uploaded'
         ? '采集已停止，录像队列已处理完毕。'

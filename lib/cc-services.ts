@@ -12,6 +12,42 @@ const keyOf = (t: Tdoc) => t.domainId + '/' + t.docId;
 export function clarificationId(d: { docId: unknown; content: string; reply?: { content: string }[] }) {
     return desktopId(JSON.stringify([d.docId, d.content, (d.reply || []).map(r => r.content)]));
 }
+// Resolve only public attachments on this contest. Never follow a URL in a message.
+export async function announcementImages(t: Tdoc, docs: {content: string; reply?: {content: string}[]}[]) {
+    const files = new Map((t.files || []).map(file => [file.name, file]));
+    const result: {name:string;src:string}[] = [];
+    if (!files.size) return result;
+    let remaining = 2 * 1024 * 1024;
+    for (const doc of docs) for (const row of [doc, ...(doc.reply || [])]) {
+        for (const found of row.content.matchAll(/!\[[^\]]*\]\(\s*<?([^\s)>]+)/g)) {
+            const raw = found[1];
+            let name;
+            try { name = decodeURIComponent(raw.split(/[?#]/)[0].split('/').pop() || ''); } catch { continue; }
+            const file = files.get(name), ext = name.match(/\.(png|jpe?g|webp|gif)$/i)?.[1];
+            if (!file || !ext || !file.size || file.size > remaining || /[/\\\0]/.test(name)) continue;
+            files.delete(name);
+            try {
+                const stream = await StorageModel.get('contest/' + t.domainId + '/' + t.docId + '/public/' + name);
+                if (!stream) continue;
+                const chunks: Buffer[] = [];
+                let length = 0;
+                for await (const part of stream) {
+                    const bytes = Buffer.from(part);
+                    length += bytes.length;
+                    if (length > remaining || length > file.size) break;
+                    chunks.push(bytes);
+                }
+                if (length !== file.size) continue;
+                remaining -= length;
+                result.push({ name, src:'data:image/' + ext.toLowerCase().replace(/^jpg$/, 'jpeg') + ';base64,' +
+                    Buffer.concat(chunks).toString('base64') });
+                if (result.length >= 12 || !remaining || !files.size) return result;
+            } catch { /* One stale attachment must not hide the announcement. */ }
+        }
+    }
+    return result;
+}
+
 export function ccServices(ctx: Context) {
     const reads = ctx.db.collection('hcb.cc.read');
     ctx.on('app/started', async () => { await reads.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }); });
@@ -42,7 +78,7 @@ export function ccServices(ctx: Context) {
             const id = clarificationId(d);
             const subject = d.subject || 0;
             return {
-                id, time: d.docId.getTimestamp().getTime(), text: d.content, replies, announcement: !d.owner,
+                id, problem: subject > 0 && t.pids.includes(subject) ? labelOf(t.pids, subject) : undefined, time: d.docId.getTimestamp().getTime(), text: d.content, replies, announcement: !d.owner,
                 topic: subject < 0 ? '设备求助' : subject ? labelOf(t.pids, subject) + ' 题' : '全场',
                 claimed: claims.has(contest + '/' + d.docId), unread: (!d.owner || replies.length > 0) && !seen.has(id),
             };

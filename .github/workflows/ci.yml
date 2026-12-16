@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore: ['.github/desktop-updates/**', '.github/cc-updates/**']
+    paths-ignore: ['.github/desktop-updates/**', '.github/cc-updates/**', 'docs/site/**', 'docs/next-generation/**', 'scripts/build-pages.mjs', 'README.md', 'cc/README.md']
   pull_request:
 
 permissions:

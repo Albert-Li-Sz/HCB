@@ -115,7 +115,7 @@ export async function verifyCC(browser, base) {
                 return {
                     view: arg.view,
                     tid,
-                    name: 'record_detail',
+                    name: 'record_detail', problem: 'A', lang: 'cc',
                     problems: [7, 8],
                     html:
                         '<div class="main"><div id="status">Accepted</div><pre class="line-numbers"><code class="language-cpp">int main() { return 7; }</code></pre>' +
@@ -249,6 +249,26 @@ export async function verifyCC(browser, base) {
         await page.keyboard.type('int draft;');
         await value('int draft;');
         const original = await editor.elementHandle();
+        const divider = page.getByRole('separator');
+        await divider.press('ArrowLeft');
+        assert.equal(await divider.getAttribute('aria-valuenow'), '51');
+        await click('设置');
+        const options = page.getByRole('dialog', { name: '答题设置' });
+        await options.locator('[name=size]').selectOption('18');
+        await options.locator('[name=dark]').check();
+        await options.locator('[name=run]').selectOption('f10');
+        await click('应用设置');
+        await options.getByText('运行和提交不能使用相同的快捷键。').waitFor();
+        await options.locator('[name=run]').selectOption('f7');
+        await click('应用设置');
+        await sidebar.locator('[data-global-hotkey=f9]').filter({ hasText: 'F7' }).waitFor();
+        assert.equal(await page.locator('html.night').count(), 1);
+        await value('int draft;');
+        await shot('work-night');
+        await click('设置');
+        await options.locator('[name=dark]').uncheck();
+        await options.locator('[name=run]').selectOption('f9');
+        await click('应用设置');
         const measure = performance.now();
         const requests = () => page.evaluate(() => window.operations.filter(o => o.view === 'submit').length);
         const initial = await requests();
@@ -300,6 +320,11 @@ export async function verifyCC(browser, base) {
         await page.waitForFunction(() =>
             window.operations.some((o) => o.action === 'copyRecord' && o.value === 'int main() { return 7; }'),
         );
+        await frame.getByRole('button', { name: '对比' }).click();
+        await page.getByText(/已选中 A 题/).waitFor();
+        await frame.getByRole('button', { name: '恢复到答题区' }).click();
+        await page.getByRole('dialog').getByText('确认替换草稿').waitFor();
+        await page.keyboard.press('Escape');
         await click('返回提交记录');
         assert.equal(await frame.locator('select[name=status]').inputValue(), '0');
         await click('返回');
@@ -435,6 +460,14 @@ export async function verifyCC(browser, base) {
         await page.getByText('比赛结束', { exact: true }).waitFor();
         await page.getByText('2 次', { exact: true }).waitFor();
         await shot('ended');
+        await nav('cc-draining');
+        await nav('leave');
+        await click('上传完成后离场');
+        await page.getByText('等待上传完成…').waitFor();
+        assert.equal(await page.getByText('确认离场', { exact: true }).count(), 0);
+        await nav('cc-incomplete');
+        await page.getByText(/录像 · 上传未确认/).waitFor();
+        await click('继续留场');
         assert.equal(await page.locator('#submission').count(), 0);
         assert.equal(await page.evaluate(() => window.operations.some(o => o.op === 'install')), false);
         assert.deepEqual(errors, []);

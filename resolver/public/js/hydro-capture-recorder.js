@@ -81,7 +81,7 @@ export class CaptureRecorder {
     warn(error) { this.error = error?.message || String(error); this.display(); }
     display() {
         this.show({ active: [...this.loops.values()].some(entry => entry.encoding), enabled: !!(this.settings?.clips?.enabled || this.settings?.archive?.enabled),
-            backlogBytes: this.backlogBytes || 0, backlogSeconds: this.backlogSeconds, failures: this.failures,
+            ack: this.ack, backlogBytes: this.backlogBytes || 0, backlogSeconds: this.backlogSeconds, failures: this.failures,
             error: this.recordingError() || this.error, testing: !!this.test, supported: this.supported });
     }
 
@@ -143,6 +143,7 @@ export class CaptureRecorder {
         this.db = null;
         this.httpAbort?.abort();
         this.pendingRequests.clear();
+        this.ack = undefined;
         this.backlogBytes = this.backlogSeconds = this.failures = 0;
         this.error = '';
         this.display();
@@ -454,6 +455,11 @@ export class CaptureRecorder {
             const result = response.body;
             const errMessage = typeof result?.error === 'string' ? result.error : result?.error?.message;
             if (!response.ok || !result?.id) throw new Error(errMessage || '录像上传失败（' + response.status + '）');
+            // Measure end-to-end confirmation, including both Hydro transactions.
+            if (!currentTest && this.db === db) {
+                const ms = Math.max(1, Math.ceil(performance.now() - began));
+                this.ack = { ms, kbps: Math.round(blob.size * 8 / ms) };
+            }
             // Clip segments stay cached for later windows; mark them so no other request resends them.
             await db.write(job.rid ? [...await this.delivered(db, job, row), ['segments', row.id, { ...row, uploaded: true }]]
                 : [['jobs', job.id], ['segments', row.id], ['blobs', row.id]]);

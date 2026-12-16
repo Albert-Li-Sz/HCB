@@ -11,10 +11,36 @@ const button = (action, label, primary = false) => {
 
 export function deskSection(doc, packet, s, options) {
   const print = packet.view === 'print'
-  const section = print
+  let section = print
     ? doc.querySelector('#printKioskContainer')?.closest('.section')
     : doc.querySelector('.section--clarifications')
-  if (!section) throw Error('当前 Hydro 主题缺少选手服务区')
+  const valid =
+    section?.querySelector(':scope > .section__header') &&
+    section.querySelector(':scope > .section__body') &&
+    (print
+      ? section.querySelector('.section__header button[name=add_print_task]')
+      : options.inbox ||
+        (section.querySelectorAll(':scope > .section__header').length >= 2 &&
+          ['select[name=subject]', 'textarea[name=content]', 'button[type=submit]'].every((q) =>
+            section.querySelectorAll(':scope > .section__body')[1]?.querySelector(q),
+          )))
+  if (!valid) {
+    section = document.createElement('div')
+    section.className = print ? 'section' : 'section section--clarifications'
+    section.innerHTML = print
+      ? '<div class="section__header"><h1 class="section__title">申请打印</h1><button class="button" name="add_print_task"></button></div><div class="section__body"></div>'
+      : '<div class="section__header"><h1 class="section__title">公告与回复</h1></div><div class="section__body"></div>' +
+        '<div class="section__header"><h2 class="section__title">答疑与求助</h2><div class="form__item"><select name="subject"></select></div></div>' +
+        '<div class="section__body"><textarea class="textbox" name="content"></textarea><button class="primary button" type="submit"></button></div>'
+    const select = section.querySelector('select')
+    if (select) {
+      select.parentNode.remove()
+      section.lastElementChild.prepend(select.parentNode)
+      select.add(new Option('整场比赛', '0'))
+      select.add(new Option('设备求助', '-1'))
+      packet.problems.forEach((pid, i) => select.add(new Option(s.exam().problems[i] + ' 题', String(pid))))
+    }
+  }
   for (const node of section.querySelectorAll(
     'img, input, [name=enable_print_kiosk], [data-is-admin] button',
   ))
@@ -76,15 +102,51 @@ export function deskSection(doc, packet, s, options) {
     section.replaceChildren(heading, body)
     for (const control of body.querySelectorAll('button,select,textarea,form')) control.remove()
     const items = new Map(s.inbox().map((m) => [m.id, m]))
-    const list = body.querySelectorAll(':scope > .dczcomments__list > .dczcomments__item')
+    let list = [...body.querySelectorAll(':scope > .dczcomments__list > .dczcomments__item')]
+    const ids = packet.threads || [...items.keys()]
+    if (ids.length && list.length !== ids.length) {
+      const holder = document.createElement('ol')
+      holder.className = 'dczcomments__list'
+      body.replaceChildren(holder)
+      list = ids.map(() => {
+        const li = document.createElement('li')
+        li.className = 'dczcomments__item'
+        holder.append(li)
+        return li
+      })
+    }
     list.forEach((li, index) => {
-      const m = items.get(packet.threads?.[index])
-      if (m?.claimed) li.append('已受理')
-      if (m?.unread) {
-        const read = button('read', '标记已读')
+      const m = items.get(ids[index])
+      if (!m) return
+      const content = [m.text, ...(m.replies || [])]
+      let nodes = [...li.querySelectorAll('.typo.richmedia')]
+      if (!nodes.length && !li.children.length) {
+        const meta = document.createElement('strong')
+        meta.textContent =
+          (m.announcement ? '公告 · ' : '') + m.topic + ' · ' + new Date(m.time).toLocaleString()
+        li.append(meta)
+        nodes = content.map(() => {
+          const el = document.createElement('div')
+          el.className = 'typo richmedia'
+          li.append(el)
+          return el
+        })
+      }
+      content.forEach((text, i) => {
+        if (nodes[i] && (!nodes[i].textContent.trim() || /!\[|\$|\\[([]/.test(text)))
+          nodes[i].innerHTML = options.richText(text, packet.pictures)
+      })
+      if (m.claimed) li.append('已受理')
+      if (m.problem) {
+        const related = button('related', '查看 ' + m.problem + ' 题')
+        related.dataset.thread = m.problem
+        li.append(related)
+      }
+      if (m.unread) {
+        const read = button('read', m.announcement ? '确认已读' : '标记已读', m.announcement)
         read.dataset.thread = m.id
         li.append(read)
-      }
+      } else if (m.announcement) li.append(' 已确认')
     })
   } else {
     const subject = compose?.querySelector('select[name=subject]')
@@ -145,6 +207,30 @@ export function attachDesk() {
   const control = (id) => document.querySelector('[data-desk="' + id + '"]')
   const area = byId('ask') || byId('print-code')
   const preview = byId('preview')
+  const enlarge = (e) => {
+    if (!e.isTrusted || (e.type === 'keydown' && !['Enter', ' '].includes(e.key))) return
+    const img = e.target.closest('img[role=button]')
+    if (!img || !img.src.startsWith('data:image/')) return
+    e.preventDefault()
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('aria-label', img.alt || '查看图片')
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.textContent = '关闭'
+    close.className = 'button'
+    const view = new Image()
+    view.src = img.src
+    view.alt = img.alt
+    dialog.append(close, view)
+    document.body.append(dialog)
+    dialog.onclick = () => dialog.close()
+    dialog.onclose = () => {
+      dialog.remove()
+      img.focus()
+    }
+    dialog.showModal()
+  }
+  for (const event of ['click', 'keydown']) document.addEventListener(event, enlarge)
   for (const event of ['submit', 'drop', 'dragover'])
     document.addEventListener(event, (e) => e.preventDefault())
   document.addEventListener('click', (e) => {

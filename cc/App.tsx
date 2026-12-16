@@ -278,7 +278,12 @@ function App() {
     if (!p.ready) return exam().stage === 'confirm' ? '设备授权' : '正在连接'
     const sources = ['屏幕', p.webcamOn && '摄像头', p.audioOn && '麦克风'].filter(Boolean).join(' + ')
     const mode = exam().stage === 'confirm' ? '预览' : p.health?.recording ? '● 录像中' : '共享'
-    return mode + ' · ' + sources
+    const status = p.health?.backlog
+      ? '待传 ' + p.health.backlog + ' 秒'
+      : p.health?.ack
+        ? '回执 ' + p.health.ack.ms + ' ms'
+        : ''
+    return [mode, sources, status].filter(Boolean).join(' · ')
   })
   const active = () => ['running', 'waiting', 'ended'].includes(exam().stage || '')
   return (
@@ -494,7 +499,10 @@ function App() {
                 } else if (e.data === 'cc-uploaded' || e.data === 'cc-incomplete') {
                   closeCapture()
                   frame?.postMessage(JSON.stringify({ seal, action: e.data }))
-                } else if (camera() && (e.data === 'cc-preview-ready' || (e.data === 'cc-media-change' && active()))) {
+                } else if (
+                  camera() &&
+                  (e.data === 'cc-preview-ready' || (e.data === 'cc-media-change' && active()))
+                ) {
                   frame?.postMessage(JSON.stringify({ seal, action: 'media-change' }))
                 } else if (e.data === 'blocked' || e.data === 'capture-stopped') {
                   closeCapture()

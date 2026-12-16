@@ -176,9 +176,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.5.0'
+      return shellInfo().version || '0.6.0-rc.1'
     } catch {
-      return '0.5.0'
+      return '0.6.0-rc.1'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))

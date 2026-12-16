@@ -53,6 +53,36 @@ export const ctx = {
         button.tabIndex = 0
         button.title = button.dataset.tooltip
       }
+      const configure = (event) => {
+        const p = event.data?.preferences
+        if (event.source !== parent || !p) return
+        window.ccKeys = p
+        for (const [id, key] of [
+          ['f9', p.run],
+          ['f10', p.submit],
+        ]) {
+          const btn = document.querySelector('[data-global-hotkey="' + id + '"]')
+          if (!btn) continue
+          const change = (t) => t.replace(/\((?:F\d+|ALT\+\w)\)/gi, '(' + key.toUpperCase() + ')')
+          btn.dataset.tooltip = btn.title = change(btn.title)
+          const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT)
+          while (walker.nextNode()) {
+            const node = walker.currentNode
+            node.nodeValue = change(node.nodeValue)
+          }
+        }
+        editor.updateOptions({ fontSize: p.size, lineHeight: Math.round(p.size * 1.55) })
+        editor.getModel()?.updateOptions({ tabSize: p.tab, indentSize: p.tab, insertSpaces: p.spaces })
+        monaco.editor.setTheme(p.dark ? 'vs-dark' : 'vs')
+        if (event.data.jumpTo > 0) {
+          const line = Math.min(event.data.jumpTo, editor.getModel().getLineCount())
+          editor.setPosition({ lineNumber: line, column: 1 })
+          editor.revealLineInCenter(line)
+          editor.focus()
+        }
+      }
+      window.addEventListener('message', configure)
+      editor.onDidDispose(() => window.removeEventListener('message', configure))
       editor.layout()
       const previous = window.initialPosition
       if (previous) {

@@ -352,6 +352,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     health?.webcam === 'sending' && '摄像头发送中',
                     sharing.audioOn && '麦克风已开启',
                     health?.recording && !health.recordIssue && '录像中',
+                    health?.ack && '最近一段回执 ' + health.ack.ms + ' ms · ' + health.ack.kbps + ' kbps',
                     health?.backlog && '录像待传 ' + health.backlog + ' 秒',
                 ].filter(Boolean).join(' · ');
                 const changed = (grant.signal || '') !== signal;

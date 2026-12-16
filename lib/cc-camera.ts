@@ -10,7 +10,7 @@ import { captureProfile, isCaptureOnline, type CaptureDevice, type CaptureSettin
 import { relayEnabled, assertRecordingRelay } from './live/video-relay';
 
 type Slot = 'main';
-interface Health { screen: string; webcam: string; backlog: number; recording: boolean; recordIssue: boolean }
+interface Health { ack?: { ms: number; kbps: number }; screen: string; webcam: string; backlog: number; recording: boolean; recordIssue: boolean }
 interface Camera {
     health?: Health; audioOn?: boolean; recording?: boolean; finished?: boolean;
     _id: string; contest: string; grant: string; slot: Slot; team: number; expires: Date;
@@ -196,7 +196,10 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
             const flow = (k: string) => active && streams.includes(k) && typeof body.flow?.[k] === 'string'
                 && ['checking', 'sending', 'stalled'].includes(body.flow[k]) ? String(body.flow[k]) : '';
             const audioOn = rules.audio && streams.includes('webcam') && body.audioOn === true;
-            const health = { recording: active && rules.recording && body.recording === true && streams.length > 0, screen: flow('screen'), webcam: flow('webcam'),
+            const ack = body.ack;
+            const confirmed = active && rules.recording && Number.isSafeInteger(ack?.ms) && ack.ms > 0 && ack.ms <= 3600000
+                && Number.isSafeInteger(ack?.kbps) && ack.kbps >= 0 && ack.kbps <= 100000000;
+            const health = { ...(confirmed ? { ack: { ms: Number(ack.ms), kbps: Number(ack.kbps) } } : {}), recording: active && rules.recording && body.recording === true && streams.length > 0, screen: flow('screen'), webcam: flow('webcam'),
                 backlog: active && rules.recording && Number.isSafeInteger(body.backlog) ? Math.max(0, Math.min(body.backlog, 86400)) : 0,
                 recordIssue: !!active && rules.recording && body.recordIssue === true };
             const updated = await cameras.updateOne({ _id: camera._id, channel: hash, expires: { $gt: now }, finished: { $ne: true } },

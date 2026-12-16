@@ -2,10 +2,11 @@ import { ContestModel, ObjectId, ProblemModel, PERM, SettingModel, SystemModel, 
 import type { ContestDetailHandler, ContestPrintHandler, ContestProblemListHandler } from 'hydrooj/src/handler/contest';
 import type { ProblemDetailHandler, ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
 import type { RecordDetailHandler, RecordListHandler } from 'hydrooj/src/handler/record';
-import { clarificationId } from './cc-services';
+import { ccDocument } from './cc-document';
+import { clarificationId, announcementImages } from './cc-services';
 import { objectIdPattern } from './contest-entry';
 import { heldProblems, type JuryState } from './jury';
-import { describeLanguage, problemByLabel, statusOf, SubmitError } from './submit';
+import { labelOf, describeLanguage, problemByLabel, statusOf, SubmitError } from './submit';
 
 export function textLanguages(h: ProblemSubmitHandler) {
     const range = h.response.body.langRange || {};
@@ -53,7 +54,7 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
             const r = data.rdoc;
             const withheld = hidden(h.rdoc) || typeof r.status !== 'number';
             if (withheld) data.rdoc = { _id: r._id, lang: r.lang, code: r.code };
-            return { withheld, verdicts: withheld ? {} : { [rid]: verdict(r) } };
+            return { withheld, problem: labelOf(t.pids, h.rdoc.pid), lang: r.lang, verdicts: withheld ? {} : { [rid]: verdict(r) } };
         }
         const target = label && problemByLabel(t.pids, label);
         if (label && !target) throw new SubmitError('请选择本场题目');
@@ -129,7 +130,8 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
             ]);
             h.response.template = 'contest_problemlist.html';
             h.response.body = { tdoc: t, tsdoc: h.tsdocAsPublic(), pdict, udict, tcdocs, psdict: {}, rdict: {}, rdocs: [] };
-            metadata = { threads: tcdocs.map(clarificationId) };
+            metadata = { threads: tcdocs.map(clarificationId),
+                pictures: tcdocs.length ? await announcementImages(t, tcdocs) : [] };
             name = 'contest_problemlist';
         } else if (view === 'problems') {
             // The native problem list also contains an inline table and a link to the best submission.
@@ -188,11 +190,10 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
         }));
         delete h.response.template;
         delete h.response.redirect;
-        const start = document.indexOf('<div class="main">');
-        const end = document.lastIndexOf('<div class="footer">');
-        if (start < 0 || end < start) throw new SubmitError('当前 Hydro 主题没有可嵌入的比赛正文', 503);
-        const html = document.slice(start, end).replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-        const theme = /href=["'][^"']*?\/(theme-[\w.-]+\.css)["']/i.exec(document)?.[1];
+        const origin = new URL(handler.context.protocol + '://' + handler.request.host).origin;
+        const body = ccDocument(document, origin);
+        if (!body && !service) throw new SubmitError('当前 Hydro 主题缺少竞赛正文，请联系管理员检查主题或切换至默认主题', 503);
+        const { html, theme } = body || { html: '<main></main>', theme: '' };
         const aliases = view === 'problems' || history
             ? t.pids.map(pid => String(h.response.body.pdict?.[pid]?.pid || (h.response.body.pdoc?.docId === pid && h.response.body.pdoc.pid) || pid))
             : running && (view === 'submit' || view === 'problem')

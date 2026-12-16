@@ -927,6 +927,20 @@ function Replay(props: Props) {
           void d.refresh()
         }}
       />
+      <If when={!reaction() && rows(v().gaps).length > 0}>
+        <Panel>
+          <H2>录像缺口</H2>
+          <Small>仅列出本页尚未补齐的时间段。补传完成后刷新核对。</Small>
+          <Table items={rows(v().gaps)} hint="按队伍编号查找缺口" empty="没有匹配的缺口">
+            {(g) => (
+              <Line
+                title={'队伍 ' + g().teamUid + ' · ' + (g().stream === 'screen' ? '屏幕' : '摄像头')}
+                hint={clock(g().from) + ' – ' + clock(g().to) + ' · ' + Math.ceil((g().to - g().from) / 1000) + ' 秒'}
+              />
+            )}
+          </Table>
+        </Panel>
+      </If>
       <Table items={items()} hint="搜索队名、编号或时间" empty="本页没有可用的录制记录">
         {(x) => (
           <Line

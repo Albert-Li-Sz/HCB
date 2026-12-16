@@ -112,7 +112,11 @@ pub fn page(arg: &Value, book: Option<Book>) -> Result<Value, &'static str> {
     {
         return Err("PDF 页面大小不在支持范围");
     }
-    let scale = (1500. / w).min(2400. / h);
+    let scale = if arg["thumbnail"].as_bool() == Some(true) {
+        (240. / w).min(360. / h)
+    } else {
+        (1500. / w).min(2400. / h)
+    };
     let settings = PixmapSettings {
         x_scale: scale,
         y_scale: scale,

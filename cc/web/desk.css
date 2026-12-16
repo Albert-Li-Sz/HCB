@@ -158,3 +158,9 @@
     flex-basis: 100%;
   }
 }
+
+.cc-desk img[role=button] {cursor:zoom-in; max-width:min(100%,540px); max-height:320px; object-fit:contain}
+dialog[open] {max-width:96vw; max-height:94vh; border:none; padding:8px; overflow:auto}
+dialog::backdrop {background:#102433aa}
+dialog img {display:block; cursor:zoom-out; max-width:none}
+dialog button {position:sticky; top:0; left:0}

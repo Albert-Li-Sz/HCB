@@ -19,10 +19,11 @@ let recorder;
 const recorderOptions = {
     contestWindow: !!runtime.cc,
     uploadUrl: runtime.ws.replace(/\/ws(?=[?#]|$)/, '/segments'), send, sources: () => state,
-    show: ({ active, enabled, backlogBytes, backlogSeconds, error, testing, supported }) => {
+    show: ({ active, enabled, ack, backlogBytes, backlogSeconds, error, testing, supported }) => {
         if (runtime.cc) {
             const wasRecording = runtime.recording;
             runtime.recording = !!active;
+            runtime.ack = enabled ? ack : undefined;
             runtime.backlog = enabled ? Math.ceil(backlogSeconds || 0) : 0;
             const issue = !!enabled && (!supported || !!error);
             const changed = runtime.recordIssue !== issue || wasRecording !== runtime.recording;
@@ -646,7 +647,7 @@ async function beatCC() {
         const streams = ['screen', 'webcam'].filter(videoOn);
         const ready = ccReady();
         const result = await ccPost({ token: runtime.key, streams, audioOn: audioOn(), ...(runtime.active ? {
-            flow: checkSenders(), backlog: runtime.backlog, recordIssue: runtime.recordIssue, recording: runtime.recording,
+            flow: checkSenders(), ack: runtime.ack, backlog: runtime.backlog, recordIssue: runtime.recordIssue, recording: runtime.recording,
         } : {}) });
         if (!result || state.stopped) return;
         runtime.alive = Date.now();

@@ -20,7 +20,12 @@ type Sharing = {
   audioOn?: boolean
   archive?: boolean
   clips?: boolean
-  health?: { recording?: boolean; recordIssue?: boolean; backlog?: number }
+  health?: {
+    ack?: { ms: number; kbps: number }
+    recording?: boolean
+    recordIssue?: boolean
+    backlog?: number
+  }
   recording: boolean
   broadcast: boolean
   relay: boolean
@@ -206,6 +211,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
             ? '共享正常'
             : '检查共享',
   )
+  const pdfMode = signal('page')
   const bookList = computed(() => question()?.books || [])
   function resetBook() {
     book.set(null)
@@ -713,6 +719,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   return {
     book,
     bookList,
+    pdfMode,
     openBook,
     bookName,
     pdfZoom,

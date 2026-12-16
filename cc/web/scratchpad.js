@@ -41,7 +41,7 @@ function start({ problem, languages, lang, code, pending, position }) {
   }
   const root = createRoot(document.getElementById('scratchpad'))
   root.render(h(Provider, { store }, h(Fragment, null, h(Toolbar), h(Editor))))
-  const shortcuts = { f9: 'f9', f10: 'f10', 'alt+r': 'alt+r', 'alt+p': 'alt+p', 'alt+q': 'alt+q' }
+  const shortcuts = { 'alt+r': 'alt+r', 'alt+p': 'alt+p', 'alt+q': 'alt+q' }
   document.addEventListener(
     'keydown',
     (e) => {
@@ -53,10 +53,18 @@ function start({ problem, languages, lang, code, pending, position }) {
       }
       if (e.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return
       const key = (e.altKey ? 'alt+' : '') + e.code.replace(/^Key/, '').toLowerCase()
-      if (!Object.hasOwn(shortcuts, key)) return
+      const target =
+        key === (window.ccKeys?.run || 'f9')
+          ? 'f9'
+          : key === (window.ccKeys?.submit || 'f10')
+            ? 'f10'
+            : Object.hasOwn(shortcuts, key)
+              ? shortcuts[key]
+              : null
+      if (!target) return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat) document.querySelector('[data-global-hotkey="' + key + '"].enabled')?.click()
+      if (!e.repeat) document.querySelector('[data-global-hotkey="' + target + '"].enabled')?.click()
     },
     true,
   )

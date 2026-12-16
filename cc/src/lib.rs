@@ -105,11 +105,19 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
         let filename = arg["name"]
             .as_str()
             .filter(|s| {
-                s.starts_with("theme-")
-                    && s.ends_with(".css")
-                    && s.len() < 90
-                    && s.bytes()
+                let mut path = s.rsplit('/');
+                let leaf = path.next().unwrap_or("");
+                s.len() < 200
+                    && (leaf.starts_with("theme-") || leaf.starts_with("theme."))
+                    && leaf.ends_with(".css")
+                    && leaf
+                        .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    && path.all(|p| {
+                        !p.is_empty()
+                            && p.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                    })
             })
             .ok_or("主题名称无效")?;
         let url = Url::parse(&session.base)

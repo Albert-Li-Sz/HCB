@@ -11,7 +11,12 @@ export type SessionSummary = {
     audioOn?: boolean
     audio?: boolean
     recording?: boolean
-    health?: { recording?: boolean; recordIssue?: boolean }
+    health?: {
+      ack?: { ms: number; kbps: number }
+      recording?: boolean
+      recordIssue?: boolean
+      backlog?: number
+    }
   }
   title?: string
   team?: string

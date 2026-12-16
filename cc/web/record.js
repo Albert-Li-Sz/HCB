@@ -16,7 +16,7 @@ import 'prismjs/components/prism-lua'
 import 'prismjs/components/prism-typescript'
 import { syntax } from '../src/model'
 
-export function recordCode(doc, linkTo) {
+export function recordCode(doc, linkTo, version) {
   const code = doc.querySelector('pre.line-numbers > code')
   if (!code) return
   const text = code.textContent
@@ -46,7 +46,22 @@ export function recordCode(doc, linkTo) {
   wrapper.append(pre)
   const tools = document.createElement('div')
   tools.className = 'toolbar'
-  tools.innerHTML = '<div class="toolbar-item"><button type="button" aria-label="复制代码">复制</button></div>'
+  tools.innerHTML =
+    '<div class="toolbar-item"><button type="button" aria-label="复制代码">复制</button></div>'
   linkTo(tools.querySelector('button'), 'copy-record', text)
+  if (version?.problem && version.lang && text) {
+    const addAction = (action, label) => {
+      const item = document.createElement('div')
+      item.className = 'toolbar-item'
+      const control = document.createElement('button')
+      control.type = 'button'
+      control.textContent = label
+      linkTo(control, action, { ...version, text })
+      item.append(control)
+      tools.append(item)
+    }
+    addAction('compare-record', '对比')
+    if (version.canEdit) addAction('restore-record', '恢复到答题区')
+  }
   wrapper.append(tools)
 }

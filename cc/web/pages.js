@@ -1,3 +1,4 @@
+import { editorPrefs } from './preferences'
 import DOMPurify from 'dompurify'
 import markdown from 'markdown-it'
 import { request, nonce } from './runtime'
@@ -15,6 +16,38 @@ md.renderer.rules.link_open = () => '<span>'
 md.renderer.rules.link_close = () => '</span>'
 export const markup = (text) => md.render(text || '')
 export const escape = (text) => md.utils.escapeHtml(String(text ?? ''))
+export function richText(text, pictures = []) {
+  const local = markdown({ html: false, linkify: false, breaks: true, typographer: false })
+  local.renderer.rules.link_open = md.renderer.rules.link_open
+  local.renderer.rules.link_close = md.renderer.rules.link_close
+  local.renderer.rules.image = (tokens, i) => {
+    const alt = escape(tokens[i].content || '公告图片')
+    const raw = tokens[i].attrGet('src') || ''
+    let name = ''
+    try {
+      name = decodeURIComponent(raw.split(/[?#]/)[0].split('/').pop())
+    } catch {}
+    const image = pictures.find((v) => v.name === name)
+    return image && /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(image.src)
+      ? '<img role="button" tabindex="0" title="点击放大" alt="' + alt + '" src="' + image.src + '">'
+      : '<span class="supplementary">〔' + alt + ' · 未提供本场图片〕</span>'
+  }
+  const box = document.createElement('div')
+  box.innerHTML = local.render(text || '')
+  renderMath(box, {
+    throwOnError: false,
+    trust: false,
+    maxExpand: 500,
+    maxSize: 20,
+    delimiters: [
+      { left: '$$', right: '$$', display: true },
+      { left: '$', right: '$', display: false },
+      { left: '\\(', right: '\\)', display: false },
+      { left: '\\[', right: '\\]', display: true },
+    ],
+  })
+  return box.innerHTML
+}
 const mathCSS = Array.from(document.styleSheets[0].cssRules)
   .map((r) => r.cssText)
   .filter((t) => /^@font-face.*KaTeX|^\.katex/.test(t))
@@ -93,7 +126,9 @@ export function pages(s, go, issue) {
     positions = new Map()
   let activeFrame = null,
     frameHandler = null
-  const resize = (y) => activeFrame?.contentWindow?.postMessage({ size: s.zoom(), y }, '*')
+  let jumpTo = 0
+  const resize = (y) =>
+    activeFrame?.contentWindow?.postMessage({ size: s.zoom(), y, preferences: editorPrefs(), jumpTo }, '*')
   window.addEventListener('message', (e) => {
     if (
       activeFrame?.isConnected &&
@@ -110,6 +145,7 @@ export function pages(s, go, issue) {
   const key = () => s.label() + '/' + (s.question()?.language || '')
   function clear() {
     serial++
+    jumpTo = 0
     activeFrame = null
     frameHandler = null
     domain = ''
@@ -139,11 +175,17 @@ export function pages(s, go, issue) {
     if (packet.error) throw Error(packet.error)
     if (packet.view !== view || !packet.html) throw Error('插件没有提供 Hydro 比赛页，请确认版本')
     if (packet.theme && packet.theme !== theme) {
-      const data = JSON.parse(await request('theme', JSON.stringify({ name: packet.theme })))
+      const data = await request('theme', JSON.stringify({ name: packet.theme }))
+        .then(JSON.parse)
+        .catch(() => ({}))
       if (serial !== session) throw Error('页面已切换')
       if (data.css) {
         theme = packet.theme
         css = data.css
+      } else {
+        theme = ''
+        css = ''
+        issue('站点主题未能加载，正在使用内置排版，仍可继续答题。')
       }
     }
     if (session !== serial || domain !== s.base() || s.revoked()) throw Error('本机已离场')
@@ -211,11 +253,17 @@ export function pages(s, go, issue) {
         ALLOW_DATA_ATTR: true,
         RETURN_DOM_FRAGMENT: true,
       })
-      const service = tools && deskSection(safe, packet, s, tools)
+      const region = safe.querySelector('main,[role=main],#main')
+      if (region) region.classList.add('main')
+      for (const n of safe.querySelectorAll('nav,[role=navigation],.navbar,.site-header,.site-footer'))
+        n.remove()
+      const service = tools && deskSection(safe, packet, s, { ...tools, richText })
       if (service) safe.replaceChildren()
       let editor
       if (view === 'submit') {
-        const lang = safe.querySelector('[name=submit_section] select')
+        const lang = safe.querySelector(
+          '[name=submit_section] select,select[name=lang],select[name=language],form select:not([name])',
+        )
         if (!lang) throw Error('Hydro 未提供本题语言选项')
         const metadata = new Map(s.question().languages.map((l) => [l.key, l]))
         const options = new Set(Array.from(lang.options, (o) => o.value))
@@ -439,7 +487,13 @@ export function pages(s, go, issue) {
         if (section?.querySelector('textarea')) section.remove()
         else form.remove()
       }
-      if (view === 'record') recordCode(safe, linkTo)
+      if (view === 'record')
+        recordCode(safe, linkTo, {
+          id: params.rid,
+          problem: packet.problem,
+          lang: packet.lang,
+          canEdit: s.stage() === 'running',
+        })
       const payload = document.createElement('div')
       payload.append(service || safe)
       const keyForScript = nonce()
@@ -457,7 +511,7 @@ export function pages(s, go, issue) {
         '"><style>' +
         css.replace(/<\/style/gi, '') +
         '\n' +
-        (editor || service ? '' : mathCSS) +
+        (editor || view === 'print' ? '' : mathCSS) +
         '\n' +
         (editor ? __HYDRO_STYLE__ + scratchpadCSS : service ? styles + deskStyles : styles) +
         '</style><body>' +
@@ -490,6 +544,7 @@ export function pages(s, go, issue) {
           if (packet.verdicts) frame.dataset.verdicts = JSON.stringify(packet.verdicts)
           frame.parentElement.querySelector('.load')?.remove()
           resize(view === 'problem' ? s.scrolls.get(where) || 0 : 0)
+          if (editor) jumpTo = 0
         }
         if (service) {
           if (type === 'desk' && value && typeof value.action === 'string')
@@ -549,5 +604,12 @@ export function pages(s, go, issue) {
       }
     }
   }
-  return { mount, clear, resize }
+  return {
+    mount,
+    clear,
+    resize,
+    jump(line) {
+      jumpTo = line
+    },
+  }
 }
