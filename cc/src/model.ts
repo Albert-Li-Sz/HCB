@@ -232,6 +232,15 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     bookName.set(name)
     book.set(next)
   }
+  // Keep the last reading position separate from the cached full-resolution page.
+  function bookPosition() {
+    return bookPages.get(label() + '/' + bookName()) ?? book()?.index ?? 0
+  }
+  function rememberPage(index: number) {
+    const pdf = book()
+    if (pdf && Number.isInteger(index) && index >= 0 && index < pdf.total)
+      bookPages.set(label() + '/' + bookName(), index)
+  }
   function openBook(name: string, index?: number) {
     if (!name) {
       resetBook()
@@ -721,6 +730,8 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     bookList,
     pdfMode,
     openBook,
+    bookPosition,
+    rememberPage,
     bookName,
     pdfZoom,
     sharing,

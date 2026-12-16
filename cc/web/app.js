@@ -555,7 +555,7 @@ function reader(q) {
     (pdf
       ? head(
           button('prev', '上一页', '', '', !pdf.index),
-          pdf.index + 1 + ' / ' + pdf.total,
+          '<span id="pdf-position">' + (pdf.index + 1) + ' / ' + pdf.total + '</span>',
           button('next', '下一页', '', '', pdf.index + (s.pdfMode() === 'pair' ? 2 : 1) >= pdf.total),
           select(
             'pdf-mode',
@@ -1084,7 +1084,7 @@ async function go(a, b = '') {
           0,
           Math.min(
             s.book().total - 1,
-            s.book().index + (a === 'next' ? 1 : -1) * (s.pdfMode() === 'pair' ? 2 : 1),
+            s.bookPosition() + (a === 'next' ? 1 : -1) * (s.pdfMode() === 'pair' ? 2 : 1),
           ),
         ),
       )
@@ -1178,8 +1178,10 @@ document.addEventListener('input', ({ target: t }) => {
 })
 document.addEventListener('change', async ({ target: t }) => {
   if (t.id === 'pdf-mode' && s.book()) {
+    const at = s.bookPosition()
     s.pdfMode.set(t.value)
-    refreshReader()
+    if (s.book().index !== at) await go('pdf-hit', String(at))
+    else refreshReader()
   }
   if (t.id === 'translate') await go('translation', t.value)
 })

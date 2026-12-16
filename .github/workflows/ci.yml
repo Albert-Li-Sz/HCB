@@ -147,7 +147,10 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_JOBS: '4'
+      NSH_VERBOSE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -198,6 +201,20 @@ jobs:
           export CHROME_PATH
           pnpm desktop:setup
           pnpm test:desktop
+      # NSH otherwise compiles all PDF and GUI dependencies at opt-level 3 even for
+      # headless tests. Limit debug build cost without touching the runner profile.
+      - name: Configure CC test compilation
+        shell: bash
+        run: |
+          mkdir -p cc/.cargo
+          cat > cc/.cargo/config.toml <<'EOF'
+          [profile.dev.package."*"]
+          opt-level = 0
+          debug = false
+          [profile.test.package."*"]
+          opt-level = 0
+          debug = false
+          EOF
       - name: Contest Center native modules, entry and submission tests
         run: |
           cargo fmt --manifest-path cc/Cargo.toml -- --check

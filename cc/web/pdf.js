@@ -97,7 +97,32 @@ export function mountBook(book, s, request, go) {
     host.append(cell)
     watch.observe(cell)
   }
-  const target = host.querySelector('[data-index="' + pdf.index + '"]')
+  const target = host.querySelector('[data-index="' + s.bookPosition() + '"]')
+  if (mode === 'scroll') {
+    const pane = book.closest('#readPane')
+    let frame = 0
+    const track = () => {
+      frame = 0
+      if (!live()) return
+      // The cell under the reading line identifies the page without scanning the document.
+      const rect = book.getBoundingClientRect()
+      const cell = document
+        .elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 3)
+        ?.closest('[data-index]')
+      if (!cell || !host.contains(cell)) return
+      const index = Number(cell.dataset.index)
+      s.rememberPage(index)
+      const counter = pane.querySelector('#pdf-position')
+      const text = index + 1 + ' / ' + pdf.total
+      if (counter.textContent === text) return
+      counter.textContent = text
+      pane.querySelector('[data-do="prev"]').disabled = index === 0
+      pane.querySelector('[data-do="next"]').disabled = index + 1 >= pdf.total
+    }
+    book.onscroll = () => {
+      if (!frame) frame = requestAnimationFrame(track)
+    }
+  }
   requestAnimationFrame(() => {
     if (live() && target) book.scrollTop = target.offsetTop - host.offsetTop
   })

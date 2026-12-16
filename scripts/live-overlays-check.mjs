@@ -78,15 +78,22 @@ export async function liveResync(browser, base, contest) {
             }
             for (const width of [320, 390, 900, 1024, 1200, 1280, 1440]) {
                 await peer.setViewportSize({ width, height: 844 });
-                // A viewport resize can return before the media-query and resize handlers run.
-                // Check the rendered layout at every width, including the first phone breakpoint.
-                const [before, scrollWidth] = await peer.evaluate(async () => {
-                    const initial = document.documentElement.scrollWidth;
+                // React may commit the narrow layout after a delayed resize event.
+                // Require the requested viewport and two consecutive fitting frames.
+                const before = await peer.evaluate(() => document.documentElement.scrollWidth);
+                const fit = await peer.waitForFunction(async target => {
+                    const fits = () => innerWidth === target && document.documentElement.scrollWidth <= target + 1;
+                    if (!fits()) return false;
                     await new Promise(requestAnimationFrame);
-                    await new Promise(requestAnimationFrame);
-                    return [initial, document.documentElement.scrollWidth];
+                    return fits();
+                }, width, { polling: 'raf', timeout: 2000 }).catch(error => {
+                    if (error.name !== 'TimeoutError') throw error;
+                    return null;
                 });
+                const scrollWidth = await peer.evaluate(() => document.documentElement.scrollWidth);
                 if (before > width + 1) console.log('Live controls after resize', { language, width, before, scrollWidth });
+                assert.ok(fit, language + ' controls did not settle at ' + width + 'px, measured ' + scrollWidth);
+                await fit.dispose();
                 assert.ok(scrollWidth <= width + 1, language + ' controls: ' + scrollWidth + ' > ' + width);
             }
         }

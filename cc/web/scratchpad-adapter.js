@@ -57,6 +57,7 @@ export const ctx = {
         const p = event.data?.preferences
         if (event.source !== parent || !p) return
         window.ccKeys = p
+        document.documentElement.classList.toggle('cc-dark', !!p.dark)
         for (const [id, key] of [
           ['f9', p.run],
           ['f10', p.submit],

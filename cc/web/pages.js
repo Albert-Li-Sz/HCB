@@ -107,6 +107,12 @@ const scratchpadCSS = `
   #scratchpad select{max-width:135px;appearance:auto;cursor:pointer}
   #scratchpad .scratchpad__toolbar__button.enabled:not(:hover){color:#415e70}
   #scratchpad .scratchpad__toolbar__button:focus-visible{outline:2px solid #1784c6}
+  html.cc-dark{color-scheme:dark}
+  .cc-dark body,.cc-dark #scratchpad{background:#1e1e1e}
+  .cc-dark #scratchpad .scratchpad__toolbar{background:#202b37;border-color:#39495c;color:#edf5ff}
+  .cc-dark #scratchpad .scratchpad__toolbar select{background:#18232e;color:#eaf2ff;border-color:#566779}
+  .cc-dark #scratchpad .scratchpad__toolbar__button.enabled:not(:hover){color:#c6dff3}
+  .cc-dark #scratchpad .scratchpad__toolbar__button.enabled:hover{background:#33485c;color:#fff}
   #scratchpad .ScratchpadMonacoEditor{min-height:0;flex:1;overflow:hidden}
   #scratchpad .monaco-editor textarea{min-height:0}
   @media(max-width:600px){

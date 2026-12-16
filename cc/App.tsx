@@ -139,6 +139,7 @@ function App() {
       if (action === 'ready') {
         ready = true
         result = await Contest.request('home', '{}')
+        updater.setInstalledVersion(JSON.parse(result).version || '')
       } else if (action === 'update' && !base && !exam().stage && !connecting && !locked()) {
         const { op, version } = JSON.parse(arg)
         result = JSON.stringify(await updater.run(op, version))

@@ -7,14 +7,15 @@ type Update = { version: string; notes?: string | null; canInstall?: boolean; fo
 export function updates(request: Request) {
   const linux = platform.os === 'linux'
   const key = 'cc.update.channel'
-  let channel: Channel = 'stable'
+  let defaultChannel: Channel = 'stable'
+  let preference: Channel | undefined
   let selected: Update | null = null
   let busy = false,
     applying = false,
     ready = false
   const init = Storage.getItem(key)
     .then((v) => {
-      if (v === 'preview') channel = v
+      if (v === 'preview' || v === 'stable') preference = v
     })
     .catch(() => {})
   async function worker(op: string, value: string) {
@@ -26,11 +27,12 @@ export function updates(request: Request) {
     if (busy) return { error: '请等待当前更新操作结束' }
     busy = true
     applying = op === 'download' || op === 'install'
+    await init
+    let channel = preference ?? defaultChannel
     try {
-      await init
       if (op === 'stable' || op === 'preview') {
         await Storage.setItem(key, op)
-        channel = op
+        preference = channel = op
         selected = null
         ready = false
       }
@@ -74,5 +76,11 @@ export function updates(request: Request) {
       applying = false
     }
   }
-  return { run, applying: () => applying }
+  return {
+    run,
+    applying: () => applying,
+    setInstalledVersion(version: string) {
+      defaultChannel = version.includes('-') ? 'preview' : 'stable'
+    },
+  }
 }

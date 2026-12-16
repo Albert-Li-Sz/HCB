@@ -427,7 +427,8 @@ mod tests {
         let v = run(
             "# 水豚\nimport os\nassert not os.path.exists('answer.py')\nprint(int(input()) + 1)",
         );
-        assert_eq!(v["rows"][1]["out"], "8\n");
+        let expected = if cfg!(windows) { "8\r\n" } else { "8\n" };
+        assert_eq!(v["rows"][1]["out"], expected);
         assert_eq!(
             run("print('x'*70000)")["rows"][0]["reason"],
             "输出超过 64 KiB"
