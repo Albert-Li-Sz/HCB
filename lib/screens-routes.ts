@@ -13,6 +13,7 @@ import type { BoardSettings } from './settings';
 import { toScriptJson } from './settings';
 import { resolverBoards, resolverCodeBase } from './resolver-data';
 import { awardsFor } from './settings';
+import type { Qualifications } from './qualification';
 import { ResolverSessions } from './resolver-sessions';
 import type { BalloonScreenData } from './balloon-routes';
 import type { ContestLinks } from './links';
@@ -47,6 +48,7 @@ declare module 'hydrooj' {
 
 export function applyScreens(ctx: Context, dependencies: {
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
+    qualification: Qualifications;
     loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean) => Promise<BoardData>;
     screenVideos?: (tdoc: Tdoc, layoutId?: string) => Promise<(ScreenReaction & { id: string })[]>;
     screenLayouts?: (tdoc: Tdoc) => Promise<{ id: string; name: string }[]>;
@@ -65,7 +67,7 @@ export function applyScreens(ctx: Context, dependencies: {
     ctx.on('app/started', () => devices.ensureIndexes());
     const collection = ctx.db.collection('xcpcio.screens');
     const media = ctx.db.collection('xcpcio.screens.media');
-    const sessions = new ResolverSessions(ctx.db);
+    const sessions = new ResolverSessions(ctx.db, dependencies.qualification);
     const logos = schoolLogos(ctx.db);
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
     const key = (tdoc: Tdoc) => `${tdoc.domainId}/${tdoc.docId}`;

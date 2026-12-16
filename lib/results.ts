@@ -22,9 +22,9 @@ export interface ResultsData {
     coaches: Record<string, string[]>;
 }
 
-export const boardOptions = (source: ResultsData) => [
+export const boardOptions = (source: ResultsData, enhanced = enhanceBoard(source.data, source.settings)) => [
     { id: 'all', name: '所有队伍' },
-    ...Object.entries(enhanceBoard(source.data, source.settings).contest.group as Record<string, string>).map(([id, name]) => ({ id, name })),
+    ...Object.entries(enhanced.contest.group as Record<string, string>).map(([id, name]) => ({ id, name })),
 ];
 
 export const settled = (source: ResultsData) => {

@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -131,12 +133,25 @@ func TestRemote(t *testing.T) {
 	}
 	s.storage = standby
 	g.Hash = strings.Repeat("0", 64)
-	if s.get(g, "").Code == 200 {
-		t.Fatal("invalid hash")
+	if s.get(g, "").Code == 200 || exists(s.file(g.ID)+".sha") || exists(s.file(g.ID)) {
+		t.Fatal("unverified remote data or digest was published")
 	}
 	g.Hash = fmt.Sprintf("%x", sha256.Sum256(d))
+	small := g
+	small.Size--
+	if s.get(small, "").Code == 200 || exists(s.file(g.ID)) {
+		t.Fatal("published a larger object than the reserved space")
+	}
 	if w := s.get(g, ""); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), d) || s.restored.Load() != 1 {
 		t.Fatal("restore")
+	}
+	wrong := g
+	wrong.Hash = strings.Repeat("0", 64)
+	if s.get(wrong, "").Code == 200 {
+		t.Fatal("incorrect digest accepted")
+	}
+	if stored, err := os.ReadFile(s.file(g.ID) + ".sha"); err != nil || string(stored) != g.Hash {
+		t.Fatal("failed restore replaced the trusted checksum")
 	}
 	// Bitrot of identical size must be detected before playback too.
 	if err = os.WriteFile(s.file(g.ID), make([]byte, len(d)), 0600); err != nil {
@@ -159,24 +174,152 @@ func TestRemote(t *testing.T) {
 		t.Fatalf("remote delete, job pending=%t listing=%s err=%v", exists(s.job(g.ID)), result.String(), err)
 	}
 }
+
+func TestSealDoesNotReopenPendingDeletion(t *testing.T) {
+	s := fixture(t)
+	d, g := sample()
+	s.remote = "test:bucket"
+	if s.send("/v1/upload", d, s.token(g)).Code != 200 || s.seal(g) != nil {
+		t.Fatal("setup")
+	}
+	// Simulate a restart after erase persisted the deletion but before it
+	// could unlink the local recording. The original upload grant may retry.
+	if err := s.enqueue(g.ID, "delete"); err != nil {
+		t.Fatal(err)
+	}
+	if s.seal(g) == nil {
+		t.Error("seal accepted during deletion")
+	}
+	if job, _ := os.ReadFile(s.job(g.ID)); string(job) != "delete" {
+		t.Error("deletion overwritten by a copy")
+	}
+	g.Op = "read"
+	if s.get(g, "").Code != 404 {
+		t.Error("recording reopened after deletion")
+	}
+}
+
+func TestRecoveredDeletionAlsoClearsStagedData(t *testing.T) {
+	s := fixture(t)
+	d, g := sample()
+	s.remote = "test:bucket"
+	// No actual remote: simulate a successful external delete after a crash.
+	tool, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tool = tool
+	if s.send("/v1/upload", d, s.token(g)).Code != 200 {
+		t.Fatal("stage")
+	}
+	if err := s.enqueue(g.ID, "delete"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.process(t.Context(), g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if exists(s.job(g.ID)) || exists(s.stage(g.ID)) || exists(s.stage(g.ID)+".sha") || s.seal(g) == nil {
+		t.Fatal("delete recovery left staged content that could be committed again")
+	}
+}
+
+func TestUnreadableQueueBlocksPlaybackAndSeal(t *testing.T) {
+	s := fixture(t)
+	d, g := sample()
+	if s.send("/v1/upload", d, s.token(g)).Code != 200 || s.seal(g) != nil {
+		t.Fatal("setup")
+	}
+	g.Op = "read"
+	for _, invalid := range []string{"", "truncated"} {
+		if err := marker(s.job(g.ID), invalid); err != nil {
+			t.Fatal(err)
+		}
+		if s.get(g, "bytes=2-4").Code != 503 || s.seal(g) == nil {
+			t.Error("unrecognized operation allowed playback or confirmation")
+		}
+	}
+	if err := os.Remove(s.job(g.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.job(g.ID), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if s.get(g, "").Code != 503 || s.seal(g) == nil {
+		t.Error("unreadable queue allowed playback or confirmation")
+	}
+}
+
+func TestSealRejectsDamagedSegment(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		for _, damage := range []string{"truncated", "checksum", "content"} {
+			t.Run(fmt.Sprintf("retry=%t/%s", retry, damage), func(t *testing.T) {
+				s := fixture(t)
+				d, g := sample()
+				if s.send("/v1/upload", d, s.token(g)).Code != 200 {
+					t.Fatal("setup")
+				}
+				p := s.stage(g.ID)
+				if retry {
+					if err := s.seal(g); err != nil {
+						t.Fatal(err)
+					}
+					p = s.file(g.ID)
+				}
+				switch damage {
+				case "truncated":
+					d = d[:len(d)-1]
+				case "checksum":
+					p += ".sha"
+					d = bytes.Repeat([]byte("x"), 64)
+				case "content":
+					d[len(d)-1] ^= 1
+				}
+				if err := os.WriteFile(p, d, 0600); err != nil {
+					t.Fatal(err)
+				}
+				s.remote = "test:bucket"
+				if s.seal(g) == nil || exists(s.job(g.ID)) {
+					t.Fatal("accepted damaged recording")
+				}
+			})
+		}
+	}
+}
 func TestLoadRecordings(t *testing.T) {
 	if os.Getenv("HCB_LOAD") != "1" {
 		t.Skip("opt-in load test")
 	}
 	s := fixture(t)
-	srv := httptest.NewServer(s)
+	concurrency := number("CONCURRENCY", 48)
+	srv := httptest.NewUnstartedServer(s)
+	// Both endpoints share the same kernel on loopback. Bound the receive
+	// side too, before a fast sender fills Darwin's shared buffer pool.
+	if runtime.GOOS == "darwin" {
+		srv.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+			if err := conn.(*net.TCPConn).SetReadBuffer(64 << 10); err != nil {
+				t.Error(err)
+			}
+			return ctx
+		}
+	}
+	srv.Start()
 	defer srv.Close()
 	client := srv.Client()
 	client.Timeout = 30 * time.Second
 	// Bound loopback buffer growth in the load generator. On macOS 48 simultaneous
 	// multi-MiB sends can otherwise run the machine out of kernel network buffers.
 	transport := client.Transport.(*http.Transport)
+	transport.MaxIdleConnsPerHost = concurrency
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
 		if err != nil {
 			return nil, err
 		}
-		if err := conn.(*net.TCPConn).SetWriteBuffer(256 << 10); err != nil {
+		size := 256 << 10
+		if runtime.GOOS == "darwin" {
+			size = 64 << 10
+		}
+		if err := conn.(*net.TCPConn).SetWriteBuffer(size); err != nil {
 			conn.Close()
 			return nil, err
 		}
@@ -199,7 +342,7 @@ func TestLoadRecordings(t *testing.T) {
 	q := make(chan int)
 	var wg sync.WaitGroup
 	begin := time.Now()
-	for range number("CONCURRENCY", 48) {
+	for range concurrency {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

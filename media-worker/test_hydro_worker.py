@@ -75,6 +75,42 @@ class WorkerTests(unittest.TestCase):
                     worker.render_auto(*args)
                 self.assertEqual(invalid.call_count,1)
 
+    def test_failed_ffmpeg_encoder_retries_to_a_decodable_cpu_movie(self):
+        # Keep the actual composition, FFmpeg process, cleanup and retry. Only
+        # the hardware profile is deliberately invalidated after the probe.
+        hardware = worker.probe_encoder()
+        selected = hardware if hardware != "cpu" else "nvidia"
+        codecs = []
+        ffmpeg = media.ffmpeg
+
+        def reject_hardware_profile(*args):
+            if "-c:v" in args:
+                codec = args[args.index("-c:v") + 1]
+                codecs.append(codec)
+                if codec != "libx264":
+                    args = (*args[:-1], "-profile:v", "hcb_fault_injection", args[-1])
+            return ffmpeg(*args)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "_current_encoder", selected):
+            out = Path(tmp) / "retry.mp4"
+            task = {"runId": "retry", "layout": {"canvas": {"width": 640, "height": 360}, "items": []}}
+            detail = {"reactionVideos": [{"hydro": {
+                "stream": "screen", "windowStartMs": 0, "windowEndMs": 1000, "segments": [],
+            }}]}
+            with patch.object(media, "ffmpeg", side_effect=reject_hardware_profile):
+                self.assertEqual(worker.render_auto("", task, detail, Path(tmp), out, "auto"), 1000)
+            self.assertEqual(worker._current_encoder, "cpu")
+            self.assertEqual(len(codecs), 2)
+            self.assertEqual(codecs[-1], "libx264")
+            self.assertNotEqual(codecs[0], codecs[-1])
+            info = json.loads(subprocess.check_output([
+                "ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+                "-show_entries", "stream=codec_name,nb_read_frames", "-of", "json", out,
+            ]))
+            self.assertEqual(info["streams"][0]["codec_name"], "h264")
+            self.assertEqual(int(info["streams"][0]["nb_read_frames"]), media.FPS)
+            print("Encoder probe:", hardware, "fault injection:", codecs, "decoded frames:", media.FPS)
+
     def test_new_connection_file_and_legacy_environment(self):
         base = "https://hydro.example" + API_PATH
         code = connection_code(base)

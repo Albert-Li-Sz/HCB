@@ -112,7 +112,7 @@ Schema 测试固定使用官方 2026-01 分支文件；上游 schema 对 runs �
 
 ## 安装
 
-HCB V0.4.2 配套插件 2.3.2。旧站请先核对[升级步骤](workstations.md#从旧版升级)。支持按官方方式原生安装的 Hydro 5.x，需要 Node.js 22+、PM2、curl 和 tar。以 Hydro 运行账号操作，确认 `hydrooj addon list` 可用。请使用与站点一致的 `HYDRO_PROFILE`。插件包含网页和服务端，安装时无需 Docker。
+HCB V0.5.0 配套插件 2.4.0。旧站请先核对[升级步骤](workstations.md#从旧版升级)。支持按官方方式原生安装的 Hydro 5.x，需要 Node.js 22+、PM2、curl 和 tar。以 Hydro 运行账号操作，确认 `hydrooj addon list` 可用。请使用与站点一致的 `HYDRO_PROFILE`。插件包含网页和服务端，安装时无需 Docker。
 
 ### 脚本安装与升级
 
@@ -133,7 +133,7 @@ bash hcb.sh
 
 **升级会重启 Hydro。脚本不检查比赛状态。** 操作可能短暂中断服务，请管理员自行选择执行时间。修改操作通过目录锁互斥。脚本校验 GitHub 正式版随附的同名 `.tgz.sha256` 文件，验证失败时保留现有版本。
 
-- `--version v0.4.2` 用于指定已有的正式版标签。HCB 发行版号与插件包号各自独立。旧包不含新功能。
+- `--version v0.5.0` 用于指定已有的正式版标签。HCB 发行版号与插件包号各自独立。旧包不含新功能。
 - `--dir /绝对路径` 选择插件目录，默认位于当前配置目录下的 `addons/hydro-scoreboard-xcpcio-plus`。以后维护请继续指定相同路径。
 - `--service hydrooj` 指定 PM2 进程名，使用多个 profile 时请逐个核对。
 - `--latest` 强制使用 GitHub 最新稳定版。`--help` 查看参数。升级不接受 `--no-restart`。
@@ -145,7 +145,7 @@ bash hcb.sh
 ```bash
 set -e
 # 将两个文件放在同一目录，按实际插件版本修改包名
-pkg=hydro-scoreboard-xcpcio-plus-2.3.2.tgz
+pkg=hydro-scoreboard-xcpcio-plus-2.4.0.tgz
 sha256sum -c "$pkg.sha256"
 work=$(mktemp -d)
 tar -xzf "$pkg" -C "$work"

@@ -260,6 +260,10 @@ async function moveTo(targetIndex, { instant = false } = {}) {
       showError(typeof data.error === 'string' ? data.error : '会话已结束或权限失效，请返回配置页');
       return false;
     }
+    if (response.status === 410) {
+      showError('参赛资格已调整，请重新预览并创建滚榜会话');
+      return false;
+    }
     if (response.status === 409) {
       stopAdvance();
       revision = data.playback.revision;
@@ -293,6 +297,7 @@ async function syncPlayback() {
       const response = await fetch(`${runtime.base}/playback`, {
         cache: 'no-store', headers: { 'X-Resolver-Control': controlToken || '' }, signal: AbortSignal.timeout(8000),
       });
+      if (response.status === 410) { syncing = false; showError('参赛资格已调整，请重新预览并创建滚榜会话'); return; }
       if ([401, 403, 404].includes(response.status)) { syncing = false; showError('滚榜会话已删除或权限失效，请返回配置页'); return; }
       const data = await readJSONResponse(response);
       if (!transitioning && epoch === mutationEpoch && revision === before && data.playback.revision !== revision) {

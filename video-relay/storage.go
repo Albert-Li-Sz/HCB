@@ -205,18 +205,72 @@ func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
 	respond(w, 200, map[string]any{"id": g.ID, "sha256": sum})
 }
 
+// A commit may be retried after a crash, or a remote copy resumed hours
+// later. Check the actual bytes before confirming or replacing a backup.
+func verifiedSegment(path string, expected int64) (int64, string, error) {
+	digest, err := os.ReadFile(path + ".sha")
+	if err != nil || len(digest) != sha256.Size*2 {
+		return 0, "", errors.New("invalid segment checksum")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 12 || info.Size() > 20<<20 ||
+		(expected != 0 && expected != info.Size()) {
+		return 0, "", errors.New("invalid segment size")
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(f, info.Size()+1))
+	if err != nil || n != info.Size() || hex.EncodeToString(hash.Sum(nil)) != string(digest) {
+		return 0, "", errors.New("segment checksum mismatch")
+	}
+	return n, string(digest), nil
+}
+
+// Only an absent job means the queue is clear. A damaged marker could be
+// a pending deletion, so neither confirmation nor playback can ignore it.
+func (s *storage) pendingAction(id string) (string, error) {
+	data, err := os.ReadFile(s.job(id))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	switch string(data) {
+	case "delete", "copy":
+		return string(data), nil
+	default:
+		return "", errors.New("invalid queue operation")
+	}
+}
+
 // Only Hydro, after a second authorization and quota check, can move a temporary upload to the archive.
 func (s *storage) seal(g grant) error {
 	defer s.lock(g.ID)()
+	if g.Size < 12 || g.Size > 20<<20 {
+		return errors.New("invalid segment size")
+	}
+	job, err := s.pendingAction(g.ID)
+	if err != nil || job == "delete" {
+		return errors.New("segment pending removal or queue unavailable")
+	}
 	dest := s.file(g.ID)
 	staged := s.stage(g.ID)
 	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 		return err
 	}
-	if !exists(dest) {
-		info, e := os.Stat(staged)
-		if e != nil || info.Size() != g.Size {
-			return errors.New("not staged")
+	if exists(dest) {
+		if _, _, err := verifiedSegment(dest, g.Size); err != nil {
+			return err
+		}
+	} else {
+		_, digest, e := verifiedSegment(staged, g.Size)
+		if e != nil {
+			return e
 		}
 		// Keep the durable stage checksum until the archive move succeeds.
 		// Reuse its inode where supported. Retry and non-linking volumes
@@ -226,11 +280,7 @@ func (s *storage) seal(g grant) error {
 				return e
 			}
 		} else {
-			sha, err := os.ReadFile(staged + ".sha")
-			if err != nil {
-				return err
-			}
-			if err = marker(dest+".sha", string(sha)); err != nil {
+			if err = marker(dest+".sha", digest); err != nil {
 				return err
 			}
 		}
@@ -242,7 +292,7 @@ func (s *storage) seal(g grant) error {
 	if e := syncDir(filepath.Dir(dest)); e != nil {
 		return e
 	}
-	if s.remote != "" && !exists(dest+".synced") {
+	if s.remote != "" && job == "" && !exists(dest+".synced") {
 		return s.enqueue(g.ID, "copy")
 	}
 	return nil
@@ -259,22 +309,31 @@ func (s *storage) enqueue(id, action string) error {
 }
 func (s *storage) erase(id string) error {
 	defer s.lock(id)()
-	s.seeks.forget(id)
-	path := s.file(id)
 	if s.remote != "" {
 		if err := s.enqueue(id, "delete"); err != nil {
 			return err
 		}
 	}
-	if s.remote == "" && (exists(path+".synced") || exists(s.job(id))) {
+	if s.remote == "" && (exists(s.file(id)+".synced") || exists(s.job(id))) {
 		return errors.New("remote not configured")
 	}
+	return s.eraseLocal(id)
+}
+
+// Hold the per-object lock. Recovery must remove both a partial upload and
+// any committed copy before the durable delete marker can disappear.
+func (s *storage) eraseLocal(id string) error {
+	s.seeks.forget(id)
+	path := s.file(id)
 	for _, p := range []string{path, path + ".sha", path + ".synced", s.stage(id), s.stage(id) + ".sha"} {
 		if err := drop(p); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := syncDir(filepath.Dir(path)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return syncDir(filepath.Dir(s.stage(id)))
 }
 func (s *storage) remoteFile(id string) string { return s.remote + "/" + id[:2] + "/" + id }
 func (s *storage) run(ctx context.Context, w io.Writer, args ...string) error {
@@ -284,16 +343,28 @@ func (s *storage) run(ctx context.Context, w io.Writer, args ...string) error {
 	cmd.Stdout = w
 	return cmd.Run()
 }
-func (s *storage) readBack(ctx context.Context, id string, dst io.Writer) error {
-	hash := sha256.New()
-	sha, err := os.ReadFile(s.file(id) + ".sha")
-	if err != nil {
-		return err
+
+type segmentSink struct {
+	dst  io.Writer
+	left int64
+}
+
+func (w *segmentSink) Write(p []byte) (int, error) {
+	if int64(len(p)) > w.left {
+		return 0, errors.New("remote segment exceeds reservation")
 	}
-	if e := s.run(ctx, io.MultiWriter(hash, dst), "cat", s.remoteFile(id)); e != nil {
+	n, err := w.dst.Write(p)
+	w.left -= int64(n)
+	return n, err
+}
+
+func (s *storage) readBack(ctx context.Context, id string, size int64, digest string, dst io.Writer) error {
+	hash := sha256.New()
+	sink := &segmentSink{io.MultiWriter(hash, dst), size}
+	if e := s.run(ctx, sink, "cat", s.remoteFile(id)); e != nil {
 		return e
 	}
-	if hex.EncodeToString(hash.Sum(nil)) != string(sha) {
+	if sink.left != 0 || hex.EncodeToString(hash.Sum(nil)) != digest {
 		return errors.New("remote hash mismatch")
 	}
 	return nil
@@ -307,10 +378,14 @@ func (s *storage) process(ctx context.Context, id string) error {
 	dest := s.remoteFile(id)
 	switch string(action) {
 	case "copy":
+		size, digest, err := verifiedSegment(s.file(id), 0)
+		if err != nil {
+			return err
+		}
 		if err = s.run(ctx, io.Discard, "copyto", "--ignore-times", s.file(id), dest); err != nil {
 			return err
 		}
-		if err = s.readBack(ctx, id, io.Discard); err != nil {
+		if err = s.readBack(ctx, id, size, digest, io.Discard); err != nil {
 			return err
 		}
 	case "delete":
@@ -331,19 +406,25 @@ func (s *storage) process(ctx context.Context, id string) error {
 			return err
 		}
 		s.copied.Add(1)
-	} else {
-		for _, p := range []string{s.file(id), s.file(id) + ".sha", s.file(id) + ".synced"} {
-			if e := drop(p); e != nil {
-				return e
-			}
-		}
+	} else if err := s.eraseLocal(id); err != nil {
+		return err
 	}
 	return drop(s.job(id))
 }
 func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
+	if g.Size < 12 || g.Size > 20<<20 {
+		bad(w, 400, "分片大小不符")
+		return
+	}
 	p := s.file(g.ID)
 	unlock := s.lock(g.ID)
-	if op, _ := os.ReadFile(s.job(g.ID)); string(op) == "delete" {
+	op, err := s.pendingAction(g.ID)
+	if err != nil {
+		unlock()
+		bad(w, 503, "暂时无法确认录像状态")
+		return
+	}
+	if op == "delete" {
 		unlock()
 		bad(w, 404, "已清理")
 		return
@@ -356,18 +437,19 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	if missing {
 		s.seeks.forget(g.ID)
 	}
-	clean := false
-	if missing && s.remote != "" && !exists(s.job(g.ID)) {
-		if len(g.Hash) == 64 {
-			_, err := hex.DecodeString(g.Hash)
-			clean = err == nil && os.MkdirAll(filepath.Dir(p), 0700) == nil && marker(p+".sha", g.Hash) == nil
-		} else {
-			clean = exists(p + ".synced")
+	digest := ""
+	if missing && s.remote != "" && op == "" {
+		digest = g.Hash
+		if digest == "" && exists(p+".synced") {
+			saved, _ := os.ReadFile(p + ".sha")
+			digest = string(saved)
 		}
 	}
-	if clean && s.admit(g.Size) {
+	if len(digest) == 64 && os.MkdirAll(filepath.Dir(p), 0700) == nil && s.admit(g.Size) {
 		defer s.reserved.Add(-g.Size)
-		if atomicFile(p, func(dst io.Writer) error { return s.readBack(r.Context(), g.ID, dst) }) == nil {
+		// An unsuccessful restore must leave the previous trusted digest intact.
+		if atomicFile(p, func(dst io.Writer) error { return s.readBack(r.Context(), g.ID, g.Size, digest, dst) }) == nil &&
+			marker(p+".sha", digest) == nil {
 			_ = marker(p+".synced", "ok")
 			file = s.openPlayback(g, partial)
 			missing = file == nil

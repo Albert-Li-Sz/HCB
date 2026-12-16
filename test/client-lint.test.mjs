@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { patchIssues, scriptIssues, separateLegacy, styleIssues } from '../scripts/lint-clients.mjs';
+import { patchIssues, scriptIssues, styleIssues } from '../scripts/lint-clients.mjs';
 
 describe('third-party UI lint', () => {
     it.each([
@@ -22,15 +22,10 @@ describe('third-party UI lint', () => {
         expect(scriptIssues("// b.classList.add('button')\nrow.classList.toggle('xp-team-row', active)")).toEqual([]);
     });
 
-    it('matches only the existing file, selector and single occurrence', () => {
+    it('rejects every occurrence of previously tolerated modal overrides', () => {
         const source = "for (const b of modal.querySelectorAll('button')) b.classList.add('button')";
-        const issue = { ...scriptIssues(source)[0], file: 'client/board-ui.js' };
-        const baseline = [issue.file + ' | ' + issue.text];
-        expect(separateLegacy([issue, issue], baseline).failures).toEqual([issue]);
-        expect(separateLegacy([{ ...issue, file: 'other.js' }], baseline).failures).toHaveLength(1);
-        const wider = { ...scriptIssues(source.replace('modal.', 'document.'))[0], file: issue.file };
-        expect(separateLegacy([wider], baseline).failures).toEqual([wider]);
-        expect(separateLegacy([], baseline).unused).toEqual(baseline);
+        expect(scriptIssues(source + ';' + source)).toHaveLength(2);
+        expect(styleIssues('#app .xp-modal-menu button { color: red } .xp-toggle > div { display: none }', 'test.css')).toHaveLength(2);
     });
 
     it('checks CSS selectors inside media queries and keeps plugin controls legal', () => {

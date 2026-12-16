@@ -101,6 +101,7 @@ function mainBoardMedals(data: BoardData, settings: Settings, input: ReturnType<
 export function specialAwardResults(data: BoardData, settings: Settings): SpecialResult[] {
     const awards = settings.specialAwards || [];
     if (!awards.length) return [];
+    if (data.teams.some(team => team.dq)) data = { ...data, teams: data.teams.filter(team => !team.dq) };
     const input = standingsInput(data, settings);
     const { known, cells, ranking, results } = input;
     let main: ReturnType<typeof mainBoardMedals> | null = null;

@@ -1,9 +1,117 @@
 import { test, open, expect } from 'nsh/test'
 import { checkDue, activity, blank, blockUpdate, createStore, subset, type Job } from './src/model'
 import { workspace } from './src/workspace'
+import { linuxUpdates } from './src/linux'
+
+test('Linux installer uses the verified version and reports actual bytes before handoff', async () => {
+  const calls: string[] = []
+  const updates = linuxUpdates(async (name, arg) => {
+    calls.push(name + '/' + arg)
+    if (name === 'deb.check') return JSON.stringify({ ok: true, info: { version: '0.5.1' } })
+    if (name === 'deb.download') return JSON.stringify({ ok: true, progress: { received: 1234, total: 4096 } })
+    return JSON.stringify({ ok: true })
+  })
+  expect((await updates.check('stable'))?.version).toBe('0.5.1')
+  let written = 0
+  await updates.download(({ received }) => { written = received })
+  expect(written).toBe(1234)
+  await updates.install()
+  expect(calls.join(',')).toBe('deb.check/stable,deb.download/0.5.1,deb.progress/0.5.1,deb.install/0.5.1')
+})
+
+test('portable updates reveal the verified download without stopping printing', async () => {
+  for (const format of ['AppImage', 'tar.gz']) {
+    const calls: string[] = []
+    const api = linuxUpdates(async (action) => {
+      calls.push(action)
+      return JSON.stringify({ ok: true, info: { version: '1.0.0', format } })
+    })
+    const s = createStore(async () => { calls.push('print'); return '' }, api)
+    await s.check()
+    await s.download()
+    expect(s.portable()).toBe(true)
+    await s.install()
+    expect(s.stage()).toBe('downloaded')
+    expect(calls.join(',')).toBe('deb.check,deb.download,deb.install')
+  }
+})
+
+test('award confirmation rechecks the live session and job before showing the selected winner', async () => {
+  let revoked = false
+  let status = 200
+  let shown = 0
+  const contest = { id: 'final', title: '决赛', count: 2, beginAt: '', endAt: '' }
+  const d = workspace(
+    async (_, args) => {
+      const { path } = JSON.parse(args)
+      if (path.endsWith('control/data'))
+        return JSON.stringify({ data: { contest, jobs: revoked ? ['resolver'] : ['ceremony'] } })
+      expect(path.endsWith('/show/playback?desktop=1')).toBe(true)
+      return JSON.stringify(status === 200 ? { data: {} } : { code: status, error: '会话已失效' })
+    },
+    () => 'ceremony',
+    () => {},
+    () => {},
+  )
+  d.contest.set(contest)
+  d.session.set('show')
+  d.data.set({ scriptSession: 'show', script: { segments: [] } })
+  const confirm = () => d.publishAward('show', () => { shown++ })
+  expect(await confirm()).toBe(true)
+  revoked = true
+  expect(await confirm()).toBe(false)
+  revoked = false
+  status = 503
+  expect(await confirm()).toBe(false)
+  expect(d.session()).toBe('show')
+  status = 410
+  expect(await confirm()).toBe(false)
+  expect(d.session()).toBe('')
+  expect(d.data().script).toBe(null)
+  status = 200
+  expect(await confirm()).toBe(false)
+  expect(shown).toBe(1)
+})
+
+test('off-page outputs survive timeouts but stop on a DQ or loss of the corresponding job', async () => {
+  let status = 200
+  let jobs = ['screens', 'ceremony']
+  const contest = { id: 'final', title: '决赛', count: 2, beginAt: '', endAt: '' }
+  const d = workspace(
+    async (_, args) => {
+      const { path } = JSON.parse(args)
+      if (path.endsWith('control/data')) return JSON.stringify({ data: { contest, jobs } })
+      expect(path.endsWith('/show/playback?desktop=1')).toBe(true)
+      return JSON.stringify({ code: status, error: '同步失败' })
+    },
+    () => 'services',
+    () => {},
+    () => {},
+  )
+  d.contest.set(contest)
+  d.user.set('staff')
+  d.session.set('show')
+  d.token.set('token')
+  d.award.set({ display: 'stage', title: '冠军', name: 'A', school: '', extras: '' })
+  d.projection.set([{ display: 'hall', src: 'screen', name: '主屏' }])
+  for (status of [0, 408, 429, 503]) {
+    await d.checkOutputs()
+    expect(d.award()?.name).toBe('A')
+    expect(d.projection().length).toBe(1)
+  }
+  status = 410
+  await d.checkOutputs()
+  expect(d.award()).toBe(null)
+  expect(d.session()).toBe('')
+  expect(d.token()).toBe('')
+  expect(d.projection().length).toBe(1)
+  jobs = ['ceremony']
+  await d.checkOutputs()
+  expect(d.projection().length).toBe(0)
+})
 
 test('temporary sync failures preserve the stage until recovery, revocation or deletion', async () => {
-  for (const page of ['ceremony', 'resolver'] as const) {
+  for (const [page, invalid] of [['ceremony', 403], ['resolver', 404], ['ceremony', 410], ['resolver', 410]] as const) {
     let status = 200
     const contest = { id: 'spring', title: '春季赛', count: 1, beginAt: '', endAt: '' }
     const d = workspace(
@@ -39,7 +147,7 @@ test('temporary sync failures preserve the stage until recovery, revocation or d
     status = 200
     await d.refresh(true)
     expect(d.error()).toBe('')
-    status = page === 'resolver' ? 404 : 403
+    status = invalid
     await d.refresh(true)
     expect(d.session()).toBe('')
     expect(d.token()).toBe('')
@@ -231,7 +339,8 @@ for (const [width, height] of [
       await app.press('id:preview')
       await app.waitFor('id:update-download')
       await app.press('id:update-download')
-      await app.waitFor('安装并重启')
+      await app.waitFor('已校验更新包，可以安装。')
+      expect(app.shows('打开系统安装器') || app.shows('安装并重启')).toBe(true)
       await app.press('id:check')
       await app.press('id:cancel')
       await app.press('id:nav-home')

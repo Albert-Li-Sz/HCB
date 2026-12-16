@@ -1,3 +1,5 @@
+import { currentWindow } from 'nsh/desktop'
+import { linux } from './linux'
 import { Clipboard, computed, openUrl, Scroll, keymap, platform, signal, Text, View } from 'nsh'
 import { Dialog, Input } from 'nsh/base'
 import { Icon } from 'nsh-icon'
@@ -181,21 +183,25 @@ function Details(props: { s: Store }) {
 }
 function Explain(props: { s: Store }) {
   const s = props.s
+  const window = currentWindow()
   const title = () =>
     ({
+      background: '隐藏窗口',
       guide: '连接工作站',
       details: '任务详情',
       disconnect: '解除本机连接',
       sample: '确认试打',
       resume: '开始接单',
       stop: '停止后台并退出',
-      install: '安装并重启',
+      install: linux ? '打开系统安装器' : '安装并重启',
       update: '',
       commands: '',
       '': '',
     })[s.modal()]
   const hint = () => {
     switch (s.modal()) {
+      case 'background':
+        return '隐藏窗口会保留当前登录和打印服务。需要返回时，从应用菜单重新打开 HCB Desktop。'
       case 'guide':
         return '1. 连接 Hydro，选择本场比赛。\n2. 在打印机管理中接入本机并分配设备。\n3. 试打无误后开始接单。'
       case 'sample':
@@ -207,6 +213,7 @@ function Explain(props: { s: Store }) {
       case 'disconnect':
         return '将暂停接单并清除本机保存的凭据。再次使用时请重新接入工作站。请先完成任务核对。'
       case 'install':
+        if (linux) return '已验证安装包。确认后停止本机后台并打开系统安装器。安装或取消后，请从应用菜单重新启动 HCB Desktop。'
         return (
           '即将停止本机服务，安装 v' + s.update()?.version + ' 并重启。更新后请检查工作站状态，再恢复接单。'
         )
@@ -218,7 +225,8 @@ function Explain(props: { s: Store }) {
     const action = s.modal(),
       arg = s.target()
     s.open('')
-    if (action === 'install') void s.install()
+    if (action === 'background') window.hide()
+    else if (action === 'install') void s.install()
     else if (action === 'stop' || action === 'sample' || action === 'disconnect' || action === 'resume')
       void s.send(action, arg)
   }
@@ -238,6 +246,9 @@ function Explain(props: { s: Store }) {
           {hint()}
         </Text>
         <View style={{ ...row, justifyContent: 'flex-end' }}>
+          <If when={s.modal() === 'background'}>
+            <Btn label="停止后台并退出" id="linux-stop" danger press={() => s.ask('stop')} />
+          </If>
           <If when={s.modal() !== 'guide'}>
             <Btn label="取消" id="cancel" press={() => s.open('')} />
           </If>

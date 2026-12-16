@@ -12,17 +12,19 @@ export async function checkLiveDocument(page, app) {
 }
 
 export async function checkBoardDialogs(browser, base) {
-    for (const width of [390, 1440]) {
+    for (const [width, theme] of [[390, 'dark'], [1440, 'light'], [390, 'light'], [1440, 'dark']]) {
         const page = await browser.newPage({ viewport: { width, height: 900 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         page.setDefaultTimeout(10000);
         try {
-            await page.goto(base + '/contest/demo/xcpcio-public?fixture=team' + (width === 390 ? '&theme=dark' : ''));
+            await page.goto(base + '/contest/demo/xcpcio-public?fixture=team&theme=' + theme);
             const app = page.locator('#app');
             const button = (root, name) => root.getByRole('button', { name, exact: true });
             const share = button(app, '分享榜单');
             await share.click();
+            await app.locator('.xp-mobile-group select').waitFor({ state: 'attached' });
+            assert.equal(await app.locator('.xp-mobile-group select.select').count(), 0);
             await page.getByText('复制链接', { exact: true }).waitFor();
             await page.getByText('复制嵌入代码', { exact: true }).waitFor();
             await page.locator('.xp-page-header h1').click();
@@ -30,6 +32,7 @@ export async function checkBoardDialogs(browser, base) {
             await button(app, '比赛信息').click();
             const legend = page.getByRole('dialog', { name: '图例解释' });
             await legend.getByText('未通过', { exact: true }).first().waitFor();
+            assert.equal(await legend.locator(hostControls).count(), 0, 'Hydro controls in XCPCIO legend');
             await button(legend, '关闭弹窗').click();
             await legend.waitFor({ state: 'hidden' });
 
@@ -37,11 +40,21 @@ export async function checkBoardDialogs(browser, base) {
             const team = page.getByRole('dialog', { name: '破晓队' });
             await team.getByText('南京晓庄学院', { exact: true }).first().waitFor();
             const tabs = team.getByRole('group').first();
+            const metrics = await button(tabs, '简介').evaluate(el => {
+                const style = getComputedStyle(el);
+                return [style.fontSize, style.fontWeight, style.borderLeft, style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius];
+            });
+            assert.deepEqual(metrics.slice(0, 2), [width === 390 ? '12px' : '14px', '500']);
+            assert.match(metrics[2], /^1px solid /);
+            assert.deepEqual(metrics.slice(3), ['8px', '0px', '8px'],
+                `XCPCIO 0.98.0 tab size mismatch at ${width} ${theme}`);
             await button(tabs, '提交').click();
             await team.getByRole('columnheader', { name: 'Status', exact: true }).waitFor();
+            assert.equal(await team.locator(hostControls + ', .xp-data-table, .xp-table-scroll').count(), 0,
+                'HCB styles on XCPCIO submission details');
             await button(tabs, '简介').click();
             await team.getByText('南京晓庄学院', { exact: true }).first().waitFor();
-            assert.equal(await tabs.locator(hostControls).count(), 0, 'Hydro classes on XCPCIO tab controls');
+            assert.equal(await team.locator(hostControls).count(), 0, 'Hydro classes in XCPCIO team dialog');
             const close = button(team, '关闭弹窗');
             const box = await close.boundingBox();
             assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1, 'dialog close button clipped at ' + width);

@@ -3,9 +3,25 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import postcss from 'postcss';
-import { scopeBoardCss } from '../lib/style-scope.mjs';
+import { dialogSizes, scopeBoardCss } from '../lib/style-scope.mjs';
+import { patchBoardLayouts } from '../lib/patch-engine.mjs';
 
 describe('embedding XCPCIO in the Hydro theme', () => {
+    it('keeps mobile dialogs responsive without switching the main table to cards', () => {
+        const q = '"(max-width: 1023.98px)"';
+        const src = ['Modal', 'TeamModal', 'ReactionVideoModal', 'Standings'].map(name => '__name:`' + name + '`,x:m(' + q + ')').join(';');
+        const result = patchBoardLayouts(src);
+        expect(result.dialogs).toBe(3);
+        expect(result.count).toBe(1);
+        expect(result.source).toBe(src.slice(0, src.lastIndexOf(q)) + '"not all")');
+    });
+    it('isolates upstream dialog units from the smaller Hydro root without recolouring or duplicating fonts', () => {
+        const css = '@font-face{font-family:X;src:url(x)}.tab{color:red;padding:.5rem -1rem}@media(max-width:600px){.btn{font-size:.75rem}}';
+        const output = dialogSizes(scopeBoardCss(css));
+        expect(output).toContain(':where(#app) .xp-overlays .tab{padding:calc(.5 * max(1rem, 16px)) calc(-1 * max(1rem, 16px))}');
+        expect(output).toContain('@media(max-width:600px){:where(#app) .xp-overlays .btn{font-size:calc(.75 * max(1rem, 16px))}');
+        expect(output).not.toMatch(/@font-face|color:red/);
+    });
     it('ships the original declarations and keeps all built styles inside the board or its portals', () => {
         const pkg = createRequire(import.meta.url).resolve('@xcpcio/board-app/package.json');
         const upstream = path.join(path.dirname(pkg), 'dist/assets');

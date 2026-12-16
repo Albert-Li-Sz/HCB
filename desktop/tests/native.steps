@@ -39,4 +39,9 @@ await app.keyboard.press("mod+shift+r")
 await app.waitFor("设备状态已刷新")
 await app.window("main").pressClose()
 await app.wait(225)
+if(app.shows("id:linux-stop")){
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.wait(225)
+}
 if(app.window("main").state()?.visible!==false)throw Error("Expected hidden, reopenable main window")

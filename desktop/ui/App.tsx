@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, mount } from 'nsh'
 import { Application, currentWindow, Tray } from 'nsh/desktop'
 import { Station } from 'hcb/native'
+import { linuxUpdates, linux } from './src/linux'
 import { createStore } from './src/model'
 import { Shell } from './src/shell'
 import trayIcon from './src/tray.png'
@@ -8,7 +9,7 @@ import trayIcon from './src/tray.png'
 function App() {
   const s = createStore(
     (action, arg) => Station.request(action, arg),
-    undefined,
+    linux ? linuxUpdates((action, arg) => Station.request(action, arg)) : undefined,
     (action, arg) => Station.request(action, arg),
   )
   const win = currentWindow()
@@ -20,7 +21,11 @@ function App() {
   Application.setQuitMode('explicit')
   cleanup(Application.on('reopen', show))
   cleanup(Application.on('secondInstance', show))
-  cleanup(win.on('closePress', () => win.hide()))
+  cleanup(win.on('closePress', () => {
+    if (!linux) return win.hide()
+    if (s.modal() || s.busy() || s.installing()) return show()
+    s.open('background')
+  }))
   const connected = computed(() => s.view().connected)
   const paused = computed(() => s.view().paused)
   effect(() => {

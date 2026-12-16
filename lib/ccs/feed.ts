@@ -7,6 +7,7 @@ import { eventLine, feedToken, parseFeedToken, tokenPrefix } from './events';
 
 export async function openFeed(options: {
     store: CcsStore; key: string; view: View; access: AccessContext; since?: unknown;
+    contestKey?: string; current?: () => Promise<boolean>;
     authorized: () => Promise<boolean>; pollMs?: number; keepaliveMs?: number; recheckMs?: number;
 }) {
     const { store, key, view, access } = options;
@@ -18,12 +19,15 @@ export async function openFeed(options: {
     let wake: (() => void) | undefined;
     stream.once('close', () => { stopped = true; wake?.(); });
     const write = async (text: string) => {
-        if (stopped) return;
-        if (stream.write(text)) return;
+        if (stopped) return false;
+        if (stream.write(text)) return true;
         await new Promise<void>(resolve => {
             const done = () => { stream.off('drain', done); stream.off('close', done); resolve(); };
             stream.once('drain', done); stream.once('close', done);
         });
+        // A slow reader can hold a batch open across a DQ or access change.
+        // Revalidate before sending the next event, even within the same batch.
+        return !stopped && await options.authorized() && (!options.current || await options.current());
     };
     const pump = async () => {
         let lastWrite = Date.now();
@@ -32,26 +36,32 @@ export async function openFeed(options: {
             // Permissions and the contest switch are rechecked now and then, not on every poll.
             if (Date.now() - checkedAt >= (options.recheckMs ?? 15_000)) {
                 if (!await options.authorized()) break;
-                if (view.startsWith('team-')) await store.registerTeamView(key, view.slice(5)).catch(() => null);
+                if (view.startsWith('team-')) await store.registerTeamView(options.contestKey ?? key, view.slice(5)).catch(() => null);
                 checkedAt = Date.now();
             }
             const events = await store.eventsAfter(key, view, cursor);
+            if (options.current && !await options.current()) break;
             for (const event of events) {
                 if (stopped) break;
                 cursor = event.seq;
                 const line = eventLine(event, props, access.identity);
                 if (!line) continue;
-                await write(`${JSON.stringify({ ...line, token: feedToken(prefix, event.seq) })}\n`);
+                if (!await write(`${JSON.stringify({ ...line, token: feedToken(prefix, event.seq) })}\n`)) {
+                    stopped = true;
+                    break;
+                }
                 lastWrite = Date.now();
                 if (event.type === 'state' && (event.data as any)?.end_of_updates) { stopped = true; break; }
             }
             if (stopped) break;
             if (events.length === 500) continue;
-            const [domainId, tid] = key.split('/');
+            const [domainId, ...rest] = key.split('/');
+            const tid = rest.join('/');
             const doc = await store.contest(domainId, tid);
             if (doc.ended?.[view] && cursor >= await store.lastSeq(key, view) && cursor > 0) break;
             if (Date.now() - lastWrite >= (options.keepaliveMs ?? 60_000)) {
-                await write('\n'); lastWrite = Date.now();
+                if (!await write('\n')) break;
+                lastWrite = Date.now();
             }
             await new Promise<void>(resolve => {
                 const timer = setTimeout(done, options.pollMs ?? 1000);

@@ -31,6 +31,8 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	switch os.Args[1] {
+	case "--updates":
+		return updates(ctx, os.Stdin, os.Stdout)
 	case "--service":
 		return agent.Serve(ctx, dir, station.Keyring{}, station.Native{})
 	case "--desk":

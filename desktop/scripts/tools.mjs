@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { linuxHostEnv } from './linux-host.mjs'
 import { createHash } from 'node:crypto'
 import {
   copyFileSync,
@@ -95,7 +96,10 @@ export function invokeNsh(args, opts) {
   process.env.CARGO_PROFILE_RUNNER_LTO ??= 'off'
   process.env.CARGO_PROFILE_RUNNER_CODEGEN_UNITS ??= '16'
   process.env.CARGO_PROFILE_RUNNER_OPT_LEVEL ??= '2'
-  run(cli, args, ui, opts)
+  if (platform === 'linux' && (args[0] === 'dev' || (args[0] === 'test' && args.includes('linux')))) {
+    const env = { ...process.env, ...opts?.env, ...linuxHostEnv(path.join(desktop, '.tooling'), nsVersion) }
+    run(cli, args, ui, { ...opts, env })
+  } else run(cli, args, ui, opts)
 }
 export function buildWorker() {
   const file = path.join(dirs(path.join(desktop, 'build', 'worker')), worker)

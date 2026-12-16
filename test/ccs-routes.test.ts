@@ -9,6 +9,7 @@ import { ccsFixture } from './ccs-fixture';
 import { previewDatabase } from '../preview/resolver-memory-db';
 import { readZip, writeZip } from '../lib/ccs/zip';
 import { abstime } from '../lib/ccs/types';
+import { feedKey } from '../lib/qualification';
 const state = vi.hoisted(() => ({ source: null as unknown as CcsSource, contest: null as any, users: {} as Record<number, any>, uid: 0, record: 0, docs: [] as any[],
     clocks: new Map<number, { startAt?: Date; endAt?: Date }>() }));
 vi.mock('hydrooj', () => {
@@ -72,6 +73,7 @@ vi.mock('hydrooj', () => {
     };
 });
 vi.mock('../lib/ccs/source', () => ({
+    snapshotSource: (source: CcsSource) => source,
     logoRegistry: () => ({ names: {}, png: {} }),
     createCcsSourceLoader: () => ({ problemLanguages: async () => ['cc.cc17o2'], loadCcsSource: async (_ctx: unknown, store: any, _dependencies: unknown, tdoc: any) => {
         const key = `${tdoc.domainId}/${tdoc.docId}`;
@@ -331,6 +333,24 @@ describe('CCS writer and callbacks', () => {
         expect((await app.store.contest('system', state.source.contest.id)).snapshotId).toBeUndefined();
         vi.setSystemTime(Date.now() + 11_000); app.writer.touch(app.key); await app.writer.tick();
         expect((await app.store.contest('system', state.source.contest.id)).snapshotId).toBeTruthy();
+    });
+    it('rebuilds a finalized feed even if a qualification change arrives during its last append', async () => {
+        const app = setup();
+        await app.writer.tick();
+        expect((await app.request('/finalize', { uid: 99, method: 'post', body: {} })).status).toBe(202);
+        const append = app.store.append.bind(app.store);
+        const spy = vi.spyOn(app.store, 'append').mockImplementationOnce(async (...args) => {
+            const result = await append(...args);
+            app.writer.touch(app.key);
+            return result;
+        });
+        await app.writer.tick();
+        expect(spy).toHaveBeenCalled();
+        const frozen = await app.store.frozenSource(app.key);
+        if (!frozen) throw new Error('Expected a finalized snapshot');
+        vi.spyOn(app.store, 'frozenSource').mockResolvedValue({ ...frozen, qualificationRevision: 1 });
+        await app.writer.tick();
+        expect(await app.store.lastSeq(feedKey(app.key, 1), 'full')).toBeGreaterThan(0);
     });
     it('produces team views, persists rejudgements and closes finalized feeds', async () => {
         const app = setup();

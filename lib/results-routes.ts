@@ -5,6 +5,8 @@ import {
     ContestModel, type Context, DocumentModel, Handler, NotFoundError, ObjectId, param, PERM, PRIV,
     StorageService, RecordModel, StorageModel, SettingModel, ForbiddenError, type Tdoc, Types, ValidationError,
 } from 'hydrooj';
+import { scoreData, type Qualification, type Qualifications } from './qualification';
+import { enhanceBoard } from './board';
 import { archiveModes, codeArchive, type SourceLoader, type ArchiveMode } from './code-archive';
 import { dropAfterAccept } from './ccpc-board';
 import { contestPackage } from './cdp';
@@ -50,7 +52,24 @@ const endKey = (tdoc: ContestEnd) => resultKey(scopeFor(tdoc), `end-${tdoc.endAt
 const unlockKey = (tdoc: Tdoc) => resultKey(scopeFor(tdoc), `unlock-${tdoc.lockAt?.getTime() ?? 0}`);
 const warning = (error: unknown) => console.warn('[xcpcio] 成绩快照保存失败', error);
 
+// Both Desktop endpoints render the same table. Keep the display-only rows
+// outside resultBoard so they cannot enter awards, statistics or exports.
+function desktopStandings(original: ResultsData, state: Qualification, board: string) {
+    const data = { ...original, data: scoreData(original.data, state) };
+    const enhanced = enhanceBoard(data.data, data.settings);
+    const result = resultBoard(data, board, enhanced);
+    const dq = state.excluded.size ? enhanceBoard(original.data, original.settings).teams
+        .filter(team => state.excluded.has(team.team_id) && (board === 'all' || team.group.includes(board)))
+        .map(team => ({ id: team.team_id, name: team.name, school: team.organization || '', dq: true })) : [];
+    return {
+        boards: boardOptions(data, enhanced),
+        rows: [...result.rows.map(({ cells: _cells, ...row }) => row), ...dq],
+        awards: result.awards, board: result.id, isFinal: settled(data),
+    };
+}
+
 export function applyResults(ctx: Context, dependencies: {
+    qualification: Qualifications;
     loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean, saved?: BoardSettings) => Promise<BoardData>;
     loadProblems?: (tdoc: Tdoc) => Promise<ResultsData['problems']>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
@@ -152,6 +171,7 @@ export function applyResults(ctx: Context, dependencies: {
     class ResultsHandler extends Handler {
         tdoc!: Tdoc;
         private current?: Promise<ResultsData>;
+        private ruling?: Promise<Qualification>;
 
         @param('tid', Types.ObjectId)
         async prepare(_domainId: string, tid: ObjectId) {
@@ -171,9 +191,12 @@ export function applyResults(ctx: Context, dependencies: {
         }
 
         private readCurrent = () => (this.current ||= load(this.tdoc));
+        private qualification = () => (this.ruling ||= dependencies.qualification(this.tdoc));
 
-        protected readSource(source: string) {
-            return readSource(this.tdoc, source, this.readCurrent);
+        protected async readSource(source: string, raw = false) {
+            const payload = await readSource(this.tdoc, source, this.readCurrent);
+            if (raw) return payload;
+            return { ...payload, data: scoreData(payload.data, await this.qualification()) };
         }
 
         @param('board', Types.String, true)
@@ -183,22 +206,20 @@ export function applyResults(ctx: Context, dependencies: {
         @param('saved', Types.String, true)
         async get(_domainId: string, board = 'all', before = '', after = 'current', filter = '', saved = '') {
             const tdoc = this.tdoc;
+            if (this.args?.desktop === '1') {
+                const [options, original, state] = await Promise.all([
+                    sources(tdoc), this.readSource(after, true), this.qualification(),
+                ]);
+                this.response.body = { options, canArchive: this.canArchive(), ...desktopStandings(original, state, board) };
+                return;
+            }
             const [options, earlier, later] = await Promise.all([
                 sources(tdoc), before ? this.readSource(before) : undefined, this.readSource(after),
             ]);
-            if (this.args?.desktop === '1') {
-                const result = resultBoard(later, board);
-                this.response.body = {
-                    options, boards: boardOptions(later).map(({ id, name }) => ({ id, name })),
-                    canArchive: this.canArchive(), rows: result.rows.map(({ cells: _cells, ...row }) => row),
-                    awards: result.awards, board: result.id, isFinal: settled(later),
-                };
-                return;
-            }
             this.response.template = 'xcpcio_results.html';
             this.response.body = resultsPage({
                 tdoc, canArchive: this.canArchive(), resolverEnabled: enabled(tdoc, 'resolver'), codeBase: resolverCodeBase(pkg.version), contestUrl: baseFor(tdoc), submissionsUrl: `/d/${encodeURIComponent(tdoc.domainId)}/record/`,
-                exportSource: after === 'current' ? await store.pin(scopeFor(tdoc), later) : after,
+                exportSource: after === 'current' ? await store.pin(scopeFor(tdoc), await this.readCurrent()) : after,
                 selectedBoard: board, beforeId: before, afterId: after, options, before: earlier, after: later, allRows: filter === 'all', saved: saved === '1',
             });
         }
@@ -223,13 +244,9 @@ export function applyResults(ctx: Context, dependencies: {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             if (!tdoc || tdoc.rule !== 'acm' || !enabled(tdoc, 'board')) throw new NotFoundError('榜单未启用');
             if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
-            const data = await load(tdoc);
-            const result = resultBoard(data, board);
+            const [original, state] = await Promise.all([load(tdoc), dependencies.qualification(tdoc)]);
             this.response.addHeader('Cache-Control', 'no-store');
-            this.response.body = {
-                options: [{ id: 'current', name: '当前成绩' }], boards: boardOptions(data).map(({ id, name }) => ({ id, name })),
-                rows: result.rows.map(({ cells: _cells, ...row }) => row), awards: result.awards, board: result.id, isFinal: settled(data),
-            };
+            this.response.body = { options: [{ id: 'current', name: '当前成绩' }], ...desktopStandings(original, state, board) };
         }
     }
 
@@ -246,7 +263,7 @@ export function applyResults(ctx: Context, dependencies: {
                 await this.limitRate('contest_code', 60, 10);
             }
             await this.limitRate('xcpcio_results_export', 60, 20);
-            const payload = await this.readSource(source);
+            const payload = await this.readSource(source, format === 'code');
             const group = boardOptions(payload).find((option) => option.id === board);
             if (!group) throw new NotFoundError('这个成绩版本没有所选分榜');
             const result = resultBoard(payload, board);

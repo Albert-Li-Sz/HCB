@@ -36,7 +36,6 @@
   --xp-medal-bronze: #f2b98c;
   --xp-medal-bronze-ink: #4a2408;
   --xp-medal-bronze-bar: #c06f2e;
-  --xp-overlay: #f0f0f0b3;
   font-family: inherit;
   min-width: 0;
   width: 100%;
@@ -68,7 +67,6 @@
   --xp-medal-bronze: #7d4a26;
   --xp-medal-bronze-ink: #ffdcc2;
   --xp-medal-bronze-bar: #e08a4a;
-  --xp-overlay: #0009;
 }
 .xp-page.xp-board-page {
   --xp-text: #405264;
@@ -108,7 +106,7 @@
 .xp-page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .xp-page-actions .xp-unlock-form { display: contents; margin: 0; }
 .xp-page :is(a, button, input, select, summary, [role=button], [tabindex="0"]):focus-visible { outline: 2px solid var(--xp-primary); outline-offset: 3px; }
-.xp-board-page :is(input, select, button) { font: inherit; }
+.xp-board-page :is(input, select, button):not(:where(.xp-overlays *)) { font: inherit; }
 .xp-page :is(.textbox, .select) { min-width: 0; max-width: 100%; }
 .xp-board-page :is(.textbox, .select) { color: var(--xp-text); border-radius: 3px; margin-bottom: 0; }
 .xp-page input[type=search] { box-sizing: border-box; }
@@ -156,7 +154,7 @@
 #xcpcio-plus #app [class*="xl:w-screen"],
 #xcpcio-plus #app [class~="w-[92%]"] { width: 100%; max-width: 100%; min-width: 0; }
 #xcpcio-plus #app [class~="w-[92%]"] > div { min-width: 0; }
-#xcpcio-plus #app [font-mono], #xcpcio-plus #app .font-mono { font-family: inherit; font-variant-numeric: tabular-nums; }
+#xcpcio-plus #app :is([font-mono], .font-mono):not(:where(.xp-overlays *)) { font-family: inherit; font-variant-numeric: tabular-nums; }
 #xcpcio-plus #app .xp-board-meta { display: flex; align-items: center; justify-content: flex-end; align-self: stretch; width: 100%; }
 #xcpcio-plus #app .xp-board-meta.xp-meta-empty { display: none; }
 #xcpcio-plus #app :is(.xp-board-meta > [flex], .xp-board-tools) { display: flex; flex-shrink: 0; gap: 2px; color: var(--xp-muted); }
@@ -328,32 +326,8 @@
 #xcpcio-plus #app table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) { border-color: var(--xp-row-bg, var(--xp-bg)) !important; }
 #xcpcio-plus #app table.standings th.success { background: var(--xp-cell-ac); color: var(--xp-cell-ink); }
 #xcpcio-plus #app table.standings th.tried { background: var(--xp-cell-wa); color: var(--xp-cell-ink); }
-#xcpcio-plus #app .xp-modal { inset: 0; margin: 0; padding: 20px; align-items: center; }
+/* Keep the upstream dialog above sticky cells, without restyling its controls. */
 #xcpcio-plus #app .xp-overlays { position: relative; z-index: 3000; }
-#xcpcio-plus #app .xp-modal > .relative { width: min(1100px, 100%); max-width: 100%; padding: 0; }
-#xcpcio-plus #app .xp-modal > .relative > .relative { background: var(--xp-bg); color: var(--xp-text); padding: 20px; border: 1px solid var(--xp-border); border-radius: 8px; box-shadow: 0 16px 64px #172b4d26; max-height: 90vh; max-height: 90dvh; overflow-y: auto; overflow-x: hidden; }
-#xcpcio-plus #app .xp-modal > [fixed] { background: var(--xp-overlay) !important; }
-#xcpcio-plus #app .xp-modal h3 { font: 400 20px/1.5 var(--font-family, sans-serif); color: var(--xp-text); }
-#xcpcio-plus #app .xp-modal button { min-height: 36px; }
-#xcpcio-plus #app .xp-modal [font-mono] { font-family: inherit; }
-#xcpcio-plus #app .xp-modal [max-w-screen-xl] { padding: 0; }
-/* Upstream paints dialog parts in its own slate palette; use the host theme's surfaces. */
-#xcpcio-plus #app .xp-modal [bg-white] { background: transparent; }
-#xcpcio-plus #app .xp-modal [class*="border-gray"] { border-color: var(--xp-border); }
-#xcpcio-plus #app .xp-modal tr[class~="bg-gray-100"] { background: var(--xp-subtle); }
-#xcpcio-plus #app .xp-modal tr[class~="bg-white"] { background: var(--xp-bg); }
-#xcpcio-plus #app .xp-modal :is(th, td) { color: var(--xp-text); }
-#xcpcio-plus #app .xp-modal-menu { flex-direction: row; flex-wrap: wrap; box-shadow: none; width: auto; margin-top: 8px; }
-#xcpcio-plus #app .xp-modal-menu button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--xp-text); box-shadow: none; border-radius: 0; margin: 0; padding: 8px 14px; }
-#xcpcio-plus #app .xp-modal-menu .ring-2 { border-bottom-color: var(--xp-active); color: var(--xp-active); }
-#xcpcio-plus #app .xp-modal .button { border: 1px solid var(--xp-border); background: var(--xp-subtle); color: var(--xp-text); border-radius: 0; font-size: 14px; padding: 7px 20px; box-shadow: none; }
-#xcpcio-plus #app .xp-modal .button.primary { background: #5f9fd6; border-color: #5f9fd6; color: #fff; }
-#xcpcio-plus #app .xp-modal .textbox { border: 1px solid var(--xp-border); border-radius: 0; background: var(--xp-bg); color: var(--xp-text); padding: 7px; min-width: 0; width: 100%; margin: 0; }
-#xcpcio-plus #app .xp-modal .ui.selection.dropdown { border-radius: 0; background: var(--xp-bg); color: var(--xp-text); border-color: var(--xp-border); min-width: 0; }
-#xcpcio-plus #app .xp-modal .xp-toggle { min-height: 32px; align-items: center; }
-#xcpcio-plus #app .xp-toggle > input { position: relative; width: 16px; height: 16px; overflow: visible; clip: auto; margin: 0 !important; }
-#xcpcio-plus #app .xp-toggle > div { display: none; }
-#xcpcio-plus #app .xp-toggle > [ml-3] { margin-left: 0; }
 
 /* Settings and the member picker share Hydro form components. */
 .xp-page .xp-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 0 20px; }
@@ -471,13 +445,6 @@
   #xcpcio-plus #app table.standings th.xp-col-team { background: var(--xp-subtle); }
   /* Nearly full height: once scrolled into view the table fills the screen, so page and table scrolling rarely compete. */
   #xcpcio-plus #app .xp-table-scroll { max-height: 90vh; max-height: calc(100dvh - 24px); }
-  #xcpcio-plus #app .xp-modal { padding: 10px; }
-  #xcpcio-plus #app .xp-modal > .relative > .relative { padding: 14px; max-height: 94vh; max-height: 94dvh; }
-  #xcpcio-plus #app .xp-modal button { min-width: 40px; min-height: 44px; }
-  #xcpcio-plus #app .xp-modal [grid-cols-8] { grid-template-columns: minmax(0, 1fr) 80px; gap: 12px; }
-  #xcpcio-plus #app .xp-modal [grid-cols-6] { grid-template-columns: 1fr; gap: 8px; }
-  #xcpcio-plus #app .xp-modal [col-span-5] { grid-column: auto; }
-  #xcpcio-plus #app .xp-modal .textbox, #xcpcio-plus #app .xp-modal .ui.selection.dropdown { min-height: 44px; font-size: 16px; }
   .xp-page .xp-checks { gap: 14px; }
   .xp-page .xp-medals { gap: 10px; }
   .xp-board { border-top: 1px solid var(--xp-border); margin-top: 1rem; padding-top: 1rem; min-width: 0; }

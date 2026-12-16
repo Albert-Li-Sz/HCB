@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { Qualifications } from './qualification';
 import type { Context } from 'hydrooj';
 import type { ResolverConfig, ResolverOverview, ResolverPayload } from './resolver-types';
 import { buildResolverGame, ResolverError, resolverAssetBase, savedRenderer } from './resolver-data';
@@ -11,6 +12,7 @@ export interface ResolverScope {
 }
 
 export interface ResolverSession extends ResolverScope {
+    qualificationRevision?: number;
     _id: string;
     ready: boolean;
     deleting?: boolean;
@@ -74,7 +76,7 @@ export class ResolverSessions {
         return game;
     }
 
-    constructor(db: Context['db']) {
+    constructor(db: Context['db'], private qualification?: Qualifications) {
         this.sessions = db.collection('xcpcio.resolver.sessions');
         this.chunks = db.collection('xcpcio.resolver.chunks');
         this.screens = db.collection('xcpcio.screens');
@@ -94,12 +96,12 @@ export class ResolverSessions {
         }
     }
 
-    async create(scope: ResolverScope, payload: ResolverPayload) {
+    async create(scope: ResolverScope, payload: ResolverPayload, qualificationRevision = 0) {
         const id = randomUUID();
         const game = { ...payload.game, id };
         const buffer = Buffer.from(JSON.stringify({ ...payload, game }));
         const session: ResolverSession = {
-            ...scope, _id: id, ready: false, controlToken: randomBytes(32).toString('hex'),
+            ...scope, _id: id, qualificationRevision, ready: false, controlToken: randomBytes(32).toString('hex'),
             createdAt: new Date(), updatedAt: new Date(), config: payload.config, overview: payload.overview,
             index: startIndexFor(game), revision: 0, actions: actionIndicesFor(game.steps),
             chunks: Math.ceil(buffer.length / resolverChunkBytes),
@@ -146,17 +148,28 @@ export class ResolverSessions {
     }
 
     async list(scope: ResolverScope) {
-        const rows = await this.sessions.find(scope, {
-            projection: { _id: 1, ready: 1, deleting: 1, createdAt: 1, label: 1, config: 1, overview: 1, index: 1, revision: 1 },
-        }).sort({ createdAt: -1 }).toArray();
+        const [rows, ruling] = await Promise.all([
+            this.sessions.find(scope, {
+                projection: { _id: 1, ready: 1, deleting: 1, createdAt: 1, label: 1, config: 1, overview: 1, index: 1, revision: 1, qualificationRevision: 1 },
+            }).sort({ createdAt: -1 }).toArray(),
+            this.qualification?.({ domainId: scope.domainId, docId: scope.contestId }),
+        ]);
         return rows.filter((row) => row.ready || row.deleting).map((row) => ({
             id: row._id, createdAt: row.createdAt, ...(row.label ? { label: row.label } : {}), config: savedConfig(row.config), overview: row.overview,
-            index: row.index, revision: row.revision,
+            index: row.index, revision: row.revision, deleting: !!row.deleting,
+            stale: !!ruling && (row.qualificationRevision ?? 0) !== ruling.revision,
         }));
+    }
+
+    private async current(session: ResolverSession) {
+        return !this.qualification || (session.qualificationRevision ?? 0) ===
+            (await this.qualification({ domainId: session.domainId, docId: session.contestId })).revision;
     }
 
     async header(scope: ResolverScope, id: string, forDeletion = false) {
         const session = await this.sessions.findOne({ domainId: scope.domainId, contestId: scope.contestId, ownerId: scope.ownerId, _id: id });
+        if (session && !forDeletion && !await this.current(session))
+            throw new ResolverError('参赛资格已调整，请重新预览并创建滚榜会话', 410);
         // Opening a session counts as use, so one being presented without moves is not pruned.
         // (At most hourly: the player polls this every two seconds.)
         if (session?.ready && Date.now() - new Date(session.updatedAt).getTime() > 3600_000) {
@@ -262,7 +275,7 @@ export class ResolverSessions {
     /** A session of this contest, whichever administrator created it (read-only audience view). */
     async find(domainId: string, contestId: string, id: string) {
         const session = await this.sessions.findOne({ domainId, contestId, _id: id });
-        return session?.ready ? session : null;
+        return session?.ready && await this.current(session) ? session : null;
     }
 
     /**

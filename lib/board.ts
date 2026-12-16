@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { BoardSettings, MedalPool, Medals } from './settings';
 import { awardsFor, boardMedalCounts, normalizeSettings } from './settings';
-import { AWARD_EXEMPT_TAG, SCHOOL_TAG } from './award-policy.mjs';
+import { AWARD_EXEMPT_TAG, DQ_TAG, SCHOOL_TAG } from './award-policy.mjs';
 
 export interface BoardTeam {
+    dq?: true;
     team_id: string;
     name: string;
     organization?: string;
@@ -89,7 +90,7 @@ export function schoolGroup(name: string): string {
  */
 export function medalPool(data: Pick<BoardData, 'contest' | 'teams' | 'submissions'>, teamIds: Iterable<string>): MedalPool {
     const ids = new Set(teamIds);
-    const official = new Set(data.teams.filter((team) => ids.has(team.team_id) && !team.group.includes('unofficial')).map((team) => team.team_id));
+    const official = new Set(data.teams.filter((team) => ids.has(team.team_id) && !team.dq && !team.group.includes('unofficial')).map((team) => team.team_id));
     const duration = (data.contest.end_time - data.contest.start_time) * 1000;
     const submitted = new Set<string>();
     const solved = new Set<string>();
@@ -173,7 +174,8 @@ export function enhanceBoard(data: BoardData, settings: BoardSettings, { identit
         ...(profiles && coaches ? { coaches } : {}),
         ...(profiles && location ? { location } : {}),
         tag: [
-            ...(Array.isArray(team.tag) ? team.tag.filter((tag) => typeof tag === 'string' && tag !== AWARD_EXEMPT_TAG && !tag.startsWith(SCHOOL_TAG)) : []),
+            ...(Array.isArray(team.tag) ? team.tag.filter((tag) => typeof tag === 'string' && tag !== AWARD_EXEMPT_TAG && tag !== DQ_TAG && !tag.startsWith(SCHOOL_TAG)) : []),
+            ...(team.dq ? [DQ_TAG] : []),
             ...(team.group.includes('unofficial') ? [AWARD_EXEMPT_TAG] : []),
             `${SCHOOL_TAG}${team.school_key ?? (team.organization?.trim() ? schoolGroup(team.organization).slice('school-'.length) : `#${team.team_id}`)}`,
         ],

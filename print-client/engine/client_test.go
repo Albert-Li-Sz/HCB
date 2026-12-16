@@ -20,7 +20,7 @@ case "$*" in
     -p) printf '打印机Office闲置，启用时间始于今天\n打印机Lab现在正在打印\n打印机Hall已停用\n' ;;
     '-l -e') printf 'Office permanent ipp://localhost/printers/Office dnssd://Office.local\nLab permanent ipp://localhost/printers/Lab ipps://Lab.local\nHall permanent ipp://localhost/printers/Hall ipp://Hall.local\nNearby network none ipp://Nearby.local\n' ;;
     -d) printf '系统默认目的位置：Office\n' ;;
-    '-o Lab') printf 'Lab-1\nLab-2\n' ;;
+    -o) printf 'Lab-1\nLab-2\n' ;;
 esac
 `,
 		"lpoptions": `#!/bin/sh
@@ -54,6 +54,41 @@ esac
 		if printer != want[i] {
 			t.Errorf("printer %d: got %+v, want %+v", i, printer, want[i])
 		}
+	}
+}
+
+func TestCUPSCountsAllQueuesAndHonorsRejectedJobs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("CUPS is used on macOS and Linux")
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> "$LOG"
+case "$*" in
+    -p) printf 'printer hall-1 is idle. enabled\nprinter hall-1-west now printing hall-1-west-300. enabled\nprinter disabled-name is idle. enabled\nprinter ticket disabled since Monday\n\tPaper out\n' ;;
+    -a) printf 'hall-1 not accepting requests since Sunday\nhall-1-west accepting requests since Monday\n' ;;
+    -o) printf 'hall-1-99 user 1024\nhall-1-west-300 user 1024\nhall-1-west-301 user 1024\nother-1 user 2048\n' ;;
+    -d) printf 'system default destination: hall-1-west\n' ;;
+    *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "lpstat"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	log := filepath.Join(dir, "calls")
+	t.Setenv("LOG", log)
+	printers, err := listPrinters()
+	if err != nil || len(printers) != 4 {
+		t.Fatal(printers, err)
+	}
+	if printers[0].Queue != 1 || printers[0].Status != "paused" || printers[1].Queue != 2 ||
+		printers[1].Status != "printing" || !printers[1].IsDefault || printers[2].Status != "idle" ||
+		printers[3].Status != "paused" || printers[3].Message != "Paper out" {
+		t.Errorf("incorrect queue state: %+v", printers)
+	}
+	if calls, err := os.ReadFile(log); err != nil || strings.Count(string(calls), "-o") != 1 {
+		t.Errorf("expected one shared queue query, got %q (%v)", calls, err)
 	}
 }
 

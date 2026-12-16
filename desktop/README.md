@@ -9,7 +9,7 @@
 1. [在服务器安装配套的 Hydro 插件](../docs/usage.md#安装)。新录像须先[接入 Relay](../docs/relay.md)。只监看时未接入的站点可以直连。
 2. 桌面端打开 **连接比赛**，填写站点和域 ID，也可以粘贴 `https://oj.example.org/d/school`。远端连接要求 HTTPS，反向代理要透传 `X-HCB-Desktop`、`X-Resolver-Control` 和 WebSocket 升级请求。
 3. 在系统浏览器登录 Hydro，核对域名和当前账号，输入这台电脑上显示的八位数字，点击 **确认授权这台电脑**。三分钟内有效。回到桌面端，选择你能管理的 ACM 比赛。仅由现场 IP 自动登录、代登的账号不能确认授权。
-4. **服务管理 → Hydro 连接** 可切换比赛、断开或打开授权管理。最长授权八小时，过期或退出后需要重新确认。桌面端只记住站点和域，工作人员凭据留在独立进程的内存中。公共电脑交班前请主动断开，并退出浏览器里的 Hydro 账号。只关闭主窗口会留在托盘。
+4. **服务管理 → Hydro 连接** 可切换比赛、断开或打开授权管理。最长授权八小时，过期或退出后需要重新确认。桌面端只记住站点和域，工作人员凭据留在独立进程的内存中。公共电脑交班前请主动断开，并退出浏览器里的 Hydro 账号。Windows 和 macOS 关闭主窗口后保留托盘，Linux 会先询问关闭方式。
 5. 域 root 和域比赛管理员在比赛工作台的 **工作站与机位** 按账号分配岗位。同一账号可登录多台电脑，分别连接设备。域 root 自动拥有本域全部岗位。详见[岗位示例](../docs/workstations.md)。
 
 ## 一场线下赛如何操作
@@ -35,7 +35,7 @@
 
 ## 安装桌面端
 
-[V0.4.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.4.2) 提供 Windows x64 和 Apple 芯片 Mac 安装包，配套 Hydro 插件 2.3.2。请先核对[升级步骤](../docs/workstations.md#从旧版升级)。首次安装请下载 DMG 或 Windows 安装程序。`.tar.gz` 用于应用内更新。
+[V0.5.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.5.0) 提供 Windows x64 和 Apple 芯片 Mac 安装包，配套 Hydro 插件 2.4.0。请先核对[升级步骤](../docs/workstations.md#从旧版升级)。Windows 首次安装选 Setup.exe，Mac 选 DMG。Mac 的 `.tar.gz` 用于应用内更新。Linux 用户请看[下方选包说明](#linux-图形版开发测试)。
 
 | 系统 | 首次安装 |
 | --- | --- |
@@ -48,6 +48,62 @@
 > 旧 Mac 客户端 V0.1.0、V0.2.1 的自动检查默认关闭。新版发布后请手动检查，按提示用 DMG 重装一次。先退出旧版，确认 `~/Applications` 和 `/Applications` 中没有重复运行的副本。Windows 保留正常更新流程。
 >
 > V0.3.0 的更新地址固定提供 V0.4.0。可先升级至 V0.4.0，再重新检查更新，或直接下载[最新安装包](https://github.com/Albert-Li-Sz/HCB/releases/latest)。
+
+### Linux 图形版开发测试
+
+[V0.5.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.5.0) 提供 Linux 图形版测试包。四种格式都包含原生工作台、打印后台、Reaction 渲染器和授权文件。选手机采集和提交请使用 HCB Agent。
+
+运行 `uname -m` 确认架构。Intel / AMD 64 位电脑选 `linux-x86_64`，ARM64 电脑选 `linux-aarch64`。每台电脑选择其中一种格式。
+
+| 适用场景 | 文件 | 启动方式 |
+| --- | --- | --- |
+| Ubuntu 24.04、Debian 13 | `.deb` | APT 安装后从应用菜单打开 |
+| Fedora 43 | `.rpm` | DNF 安装后从应用菜单打开 |
+| 临时工作站、单文件分发 | `.AppImage` | 添加执行权限，直接运行 |
+| 无 FUSE、需要自行安排目录 | `.tar.gz` | 解压并保留整个目录，双击顶层的 `hcb-desktop` |
+
+在只放有一个版本测试包的目录中，按架构选取校验文件。只下载一种格式时，`--ignore-missing` 会跳过缺少的文件。确认**所选文件**显示 `OK` 后再继续。
+
+```sh
+arch=$(uname -m)
+case "$arch" in
+  x86_64) sums=SHA256SUMS-linux-x86_64.txt ;;
+  aarch64) sums=SHA256SUMS-linux-arm64.txt ;;
+  *) echo "暂不支持 $arch"; exit 1 ;;
+esac
+sha256sum --ignore-missing -c "$sums"
+```
+
+**系统安装**会一并安装依赖。根据系统选择一条命令，完成后使用普通用户启动。
+
+```sh
+# Ubuntu 或 Debian
+sudo apt install ./HCB-Desktop-*-linux-"$(uname -m)".deb
+# Fedora
+sudo dnf install ./HCB-Desktop-*-linux-"$(uname -m)".rpm
+```
+
+**便携版**适合已装好图形和媒体依赖的工作站。至少需要 glibc 2.39、GTK 4.14 和 WebKitGTK 6.0。请按岗位准备好 D-Bus、桌面密钥环、xdg-utils、CUPS 客户端、GStreamer 解码插件、FFmpeg 和中文字体。缺少依赖时优先选对应系统包。仅在需要使用 AppImage 的默认挂载方式时需要 FUSE。
+
+```sh
+# AppImage
+chmod +x ./HCB-Desktop-*-linux-"$(uname -m)".AppImage
+./HCB-Desktop-*-linux-"$(uname -m)".AppImage
+# 没有 FUSE 时，改用解压运行
+./HCB-Desktop-*-linux-"$(uname -m)".AppImage --appimage-extract-and-run
+
+# tar.gz
+tar -xzf HCB-Desktop-*-linux-"$(uname -m)".tar.gz
+./HCB-Desktop-*-linux-"$(uname -m)"/hcb-desktop
+```
+
+- 首次打开后，用系统浏览器确认 Hydro 授权。打印岗位请先在系统里配置 CUPS 打印队列，运行 `lpstat -p` 检查，确认桌面密钥环可用。未配打印机也可以管理赛事。
+- 关窗时可以选择隐藏或停止后台。隐藏后重新点击应用图标可唤回工作台。交班时请显式断开账号。卸载前先核对打印任务，选择「停止后台并退出」，再运行 `sudo apt remove hcb-desktop` 或 `sudo dnf remove hcb-desktop`。便携版完全退出后删除原文件或原目录即可。不要删除工作站记录。
+- 本机投屏和颁奖先显示编号，确认目标屏后才展示比赛内容。接错屏时按 Esc 退出。插拔显示器或更改布局后需要重新投放。
+- 稳定版和预览版使用独立的签名清单。只有所选通道发布了相同架构和格式的包才会提示。DEB 和 RPM 校验后由用户确认打开系统安装器。未关联安装器时，可从 `${XDG_CACHE_HOME:-$HOME/.cache}/org.hcb.desktop/updates/` 取出已验证的包，用 APT 或 DNF 安装。完成或取消后请从应用菜单重启。
+- AppImage 和 tar.gz 校验后可点「打开下载目录」。这一步保留正在运行的后台。完成打印、停止投放并选择「停止后台并退出」后，再替换 AppImage 文件或将 tar.gz 解压到新目录，避免混用新旧版文件。
+
+虚拟桌面回归覆盖 X11 和 Wayland。正式发布前仍需在各架构实体工作站验证多屏热插拔、实际出纸、摄像头经 Relay 到 OBS、视频监看及硬件编码。请保留驱动版本、实物输出和异常恢复记录。
 
 ## 日常操作与更新
 
@@ -139,6 +195,15 @@
 
 开发机需要 Node.js 24、仓库指定的 pnpm、Go 1.26 以上、Rust stable、Chrome 和平台编译工具。macOS 需要 Command Line Tools，Windows 需要 MSVC、Windows SDK 和 Inno Setup 6。首次构建需要联网下载依赖。脚本优先使用已有的 NSH 0.8.1，也可以用 `HCB_NSH` 指定路径。缺少时会从官方发布下载对应平台的 CLI，核对 SHA-256 后放在 `desktop/.tooling`。
 
+Linux 打包依赖见 [CI 的 Ubuntu 构建步骤](../.github/workflows/ci.yml)。构建机需要 GTK 4、WebKitGTK 6、D-Bus 开发库和 `desktop-file-utils`，还需要 `curl rpm rpm2cpio cpio squashfs-tools`。脚本按目标 CPU 下载[固定版本的 AppImage Type 2 运行时](https://github.com/AppImage/type2-runtime/releases/tag/20251108)，也可用 `HCB_APPIMAGE_RUNTIME` 指定本地文件，两种方式都检查 SHA-256。使用 Ubuntu 自带 Python 3.12 打包时还需安装 `libpython3.12t64`。先用普通用户验证便携版，再分别用 APT 和 DNF 验证系统安装。
+
+- `bash desktop/scripts/linux-portable-smoke.sh /absolute/path/HCB-Desktop-版本-linux-架构` 的参数不带扩展名。在未安装 HCB 的隔离桌面中，脚本检验带空格的目录、归档启动入口、AppImage 自解压、X11 窗口唤回、打印后台和解压后的虚拟 Wayland 多屏。
+
+- `bash desktop/scripts/linux-smoke.sh` 在独立的 Xvfb、Openbox、xdotool 和 D-Bus 会话中检查启动器、单实例、隐藏与唤回和后台通信。设置 `HCB_LINUX_TEST_APP=/usr/bin/hcb-desktop` 后运行 `pnpm test:desktop:native`，会依次测试原生组件、应用入口和安装后的完整应用。
+- Linux 原生测试和开发模式会在 `desktop/.tooling` 中准备校验过的 NSH 0.8.1 开发依赖，让被系统信号中断的连接读取自动重试。优先使用本地 Cargo 缓存，缺少时下载并校验 SHA-256。补丁只用于开发进程，打包时使用原版依赖。
+- `bash desktop/scripts/linux-wayland-smoke.sh` 使用 Sway、grim、jq、Python 3 和 D-Bus 检查原生 Wayland 窗口。脚本把窗口移到不同缩放的副屏，移除该虚拟输出，再创建新输出并移回窗口。每一步都检查实际帧、分辨率和后台响应，最后通过界面停止并退出。可将 `HCB_WAYLAND_EVIDENCE` 设为已有目录的绝对路径来保存截图。
+- 有独立签署的预览版时，将 `latest.json`、`latest.json.sig` 和对应架构的 DEB 放在同一个目录。运行 `HCB_TEST_SIGNED_PREVIEW=/absolute/path go test -C desktop -count=1 -v -run '^TestLinuxSignedUpgrade$' .`。测试通过本机 HTTPS 下载，验证内置公钥、架构选择、损坏拒绝、重试和系统打开请求。脚本不需要私钥，不会自行安装。要在隔离机上接着验证 APT 升级，可把 `HCB_TEST_DEB_OUTPUT` 设为尚不存在的绝对文件路径，扩展名用 `.deb`。
+
 在 HCB 根目录运行以下命令。
 
 ```sh
@@ -157,7 +222,7 @@ pnpm desktop:dev
 
 ## 维护更新源
 
-把同一版本的完整更新包集中到版本目录中，macOS 使用 `.tar.gz`，Windows 使用 `.zip`。版本号需同时更新 `ui/nsh.json`、`ui/Cargo.toml` 和 `internal/station/hydro.go`，递增构建号并填写 `docs/releases/v<版本>.md`。签名清单和 GitHub 发行页使用同一份正文。在保存了对应私钥的受信任机器上运行以下命令。
+把同一版本的完整更新包集中到版本目录中，macOS 使用 `.tar.gz`，Windows 使用 `.zip`，Linux 使用两种架构对应的四种格式。版本号需同时更新 `ui/nsh.json`、`ui/Cargo.toml` 和 `internal/station/hydro.go`，递增构建号并填写 `docs/releases/v<版本>.md`。签名清单和 GitHub 发行页使用同一份正文。在保存了对应私钥的受信任机器上运行以下命令。
 
 ```sh
 HCB_UPDATE_KEY="/absolute/path/outside/repo/desktop.secret" pnpm desktop:manifest
@@ -172,7 +237,7 @@ pnpm desktop:manifest --verify
 | 预览版 | 各平台安装包、归档和校验和，勾选预发布 | 只写入 `preview/`，不修改稳定版或旧版入口 |
 
 1. 在 `docs/releases/v<版本>.md` 填写「改进」「问题修复」和必要时的「破坏性变更」，运行 `pnpm check:releases`。GitHub 标题使用 `V<版本>`，标签仍用小写 `v`。
-2. 离线签名后将表中的文件上传到 GitHub Release。正式版设为最新发行版。预览版使用如 `0.4.2-beta.1` 的版本号。
+2. 离线签名后将表中的文件上传到 GitHub Release。正式版设为最新发行版。预览版使用如 `0.5.0-beta.1` 的版本号。
 3. 在准备好完整制品的签名机上执行 `pnpm desktop:feed`。脚本使用 GitHub CLI 只读核对发行版及制品摘要。确认无误后，显式运行 `pnpm desktop:feed --publish`，将清单和签名一次提交到 `main` 的 `.github/desktop-updates/<通道>/`，保留另一通道。仓库只保留 `main` 分支。旧地址 `desktop-updates` 由同名标签提供 V0.4.0 的签名清单，无需另建分支或执行 `--compat`。
 4. 分别用旧 Mac、新 Mac 和 Windows 客户端检查提示、下载和签名。更新服务不修改 Hydro 或 Relay。
 

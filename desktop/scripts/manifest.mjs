@@ -33,13 +33,16 @@ export function manifests(app, folder, notes, secret) {
     if (!pub.equals(createPublicKey(key))) throw Error('Signing key does not match embedded public key')
   }
   const prefix = 'HCB-Desktop-' + version + '-'
+  // DEB retains its original key for clients released before format selection.
+  const linuxSuffix = { deb: '', rpm: '-rpm', AppImage: '-appimage', 'tar.gz': '-tar' }
   const platforms = {}
   for (const name of readdirSync(folder).sort()) {
     if (!name.startsWith(prefix)) continue
-    const match = name.slice(prefix.length).match(/^(?:(macos-(?:aarch64|x86_64))\.tar\.gz|(windows-x86_64)\.zip)$/)
+    const match = name.slice(prefix.length).match(/^(?:(macos-(?:aarch64|x86_64))\.tar\.gz|(windows-x86_64)\.zip|(linux-(?:x86_64|aarch64))\.(deb|rpm|AppImage|tar\.gz))$/)
     if (!match) continue
     const file = path.join(folder, name)
-    platforms[match[1] || match[2]] = { url: release + '/' + name, sha256: sha(file), size: statSync(file).size }
+    const platform = match[1] || match[2] || match[3] + linuxSuffix[match[4]]
+    platforms[platform] = { url: release + '/' + name, sha256: sha(file), size: statSync(file).size }
   }
   assert.ok(Object.keys(platforms).length, 'Build an application archive first')
   function output(location, entries) {

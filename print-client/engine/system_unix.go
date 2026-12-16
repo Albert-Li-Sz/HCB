@@ -42,6 +42,7 @@ func cups(name string, args ...string) (string, error) {
 }
 
 var printerLine = regexp.MustCompile(`^printer (\S+) (?:is |now )?(\S+)`)
+var jobLine = regexp.MustCompile(`^(\S+)-[0-9]+(?:\s|$)`)
 
 func listPrinters() ([]SysPrinter, error) {
 	out, err := cups("lpstat", "-p")
@@ -70,13 +71,16 @@ func listPrinters() ([]SysPrinter, error) {
 			continue
 		}
 		p := SysPrinter{Name: m[1], Status: "idle"}
-		switch {
-		case strings.Contains(line, "disabled"):
+		switch m[2] {
+		case "disabled", "stopped":
 			p.Status = "paused"
-		case strings.Contains(line, "now printing"):
+		case "printing":
 			p.Status = "printing"
 		}
 		printers = append(printers, p)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("无法完整读取 CUPS 打印机列表：%w", err)
 	}
 	if len(printers) == 0 && strings.TrimSpace(out) != "" {
 		// macOS CUPS can use the user's preferred language despite LC_ALL.
@@ -85,13 +89,37 @@ func listPrinters() ([]SysPrinter, error) {
 			return nil, err
 		}
 	}
+	if len(printers) == 0 {
+		return nil, nil
+	}
+	// CUPS reports whether it accepts new jobs independently of whether
+	// the device is idle. Query all queues in one pass, even for a busy hall.
+	rejecting := make(map[string]bool)
+	if accepting, err := cups("lpstat", "-a"); err == nil {
+		for _, line := range strings.Split(accepting, "\n") {
+			name, rest, _ := strings.Cut(line, " ")
+			if strings.HasPrefix(rest, "not accepting requests") {
+				rejecting[name] = true
+			}
+		}
+	}
+	counts := make(map[string]int)
+	if jobs, err := cups("lpstat", "-o"); err == nil {
+		for _, line := range strings.Split(jobs, "\n") {
+			if match := jobLine.FindStringSubmatch(strings.TrimSpace(line)); match != nil {
+				counts[match[1]]++
+			}
+		}
+	}
 	for i := range printers {
 		p := &printers[i]
 		p.IsDefault = p.Name == defaultName
 		p.Virtual = virtualPrinter(p.Name)
-		if jobs, err := cups("lpstat", "-o", p.Name); err == nil {
-			if trimmed := strings.TrimSpace(jobs); trimmed != "" {
-				p.Queue = strings.Count(trimmed, "\n") + 1
+		p.Queue = counts[p.Name]
+		if rejecting[p.Name] {
+			p.Status = "paused"
+			if p.Message == "" {
+				p.Message = "打印队列已停止接收任务"
 			}
 		}
 	}
@@ -149,7 +177,9 @@ func printOn(printer string, job Job, paper Paper) error {
 		file.Close()
 		return err
 	}
-	file.Close()
+	if err := file.Close(); err != nil {
+		return err
+	}
 	media := "A4"
 	if paper == Letter {
 		media = "Letter"
@@ -176,7 +206,9 @@ func printRaw(printer, title string, data []byte) error {
 		file.Close()
 		return err
 	}
-	file.Close()
+	if err := file.Close(); err != nil {
+		return err
+	}
 	if title == "" {
 		title = "Hydro"
 	}
@@ -196,7 +228,9 @@ func printReceiptDriver(printer, title string, r Receipt) error {
 		file.Close()
 		return err
 	}
-	file.Close()
+	if err := file.Close(); err != nil {
+		return err
+	}
 	media := fmt.Sprintf("Custom.%.0fx%.0fmm", paper.Width/pointsPerMM, paper.Height/pointsPerMM+0.5)
 	if title == "" {
 		title = "Hydro"

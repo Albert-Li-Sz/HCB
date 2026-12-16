@@ -93,15 +93,21 @@ impl Drop for Pipe {
 }
 
 static DESK: Mutex<Option<Pipe>> = Mutex::new(None);
+static UPDATES: Mutex<Option<Pipe>> = Mutex::new(None);
 static PIPE: Mutex<Option<Pipe>> = Mutex::new(None);
 
 fn request(action: &str, arg: &str) -> io::Result<String> {
     let is_desk = action.starts_with("desk.");
-    let mut pipe = (if is_desk { &DESK } else { &PIPE })
-        .lock()
-        .map_err(|_| io::Error::other("unavailable"))?;
+    let (pipe, mode) = if action.starts_with("deb.") {
+        (&UPDATES, "--updates")
+    } else if is_desk {
+        (&DESK, "--desk")
+    } else {
+        (&PIPE, "--bridge")
+    };
+    let mut pipe = pipe.lock().map_err(|_| io::Error::other("unavailable"))?;
     if pipe.is_none() {
-        *pipe = Some(Pipe::spawn(if is_desk { "--desk" } else { "--bridge" })?);
+        *pipe = Some(Pipe::spawn(mode)?);
     }
     let result = pipe
         .as_mut()

@@ -9,6 +9,8 @@ import {
     type ConnectionHandler, ContestModel, Context, ForbiddenError, getAlphabeticId, Handler, NotFoundError, ObjectId,
     param, PERM, PRIV, Schema, STATUS, Tdoc, Types, UserModel, ValidationError,
 } from 'hydrooj';
+import { applyQualification } from './lib/qualification-routes';
+import { scoreData } from './lib/qualification';
 import { BoardData, BoardTeam, migrateBoards, boardBalloon, enhanceBoard, reservedBoardNames, schoolName } from './lib/board';
 import { BoardSettings, checkBoardNames, defaultSettings, normalizeSettings, pruneMembers, toScriptJson } from './lib/settings';
 import { buildRosterTeam, defaultProfileFields, FilterField, rosterFields } from './lib/roster';
@@ -263,14 +265,19 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
      * The contest's board data with its board rules: 过题后忽略再次提交 for everyone, and before the freeze the CCPC
      * board's hidden labels for every public projection (`realtime` false). Every channel reads it through here.
      */
+    const qualification = applyQualification(ctx, (tdoc, identity) => loadContestData(tdoc, true, identity, true));
     const jury = juryStore(ctx.db);
     const rawData = async (tdoc: Tdoc, realtime: boolean, identity = false, results: boolean | 'live' = false, saved?: BoardSettings) =>
         loadContestData(tdoc, realtime, identity, results, identity && (saved || await loadSettings(tdoc)).showIdentity ? ctx.db : undefined);
-    const loadData = async (tdoc: Tdoc, realtime: boolean, identity = false, results: boolean | 'live' = false, saved?: BoardSettings) => {
+    const loadData = async (tdoc: Tdoc, realtime: boolean, identity = false, results: boolean | 'live' = false, saved?: BoardSettings, mode: 'rank' | 'display' | 'archive' = 'rank') => {
         const settings = saved || await loadSettings(tdoc);
-        const [data, state] = await Promise.all([rawData(tdoc, realtime, identity, results, settings), jury.load(tdoc)]);
+        const [input, state, decision] = await Promise.all([rawData(tdoc, realtime, identity, results, settings), jury.load(tdoc),
+            mode === 'archive' ? null : qualification(tdoc)]);
+        const data = decision ? scoreData(input, decision, mode === 'display') : input;
         return applyBoardRules(applyJury(data, state, tdoc.pids, !realtime), settings, tdoc, Date.now(), realtime);
     };
+    const archiveData: typeof loadData = (tdoc, realtime, identity, results, settings) =>
+        loadData(tdoc, realtime, identity, results, settings, 'archive');
     const respond = async (handler: Handler, tdoc: Tdoc, realtime: boolean, json: boolean, view: 'member' | 'audience' | 'public' = 'member', saved?: BoardSettings) => {
         if (!enabled(tdoc, 'board')) throw new NotFoundError('本场比赛未启用 XCPCIO 榜单');
         // Hydro's scoreboard route also calls its path parameter "view"; read the query itself.
@@ -301,8 +308,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
         const frozen = ContestModel.isLocked(tdoc) && !realtime;
         const board = async () => {
             const data = beforeStart
-                ? beforeContestBoard(await rawData(tdoc, false, identity, false, settings), settings)
-                : await loadData(tdoc, realtime, identity, false, settings);
+                ? beforeContestBoard(scoreData(await rawData(tdoc, false, identity, false, settings), await qualification(tdoc), true), settings)
+                : await loadData(tdoc, realtime, identity, false, settings, 'display');
             return displaySpecialAwards(enhanceBoard(data, settings, { identity }), settings, ended && !beforeStart, frozen);
         };
         if (json || handler.request.json) {
@@ -500,7 +507,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
 
     ctx.Route('contest_xcpcio_plus_settings', '/contest/:tid/xcpcio-settings', SettingsHandler);
     const links = new ContestLinks<Tdoc>();
-    applyResolver(ctx, { links, loadSettings, loadData, sessionDays: config.resolverSessionDays ?? 0 });
+    applyResolver(ctx, { links, loadSettings, loadData: archiveData, qualification, sessionDays: config.resolverSessionDays ?? 0 });
     const history = contestHistory(ctx);
     applyDesktop(ctx);
     applyVenue(ctx);
@@ -511,19 +518,19 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const reactions = config.live !== false && config.liveCapture !== false ? applyReactions(ctx, {
         loadSettings, loadData: rawData, links, screenDuringContest: async (tdoc): Promise<boolean> => enabled(tdoc, 'live') && !!(await live?.capture?.get(tdoc))?.screenDuringContest,
     }) : undefined;
-    applyScreens(ctx, { loadSettings, loadData, machines: monitor.machines, balloons: balloons.screen, balloonColors: balloons.screenColors, links,
+    applyScreens(ctx, { loadSettings, loadData, qualification, machines: monitor.machines, balloons: balloons.screen, balloonColors: balloons.screenColors, links,
         screenVideos: reactions?.screenVideos, playScreenVideo: reactions?.playScreenVideo, screenLayouts: reactions?.screenLayouts });
     applyOverview(ctx, { loadSettings, loadData });
     const { contestProblems } = createCcsSourceLoader(Hydro);
-    const results = applyResults(ctx, { loadSettings, loadData, loadProblems: async tdoc =>
+    const results = applyResults(ctx, { loadSettings, loadData: archiveData, qualification, loadProblems: async tdoc =>
         (await contestProblems(tdoc)).map(({ title, testCount, timeLimitMs, memoryMb, colorName }) => ({ title, testCount, timeLimitMs, memoryMb, colorName })),
     });
     ctx.on('app/started', () => removeRetiredCertificates(ctx.db));
     // 选手视角: Hydro's contest pages as one team sees them (team names as on the board, identities shown).
-    applyPerspective(ctx, { teams: async (tdoc) => (await loadData(tdoc, true, true)).teams
+    applyPerspective(ctx, { teams: async (tdoc) => (await rawData(tdoc, true, true)).teams
         .map((team) => ({ uid: Number(team.team_id), name: team.name, school: team.organization || '' })).filter((team) => Number.isSafeInteger(team.uid)) });
-    applyJuryRoutes(ctx, { store: jury, loadData: (tdoc) => loadData(tdoc, true, true, true), snapshot: results.snapshot });
-    applyCcs(ctx, { loadSettings, loadData: rawData, loadJury: jury.load });
+    applyJuryRoutes(ctx, { store: jury, loadData: (tdoc) => archiveData(tdoc, true, true, true), snapshot: results.snapshot });
+    applyCcs(ctx, { loadSettings, loadData: rawData, qualification, loadJury: jury.load });
     applyManage(ctx, { machines: monitor.machines, links });
     applyPresence(ctx, links);
     applySubmit(ctx, jury.load);
@@ -534,7 +541,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
         : null;
     applyClarificationDesk(ctx, { links, liveTicker: live?.announceOnTicker });
     const inspect = async (tdoc: Tdoc) => {
-        const [data, state] = await Promise.all([rawData(tdoc, true, false, true), jury.load(tdoc)]);
+        const [data, state] = await Promise.all([loadData(tdoc, true, false, true), jury.load(tdoc)]);
         return { pending: data.submissions.filter(r => r.status === 'PENDING' || r.status === 'FROZEN').length,
             holds: state.holds.filter(hold => tdoc.pids.includes(hold.pid)).length };
     };

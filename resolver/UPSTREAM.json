@@ -98,7 +98,7 @@
       "source": "public/js/play.js",
       "destination": "resolver/public/js/play.js",
       "sha256": "f567d13c8cf76352d046dbe9a3e98ddd0c097c2e46b093c25da3f719fd09f65f",
-      "modifiedSha256": "344b3af40dbc061fb68dcdfaf343da02de3246e8656115c01a4340d104ba49e7"
+      "modifiedSha256": "2b0394cb3181dc9221f6ef5d6c90ec13a1fbb4b813dbb9159bd0b281e6f74733"
     },
     {
       "source": "public/js/playback-model.js",

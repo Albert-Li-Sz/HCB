@@ -7,6 +7,7 @@ import { schoolLogos } from '../school-logos';
 import type { Context, Tdoc } from 'hydrooj';
 export type HydroApi = typeof import('hydrooj');
 import { type BoardData, problemColorOrNull } from '../board';
+import { eligible, scoreData, type Qualifications, type Qualification } from '../qualification';
 import { resolverBoards } from '../resolver-data';
 import { applyBoardRules, labelsHidden } from '../ccpc-board';
 import { applyJury, heldProblems, type JuryState } from '../jury';
@@ -18,6 +19,7 @@ import type {
 import { type CcsStore, contestKey } from './store';
 
 export interface SourceDependencies {
+    qualification?: Qualifications;
     loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean) => Promise<BoardData>;
     loadJury: (tdoc: Tdoc) => Promise<JuryState>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
@@ -47,6 +49,32 @@ export function memoryLimitMb(value: unknown): number | null {
 }
 
 /** Bind all Hydro access to its host; the preview supplies an isolated in-memory host. */
+const originals = new WeakMap<CcsSource, CcsSource>();
+export function snapshotSource(source: CcsSource) {
+    const raw = originals.get(source);
+    return raw ? { ...raw, now: source.now, meta: source.meta } : source;
+}
+
+export function qualifyCcs(source: CcsSource, state: Qualification): CcsSource {
+    if (!state.revision && !state.excluded.size) return source;
+    const full = scoreData(source.full, state);
+    const displayed = scoreData(source.public, state);
+    const active = (team: number | null) => team === null || !state.excluded.has(String(team));
+    const member = (uid: number) => active(source.teamOfUser.get(uid) ?? uid);
+    return {
+        ...source, full, public: displayed, qualificationRevision: state.revision,
+        boards: resolverBoards(full, source.settings, true),
+        publicBoards: resolverBoards(displayed, source.settings, source.settings.showIdentity),
+        records: source.records.filter(record => active(record.teamUid) && member(record.uid)),
+        persons: source.persons.filter(person => active(person.teamUid) && member(person.uid)),
+        accounts: source.accounts.filter(account => active(account.teamUid) && member(account.uid)),
+        teamOfUser: new Map([...source.teamOfUser].filter(([, team]) => active(team))),
+        clarifications: source.clarifications.filter(clar => member(clar.owner))
+            .map(clar => ({ ...clar, replies: clar.replies.filter(reply => member(reply.owner)) })),
+        comments: source.comments.filter(comment => comment.sourceUid === null || member(comment.sourceUid)),
+    };
+}
+
 export function createCcsSourceLoader(host: HydroApi) {
 const { ContestModel, DomainModel, ObjectId, ProblemModel, RecordModel, SettingModel, SystemModel, PERM, PRIV, BUILTIN_ROLES, UserModel, getAlphabeticId } = host;
 const idTime = (id: unknown) => {
@@ -109,7 +137,7 @@ async function contestProblems(tdoc: Tdoc): Promise<ProblemSource[]> {
 }
 
 /** Everything the model needs about one contest, read now. */
-async function loadCcsSource(ctx: Context, store: CcsStore, dependencies: SourceDependencies, tdoc: Tdoc): Promise<CcsSource> {
+async function rawSource(ctx: Context, store: CcsStore, dependencies: SourceDependencies, tdoc: Tdoc): Promise<CcsSource> {
     const domainId = tdoc.domainId;
     const tid = `${tdoc.docId}`;
     const key = contestKey(domainId, tid);
@@ -294,6 +322,14 @@ async function loadCcsSource(ctx: Context, store: CcsStore, dependencies: Source
         extraClarifications: await store.clarifications(key),
         codeLimit: Number(SystemModel.get('limit.codelength')) || 128 * 1024,
     };
+}
+
+async function loadCcsSource(ctx: Context, store: CcsStore, dependencies: SourceDependencies, tdoc: Tdoc): Promise<CcsSource> {
+    const [original, state] = await Promise.all([rawSource(ctx, store, dependencies, tdoc), dependencies.qualification?.(tdoc)]);
+    const source = qualifyCcs(original, state ?? eligible);
+    // Preserve the raw, immutable dataset so a successful appeal can reinstate the original runs.
+    if (original !== source) originals.set(source, original);
+    return source;
 }
 
 return { loadCcsSource, contestLanguages, contestProblems, problemLanguages };

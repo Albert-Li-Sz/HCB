@@ -245,15 +245,16 @@ export function ccsStore(ctx: Context) {
         },
         async deleteContest(domainId: string, tid: string) {
             const key = contestKey(domainId, tid);
+            const logs = new RegExp('^' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:/dq/[0-9]+)?$');
             await Promise.all([
-                contests.deleteOne({ _id: key }),
-                events.deleteMany({ key }),
+                contests.deleteMany({ _id: logs }),
+                events.deleteMany({ key: logs }),
                 ids.deleteMany({ key }),
                 awards.deleteMany({ key }),
                 comments.deleteMany({ key }),
                 snapshots.deleteMany({ key }),
                 clarifications.deleteMany({ key }),
-                objectHashes.deleteMany({ key }),
+                objectHashes.deleteMany({ key: logs }),
             ]);
         },
         async deleteDomain(domainId: string) {

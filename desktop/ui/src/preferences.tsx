@@ -1,6 +1,7 @@
 import { openUrl, Scroll, Text, View, type JSX } from 'nsh'
 import { Icon } from 'nsh-icon'
 import { ArrowUpRight, Download, Laptop, Moon, Power, RefreshCw, Sun, Unplug } from 'nsh-icon-lucide'
+import { linux } from './linux'
 import { blockUpdate, type Store, type Theme } from './model'
 import { blue, body, Btn, fill, H2, hover, Panel, row, Small } from './kit'
 
@@ -56,7 +57,8 @@ function Updates(props: { s: Store }) {
     if (stage() === 'found') {
       if (s.update()?.canInstall) void s.download()
       else void openUrl('https://github.com/Albert-Li-Sz/HCB/releases').catch(() => s.say('无法打开发布页'))
-    } else if (stage() === 'downloaded') s.open('install')
+    } else if (stage() === 'downloaded' && s.portable()) void s.install()
+    else if (stage() === 'downloaded') s.open('install')
     else void s.check()
   }
   const label = () => {
@@ -68,9 +70,11 @@ function Updates(props: { s: Store }) {
       case 'loading':
         return s.progress() ? '已下载 ' + s.progress() + '%' : '正在下载…'
       case 'installing':
-        return '正在重启…'
+        if (s.portable()) return '正在打开目录…'
+        return linux ? '正在打开安装器…' : '正在重启…'
       case 'downloaded':
-        return '安装并重启'
+        if (s.portable()) return '打开下载目录'
+        return linux ? '打开系统安装器' : '安装并重启'
       case 'failed':
         return '重新检查'
       default:
@@ -81,6 +85,10 @@ function Updates(props: { s: Store }) {
     if (stage() === 'loading') return s.transfer()
     if (stage() === 'current') return '当前已是最新版本'
     if (stage() === 'failed') return s.updateMessage()
+    if (stage() === 'downloaded' && s.portable())
+      return s.update()?.format === 'AppImage'
+        ? '已验证 AppImage。结束本机任务并完全退出后，用新文件替换原文件。'
+        : '已验证压缩包。解压到新目录，结束本机任务并完全退出后，启动新版 hcb-desktop。'
     if (stage() === 'downloaded') return blockUpdate(s.view()) || '已校验更新包，可以安装。'
     if (s.update())
       return (
@@ -106,7 +114,7 @@ function Updates(props: { s: Store }) {
           primary={stage() === 'found' || stage() === 'downloaded'}
           disabled={
             ['checking', 'loading', 'installing'].includes(stage()) ||
-            (stage() === 'downloaded' && (!!blockUpdate(s.view()) || s.offline() || !!s.busy()))
+            (stage() === 'downloaded' && !s.portable() && (!!blockUpdate(s.view()) || s.offline() || !!s.busy()))
           }
           press={action}
         />
@@ -126,7 +134,7 @@ function Updates(props: { s: Store }) {
       <Line title="接收预览版" hint={s.channel() === 'preview' ? '预览版可能不稳定。切回稳定版后会等待更高版本，不会降级。' : '当前为稳定版。切换将清除待安装的更新并重新检查。'}>
         <Switch id="preview" name="接收预览版" value={s.channel() === 'preview'} press={() => void s.changeChannel()} />
       </Line>
-      <Line title="自动检查更新" hint="打开工作台时检查，每 12 小时最多一次。下载与重启仍需确认。">
+      <Line title="自动检查更新" hint="打开工作台时检查，每 12 小时最多一次。下载与安装仍需确认。">
         <Switch id="auto" name="自动检查更新" value={s.autoCheck()} press={() => s.setChecks(!s.autoCheck())} />
       </Line>
     </Panel>
@@ -175,6 +183,11 @@ export function Settings(props: { s: Store }) {
             </View>
           </If>
           <If when={s.area() === 'background'}>
+            <If when={linux}>
+              <Line title="后台值守" hint="隐藏窗口后继续接单。从应用菜单再次打开 HCB Desktop 即可返回。">
+                <Btn id="linux-close" label="关闭选项" press={() => s.open('background')} />
+              </Line>
+            </If>
             <Line title="登录时启动" hint="登录系统后打开 HCB，保留上次的接单状态。">
               <If when={s.startup() !== null}>
                 <Switch id="login" name="登录时启动" value={!!s.startup()} press={() => void s.toggleLogin()} />

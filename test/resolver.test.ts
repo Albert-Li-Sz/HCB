@@ -37,6 +37,22 @@ function prepare(overrides = {}, data = demoData(), env = context) {
 
 describe('v1.0.0 resolver saves', () => {
     const scope = { domainId: 'system', contestId: 'demo', ownerId: 1 };
+    it('invalidates controller and audience access after a DQ or restoration but still permits cleanup', async () => {
+        const { db } = previewDatabase();
+        let revision = 0;
+        const store = new ResolverSessions(db, async () => ({ revision, excluded: new Set<string>() }));
+        const session = await store.create(scope, prepare());
+        expect(await store.find(scope.domainId, scope.contestId, session._id)).toBeTruthy();
+        expect((await store.list(scope))[0].stale).toBe(false);
+        for (revision of [1, 2]) {
+            expect((await store.list(scope))[0]).toMatchObject({ id: session._id, stale: true });
+            await expect(store.get(scope, session._id)).rejects.toThrow('参赛资格');
+            await expect(store.find(scope.domainId, scope.contestId, session._id)).resolves.toBeNull();
+        }
+        await store.remove(await store.get(scope, session._id, true));
+        await expect(store.get(scope, session._id, true)).rejects.toThrow('不存在');
+    });
+
     async function scriptSession(missing?: 'snapshot' | 'config', migrated = false) {
         const { db, tables } = previewDatabase();
         const store = new ResolverSessions(db);

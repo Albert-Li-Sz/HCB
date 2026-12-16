@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
     ContestModel, Context, Handler, NotFoundError, ObjectId, param, PERM, PRIV, Tdoc, Types, UserModel,
 } from 'hydrooj';
+import { scoreData, type Qualifications } from './qualification';
 import type { BoardData } from './board';
 import { resultBoard, unsetAwards, type ResultsData } from './results';
 import { ResultsStore } from './results-store';
@@ -23,6 +24,7 @@ import { ResolverPhotos, photoUrl } from './resolver-photos';
 export function applyResolver(ctx: Context, dependencies: {
     /** Sessions idle for longer than this are deleted together with their snapshots. */
     sessionDays: number;
+    qualification: Qualifications;
     links: ContestLinks<Tdoc>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
     loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean, saved?: BoardSettings) => Promise<BoardData>;
@@ -36,7 +38,7 @@ export function applyResolver(ctx: Context, dependencies: {
     const removeImages = (scope: string | RegExp) => Promise.all([photos.remove(scope), openings.remove(scope)]);
     ctx.on('contest/del', (domain, tid) => { void removeImages(`${domain}/${tid}`).catch(() => null); });
     ctx.on('domain/delete', (domain) => { void removeImages(new RegExp(`^${domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)).catch(() => null); });
-    const sessions = new ResolverSessions(ctx.db);
+    const sessions = new ResolverSessions(ctx.db, dependencies.qualification);
     const versions = new ResultsStore(ctx.db);
     const logos = schoolLogos(ctx.db);
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
@@ -51,26 +53,28 @@ export function applyResolver(ctx: Context, dependencies: {
         if (source && !fixed) throw new ResolverError('成绩版本已过期或不存在，请从成绩页重新进入', 404);
         const settings = fixed?.settings ?? await dependencies.loadSettings(tdoc);
         const identity = settings.showIdentity || privateInfo;
-        const data = fixed?.data ?? await dependencies.loadData(tdoc, true, identity, true, settings);
-        const results: ResultsData = fixed || { settings, data, beginAt: tdoc.beginAt.getTime(), endAt: tdoc.endAt.getTime(),
+        const state = await dependencies.qualification(tdoc);
+        const data = scoreData(fixed?.data ?? await dependencies.loadData(tdoc, true, identity, true, settings), state);
+        const results: ResultsData = fixed ? { ...fixed, data } : { settings, data, beginAt: tdoc.beginAt.getTime(), endAt: tdoc.endAt.getTime(),
             lockAt: tdoc.lockAt?.getTime() ?? null, unlocked: !!tdoc.unlocked, coaches: {}, problemIds: tdoc.pids, at: Date.now() };
         const boards = resolverBoards(data, settings, identity);
         const visible = fixed && !identity ? { ...data, teams: data.teams.map(team => ({ ...team, organization: '', members: [] })) } : data;
-        return { settings, data: visible, boards, results, ended: results.at >= results.endAt && ContestModel.isDone(tdoc) };
+        return { qualificationRevision: state.revision, settings, data: visible, boards, results, ended: results.at >= results.endAt && ContestModel.isDone(tdoc) };
     }
 
     async function payloadFor(tdoc: Tdoc, input: unknown, privateInfo: boolean) {
         const source = (input as { source?: unknown })?.source;
         if (source !== undefined && typeof source !== 'string') throw new ResolverError('成绩版本无效');
-        const { settings, data, boards, ended, results } = await sourceFor(tdoc, privateInfo, source);
+        const { settings, data, boards, ended, results, qualificationRevision } = await sourceFor(tdoc, privateInfo, source);
         const board = boards.find((item) => item.id === (input as { boardId?: unknown })?.boardId);
         const defaults = defaultResolverConfig({ ...settings, medals: board?.medals || settings.medals }, ended);
         const config = parseResolverConfig(input, defaults);
         try {
-            return prepareResolver(data, boards, config, {
+            const prepared = prepareResolver(data, boards, config, {
                 contestId: String(tdoc.docId), ended, capturedAt: new Date(), logoNames: (await logos.registry()).names, photos: await photos.urls(key(tdoc), photoBase(tdoc)), opening: await openings.url(key(tdoc), photoBase(tdoc)),
                 result: resultBoard(results, config.boardId),
             });
+            return { ...prepared, qualificationRevision };
         } catch (error) {
             // Upstream validates input size before generating potentially large step sets.
             if (error instanceof Error && 'expose' in error && error.expose === true && 'status' in error) {
@@ -240,7 +244,7 @@ export function applyResolver(ctx: Context, dependencies: {
             const payload = await this.payload(config);
             verifyPreview(payload, version);
             await sessions.prune(sessionTtl);
-            const session = await sessions.create(this.scope, payload);
+            const session = await sessions.create(this.scope, payload, payload.qualificationRevision);
             this.response.body = { id: session._id, url: `${this.base}/sessions/${session._id}`, overview: session.overview };
         }
     }

@@ -5,6 +5,8 @@
  * judging start times, the thaw time, scheduled thaws, a paused countdown and finalization.
  * Webhooks are delivered from here too.
  */
+import { feedKey } from '../qualification';
+import { snapshotSource } from './source';
 import { randomUUID } from 'node:crypto';
 import type { Context, Tdoc } from 'hydrooj';
 import { endpointProperties } from './access';
@@ -40,9 +42,12 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
     };
     let leader = false;
     let stopped = false;
-    const hashes = new Map<string, Map<string, string>>();
+    // Keep only the latest generation for each view. A DQ must not leave
+    // another full copy of every team, submission and judgement in memory.
+    const hashes = new Map<string, { log: string; values: Map<string, string> }>();
     const nextTick = new Map<string, number>();
     const finished = new Set<string>();
+    const inFlight = new Map<string, { dirty: boolean }>();
     const quiet = new Map<string, { signature: string; since: number }>();
     /** What the last complete tick was built from: an unchanged contest needs no rebuild or diff. */
     const built = new Map<string, string>();
@@ -51,10 +56,13 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
     let running: Promise<void> | null = null;
     let delivering: Promise<void> | null = null;
 
-    async function viewHashes(key: string, view: View) {
+    async function viewHashes(key: string, log: string, view: View) {
         const name = `${key}:${view}`;
-        if (!hashes.has(name)) hashes.set(name, await store.hashes(key, view));
-        return hashes.get(name)!;
+        const existing = hashes.get(name);
+        if (existing?.log === log) return existing.values;
+        const values = await store.hashes(log, view);
+        hashes.set(name, { log, values });
+        return values;
     }
 
     /** Records judging that just started: Hydro keeps no start time. */
@@ -101,6 +109,7 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
         if (!boardSettings.ccsApi) return;
         if (!(await store.contest(domainId, tid)).snapshotId) tdoc = await keepContest(tdoc, key);
         const source = await loadCcsSource(ctx, store, dependencies, tdoc);
+        const log = feedKey(key, source.qualificationRevision);
         await observeJudging(source);
         const times = contestTimes(source);
         // A manual confirmation or optional quiet-period auto-finalization closes an immutable dataset.
@@ -124,7 +133,7 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
             // All timestamps must describe changes that already happened.
             if (source.meta.endOfUpdatesAt > Date.now()) await new Promise(resolve => setTimeout(resolve, 2));
             source.now = source.meta.endOfUpdatesAt;
-            await store.freezeSource(key, source);
+            await store.freezeSource(key, snapshotSource(source));
         }
         const stored = await store.contest(domainId, tid);
         const now = Date.now();
@@ -138,7 +147,7 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
             for (const team of removed) hashes.delete(`${key}:team-${team}`);
         }
         const views: View[] = [...VIEWS, ...activeTeams.map(team => `team-${team}` as View)];
-        const fingerprint = JSON.stringify([signature, source.publicVisible, source.meta, contestTimes(source), views]);
+        const fingerprint = JSON.stringify([log, signature, source.publicVisible, source.meta, contestTimes(source), views]);
         const active = source.now >= source.contest.beginAt - 10 * 60_000 && !source.meta.endOfUpdatesAt;
         if (built.get(key) === fingerprint) {
             nextTick.set(key, Date.now() + (active ? FAST_MS : SLOW_MS));
@@ -147,12 +156,12 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
         const privateAwards = identityAwardIds(source.settings);
         let committedAny = false;
         for (const view of views) {
-            const previous = await viewHashes(key, view);
+            const previous = await viewHashes(key, log, view);
             const { changed, removed, notifications } = diffNotifications(notificationsOf(buildObjects(source, view), privateAwards), previous);
             if (!notifications.length) continue;
             if (!await store.ownsLease(LEASE, owner)) { leader = false; hashes.clear(); built.clear(); return; }
             const changedMap = new Map(changed.map((item) => [item.key, item.hash]));
-            await store.append(key, view, notifications, changedMap);
+            await store.append(log, view, notifications, changedMap);
             for (const item of changed) previous.set(item.key, item.hash);
             for (const name of removed) previous.delete(name);
             committedAny = true;
@@ -200,9 +209,10 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
             if (stopped || !await store.ownsLease(LEASE, owner) || !(await store.webhooks.findOne({ _id: hook._id }))?.active) return;
             const contest = await ContestModel.get(target.domainId, new ObjectId(target.tid));
             if (!contest || !user.hasPerm(PERM.PERM_EDIT_CONTEST) && !user.own(contest) || !(await dependencies.loadSettings(contest)).ccsApi) continue;
-            const cursorKey = Buffer.from(target.key).toString('base64url');
+            const log = feedKey(target.key, (await dependencies.qualification?.(contest))?.revision);
+            const cursorKey = Buffer.from(log).toString('base64url');
             const cursor = hook.cursors[cursorKey] ?? 0;
-            const events = await store.eventsAfter(target.key, 'full', cursor, 200);
+            const events = await store.eventsAfter(log, 'full', cursor, 200);
             if (!events.length) continue;
             const wanted = (event: EventDoc) => !hook.endpoints.length || hook.endpoints.includes(event.type === 'contest' ? 'contests' : event.type);
             const notifications = events.filter(wanted).map((event) => eventLine(event, props)).filter(Boolean);
@@ -243,6 +253,16 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
         return delivering;
     }
 
+    /** Changes during the final append must survive the old tick's finished marker. */
+    function touch(key: string) {
+        const active = inFlight.get(key);
+        if (active) active.dirty = true;
+        finished.delete(key);
+        built.delete(key);
+        nextTick.set(key, 0);
+        contestsCheckedAt = 0;
+    }
+
     async function loop(waitForWebhooks = true) {
         if (stopped) return;
         const wasLeader = leader;
@@ -252,12 +272,17 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
         await refreshContests();
         const now = Date.now();
         for (const target of contests) {
-            if (finished.has(target.key) || (nextTick.get(target.key) ?? 0) > now) continue;
+            if (inFlight.has(target.key) || finished.has(target.key) || (nextTick.get(target.key) ?? 0) > now) continue;
+            const active = { dirty: false };
+            inFlight.set(target.key, active);
             try {
                 await tickContest(target.domainId, target.tid);
             } catch (error) {
                 nextTick.set(target.key, Date.now() + SLOW_MS);
                 console.error('[ccs] event writer failed for', target.key, error);
+            } finally {
+                inFlight.delete(target.key);
+                if (active.dirty) touch(target.key);
             }
         }
         const delivery = scheduleWebhooks();
@@ -301,13 +326,7 @@ export function applyWriter(host: HydroApi, ctx: Context, store: CcsStore, depen
 
     return {
         tick: loop,
-        /** A change made through the API (thaw, start time, final): notify it at once. */
-        touch(key: string) {
-            finished.delete(key);
-            built.delete(key);
-            nextTick.set(key, 0);
-            contestsCheckedAt = 0;
-        },
+        touch,
         isLeader: () => leader,
     };
 }

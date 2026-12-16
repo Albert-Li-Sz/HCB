@@ -191,7 +191,7 @@ if (app) {
                 if (!label) {
                     label = document.createElement('label'); label.className = 'xp-mobile-group';
                     label.textContent = '选择分榜';
-                    const select = document.createElement('select'); select.className = 'select';
+                    const select = document.createElement('select');
                     select.setAttribute('aria-label', '选择分榜');
                     select.addEventListener('change', () => {
                         groupList.querySelectorAll('.second-level-menu-item')[Number(select.value)]?.click();
@@ -220,7 +220,11 @@ if (app) {
                 // Move their existing root (with Vue's handlers intact) outside
                 // hidden/sticky cells so neither clipping nor stacking hides it.
                 if (!overlays) { overlays = document.createElement('div'); overlays.className = 'xp-overlays'; app.append(overlays); }
-                if (modal.parentElement !== overlays) overlays.append(modal);
+                if (modal.parentElement !== overlays) {
+                    // A team dialog inherits the upstream table's typeface before it is moved.
+                    if (modal.parentElement?.closest('[font-mono]')) modal.setAttribute('font-mono', '');
+                    overlays.append(modal);
+                }
                 modal.classList.add('xp-modal'); modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
                 const title = modal.querySelector('h3');
                 if (title?.textContent.trim()) modal.setAttribute('aria-label', title.textContent.trim());
@@ -231,19 +235,11 @@ if (app) {
                     const label = legendLabels[cell.textContent.trim()];
                     if (label && cell.childElementCount === 0) cell.textContent = label;
                 }
-                for (const menu of modal.querySelectorAll('[role="group"]')) {
-                    menu.classList.add('xp-modal-menu');
-                    if (hideSubmissions) for (const button of menu.querySelectorAll('button')) if (isSubmissions(button)) button.hidden = true;
+                for (const button of modal.querySelectorAll('button[ml-auto]')) button.setAttribute('aria-label', '关闭弹窗');
+                if (hideSubmissions) {
+                    for (const button of modal.querySelectorAll('[role="group"] button')) if (isSubmissions(button)) button.hidden = true;
                 }
-                for (const button of modal.querySelectorAll('button')) {
-                    if (button.hasAttribute('ml-auto')) { button.setAttribute('aria-label', '关闭弹窗'); continue; }
-                    if (button.closest('.xp-modal-menu')) continue;
-                    button.classList.add('button');
-                    if (button.type === 'submit') button.classList.add('primary');
-                }
-                for (const input of modal.querySelectorAll('input:not([type="checkbox"])')) input.classList.add('textbox');
                 for (const input of modal.querySelectorAll('input.sr-only[type="checkbox"]')) {
-                    input.parentElement.classList.add('checkbox', 'xp-toggle');
                     const label = input.parentElement.textContent.trim() || input.parentElement.previousElementSibling?.textContent.trim();
                     if (label) input.setAttribute('aria-label', label);
                 }
@@ -252,12 +248,11 @@ if (app) {
                 }
             }
             for (const table of app.querySelectorAll('table')) {
+                // Dialogs own their tables, scroll containers and result colours.
+                if (table.closest('.xp-modal')) continue;
                 const scroll = table.parentElement;
                 scroll.classList.add('xp-table-scroll');
-                // Only the board itself is a named, focusable scroll region; dialog tables are plain content.
-                if (!table.closest('.xp-modal')) {
-                    scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', '榜单表格，可横向滚动');
-                }
+                scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', '榜单表格，可横向滚动');
                 const host = scroll.parentElement;
                 host?.classList.add('xp-table-host'); host?.parentElement?.classList.add('xp-table-host');
                 if (!table.classList.contains('standings')) {
@@ -365,7 +360,10 @@ if (app) {
                         // Name on the first line, school on the second; unofficial (打星) participants get
                         // a star after the school instead of after the name.
                         const unofficial = !!star;
-                        if (unofficial) {
+                        if (rank.textContent.trim() === 'DQ') {
+                            rank.setAttribute('aria-label', 'DQ，取消资格');
+                            rank.title = '取消资格，不计入成绩';
+                        } else if (unofficial) {
                             if (rank.textContent.trim() !== '*') rank.textContent = '*';
                             rank.setAttribute('aria-label', '打星选手');
                         }

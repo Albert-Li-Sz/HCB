@@ -115,13 +115,6 @@ export function patchIssues(source) {
     return problems;
 }
 
-export function separateLegacy(issues, baseline) {
-    // One exemption covers one matching operation. A duplicate is a new violation.
-    const unused = new Set(baseline);
-    const failures = issues.filter(issue => !unused.delete(issue.file + ' | ' + issue.text));
-    return { failures, unused: [...unused], known: issues.length - failures.length };
-}
-
 function main() {
     const issues = [];
     const collect = (file, entries) => issues.push(...entries.map(entry => ({ ...entry, file })));
@@ -144,12 +137,9 @@ function main() {
     const expected = JSON.parse(read('package.json')).dependencies['@xcpcio/board-app'];
     const installed = createRequire(import.meta.url)('@xcpcio/board-app/package.json').version;
     if (expected !== installed) throw new Error('XCPCIO 需固定到已安装版本 ' + installed);
-    const baseline = read('test/fixtures/xcpcio-existing-styles.txt').trim().split(/\r?\n/).filter(Boolean);
-    const { failures, unused, known } = separateLegacy(issues, baseline);
-    for (const entry of failures) console.error(entry.file + ':' + entry.line, entry.rule, entry.text);
-    for (const line of unused) console.error('过期的样式例外，请删除对应行', line);
-    console.log('第三方界面检查，新增违规 %d，存量 %d，过期例外 %d', failures.length, known, unused.length);
-    if (failures.length || unused.length) process.exitCode = 1;
+    for (const entry of issues) console.error(entry.file + ':' + entry.line, entry.rule, entry.text);
+    console.log('第三方界面检查，违规 %d', issues.length);
+    if (issues.length) process.exitCode = 1;
 }
 
 if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) main();

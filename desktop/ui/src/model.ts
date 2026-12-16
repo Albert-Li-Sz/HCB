@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, signal, Storage, setColorScheme } from 'nsh'
+import { linux } from './linux'
 import { Application } from 'nsh/desktop'
 import { checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate } from 'nsh/updater'
 
@@ -74,6 +75,7 @@ export const blank = (): Snapshot => ({
 })
 export type Transport = (action: Action, arg: string) => Promise<string>
 export type Popup =
+  | 'background'
   | 'guide'
   | 'commands'
   | 'details'
@@ -138,8 +140,9 @@ type Channel = 'stable' | 'preview'
 export function checkDue(last: number, now: number) {
   return !last || last > now || now - last >= 12 * 3600 * 1000
 }
+export type DesktopUpdate = AppUpdate & { format?: 'deb' | 'rpm' | 'AppImage' | 'tar.gz' }
 export interface Updates {
-  check(channel: Channel): Promise<AppUpdate | null>
+  check(channel: Channel): Promise<DesktopUpdate | null>
   download(progress: (p: { received: number; total?: number | null }) => void): Promise<void>
   install(): Promise<void>
 }
@@ -173,9 +176,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.4.2'
+      return shellInfo().version || '0.5.0'
     } catch {
-      return '0.4.2'
+      return '0.5.0'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -197,7 +200,7 @@ export function createStore(
   const stage = signal<
     'idle' | 'checking' | 'found' | 'current' | 'loading' | 'downloaded' | 'installing' | 'failed'
   >('idle')
-  const update = signal<AppUpdate | null>(null),
+  const update = signal<DesktopUpdate | null>(null),
     updateMessage = signal(''),
     progress = signal(0)
   const installing = computed(() => stage() === 'installing')
@@ -212,6 +215,11 @@ export function createStore(
     toastTimer = setTimeout(() => toast.set(''), 2800)
   }
   function open(popup: Popup, name = '') {
+    if (linux && popup === 'background') {
+      if (busy() || installing() || d.busy() || d.decision()) return say('请先完成当前操作')
+      if (d.award() || d.projection().length || d.render().active)
+        return say('请先停止投屏、颁奖或 Reaction 渲染，再关闭工作台')
+    }
     target.set(name)
     modal.set(popup)
   }
@@ -367,7 +375,7 @@ export function createStore(
     if (!update()?.canInstall || stage() !== 'found') return
     if (modal() === 'update') open('')
     progress.set(0)
-    transfer.set('正在连接下载服务器…')
+    transfer.set(linux ? '正在下载并验证安装包…' : '正在连接下载服务器…')
     stage.set('loading')
     const start = Date.now()
     const mb = (bytes: number) => (bytes / 1048576).toFixed(1) + ' MB'
@@ -385,10 +393,24 @@ export function createStore(
       updateMessage.set('下载或校验失败，当前版本未更改。请重新检查更新。')
     }
   }
+  function portable() {
+    return update()?.format === 'AppImage' || update()?.format === 'tar.gz'
+  }
   async function install() {
+    if (stage() === 'downloaded' && portable()) {
+      stage.set('installing')
+      try {
+        await updateAPI.install()
+        stage.set('downloaded')
+      } catch {
+        stage.set('failed')
+        updateMessage.set('无法校验更新包或打开下载目录。请重新检查更新。')
+      }
+      return
+    }
     if (stage() !== 'downloaded' || busy() || offline()) return
-    if (d.busy() || d.award() || d.projection().length) {
-      say('请等待赛事操作结束并停止本机投放，再安装更新')
+    if (d.busy() || d.award() || d.projection().length || d.render().active) {
+      say('请等待赛事操作结束并停止本机投放和渲染，再安装更新')
       return
     }
     const blocker = blockUpdate(view())
@@ -404,10 +426,12 @@ export function createStore(
     }
     try {
       await updateAPI.install()
+      if (linux) Application.quit()
     } catch {
       await send('restart')
       stage.set('failed')
-      updateMessage.set('安装未完成，已尝试恢复当前版本的后台。请重新检查更新。')
+      updateMessage.set(linux ? '系统安装器未能打开。已尝试恢复后台，可从用户缓存 org.hcb.desktop/updates 手动安装。'
+        : '安装未完成，已尝试恢复当前版本的后台。请重新检查更新。')
     }
   }
   const shortcuts = signal<Page[]>(defaultKeys)
@@ -491,6 +515,7 @@ export function createStore(
     canResume,
     status,
     stage,
+    portable,
     update,
     updateMessage,
     progress,

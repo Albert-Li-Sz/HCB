@@ -113,6 +113,7 @@ export interface PostedComment {
 }
 
 export interface CcsSource {
+    qualificationRevision?: number;
     now: number;
     contest: CcsContest;
     meta: CcsMeta;

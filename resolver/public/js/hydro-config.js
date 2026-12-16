@@ -310,7 +310,12 @@ async function loadSessions() {
             });
             const actions = document.createElement('div');
             actions.className = 'resolver-actions';
-            actions.append(link, remove);
+            if (session.deleting || session.stale) {
+                const note = document.createElement('span');
+                note.textContent = session.deleting ? '删除未完成，请重试' : '参赛资格已变更，请新建会话';
+                actions.append(note);
+            } else actions.append(link);
+            actions.append(remove);
             row.insertCell().append(actions);
         }
     } catch (error) { showError(error); }

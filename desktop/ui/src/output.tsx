@@ -1,5 +1,7 @@
 import { cleanup, Clipboard, computed, effect, signal, Text, View, WebView } from 'nsh'
 import { configurable, Highlights, Materials, TeamMixer, WidgetSettings } from './director'
+import { guard, layoutKey, screenNumber } from './display'
+import { linux } from './linux'
 import { displays, Window } from 'nsh/desktop'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Pager, Pick, Stats, Table, type Props } from './parts'
@@ -16,14 +18,28 @@ function OriginFrame(p: { url: string; fail: () => void }) {
     <WebView incognito allowOrigin={p.url.split('/d/')[0]} src={p.url} style={{ flex: 1 }} onError={p.fail} />
   )
 }
+function Identify(p: { display: string; confirm: () => void }) {
+  return (
+    <View style={{ flex: 1, backgroundColor: '#102335', alignItems: 'center', justifyContent: 'center', gap: 22 }}>
+      <Text style={{ color: '#80CFF7', fontSize: 26 }}>HCB Desktop</Text>
+      <Text style={{ color: '#FFFFFF', fontSize: 128, fontWeight: 700 }}>{String(screenNumber(p.display))}</Text>
+      <Text style={{ color: '#DAE6F2', fontSize: 22 }}>请核对显示器编号 · Esc 取消</Text>
+      <Btn primary label="确认在此屏显示" press={p.confirm} />
+    </View>
+  )
+}
+const confirmDisplay = (d: Desk, id: string) =>
+  d.projection.set(d.projection().map(x => x.display === id ? { ...x, confirm: false } : x))
+
 export function Outputs(props: Props) {
   const s = props.s
   const d = s.d
   const exists = (id: string) => displays().some((x) => x.id === id)
   effect(() => {
-    const list = d.projection().filter((x) => exists(x.display))
+    const layout = layoutKey()
+    const list = d.projection().filter(x => exists(x.display) && (!linux || x.layout === layout))
     if (list.length !== d.projection().length) d.projection.set(list)
-    if (d.award() && !exists(d.award()!.display)) d.award.set(null)
+    if (d.award() && (!exists(d.award()!.display) || (linux && d.award()!.layout !== layout))) d.award.set(null)
   })
   return (
     <View style={{ width: 0, height: 0 }}>
@@ -41,7 +57,12 @@ export function Outputs(props: Props) {
               if (!e.open) end(d, x().display)
             }}
           >
-            <OriginFrame url={x().src} fail={() => s.say('投屏失败，请核对站点地址和大屏链接')} />
+            <If when={!!x().confirm}>
+              <Identify display={x().display} confirm={() => confirmDisplay(d, x().display)} />
+            </If>
+            <If when={!x().confirm}>
+              <OriginFrame url={x().src} fail={() => s.say('投屏失败，请核对站点地址和大屏链接')} />
+            </If>
           </Window>
         )}
       </Each>
@@ -59,6 +80,10 @@ export function Outputs(props: Props) {
               if (!e.open) d.award.set(null)
             }}
           >
+            <If when={!!a().confirm}>
+              <Identify display={a().display} confirm={() => d.award.set({ ...a(), confirm: false })} />
+            </If>
+            <If when={!a().confirm}>
             <View
               style={{
                 flex: 1,
@@ -77,6 +102,7 @@ export function Outputs(props: Props) {
               <Text style={{ fontSize: 34, color: '#D6F0F5' }}>{a().school}</Text>
               <Text style={{ fontSize: 23, color: '#FFDA89' }}>{a().extras}</Text>
             </View>
+            </If>
           </Window>
         )}
       </Each>
@@ -170,7 +196,7 @@ export function ScreenDesk(props: Props) {
     d.question('输出到本机显示器', title() + ' 将以全屏窗口显示。按 Esc 或关闭窗口可结束投放。', () =>
       d.projection.set([
         ...d.projection().filter((x) => x.display !== display),
-        { display, name: title(), src: url },
+        { display, name: title(), src: url, ...guard(display, current(display)) },
       ]),
     )
   }
@@ -185,7 +211,7 @@ export function ScreenDesk(props: Props) {
           s.area() === 'switcher'
             ? '在每台设备下切换画面或分榜，其他大屏保持原样。'
             : s.area() === 'displays'
-              ? '先选画面，再选择本机显示器。按 Esc 结束投放。'
+              ? linux ? '先核对目标屏上的编号，再确认输出。显示器布局变化后请重新投放。' : '先选画面，再选择本机显示器。按 Esc 结束投放。'
               : '设置新设备的初始画面，已配对的设备可单独调整。'
         }
       />
@@ -203,7 +229,7 @@ export function ScreenDesk(props: Props) {
           <Each of={displays()} key={(m) => m.id}>
             {(m) => (
               <Line
-                title={(m().name || '显示器') + (m().primary ? ' · 主屏' : '')}
+                title={(linux ? screenNumber(m().id) + ' · ' : '') + (m().name || '显示器') + (m().primary ? ' · 主屏' : '')}
                 hint={
                   Math.round(m().bounds.size.width * m().scaleFactor) +
                   ' × ' +
@@ -217,9 +243,9 @@ export function ScreenDesk(props: Props) {
                 </If>
                 <Btn
                   primary
-                  label={current(m().id) ? '切换画面' : '开始投放'}
+                  label={current(m().id)?.confirm ? '确认 ' + screenNumber(m().id) + ' 号屏' : current(m().id) ? '切换画面' : '开始投放'}
                   disabled={!src() || d.award()?.display === m().id}
-                  press={() => show(m().id)}
+                  press={() => current(m().id)?.confirm ? confirmDisplay(d, m().id) : show(m().id)}
                 />
               </Line>
             )}

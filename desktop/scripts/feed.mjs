@@ -25,8 +25,11 @@ assert.equal(release.body.replace(/\r\n/g, '\n').trim(), JSON.parse(read(path.jo
 const assets = new Map(release.assets.map(asset => [asset.name, asset.digest]))
 const verify = name => assert.equal(assets.get(name), 'sha256:' + sha(path.join(dist, name)), name)
 const { platforms } = JSON.parse(read(path.join(dist, channel, files[0])))
-for (const info of Object.values(platforms)) verify(path.basename(info.url))
-for (const file of readdirSync(dist).filter(name => name.endsWith('.dmg') || name.endsWith('-Setup.exe'))) verify(file)
+const packages = new Set(Object.values(platforms).map(info => path.basename(info.url)))
+for (const name of readdirSync(dist)) {
+  if (/(?:\.deb|\.rpm|\.AppImage|-linux-[^.]+\.tar\.gz|\.dmg|-Setup\.exe)$/.test(name)) packages.add(name)
+}
+for (const name of packages) verify(name)
 for (const name of ['windows-x86_64', 'macos-aarch64']) {
   assert.ok(platforms[name], 'Missing platform ' + name)
   verify('HCB-Desktop-' + version + '-' + name + (name.startsWith('macos') ? '.dmg' : '-Setup.exe'))

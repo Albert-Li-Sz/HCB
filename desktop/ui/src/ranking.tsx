@@ -1,4 +1,5 @@
 import { computed, signal, Text, View } from 'nsh'
+import { guard, screenNumber } from './display'
 import { displays } from 'nsh/desktop'
 import { Btn, body, Chip, cut, fill, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Pick, Stats, Table, type Props } from './parts'
@@ -61,7 +62,7 @@ export function Ranking(props: Props) {
           {(team) => (
             <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 11 }} class="border-b border-border">
               <Text class="text-primary" style={{ ...body, width: 44 }}>
-                {team().rank > 0 ? '#' + team().rank : '★'}
+                {team().dq ? 'DQ' : team().rank > 0 ? '#' + team().rank : '★'}
               </Text>
               <View style={{ ...fill, gap: 3 }}>
                 <Text style={{ ...body, ...cut }} class="text-foreground">
@@ -78,10 +79,10 @@ export function Ranking(props: Props) {
                 ].join(' · ')}
               </Small>
               <Text class="text-primary" style={{ ...body, width: 64, textAlign: 'right' }}>
-                {team().solved + ' 题'}
+                {team().dq ? '—' : team().solved + ' 题'}
               </Text>
               <Text class="text-muted-foreground" style={{ ...body, width: 95, textAlign: 'right' }}>
-                {team().penalty + ' 罚时'}
+                {team().dq ? '—' : team().penalty + ' 罚时'}
               </Text>
             </View>
           )}
@@ -266,11 +267,12 @@ export function Rolling(props: Props) {
           {(x) => (
             <Line
               title={(x().config?.rehearsal ? '彩排 · ' : '正式 · ') + (x().label || x().overview.title)}
-              hint={clock(x().createdAt) + '   ·   ' + (x().overview.boardName || x().config.boardId)}
+              hint={x().deleting ? '删除未完成，请重试' : x().stale ? '参赛资格已变更，请新建会话'
+                : clock(x().createdAt) + '   ·   ' + (x().overview.boardName || x().config.boardId)}
             >
               <Btn
                 label="载入"
-                disabled={d.busy()}
+                disabled={d.busy() || !!x().stale || !!x().deleting}
                 id={'load-' + x().id}
                 press={() => void d.perform(() => d.openSession(x().id), '已载入会话')}
               />
@@ -278,7 +280,7 @@ export function Rolling(props: Props) {
                 <Btn
                   id={'rename-session-' + x().id}
                   label="改名"
-                  disabled={d.busy()}
+                  disabled={d.busy() || !!x().stale || !!x().deleting}
                   press={() => {
                     renaming.set(x())
                     label.set(x().label || '')
@@ -375,15 +377,24 @@ function Ceremony(props: Props) {
   )
   const current = () => winners()[pos()] || {}
   const targets = () => displays().map((x) => ({ id: x.id, name: x.name + (x.primary ? ' · 主屏' : '') }))
-  const rise = () => {
+  const confirmWinner = () => {
     const w = current()
-    d.award.set({
-      display: screen(),
-      title: w.title,
-      name: w.name,
-      school: w.school,
-      extras: (w.extras || []).join(' · '),
-    })
+    const display = screen()
+    const session = d.session()
+    d.question('公布获奖队伍', w.title + ' · ' + w.name, () =>
+      void d.publishAward(session, () => {
+        if (!targets().some((x) => x.id === display) || d.projection().some((x) => x.display === display))
+          throw Error('显示器已断开或正在使用，请重新选择')
+        d.award.set({
+          display,
+          ...guard(display, d.award()),
+          title: w.title,
+          name: w.name,
+          school: w.school,
+          extras: (w.extras || []).join(' · '),
+        })
+      }),
+    )
   }
   return (
     <View style={{ gap: 14 }}>
@@ -411,8 +422,11 @@ function Ceremony(props: Props) {
               !targets().some((x) => x.id === screen()) ||
               d.projection().some((x) => x.display === screen())
             }
-            press={() => d.question('公布获奖队伍', current().title + ' · ' + current().name, rise)}
+            press={confirmWinner}
           />
+          <If when={d.award()?.confirm}>
+            <Btn label={'确认 ' + screenNumber(d.award()!.display) + ' 号屏'} press={() => d.award.set({ ...d.award()!, confirm: false })} />
+          </If>
           <If when={d.award()}>
             <Btn label="撤下颁奖画面" press={() => d.award.set(null)} />
           </If>

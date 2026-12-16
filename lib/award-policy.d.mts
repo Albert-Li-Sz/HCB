@@ -1,3 +1,4 @@
+export const DQ_TAG: string;
 export const AWARD_EXEMPT_TAG: string;
 export const SCHOOL_TAG: string;
 interface AwardTeam {

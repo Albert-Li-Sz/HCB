@@ -6,6 +6,7 @@ require (
 	github.com/Albert-Li-Sz/HCB/print-client v0.0.0
 	github.com/gofrs/flock v0.13.2
 	github.com/zalando/go-keyring v0.2.9
+	golang.org/x/mod v0.42.0
 	modernc.org/sqlite v1.64.0
 )
 

@@ -585,6 +585,33 @@ module.exports = async function desktopTrial(ctx) {
         await request(root+'machine',spare,{nonce:rebind.nonce,revision:rebind.old.revision});
         assert.equal((await request('/xcpcio-submit/info',ipHeader)).contests[0].tid,String(ongoing));
         console.log('OK per-seat login change disconnects the old browser, Agent and Submit until confirmation');
+        // A ruling must not invalidate the machine or block later submissions.
+        const rulings = root + 'qualification';
+        const reason = 'internal qualification note';
+        await request(rulings, helper, undefined, 403);
+        await request(rulings, helper, { action: 'disqualify', uid: 83, reason, revision: 0 }, 403);
+        const ruling = await request(rulings, browser, { action: 'disqualify', uid: 83, reason, revision: 0 });
+        assert.equal(ruling.dq, true);
+        assert.equal((await request(rulings, browser)).decisions['83'].reason, reason);
+        assert.equal((await request('/xcpcio-submit/info', ipHeader)).contests[0].tid, String(ongoing));
+        const { ObjectId, STATUS } = require('hydrooj');
+        await ContestModel.updateStatus('trial', ongoing, 83, new ObjectId(), 1, {
+            status: STATUS.STATUS_ACCEPTED, score: 100, lang: 'cc',
+        });
+        const journal = await ContestModel.getStatus('trial', ongoing, 83);
+        assert.ok(journal.attend);
+        assert.equal(journal.accept, 1);
+        const affected = await request(root + 'desktop-board');
+        assert.equal(affected.rows.at(-1).id, '83');
+        assert.equal(affected.rows.at(-1).dq, true);
+        assert.ok(!JSON.stringify(affected).includes(reason));
+        assert.deepEqual((await request(root + 'results?desktop=1', browser)).rows, affected.rows);
+        await request(rulings, browser, { action: 'restore', uid: 83, revision: ruling.revision });
+        assert.deepEqual((await ContestModel.getStatus('trial', ongoing, 83)).journal, journal.journal);
+        const recovered = (await request(root + 'desktop-board')).rows.find((row) => row.id === '83');
+        assert.equal(recovered.solved, 1);
+        assert.equal(recovered.rank, 1);
+        console.log('OK DQ keeps Submit, excludes new scores, and restores the complete journal');
         await configureSeat('mixed', '127.0.0.1');
         assert.equal((await request(root + 'machine', {})).team, 83);
         console.log('OK IP-only, manual and mixed login, one-time seat code and scoped IP Submit');

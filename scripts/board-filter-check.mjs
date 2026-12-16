@@ -65,6 +65,17 @@ export async function boardFilterCheck(browser, base) {
     const context = await browser.newContext();
     try {
         const page = await context.newPage();
+        for (const [route, width] of [['xcpcio-public', 1440], ['scoreboard/xcpcio-plus', 360]]) {
+            await page.setViewportSize({ width, height: 900 });
+            await page.goto(base + '/contest/demo/' + route + '?fixture=dq');
+            const ranks = page.locator('tbody .xp-team-row .xp-col-rank');
+            await ranks.first().waitFor();
+            const order = (await ranks.allTextContents()).map(s => s.trim());
+            assert.deepEqual(order.slice(-2), ['DQ', 'DQ'], 'ordinary and starred teams must both show DQ');
+            assert.equal(order[0], '1');
+            assert.equal(order.length, 8);
+        }
+        await page.setViewportSize({ width: 1280, height: 720 });
         for (const route of ['xcpcio-audience', 'xcpcio-public', 'scoreboard/xcpcio-plus?view=audience']) {
             await page.goto(base + '/contest/demo/' + route + (route.includes('?') ? '&' : '?') + 'before=1');
             const roster = page.locator('tbody .xp-team-row');

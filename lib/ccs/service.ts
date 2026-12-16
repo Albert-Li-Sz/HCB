@@ -19,6 +19,7 @@ import { ccsStore, contestKey } from './store';
 import {
     abstime, reltime, CcsError, type Endpoint, ENDPOINTS, isId, languageId, parseAbstime, parseReltime, type Role, SPEC_URL, SPEC_VERSION, teamId, uidOfTeam,
 } from './types';
+import { feedKey } from '../qualification';
 import { applyWriter } from './writer';
 import { openFeed } from './feed';
 import { identityAward, identityAwardIds } from './events';
@@ -769,7 +770,9 @@ const objectIdAt = (ms: number) => new ObjectId(Math.floor(ms / 1000).toString(1
             const view: View = access.role === 'judge' || access.role === 'admin' ? 'full' : team ? `team-${team}` : 'public';
             if (team) await store.registerTeamView(key, team);
             touch(key);
-            const stream = await openFeed({ store, key, view, access, since: this.request.query.since_token,
+            const revision = (await dependencies.qualification?.(tdoc))?.revision ?? 0;
+            const stream = await openFeed({ store, key: feedKey(key, revision), view, access, since: this.request.query.since_token,
+                contestKey: key, current: dependencies.qualification ? async () => (await dependencies.qualification!(tdoc)).revision === revision : undefined,
                 authorized: async () => {
                     const current = await ContestModel.get(tdoc.domainId, tdoc.docId);
                     if (!current) return false;

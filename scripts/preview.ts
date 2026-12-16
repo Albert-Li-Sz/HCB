@@ -7,6 +7,7 @@ import { migrateBoards, enhanceBoard, reservedBoardNames } from '../lib/board';
 import { checkBoardNames, defaultSettings, normalizeSettings, pruneMembers, toScriptJson } from '../lib/settings';
 import { resolverCodeBase } from '../lib/resolver-data';
 import { displaySpecialAwards } from '../lib/special-awards';
+import { scoreData } from '../lib/qualification';
 import { demoData, demoRoster } from '../test/fixture';
 import { defaultProfileFields, rosterFields } from '../lib/roster';
 import { teamData, venueData, wideData } from '../preview/fixtures';
@@ -108,7 +109,7 @@ const server = http.createServer(async (request, response) => {
             return;
         }
         const fixture = url.searchParams.get('fixture');
-        const displayData = fixture === 'wide' ? wideData() : fixture === 'team' ? teamData() : fixture === 'venue' ? (venue ??= venueData()) : data;
+        const displayData = fixture === 'dq' ? scoreData(data, { revision: 1, excluded: new Set(['1', '4']) }, true) : fixture === 'wide' ? wideData() : fixture === 'team' ? teamData() : fixture === 'venue' ? (venue ??= venueData()) : data;
         const audience = url.pathname === audienceUrl || (url.pathname === boardUrl && url.searchParams.get('view') === 'audience');
         const before = url.searchParams.get('before') === '1' && (audience || url.pathname === publicUrl);
         const manager = url.searchParams.get('view') === 'manager';
@@ -128,7 +129,7 @@ const server = http.createServer(async (request, response) => {
             const board = enhanceBoard(shown, settings, { identity: settings.showIdentity });
             return displaySpecialAwards(board, settings, url.searchParams.get('running') !== '1', url.searchParams.get('frozen') === '1');
         };
-        const fixtureQuery = ['wide', 'team', 'venue'].includes(fixture || '') ? `&fixture=${fixture}` : '';
+        const fixtureQuery = ['dq', 'wide', 'team', 'venue'].includes(fixture || '') ? `&fixture=${fixture}` : '';
         const boardQuery = fixtureQuery + ['before', 'running', 'frozen'].filter((key) => url.searchParams.get(key) === '1').map((key) => `&${key}=1`).join('');
         if (await submitPreview.handle(request, response, url)) return;
         if (await reactionsPreview.handle(request, response, url)) return;

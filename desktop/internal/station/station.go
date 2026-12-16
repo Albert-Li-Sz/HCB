@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -177,7 +178,10 @@ func (s *Station) cycle(ctx context.Context) error {
 			// A local driver failure must not interrupt result recovery.
 			scanFailed = true
 			s.printers = nil
-			s.view.Notice = "读取打印机失败，请检查系统打印服务"
+			// Non-printing Linux desks may not have a CUPS server.
+			if runtime.GOOS != "linux" || s.remote != nil {
+				s.view.Notice = "读取打印机失败，请检查系统打印服务"
+			}
 		} else {
 			s.printers = ps
 			s.view.Notice = ""

@@ -18,7 +18,8 @@ if (!existsSync(path.join(root, 'resolver/public/assets')) && !existsSync(path.j
     console.log(`Using packaged XCPCIO, Resolver and Live assets for ${version}`);
     process.exit(0);
 }
-const { scopeBoardCss } = await import('../lib/style-scope.mjs');
+const { scopeBoardCss, dialogSizes } = await import('../lib/style-scope.mjs');
+const dialogStyles = [];
 const dist = path.join(path.dirname(require.resolve('@xcpcio/board-app/package.json')), 'dist');
 const assetDirectory = resolverAssetDirectory(pkg);
 const publicRoot = path.join(root, 'public/hydro-xcpcio');
@@ -32,6 +33,7 @@ await mkdir(target, { recursive: true });
 await cp(dist, target, { recursive: true });
 let extendedEngines = 0;
 let layoutSwitches = 0;
+let dialogSwitches = 0;
 let patchedShareMenus = 0;
 let inkRules = 0;
 for (const file of await readdir(path.join(target, 'assets'))) {
@@ -49,20 +51,25 @@ for (const file of await readdir(path.join(target, 'assets'))) {
         }
         const layouts = patchBoardLayouts(source);
         layoutSwitches += layouts.count;
+        dialogSwitches += layouts.dialogs;
         const ink = patchBoardInk(layouts.source);
         inkRules += ink.count;
         await writeFile(scriptPath, ink.source);
     }
     if (!file.endsWith('.css')) continue;
     const cssPath = path.join(target, 'assets', file);
-    await writeFile(cssPath, scopeBoardCss(await readFile(cssPath, 'utf8'), cssPath));
+    const scoped = scopeBoardCss(await readFile(cssPath, 'utf8'), cssPath);
+    await writeFile(cssPath, scoped);
+    dialogStyles.push(dialogSizes(scoped, cssPath));
 }
 if (extendedEngines !== 1) throw new Error('无法定位唯一的 XCPCIO 榜单引擎');
 if (patchedShareMenus !== 1) throw new Error('无法定位唯一的 XCPCIO 榜单页面');
 if (inkRules !== 1) throw new Error(`XCPCIO 气球文字颜色规则有 ${inkRules} 处，预期 1 处，请检查上游构建产物`);
 // The pinned XCPCIO build has 14 layout switches across the board and its components.
-if (layoutSwitches !== 14) throw new Error(`XCPCIO 布局切换数量为 ${layoutSwitches}，预期 14 处，请检查上游构建产物`);
+if (layoutSwitches !== 11 || dialogSwitches !== 3) throw new Error(`XCPCIO 布局切换数量异常，榜单 ${layoutSwitches}/11，弹窗 ${dialogSwitches}/3，请检查上游构建产物`);
 await cp(path.join(root, 'client'), target, { recursive: true });
+// Match ui-default's phone breakpoint, without changing the desktop cascade.
+await writeFile(path.join(target, 'enhanced.css'), '\n@media only screen and (max-width:600px){\n' + dialogStyles.join('\n') + '\n}\n', { flag: 'a' });
 const awardPolicy = await readFile(path.join(root, 'lib/award-policy.mjs'), 'utf8');
 const policyImports = { '../resolver/public/js/standings.js': './standings.js', '../resolver/public/js/trophies.js': './trophies.js' };
 let policyBundle = awardPolicy;

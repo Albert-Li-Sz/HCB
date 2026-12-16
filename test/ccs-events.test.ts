@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { describe, it, expect } from 'vitest';
 import type { Context } from 'hydrooj';
 import { previewDatabase } from '../preview/resolver-memory-db';
@@ -6,6 +7,8 @@ import { ccsFixture } from './ccs-fixture';
 import { buildObjects } from '../lib/ccs/model';
 import { endpointProperties } from '../lib/ccs/access';
 import { diffNotifications, notificationsOf, eventLine, feedToken, tokenPrefix } from '../lib/ccs/events';
+import { qualifyCcs } from '../lib/ccs/source';
+import { feedKey } from '../lib/qualification';
 import { openFeed } from '../lib/ccs/feed';
 
 const key = 'system/68ea00000000000000000000';
@@ -40,6 +43,50 @@ describe('CCS persistent events', () => {
         for (const since of ['bad', '1', feedToken(prefix, 99999), feedToken(tokenPrefix(key, 'full', true), 1)]) {
             await expect(openFeed({ store, key, view: 'public', access, since, authorized: async () => true })).rejects.toThrow('since_token');
         }
+    });
+    it('drops the rest of a buffered batch when a ruling changes while a consumer is stalled', async () => {
+        const { store } = setup();
+        await store.append(key, 'public', [
+            { type: 'teams', id: '1', data: { id: '1', name: 'x'.repeat(256 * 1024) } },
+            { type: 'teams', id: '2', data: { id: '2', name: 'withdrawn' } },
+            { type: 'state', id: null, data: { end_of_updates: '2026-12-15T12:00:00Z' } },
+        ]);
+        let current = true;
+        const access = { role: 'public' as const, identity: true, teamContest: false };
+        const stream = await openFeed({ store, key, view: 'public', access, authorized: async () => true, current: async () => current });
+        await once(stream, 'readable');
+        expect(stream.writableNeedDrain).toBe(true);
+        current = false;
+        let response = '';
+        for await (const chunk of stream) response += String(chunk);
+        expect(response.trim().split('\n').map(line => JSON.parse(line).id)).toEqual(['1']);
+    });
+    it('ends the previous stream and rebuilds a complete DQ-free feed with different tokens', async () => {
+        const { store } = setup();
+        const source = ccsFixture();
+        const state = { revision: 1, excluded: new Set(['1']) };
+        const revised = feedKey(key, state.revision);
+        const access = { role: 'public' as const, identity: true, teamContest: false };
+        const options = { store, view: 'public' as const, access, authorized: async () => true, pollMs: 5 };
+        await store.append(key, 'public', [{ type: 'teams', id: '1', data: { id: '1' } }]);
+        const stale = await openFeed({ ...options, key, current: async () => false });
+        const oldLines = [];
+        for await (const chunk of stale) oldLines.push(chunk);
+        expect(oldLines).toHaveLength(0);
+
+        const fresh = buildObjects(qualifyCcs(source, state), 'public');
+        const snapshot = diffNotifications(notificationsOf(fresh), new Map());
+        await store.append(revised, 'public', snapshot.notifications);
+        const since = feedToken(tokenPrefix(key, 'public', true), 1);
+        await expect(openFeed({ ...options, key: revised, since })).rejects.toThrow('since_token');
+        const stream = await openFeed({ ...options, key: revised });
+        const lines = await readLines(stream, snapshot.notifications.filter(n => !['accounts', 'runs'].includes(n.type)).length);
+        stream.destroy();
+        expect(lines.filter(n => n.type === 'teams').map(n => n.id).sort()).toEqual(
+            source.public.teams.map(t => t.team_id).filter(id => id !== '1').sort());
+        const removed = new Set(source.records.filter(run => run.teamUid === 1).map(run => run.rid));
+        expect(removed.size).toBeGreaterThan(0);
+        expect(lines.some(n => n.data?.team_id === '1' || removed.has(n.data?.submission_id))).toBe(false);
     });
     it('redacts historic girl membership, winner and deletion notifications on public feeds', () => {
         const publicProperties = endpointProperties({ role: 'public', identity: false, teamContest: true });

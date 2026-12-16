@@ -122,14 +122,14 @@ export function workspace(
     recordingPage = signal(1)
   const file = signal(''),
     decision = signal<{ title: string; detail: string; run: () => void; markdown?: string } | null>(null)
-  const award = signal<{
+  const award = signal<import('./display').OutputGuard & {
     display: string
     title: string
     name: string
     school: string
     extras: string
   } | null>(null)
-  const projection = signal<{ display: string; src: string; name: string }[]>([])
+  const projection = signal<(import('./display').OutputGuard & { display: string; src: string; name: string })[]>([])
   const drafts = signal<Record<string, string>>({})
   const render = signal<RecordData>({})
   const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
@@ -146,6 +146,7 @@ export function workspace(
   let seq = 0,
     authId = 0,
     polling = false,
+    checkingOutputs = false,
     active = false
   const clear = () => {
     seq++
@@ -323,9 +324,14 @@ export function workspace(
             await get('resolver' + (source() === 'current' ? '' : '?source=' + encodeURIComponent(source()))),
           )
         if (!stage()) return res
-        const progress = await get(stage() + '/playback?desktop=1')
-        const script = p === 'ceremony' ? data().script || (await get(stage() + '/script')).script : null
-        return { ...res, ...progress, script }
+        const scriptSession = session()
+        const sessionPath = stage()
+        const progress = await get(sessionPath + '/playback?desktop=1')
+        if (session() !== scriptSession) return res
+        const cached = data().scriptSession === scriptSession && data().script
+        const script = p === 'ceremony' ? cached || (await get(sessionPath + '/script')).script : null
+        if (session() !== scriptSession) return res
+        return { ...res, ...progress, script, scriptSession }
       }
       case 'screens':
       case 'switcher':
@@ -388,6 +394,42 @@ export function workspace(
         return {}
     }
   }
+  function applyProfile(state: RecordData) {
+    profile.set(state)
+    if (!feature('resolver') || (!allowed('resolver') && !allowed('ceremony'))) closeSession()
+    else if (!allowed('ceremony')) award.set(null)
+    if (!feature('screens') || !allowed('displays')) projection.set([])
+  }
+  // A fullscreen output outlives the page that opened it. Continue checking
+  // access and the session while the operator uses a different page.
+  async function checkOutputs() {
+    if (checkingOutputs || !user() || !owner() || (!award() && !projection().length)) return
+    const selected = contest()
+    const playing = session()
+    const auth = authId
+    const current = () => auth === authId && selected === contest()
+    checkingOutputs = true
+    let checkingSession = false
+    try {
+      const state = await get('control/data')
+      if (!current()) return
+      applyProfile(state)
+      // An ordinary foreground refresh already verifies playback.
+      if (!award() || !playing || playing !== session()) return
+      if ((page() === 'resolver' || page() === 'ceremony') && !decision() && !busy()) return
+      checkingSession = true
+      await get(stage() + '/playback?desktop=1')
+    } catch (e) {
+      const { status } = e as Error & { status?: number }
+      if (!current() || !status || ![403, 404, 410].includes(status)) return
+      if (checkingSession && session() !== playing) return
+      if (!checkingSession) projection.set([])
+      closeSession()
+      notify(checkingSession ? '颁奖会话已失效，已撤下画面' : '比赛访问已失效，已停止本机投放')
+    } finally {
+      checkingOutputs = false
+    }
+  }
   async function refresh(background = false) {
     if (groupFor(page()).key === 'settings' || page() === 'services') return
     if (!user() || (!contest() && page() !== 'events') || busy() || (background && (loading() || decision())))
@@ -405,9 +447,7 @@ export function workspace(
       ) {
         const state = await get('control/data')
         if (gen !== seq) return
-        profile.set(state)
-        if (!feature('resolver') || (!allowed('resolver') && !allowed('ceremony'))) closeSession()
-        else if (!allowed('ceremony')) award.set(null)
+        applyProfile(state)
         if (!allowed(p)) {
           go(landing(state.jobs))
           return
@@ -416,7 +456,6 @@ export function workspace(
           source.set('current')
           board.set('all')
         }
-        if (!feature('screens')) projection.set([])
         if (inspect) {
           const stats = await get('control/checks')
           if (gen !== seq) return
@@ -531,7 +570,29 @@ export function workspace(
       session.set('')
       token.set('')
       award.set(null)
+      if (data().scriptSession) data.set({ ...data(), script: null, scriptSession: '' })
     })
+  }
+  // The confirmation dialog can stay open while a different workstation
+  // changes qualifications or deletes this session. Check again before going live.
+  function publishAward(id: string, show: () => void) {
+    const activeSession = () => !!id && session() === id && data().scriptSession === id && page() === 'ceremony'
+    return perform(async () => {
+      if (!activeSession()) throw Error('颁奖会话已变化，请重新选择')
+      try {
+        const state = await get('control/data')
+        if (!activeSession()) throw Error('颁奖会话已变化，请重新选择')
+        applyProfile(state)
+        if (!activeSession() || !allowed('ceremony')) throw Error('当前没有颁奖权限')
+        await get(stage() + '/playback?desktop=1')
+      } catch (e) {
+        const { status } = e as Error & { status?: number }
+        if (id === session() && status && [403, 404, 410].includes(status)) closeSession()
+        throw e
+      }
+      if (!activeSession() || !allowed('ceremony')) throw Error('颁奖会话已变化，请重新选择')
+      show()
+    }, '', false)
   }
   function deleteSession(item: RecordData) {
     const id = item.id
@@ -554,6 +615,7 @@ export function workspace(
   async function openSession(id: string) {
     const res = runtime(await get('resolver/sessions/' + id))
     if (!res.controlToken || res.id !== id) throw Error('无法读取控制权')
+    if (session() !== id) closeSession()
     session.set(id)
     token.set(res.controlToken)
   }
@@ -577,6 +639,7 @@ export function workspace(
     const timer = setInterval(() => {
       ticks++
       if (code() || ticks % 15 === 0) void checkAuth()
+      if (ticks % 2 === 0) void checkOutputs()
       const p = page()
       const interval = [
         'resolver',
@@ -653,6 +716,7 @@ export function workspace(
     approve,
     disconnect,
     checkAuth,
+    checkOutputs,
     refresh,
     blocked,
     roles,
@@ -668,6 +732,7 @@ export function workspace(
     act,
     exportFile,
     openSession,
+    publishAward,
     closeSession,
     deleteSession,
     launch,

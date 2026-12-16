@@ -45,7 +45,7 @@ vi.mock('hydrooj', async () => {
         ObjectId, Handler, ConnectionHandler, Schema: { object: schema, boolean: schema, number: schema, string: schema, array: schema },
         requireSudo: () => {},
         param: realParam,
-        Types: { ObjectId: [(value: any) => new ObjectId(value)], Boolean: [(value: unknown) => value === true || value === 'true'], String: [(value: unknown) => String(value)] },
+        Types: { Int: [Number], ObjectId: [(value: any) => new ObjectId(value)], Boolean: [(value: unknown) => value === true || value === 'true'], String: [(value: unknown) => String(value)] },
         STATUS: Object.fromEntries(names.map((name, index) => [`STATUS_${name}`, index + 1])),
         PERM: { PERM_EDIT_CONTEST: 1n, PERM_VIEW_CONTEST_HIDDEN_SCOREBOARD: 2n, PERM_VIEW_USER_PRIVATE_INFO: 4n, PERM_VIEW_CONTEST: 8n, PERM_READ_RECORD_CODE: 16n },
         PRIV: { PRIV_USER_PROFILE: 1, PRIV_READ_RECORD_CODE: 2 },
@@ -88,7 +88,7 @@ function setup(saved = new Map<string, any>(), config: Record<string, unknown> =
     };
     const ctx: any = {
         db: { collection: (name: string) => (name === 'status' ? { find: () => ({ toArray: async () => state.judges }) }
-            : name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
+            : name === 'hcb.qualification' || name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
             || name.startsWith('xcpcio.reactions.') || name.startsWith('xcpcio.results.') || name.startsWith('xcpcio.balloon.')
             || name === 'xcpcio.control.history' || name === 'xcpcio.presence' || name === 'iplogin' || name === 'user' || name === 'vuser' ? resolverDb.db.collection(name as any) : collection) },
         Route: (name: string, _path: string, handler: any) => { routes.set(name, handler); },
@@ -139,6 +139,65 @@ beforeEach(() => {
 });
 
 describe('Hydro 数据与权限', () => {
+    it('keeps DQ at the bottom of both Desktop ranking paths, including after gaining export access', async () => {
+        const app = setup();
+        await app.init();
+        state.entries[0].attend = 1;
+        state.entries.push({ uid: 2, attend: 1, unrank: false, journal: [record(state.contest.beginAt.getTime() / 1000 + 800, STATUS.STATUS_ACCEPTED, 2)] });
+        state.users[2] = { _id: 2, uname: '第二队' };
+        const id = state.contest.docId;
+        const admin = app.route('hcb_qualification');
+        admin.user.own = () => true;
+        await admin.prepare('system', id);
+        const standings = async (route: string) => {
+            const h = app.route(route);
+            h.user.own = () => true;
+            h.args = { desktop: '1' };
+            await h.prepare?.('system', id);
+            if (route === 'contest_hcb_desktop_board') await h.get('system', id);
+            else await h.get('system');
+            expect(JSON.stringify(h.response.body)).not.toContain('private reason');
+            return h.response.body.rows;
+        };
+        await admin.post('system', 1, 'disqualify', 0, 'private reason');
+        const dto = await standings('contest_hcb_desktop_board');
+        expect(dto).toMatchObject([{ id: '2', rank: 1, solved: 1 }, { id: '1', dq: true }]);
+        expect(await standings('contest_xcpcio_results')).toEqual(dto);
+        await admin.post('system', 1, 'restore', 1);
+        expect(await standings('contest_xcpcio_results')).toMatchObject([{ id: '1', rank: 1 }, { id: '2', rank: 2 }]);
+    });
+
+    it('restricts private DQ rulings, preserves the journal, and requires a current revision to restore', async () => {
+        const app = setup(); await app.init();
+        state.entries[0].attend = 1;
+        const before = structuredClone(state.entries);
+        const id = state.contest.docId;
+        const handler = app.route('hcb_qualification');
+        handler.user.hasPerm = (perm: bigint) => perm === 2n;
+        await expect(handler.prepare('system', id)).rejects.toThrow();
+        handler.user.own = () => true;
+        await handler.prepare('system', id);
+        await expect(handler.post('system', 1, 'disqualify', 0, '   ')).rejects.toThrow();
+        await expect(handler.post('system', 19, 'disqualify', 0, 'wrong participant')).rejects.toThrow();
+        await handler.post('system', 1, 'disqualify', 0, 'private note');
+        await handler.get();
+        expect(handler.response.body.decisions['1'].reason).toBe('private note');
+        const board = app.publicBoard();
+        await board.prepare('system', id);
+        await board.get('system', true);
+        expect(JSON.stringify(board.response.body)).not.toContain('private note');
+        expect(board.response.body.teams[0].dq).toBe(true);
+        expect(board.response.body.submissions).toHaveLength(0);
+        const root = app.route('hcb_qualification');
+        root.user.role = 'root';
+        await root.prepare('system', id);
+        await expect(root.post('system', 1, 'restore', 0)).rejects.toThrow();
+        await root.post('system', 1, 'restore', 1);
+        expect(state.entries).toEqual(before);
+        await root.get();
+        expect(root.response.body.decisions).toEqual({});
+        expect(app.broadcast).toHaveBeenCalledWith('xcpcio/ccs-touch', 'system/' + id);
+    });
     it('loads detailed Live verdicts from Hydro journals and keeps scores, identity and frozen runs private', async () => {
         state.ended = false;
         state.locked = true;
@@ -1293,13 +1352,14 @@ describe('Hydro Resolver routes', () => {
     });
     it('only supplies the sidebar URL to managers of ACM contests', async () => {
         const app = setup(); await app.init();
-        const hook = app.hooks.mock.calls.find(([name]: string[]) => name === 'handler/after')[1];
+        const after = async () => {
+            for (const [name, hook] of app.hooks.mock.calls) if (name === 'handler/after') await hook(handler);
+        };
         const handler = app.resolver(); handler.UiContext = {}; handler.response.body = { tdoc: state.contest };
-        hook(handler); expect(handler.UiContext.xcpcioResolverUrl).toBeUndefined();
-        handler.user.own = () => true; hook(handler);
+        await after(); expect(handler.UiContext.xcpcioResolverUrl).toBeUndefined();
+        handler.user.own = () => true; await after();
         expect(handler.UiContext.xcpcioResolverUrl).toContain(`/contest/${tid()}/resolver`);
         // 直播 and 画面采集 appear beside 大屏 for the same managers.
-        for (const [name, other] of app.hooks.mock.calls) if (name === 'handler/after' && other !== hook) await other(handler);
         expect(handler.UiContext).toMatchObject({ xcpcioLiveEnabled: true, xcpcioCaptureEnabled: true });
     });
     it('inherits selected-board medal defaults for partial API configurations', async () => {

@@ -24,7 +24,7 @@
 
 ## 我需要装什么
 
-**从 Hydro 插件开始。** 网页和服务端随插件一起安装。[V0.4.2](docs/releases/v0.4.2.md) 配套 Hydro 插件 2.3.2，支持单独调整机位登录方式、跨主机管理打印机和多队分屏导播。详见[多工作站办赛指南](docs/workstations.md)。
+**从 Hydro 插件开始。** 网页和服务端随插件一起安装。[V0.5.0](docs/releases/v0.5.0.md) 配套 Hydro 插件 2.4.0，支持取消和恢复参赛资格，并提供 Linux 图形工作站测试包。详见[多工作站办赛指南](docs/workstations.md)。
 
 | 现场需求 | HCB Plugin | HCB Desktop | HCB Agent | HCB Relay |
 | --- | :---: | :---: | :---: | :---: |
@@ -41,7 +41,7 @@
 
 ## 快速安装
 
-> 从旧版升级时，先看 [V0.4.2 升级步骤](docs/workstations.md#从旧版升级)。打印机管理、导播、监考和录像回放需要 Desktop，选手使用 Submit 请安装 HCB Agent。
+> 从旧版升级时，先看 [V0.5.0 升级步骤](docs/workstations.md#从旧版升级)。打印机管理、导播、监考和录像回放需要 Desktop，选手使用 Submit 请安装 HCB Agent。
 
 ### 1. 在 Hydro 服务器安装插件
 
@@ -64,9 +64,13 @@ bash hcb.sh
 | 赛中 | [大屏与远程切换](docs/usage.md#连接并远程管理大屏) · [气球配送](docs/usage.md#气球配送) · [答疑与公告](docs/usage.md#答疑台) |
 | 赛后 | [滚榜与颁奖](docs/usage.md#resolver-滚榜) · [成绩与 CDP](docs/usage.md#成绩与导出) · [按队伍归档代码](docs/contest.md#下载按队伍整理的代码) |
 
+**参赛资格**　域 root 和本场比赛管理员可在「参与者管理」填写原因并取消资格，也可恢复。选手仍能提交，内外榜在末尾标记 DQ。操作前请阅读[计分和滚榜同步说明](docs/contest.md#取消和恢复参赛资格)。
+
 ### 3. 按需连接现场设备
 
 **[HCB Desktop](desktop/README.md)**　从[发行页](https://github.com/Albert-Li-Sz/HCB/releases)选择与插件配套的版本。工作站岗位由域 root 或域比赛管理员逐场分配。同一账号可以登录多台电脑。示例见[两个打印室、一间裁判室和一台导播机](docs/workstations.md)。
+
+Linux 图形版正在测试。x86_64 和 ARM64 均提供 DEB、RPM、AppImage 和 tar.gz。Ubuntu / Debian 推荐 DEB，Fedora 推荐 RPM，临时工作站可使用便携版。实体屏幕、打印机和视频设备仍需在 Linux 工作站上验收。详见 [Linux 安装和验证](desktop/README.md#linux-图形版开发测试)。
 
 **HCB Agent**　选手从本场题目页下载 Windows、Linux 或 macOS 安装包，执行一次安装即可使用采集程序和 Submit。只通过网页参赛时无需安装。
 

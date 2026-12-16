@@ -9,10 +9,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
+import { linuxBundle } from './linux.mjs'
 import { arch, buildWorker, config, desktop, dirs, dist, nsh, platform, read, run, sha, worker } from './tools.mjs'
 
-if (!['windows', 'macos'].includes(platform) || !arch || (platform === 'windows' && arch !== 'x86_64')) {
-  throw Error('Build on macOS (Apple silicon or Intel) or Windows x64.')
+if (!['windows', 'macos', 'linux'].includes(platform) || !arch || (platform === 'windows' && arch !== 'x86_64')) {
+  throw Error('Build on macOS (Apple silicon or Intel) Windows x64 or Linux x86_64/ARM64.')
 }
 const { version, name } = config
 const stem = 'HCB-Desktop-' + version + '-' + platform + '-' + (arch === 'arm64' ? 'aarch64' : arch)
@@ -115,9 +116,13 @@ function windows() {
   ])
 }
 if (platform === 'macos') mac()
+else if (platform === 'linux') linuxBundle({
+  app: path.join(out, name), worker: bundled, renderer: rendererPath,
+  icon: path.join(desktop, 'build/appicon.png'), arch, stage, stem: path.join(dist, stem),
+})
 else windows()
 const checksums = readdirSync(dist)
-  .filter((f) => f.startsWith(stem) && /\.(?:tar\.gz|dmg|exe|zip)$/.test(f))
+  .filter((f) => f.startsWith(stem) && /\.(?:tar\.gz|dmg|exe|zip|deb|rpm|AppImage)$/.test(f))
   .sort()
   .map((f) => sha(path.join(dist, f)) + '  ' + f)
 writeFileSync(path.join(dist, 'SHA256SUMS-' + platform + '-' + arch + '.txt'), checksums.join('\n') + '\n')

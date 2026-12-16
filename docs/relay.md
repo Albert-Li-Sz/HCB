@@ -40,13 +40,13 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay
 bash install-relay.sh
 ```
 
-正式版镜像为 `ghcr.io/albert-li-sz/hcb-relay:latest`，固定到本版可传 `--image ghcr.io/albert-li-sz/hcb-relay:v0.4.2`。开发版请在源码根目录先运行 `docker build -t hcb-relay:local video-relay`，再用 `bash install-relay.sh --image hcb-relay:local`。旧二进制不支持生成配对 Token。
+正式版镜像为 `ghcr.io/albert-li-sz/hcb-relay:latest`，固定到本版可传 `--image ghcr.io/albert-li-sz/hcb-relay:v0.5.0`。开发版请在源码根目录先运行 `docker build -t hcb-relay:local video-relay`，再用 `bash install-relay.sh --image hcb-relay:local`。旧二进制不支持生成配对 Token。
 
 离线部署时，将与服务器架构一致的归档传到节点，核对 SHA-256 后执行以下命令。示例是 Linux x86-64，ARM 节点请将两处 `amd64` 改为 `arm64`。脚本和 `scripts/`、`docs/` 请保留原目录结构。若分机使用内置 HTTPS，还需预先准备 `caddy:2-alpine`。
 
 ```bash
-docker load -i HCB-Relay-0.4.2-linux-amd64.docker.tar.gz
-bash install-relay.sh --image hcb-relay:0.4.2-amd64
+docker load -i HCB-Relay-0.5.0-linux-amd64.docker.tar.gz
+bash install-relay.sh --image hcb-relay:0.5.0-amd64
 ```
 
 ### 同机部署
@@ -162,6 +162,7 @@ Compose 安装时把 rclone 配置放在安装目录下的 `config/rclone.conf`�
 ## 回放和并发写入的资源占用
 
 - Relay 在接收录像时将零散的网络数据合并为 128 KiB 的写入。空闲写入缓冲区最多保留 64 个，约 8 MiB。并发上传中的活动缓冲区另计。录像落盘、SHA-256、封存授权和远端读回校验均保留。
+- 封存、重试和复制到远端之前都会重新检查文件大小和 SHA-256。恢复时以已知摘要和授权大小为准，拒绝损坏或超长的副本。删除任务会同时清理暂存和已封存的分片。队列标记损坏或无法读取时，Relay 暂停对应分片的回放和封存，请检查录像卷的权限、磁盘状态和任务日志。
 - 拖动进度条触发带摘要的 HTTP Range 请求。首次读取时，Relay 校验整个分段，再把校验通过的内容留在内存中，供后续跳转使用。每次请求仍须通过播放授权。缓存最多 64 MiB、128 份，单份最长复用 30 秒。活动读取计入预算。缓存已满且无法淘汰时，改用流式校验。完整文件请求和无摘要的历史录像不走这条缓存路径。
 - 回放提速主要影响同一分段的重复跳转。第一次打开、跨分段跳转、远端恢复及公网传输都要另测。缓存容量与写入缓冲区并非整个进程的内存上限。
 

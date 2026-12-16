@@ -25,6 +25,10 @@ if (action === 'setup') {
     input: readFileSync(path.join(desktop, 'tests', 'native.steps')),
     stdio: ['pipe', 'inherit', 'inherit'],
   })
+  if (platform === 'linux' && process.env.HCB_LINUX_TEST_APP) {
+    // Exercise the exact packaged launcher and companion on a private X11 bus.
+    run('bash', ['scripts/linux-smoke.sh', process.env.HCB_LINUX_TEST_APP])
+  }
 } else if (action === 'dev') {
   buildWorker()
   nsh('dev')

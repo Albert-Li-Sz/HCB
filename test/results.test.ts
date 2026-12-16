@@ -1,3 +1,4 @@
+import { scoreData } from '../lib/qualification';
 import { ceremonyScript } from '../lib/ceremony';
 import { enhanceBoard, migrateBoards } from '../lib/board';
 import { normalizeSettings } from '../lib/settings';
@@ -30,6 +31,21 @@ function fixture(): ResultsData {
 }
 
 describe('contest results and exports', () => {
+    it('excludes DQ teams from the CDP, event-feed, manual boards and resolver even on previously saved results', () => {
+        const source = fixture();
+        source.settings.manualBoards = [{ id: 'subset', name: '小组', teamIds: ['1', '3'] }];
+        source.data = scoreData(source.data, { excluded: new Set(['1']), revision: 1 });
+        for (const board of ['all', 'manual-subset']) {
+            const result = resultBoard(source, board);
+            const files = unzipPackage(contestPackage('contest', source, result));
+            const teams = JSON.parse(files.get('teams.json')!);
+            expect(teams.some((team: any) => team.id === '1')).toBe(false);
+            expect(teams.find((team: any) => team.id === '3').group_ids).toContain('manual-subset');
+            expect(JSON.parse(files.get('submissions.json')!).some((run: any) => run.team_id === '1')).toBe(false);
+            expect(JSON.parse(files.get('awards.json')!).some((item: any) => item.team_ids?.includes('1'))).toBe(false);
+            expect(parseEventFeed(files.get('event-feed.ndjson')!).teams.some((t: any) => t.id === '1')).toBe(false);
+        }
+    });
     it('uses the same ranks and awards, preserves last-minute runs and omits after-contest submissions', () => {
         const source = fixture();
         const duration = source.endAt - source.beginAt;
