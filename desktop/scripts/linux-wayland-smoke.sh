@@ -5,16 +5,12 @@ app=$(realpath -s "${1:-/usr/bin/hcb-desktop}")
 worker="$(dirname "$(readlink -f "$app")")/hcb-worker"
 test -x "$app" && test -x "$worker"
 if [[ $(id -u) == 0 ]]; then echo 'Run as an ordinary user.' >&2; exit 1; fi
-home=$(mktemp -d)
-trap 'rm -rf -- "$home"' EXIT
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK HCB_DEV_WORKER
-export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache"
-export XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state" XDG_RUNTIME_DIR="$home/run"
-mkdir -m 700 "$XDG_RUNTIME_DIR"
+# shellcheck source=linux-test-home.sh
+source "$(dirname -- "$0")/linux-test-home.sh"
 export GDK_BACKEND=wayland GSK_RENDERER=cairo WLR_BACKENDS=headless WLR_RENDERER=pixman
 export WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1
 export GTK_A11Y=none
-cd "$home"
 dbus-run-session -- bash -euo pipefail -s -- "$app" "$worker" <<'SESSION'
 app=$1
 worker=$2
@@ -38,8 +34,9 @@ for ((i=0;i<100;i++)); do
     if compgen -G "$XDG_RUNTIME_DIR/sway-ipc.*.sock" >/dev/null; then break; fi
     sleep .1
 done
-export SWAYSOCK=$(find "$XDG_RUNTIME_DIR" -name 'sway-ipc.*.sock' -print -quit)
-export WAYLAND_DISPLAY=$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -printf '%f' -quit)
+SWAYSOCK=$(find "$XDG_RUNTIME_DIR" -name 'sway-ipc.*.sock' -print -quit)
+WAYLAND_DISPLAY=$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -printf '%f' -quit)
+export SWAYSOCK WAYLAND_DISPLAY
 test -n "$SWAYSOCK" && test -n "$WAYLAND_DISPLAY"
 "$app" > desktop.log 2>&1 &
 pid=$!

@@ -7,13 +7,9 @@ worker="${2:-$(dirname "$(readlink -f "$app")")/hcb-worker}"
 unset HCB_DEV_WORKER
 test -x "$app"
 test -x "$worker"
-home=$(mktemp -d)
-trap 'rm -rf -- "$home"' EXIT
-export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache"
-export XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state" XDG_RUNTIME_DIR="$home/run"
-mkdir -m 700 "$XDG_RUNTIME_DIR"
+# shellcheck source=linux-test-home.sh
+source "$(dirname -- "$0")/linux-test-home.sh"
 export GDK_BACKEND=x11 GSK_RENDERER=cairo
-cd "$home"
 dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" bash -euo pipefail -s -- "$app" "$worker" <<'SESSION'
 launch=("$1")
 # The private test container does not need /dev/fuse or a privileged mount.
