@@ -77,7 +77,7 @@ export async function liveResync(browser, base, contest) {
                 await peer.getByRole('button', { name: '切换语言' }).click();
                 await peer.getByRole('button', { name: 'Switch language' }).waitFor();
             }
-            for (const width of [320, 390, 900, 1024, 1200, 1280, 1440]) {
+            for (const width of [320, 390, 900, 1024, 1200, 1279, 1280, 1440, 320, 1440]) {
                 await peer.setViewportSize({ width, height: 844 });
                 // Check the visible tab. Poll synchronously: an async predicate returns a
                 // truthy Promise even on frames where Chromium still uses desktop styles.
@@ -94,6 +94,16 @@ export async function liveResync(browser, base, contest) {
                 if (before > width + 1) console.log('Live controls after resize', { language, width, before, scrollWidth });
                 assert.ok(fit, language + ' controls did not settle at ' + width + 'px, measured ' + scrollWidth);
                 await fit.dispose();
+                const menu = peer.locator('.MuiToolbar-root [aria-controls="menu-appbar"]');
+                assert.equal(await menu.isVisible(), width < 1280, language + ' menu at ' + width + 'px');
+                if (width < 1280) {
+                    const title = peer.locator('.MuiToolbar-root').getByText('ICPC Live 3', { exact: true }).filter({ visible: true });
+                    assert.ok(await title.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+                        language + ' compact title cropped at ' + width + 'px');
+                }
+                const switcher = await peer.getByRole('button', { name: language === 'zh' ? '切换语言' : 'Switch language' }).boundingBox();
+                assert.ok(switcher && switcher.x >= 0 && switcher.x + switcher.width <= width + 1,
+                    language + ' language switch outside ' + width + 'px');
                 assert.ok(scrollWidth <= width + 1, language + ' controls: ' + scrollWidth + ' > ' + width);
             }
         }

@@ -1,5 +1,5 @@
 diff --git a/src/frontend/admin-configuration/src/AppNav.tsx b/src/frontend/admin-configuration/src/AppNav.tsx
-index 0260e12..df74787 100644
+index 0260e12..81be467 100644
 --- a/src/frontend/admin-configuration/src/AppNav.tsx
 +++ b/src/frontend/admin-configuration/src/AppNav.tsx
 @@ -14,7 +14,8 @@ import {
@@ -9,10 +9,19 @@ index 0260e12..df74787 100644
 -import { MenuItem as AdminMenuItem } from "admin-home-page";
 +import { LanguageSwitch, MenuItem as AdminMenuItem } from "admin-home-page";
 +import { t } from "shared-code/i18n";
- 
+
  interface ResponsiveAppBarProps {
      onDrawerToggle: () => void;
-@@ -62,16 +63,16 @@ function ResponsiveAppBar({
+@@ -25,6 +26,8 @@ function ResponsiveAppBar({
+     onDrawerToggle,
+     hiddenPageNames = [],
+ }: ResponsiveAppBarProps): React.ReactElement {
++    // Use the actual toolbar after the two 24px gutters. The menu portal is outside it.
++    const wide = "@container (min-width: 852px)";
+     const navigate = useNavigate();
+     const [anchorElNav, setAnchorElNav] = useState<HTMLElement | null>(null);
+     const [pages, setPages] = useState<AdminMenuItem[]>(
+@@ -62,16 +65,16 @@ function ResponsiveAppBar({
          <Button
              key={page.path}
              onClick={() => handleNavigate(page.path)}
@@ -23,7 +32,7 @@ index 0260e12..df74787 100644
 +            {page.name === "Backend Log" ? <NotesIcon titleAccess={t("Backend Log")} /> : t(page.name)}
          </Button>
      );
- 
+
      const renderMenuItem = (page: AdminMenuItem) => (
          <MenuItem key={page.path} onClick={() => handleNavigate(page.path)}>
              <Typography textAlign="center" color="black">
@@ -32,8 +41,12 @@ index 0260e12..df74787 100644
              </Typography>
          </MenuItem>
      );
-@@ -82,7 +83,7 @@ function ResponsiveAppBar({
-                 <Toolbar disableGutters>
+@@ -79,10 +82,10 @@ function ResponsiveAppBar({
+     return (
+         <AppBar position="static">
+             <Container maxWidth="xl">
+-                <Toolbar disableGutters>
++                <Toolbar disableGutters sx={{ containerType: "inline-size" }}>
                      <IconButton
                          size="large"
 -                        aria-label="side menu"
@@ -41,7 +54,13 @@ index 0260e12..df74787 100644
                          onClick={onDrawerToggle}
                          color="inherit"
                          sx={{ mr: 1 }}
-@@ -97,7 +98,7 @@ function ResponsiveAppBar({
+@@ -92,12 +95,12 @@ function ResponsiveAppBar({
+                     <Box
+                         sx={{
+                             flexGrow: 1,
+-                            display: { xs: "flex", md: "none" },
++                            display: "flex", [wide]: { display: "none" },
+                         }}
                      >
                          <IconButton
                              size="large"
@@ -50,7 +69,40 @@ index 0260e12..df74787 100644
                              aria-controls="menu-appbar"
                              aria-haspopup="true"
                              onClick={handleOpenNavMenu}
-@@ -164,6 +165,7 @@ function ResponsiveAppBar({
+@@ -132,7 +135,8 @@ function ResponsiveAppBar({
+                         onClick={handleHomeNavigate}
+                         sx={{
+                             flexGrow: 1,
+-                            display: { xs: "flex", md: "none" },
++                            display: "block", [wide]: { display: "none" },
++                            "@container (max-width: 360px)": { fontSize: 16 },
+                             color: "text.primary",
+                             cursor: "pointer",
+                         }}
+@@ -140,14 +144,14 @@ function ResponsiveAppBar({
+                         ICPC Live 3
+                     </Typography>
+
+-                    <Box sx={{ mr: 2, display: { xs: "none", md: "flex" } }}>
++                    <Box sx={{ mr: 2, display: "none", [wide]: { display: "flex" } }}>
+                         <Typography
+                             variant="h5"
+                             noWrap
+                             onClick={handleHomeNavigate}
+                             sx={{
+                                 mr: 2,
+-                                display: { xs: "none", md: "flex" },
++                                display: "none", [wide]: { display: "flex" },
+                                 color: "text.primary",
+                                 cursor: "pointer",
+                             }}
+@@ -159,11 +163,12 @@ function ResponsiveAppBar({
+                     <Box
+                         sx={{
+                             flexGrow: 1,
+-                            display: { xs: "none", md: "flex" },
++                            display: "none", [wide]: { display: "flex" },
+                         }}
                      >
                          {pages.map((page) => renderPageButton(page))}
                      </Box>
@@ -1043,10 +1095,10 @@ index 99cfe6a..1b9b459 100644
          </Box>
 diff --git a/src/frontend/admin-home-page/src/LanguageSwitch.tsx b/src/frontend/admin-home-page/src/LanguageSwitch.tsx
 new file mode 100644
-index 0000000..4fff010
+index 0000000..35ff8f7
 --- /dev/null
 +++ b/src/frontend/admin-home-page/src/LanguageSwitch.tsx
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,22 @@
 +// Hydro: 中文 / English for the director's console (kept in this browser; default Chinese).
 +import { Button } from "@mui/material";
 +import TranslateIcon from "@mui/icons-material/Translate";
@@ -1055,12 +1107,18 @@ index 0000000..4fff010
 +export const LanguageSwitch = () => (
 +    <Button
 +        onClick={() => setLanguage(language === "zh" ? "en" : "zh")}
-+        startIcon={<TranslateIcon />}
 +        aria-label={t("Switch language")}
 +        title={t("Switch language")}
-+        sx={{ my: 2, color: "text.primary", whiteSpace: "nowrap", flexShrink: 0, textTransform: "none" }}
++        sx={{
++            my: 2, gap: 1, color: "text.primary", whiteSpace: "nowrap", flexShrink: 0, textTransform: "none",
++            "@container (max-width: 360px)": {
++                minWidth: 40,
++                "& .language-name": { display: "none" },
++            },
++        }}
 +    >
-+        {language === "zh" ? "English" : "中文"}
++        <TranslateIcon fontSize="small" />
++        <span className="language-name">{language === "zh" ? "English" : "中文"}</span>
 +    </Button>
 +);
 diff --git a/src/frontend/admin-home-page/src/branding.tsx b/src/frontend/admin-home-page/src/branding.tsx
@@ -1130,7 +1188,7 @@ index f265976..4089303 100644
          </BrowserRouter>
      );
 diff --git a/src/frontend/admin-overlay/src/AppNav.tsx b/src/frontend/admin-overlay/src/AppNav.tsx
-index cf11d90..ae55379 100644
+index cf11d90..14a3464 100644
 --- a/src/frontend/admin-overlay/src/AppNav.tsx
 +++ b/src/frontend/admin-overlay/src/AppNav.tsx
 @@ -12,10 +12,12 @@ import {
@@ -1147,16 +1205,17 @@ index cf11d90..ae55379 100644
 
  interface ResponsiveAppBarProps {
      showOrHideOverlayPreview: () => void;
-@@ -28,6 +30,8 @@ function ResponsiveAppBar({
+@@ -28,6 +30,9 @@ function ResponsiveAppBar({
      onDrawerToggle,
      hiddenPageNames,
  }: ResponsiveAppBarProps): React.ReactElement {
 +    // The director has ten translated tabs. Use the existing compact menu until they fit.
-+    const wide = "@media (min-width: 1280px)";
++    // Use the actual toolbar after the two 24px gutters. The menu portal is outside it.
++    const wide = "@container (min-width: 1232px)";
      const navigate = useNavigate();
      const [anchorElNav, setAnchorElNav] = useState<HTMLElement | null>(null);
      const [pages, setPages] = useState<AdminMenuItem[]>([]);
-@@ -67,16 +71,16 @@ function ResponsiveAppBar({
+@@ -67,16 +72,16 @@ function ResponsiveAppBar({
          <Button
              key={page.path}
              onClick={() => handleNavigate(page.path)}
@@ -1176,8 +1235,12 @@ index cf11d90..ae55379 100644
              </Typography>
          </MenuItem>
      );
-@@ -87,7 +91,7 @@ function ResponsiveAppBar({
-                 <Toolbar disableGutters>
+@@ -84,10 +89,10 @@ function ResponsiveAppBar({
+     return (
+         <AppBar position="static">
+             <Container maxWidth="xl">
+-                <Toolbar disableGutters>
++                <Toolbar disableGutters sx={{ containerType: "inline-size" }}>
                      <IconButton
                          size="large"
 -                        aria-label="side menu"
@@ -1185,7 +1248,7 @@ index cf11d90..ae55379 100644
                          onClick={onDrawerToggle}
                          color="inherit"
                          sx={{ mr: 1 }}
-@@ -97,18 +101,19 @@ function ResponsiveAppBar({
+@@ -97,18 +102,19 @@ function ResponsiveAppBar({
                      <Box
                          sx={{
                              flexGrow: 1,
@@ -1208,25 +1271,26 @@ index cf11d90..ae55379 100644
                          </IconButton>
                          <Menu
                              id="menu-appbar"
-@@ -124,7 +129,7 @@ function ResponsiveAppBar({
+@@ -124,7 +130,7 @@ function ResponsiveAppBar({
                              }}
                              open={Boolean(anchorElNav)}
                              onClose={handleCloseNavMenu}
 -                            sx={{ display: { xs: "block", md: "none" } }}
-+                            sx={{ display: "block", [wide]: { display: "none" } }}
++                            sx={{ display: "block", "@media (min-width: 1280px)": { display: "none" } }}
                          >
                              {pages.map((page) => renderMenuItem(page))}
                          </Menu>
-@@ -137,7 +142,7 @@ function ResponsiveAppBar({
+@@ -137,7 +143,8 @@ function ResponsiveAppBar({
                          onClick={handleHomeNavigate}
                          sx={{
                              flexGrow: 1,
 -                            display: { xs: "flex", md: "none" },
-+                            display: "flex", [wide]: { display: "none" },
++                            display: "block", [wide]: { display: "none" },
++                            "@container (max-width: 360px)": { fontSize: 16 },
                              color: "text.primary",
                              cursor: "pointer",
                          }}
-@@ -145,14 +150,14 @@ function ResponsiveAppBar({
+@@ -145,14 +152,14 @@ function ResponsiveAppBar({
                          ICPC Live 3
                      </Typography>
 
@@ -1243,7 +1307,7 @@ index cf11d90..ae55379 100644
                                  color: "text.primary",
                                  cursor: "pointer",
                              }}
-@@ -164,7 +169,7 @@ function ResponsiveAppBar({
+@@ -164,7 +171,7 @@ function ResponsiveAppBar({
                      <Box
                          sx={{
                              flexGrow: 1,
@@ -1252,7 +1316,7 @@ index cf11d90..ae55379 100644
                          }}
                      >
                          {pages.map((page) => renderPageButton(page))}
-@@ -175,11 +180,20 @@ function ResponsiveAppBar({
+@@ -175,11 +182,20 @@ function ResponsiveAppBar({
                                  color: "text.primary",
                                  display: "block",
                              }}
