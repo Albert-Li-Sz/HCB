@@ -1,0 +1,169 @@
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync, copyFileSync, existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import MarkdownIt from 'markdown-it';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const src = resolve(root, 'docs/site');
+const dest = resolve(root, 'dist/pages');
+const repo = 'https://github.com/Albert-Li-Sz/HCB';
+const version = '0.5.0';
+const read = name => readFileSync(resolve(src, name), 'utf8');
+const md = new MarkdownIt({ html: false });
+const escape = md.utils.escapeHtml;
+const groups = [
+    ['开始使用', ['intro', 'first-contest']],
+    ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'relay', 'maintenance']],
+    ['比赛管理', ['seats', 'ranking', 'judging']],
+    ['现场服务', ['printing', 'screens', 'broadcast', 'recording']],
+    ['赛后与对接', ['ceremony', 'exports', 'ccs']],
+    ['帮助', ['faq']],
+];
+const pages = groups.flatMap(([group, ids]) => ids.map(id => {
+    const raw = read('pages/' + id + '.md').trim();
+    const [, title, body] = /^# (.+)\n\n([\s\S]+)$/.exec(raw) || [];
+    assert(title && !/^# /m.test(body), 'Expected a single title in ' + id);
+    const lead = body.split('\n')[0].replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '');
+    return { group, id, title, lead, body, path: id === 'intro' ? '' : id + '/' };
+}));
+assert.deepEqual(readdirSync(src + '/pages').filter(s => s.endsWith('.md')).sort(), pages.map(p => p.id + '.md').sort());
+const pageById = new Map(pages.map(p => [p.id,p]));
+const icons = {
+    menu: 'M3 6h18M3 12h18M3 18h18',
+    x: 'm6 6 12 12M18 6 6 18',
+    panel: 'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM9 4v16',
+    search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
+    angle: 'm9 6 6 6-6 6', down: 'm6 9 6 6 6-6', back: 'M19 12H5m6-6-6 6 6 6', next: 'M5 12h14m-6-6 6 6-6 6',
+    arrow: 'M6 18 18 6M7 6h11v11', list: 'M7 5h14M7 12h10M7 19h7M3 5h.1M3 12h.1M3 19h.1',
+    sun: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+    moon: 'M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z',
+    auto: 'M3 4h18v13H3zM12 17v3m-4 0h8',
+    copy: 'M9 9h12v12H9zM15 6V3H3v12h3',
+    check: 'm4 12 5 5L20 6', info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v5m0-9v.5',
+    terminal: 'm4 6 6 6-6 6m9-1h7',
+    git: 'M6 7a2 2 0 1 0 0-4 2 2 0 1 0 0 4ZM6 21a2 2 0 1 0 0-4 2 2 0 1 0 0 4ZM18 7a2 2 0 1 0 0-4 2 2 0 1 0 0 4ZM6 7v10m12-10v1a6 6 0 0 1-6 6 6 6 0 0 0-5 3',
+    book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14',
+};
+function icon(key) {
+    assert(Object.hasOwn(icons, key), 'Unknown icon: ' + key);
+    return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[key]}"/></svg>`;
+}
+const figures = new Set(['hcb.png']);
+const search = [];
+const keywords = {
+    install: '安装插件 插件安装 怎么安装 如何安装 安装教程 一键部署 安装包',
+    desktop: '桌面端 客户端 工作站 下载 安装桌面端',
+    agent: '选手端 命令行 安装submit 采集程序',
+    relay: '视频服务器 中转服务器 视频中转 部署中转',
+    maintenance: '更新插件 插件升级 降级 删除插件',
+    'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
+    ranking: '排行榜 排名 奖牌 打星', judging: '取消比赛资格 取消参赛资格 恢复参赛资格 判罚',
+    printing: '打印机 小票机', seats: '分配权限 IP登录 机房 座位表',
+    recording: '录制 回放 反应视频', faq: '掉线 故障排查 报错',
+};
+const aliases = { start: 'intro', release: 'desktop', configuration: 'first-contest', prepare: 'first-contest',
+    presence: 'seats', clarifications: 'judging', balloons: 'printing', print: 'printing', 'submit-client': 'agent',
+    jury:'judging', resolver:'ceremony', results:'exports', integration:'ccs', troubleshoot:'faq', 'screen-devices': 'screens' };
+for (const page of pages) aliases[page.id] = page.id;
+rmSync(dest, { recursive: true, force: true });
+mkdirSync(dest + '/images/manual', { recursive: true });
+for (const name of ['site.css', 'site.js']) copyFileSync(src + '/' + name, dest + '/' + name);
+copyFileSync(resolve(root,'docs/favicon.png'), dest + '/favicon.png');
+
+md.renderer.rules.table_open = () => '<div class="scroll" tabindex="0"><table>';
+md.renderer.rules.table_close = () => '</table></div>\n';
+md.renderer.rules.fence = (tokens, idx) => {
+    const token = tokens[idx];
+    const lang = token.info.trim() || 'text';
+    const name = ({bash:'终端', powershell:'PowerShell', text:'示例'})[lang] || lang;
+    return `<div class="snippet"><div>${icon('terminal')}${escape(name)}<button type="button" data-copy aria-label="复制代码">${icon('copy')}${icon('check')}<span aria-live="polite">复制</span></button></div><pre tabindex="0"><code>${escape(token.content.trimEnd())}</code></pre></div>`;
+};
+function content(page, base) {
+    const tokens = md.parse(page.body, {});
+    const toc = [];
+    let part;
+    const add = (heading, hash, text='') => {
+        part = { page:page.title, section:heading, group:page.group, href:page.path + hash, text };
+        if (!heading && keywords[page.id]) part.keywords = keywords[page.id];
+        search.push(part);
+    };
+    add('', '');
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type === 'heading_open') {
+            const title = tokens[i+1].content;
+            const id = title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+            assert(id && !toc.some(item => item.id === id), page.id + ': duplicate heading ' + id);
+            toc.push({id, title});
+            token.attrSet('id',id);
+            add(title, '#' + id);
+        }
+        if (token.type === 'blockquote_open') {
+            const text = tokens[i+2].children[0];
+            const kind = text.content === '[!WARNING]' ? 'warning' : 'info';
+            token.attrSet('class',kind);
+            if (/^\[!(NOTE|WARNING)\]$/.test(text.content)) tokens[i+2].children.splice(0,2);
+        }
+        if (token.type === 'fence') part.text += ' ' + token.content;
+        for (const node of token.children || []) {
+            if (node.type === 'link_open') {
+                const url = node.attrGet('href');
+                if (url.startsWith('https://')) continue;
+                const destPage = pageById.get(url.replace(/\.md$/, ''));
+                assert(destPage, 'Broken link in ' + page.id + ': ' + url);
+                node.attrSet('href', base + destPage.path);
+            }
+            if (node.type === 'image') {
+                const file = node.attrGet('src').replace(/^\.\.\/\.\.\/images\//,'');
+                assert(/^(manual\/)?[\w-]+\.(jpg|png)$/.test(file) && node.content, 'Check image: ' + file);
+                figures.add(file);
+                node.attrSet('src', base + 'images/' + file);
+                node.attrSet('loading','lazy');
+            }
+            if (tokens[i-1]?.type !== 'heading_open' && ['text','code_inline'].includes(node.type)) part.text += ' ' + node.content;
+        }
+    }
+    assert(toc.length, 'Missing sections: ' + page.id);
+    const html = md.renderer.render(tokens, md.options, {})
+        .replace(/<blockquote class="(warning|info)">/g, `<blockquote class="$1">${icon('info')}`)
+        .replace(/<h2 id="([^"]+)">([^<]+)<\/h2>/g, '<h2 id="$1"><a href="#$1">$2</a></h2>')
+        .replace(/<p>(<img src="([^"]+)" alt="([^"]+)"[^>]*>)<\/p>/g, '<figure><a href="$2" data-zoom aria-label="放大图片，$3">$1</a><figcaption>$3</figcaption></figure>');
+    return { html, toc };
+}
+const template = read('layout.html');
+for (const [index,page] of pages.entries()) {
+    const base = index ? '../' : './';
+    const link = id => base + pageById.get(id).path;
+    const {html,toc} = content(page,base);
+    const sections = toc.map(({id,title}) => `<a href="#${escape(id)}">${escape(title)}</a>`).join('');
+    const nav = groups.map(([group,ids]) => `<details class="group" open><summary>${group}${icon('angle')}</summary>${ids.map(id =>
+        `<a href="${link(id)}"${id===page.id?' aria-current="page"':''}>${escape(id==='intro'?'介绍':pageById.get(id).title)}</a>`).join('')}</details>`).join('');
+    const pager = [-1,1].map(step => {
+        const other = pages[index+step];
+        return other ? `<a href="${link(other.id)}"><span>${step<0?icon('back')+'上一篇':'下一篇'+icon('next')}</span>${escape(other.title)}</a>` : '<span></span>';
+    }).join('');
+    const vars = { base,version,repo,nav,sections,pager,html,id:page.id,group:page.group,title:escape(page.title),lead:escape(page.lead),
+        aliases: index ? '' : `<script>const legacy=${JSON.stringify(aliases)}[location.hash.slice(1).replace(/-heading$/,'')];if(typeof legacy==="string"&&legacy!=="intro")location.replace("./"+legacy+"/")</script>` };
+    const doc = template.replace(/\{\{([\w:]+)\}\}/g, (_,key) => {
+        if (key.startsWith('icon:')) return icon(key.slice(5));
+        assert(key in vars, 'Unknown template key: ' + key);
+        return vars[key];
+    });
+    mkdirSync(dest + '/' + page.path,{recursive:true});
+    writeFileSync(dest + '/' + page.path + 'index.html',doc);
+}
+for (const file of figures) copyFileSync(resolve(root,'docs/images',file),dest+'/images/'+file);
+writeFileSync(dest+'/search.json',JSON.stringify(search));
+writeFileSync(dest+'/media-worker.html','<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./recording/"><title>Reaction</title><a href="./recording/">录像与 Reaction</a></html>');
+writeFileSync(dest+'/404.html','<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>页面不存在 · HCB</title><h1>找不到此页</h1><p>请从 <a href="/HCB/">HCB 办赛手册</a> 搜索。</p></html>');
+writeFileSync(dest+'/.nojekyll','');
+for (const page of pages) {
+    const path=dest+'/'+page.path, doc=readFileSync(path+'index.html','utf8');
+    for (const [,url] of doc.matchAll(/(?:href|src)="([^"]+)"/g)) {
+        if (url.startsWith('https://')) continue;
+        if (url.startsWith('#')) assert(doc.includes('id="'+url.slice(1)+'"'), 'Invalid anchor: '+url);
+        else assert(existsSync(resolve(path,url.endsWith('/')?url+'index.html':url)), 'Missing: '+url);
+    }
+}
+console.log('HCB Pages · ' + pages.length + ' documents, ' + search.length + ' search entries, ' + figures.size + ' images. Static links OK.');

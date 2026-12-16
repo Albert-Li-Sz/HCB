@@ -1,6 +1,6 @@
 # HCB 办赛手册
 
-[返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
+[在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 
 [V0.5.0 发行说明](releases/v0.5.0.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
 

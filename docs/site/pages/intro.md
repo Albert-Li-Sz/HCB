@@ -1,0 +1,34 @@
+# HCB 办赛手册
+
+HCB 把榜单、赛务和现场设备接入 Hydro。选手仍用原来的账号参赛，工作人员按比赛分配权限，用同一份成绩完成滚榜、颁奖和归档。
+
+## 从哪里开始
+
+先在运行 Hydro 的服务器上[安装 HCB Plugin](install.md)。网页和服务端随插件一起部署。只需要网页榜单、滚榜和成绩导出时，装到这里就够了。
+
+已经装好了？跟着[办第一场比赛](first-contest.md)走一遍，从创建训练赛到检查观众看到的榜单。
+
+## 我需要安装什么
+
+| 想做的事 | 需要的组件 | 装在哪里 |
+| --- | --- | --- |
+| 管理比赛、榜单、滚榜和成绩 | [Plugin](install.md) | Hydro 服务器 |
+| 接打印机、小票机，控制本机多屏 | Plugin ＋ [Desktop](desktop.md) | 工作人员电脑 |
+| 命令行交题、查询和申请打印 | Plugin ＋ [Agent](agent.md) | 选手电脑 |
+| 直播导播、OBS、实时监考 | Plugin ＋ Desktop | 导播机、监考机 |
+| 留存录像、制作 Reaction | Plugin ＋ [Relay](relay.md) ＋ Desktop | 中转服务器和渲染工作站 |
+
+选手可在浏览器中授权采集。只看实时画面时，未接入 Relay 的站点可直连。接入后所有比赛统一通过 Relay，断线会等待恢复。**试录、提交片段和全程录像都需要 Relay。**
+
+## 工作台预览
+
+![HCB Desktop 的赛事总览、现场设备和待处理事项](../../images/hcb-desktop.png)
+
+## 按岗位查文档
+
+- **站点管理员**　[安装与检查](install.md) · [升级与回滚](maintenance.md) · [部署视频中转](relay.md)
+- **赛务与裁判**　[账号与机位](seats.md) · [分榜和奖项](ranking.md) · [答疑与判罚](judging.md)
+- **现场工作人员**　[打印与气球](printing.md) · [大屏](screens.md) · [导播与监考](broadcast.md)
+- **赛后工作人员**　[滚榜与颁奖](ceremony.md) · [成绩、CDP 和代码归档](exports.md)
+
+点击搜索图标，或按 `Ctrl K` / `⌘ K`，可以查找页面、章节和命令。

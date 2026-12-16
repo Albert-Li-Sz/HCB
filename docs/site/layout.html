@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}} · HCB 文档</title>
+  <meta name="description" content="{{lead}}">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="{{base}}favicon.png">
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem('hcb-docs-theme')||'auto'}catch{}</script>
+  {{aliases}}
+  <link rel="stylesheet" href="{{base}}site.css">
+  <script defer src="{{base}}site.js"></script>
+</head>
+<body data-base="{{base}}" data-page="{{id}}">
+  <a class="skip" href="#article">跳至正文</a>
+  <header class="mobile">
+    <button data-menu aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">{{icon:menu}}</button>
+    <a class="brand" href="{{base}}"><img src="{{base}}images/hcb.png" alt="">HCB 文档</a>
+    <button data-search aria-label="搜索文档">{{icon:search}}</button>
+  </header>
+  <div class="layout">
+    <button class="expand" data-panel aria-label="展开侧栏" title="展开侧栏">{{icon:panel}}</button>
+    <div class="shade"></div>
+    <aside id="sidebar" aria-label="手册导航">
+      <div class="bar">
+        <a class="brand" href="{{base}}"><img src="{{base}}images/hcb.png" alt="">HCB 文档</a>
+        <button data-panel aria-label="收起侧栏" title="收起侧栏">{{icon:panel}}</button>
+        <button data-menu aria-label="关闭导航">{{icon:x}}</button>
+      </div>
+      <button class="search-button" data-search>{{icon:search}}搜索文档<kbd>⌘ K</kbd></button>
+      <details class="switcher">
+        <summary><span class="book">{{icon:book}}</span><span>HCB 办赛手册<small>V{{version}}</small></span>{{icon:down}}</summary>
+        <div>
+          <a href="{{repo}}/releases/tag/v{{version}}">下载 V{{version}}{{icon:arrow}}</a>
+          <a href="{{repo}}/releases">更新日志{{icon:arrow}}</a>
+          <a href="{{base}}ccs/">CCS API 文档{{icon:next}}</a>
+        </div>
+      </details>
+      <nav aria-label="全部文档">
+        <a class="repo" href="{{repo}}">{{icon:git}}Albert-Li-Sz/HCB{{icon:arrow}}</a>
+        {{nav}}
+      </nav>
+      <footer>
+        <a href="{{repo}}/issues">反馈问题{{icon:arrow}}</a>
+        <div class="themes" role="group" aria-label="配色">
+          <button data-theme="light" title="浅色" aria-label="浅色">{{icon:sun}}</button>
+          <button data-theme="dark" title="深色" aria-label="深色">{{icon:moon}}</button>
+          <button data-theme="auto" title="跟随系统" aria-label="跟随系统">{{icon:auto}}</button>
+        </div>
+      </footer>
+    </aside>
+    <main id="article" tabindex="-1">
+      <details class="mobile-toc">
+        <summary>{{icon:list}}本页目录{{icon:down}}</summary>
+        <nav aria-label="本页目录">{{sections}}</nav>
+      </details>
+      <article>
+        <div class="crumb">{{group}}</div>
+        <h1>{{title}}</h1>
+        {{html}}
+      </article>
+      <nav class="pager" aria-label="前后章节">{{pager}}</nav>
+      <div class="footnote">HCB · V{{version}} <a href="{{repo}}/blob/main/docs/site/pages/{{id}}.md">在 GitHub 查看本页{{icon:arrow}}</a></div>
+    </main>
+    <aside class="toc" aria-label="目录">
+      <div>{{icon:list}}目录</div>
+      <nav>{{sections}}</nav>
+    </aside>
+  </div>
+  <dialog id="search" aria-label="全文搜索">
+    <div class="field">{{icon:search}}<input id="query" type="search" autocomplete="off" aria-label="搜索文档" placeholder="搜索页面、章节或命令…">
+      <button data-close aria-label="关闭搜索">Esc</button>
+    </div>
+    <p id="status" role="status"></p>
+    <div id="results"></div>
+    <div class="hints"><span>↑ ↓ 选择</span><span>↵ 打开</span><span>Esc 关闭</span></div>
+  </dialog>
+  <dialog id="zoom" aria-label="图片预览">
+    <div><a target="_blank" rel="noopener">查看原图{{icon:arrow}}</a><button data-close aria-label="关闭预览">{{icon:x}}</button></div>
+    <img alt="">
+  </dialog>
+</body>
+</html>

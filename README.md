@@ -12,9 +12,10 @@
 
 <p align="center">
   <a href="https://github.com/Albert-Li-Sz/HCB/releases/latest">下载安装包</a> ·
-  <a href="#快速安装">快速安装</a> ·
-  <a href="docs/contest.md">办一场校赛</a> ·
-  <a href="docs/README.md">办赛手册</a> ·
+  <a href="https://albert-li-sz.github.io/HCB/install/">安装教程</a> ·
+  <a href="https://albert-li-sz.github.io/HCB/first-contest/">办第一场比赛</a> ·
+  <a href="https://albert-li-sz.github.io/HCB/">在线文档</a> ·
+  <a href="docs/README.md">仓库手册</a> ·
   <a href="https://github.com/Albert-Li-Sz/HCB/releases">更新日志</a>
 </p>
 
