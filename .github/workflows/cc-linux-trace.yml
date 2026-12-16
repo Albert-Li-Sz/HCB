@@ -1,0 +1,48 @@
+name: Trace CC Linux window lifecycle
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Main branch CI run with a failed Linux window test
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  trace:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Only accept packages produced by a trusted main branch CI push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/ci.yml" and .event == "push" and
+            .head_branch == "main" and .head_repository.full_name == $repo'
+          gh run download "$RUN" -n "diagnostic-cc-$RUNNER_ARCH" -D packages
+          (cd packages && sha256sum -c *SHA256SUMS.txt)
+      - name: Trace GTK criticals on clean startup and close
+        env:
+          HCB_CC_TRACE_GTK: '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdb apparmor xvfb xauth xdotool x11-utils openbox dbus-x11 ./packages/*.deb
+          for trial in {1..8}; do
+            echo "Starting clean session $trial"
+            bash cc/linux/smoke.sh /usr/bin/hcb-cc
+          done

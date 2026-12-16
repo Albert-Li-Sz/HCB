@@ -12,6 +12,16 @@ export HTTPS_PROXY=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1
 xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash -euo pipefail -s -- "$app" <<'SESSION'
 launch=("$1")
 if [[ "$1" = *.AppImage ]]; then launch+=(--appimage-extract-and-run); fi
+if [[ ${HCB_CC_TRACE_GTK:-0} == 1 ]]; then
+    # Only diagnose the empty home page. No contest, remote debug port or core files.
+    ulimit -c 0
+    printf '%s\n' run 'if $_isvoid($_exitcode)' 'bt 40' end > trace.gdb
+    launch=(gdb --batch --return-child-result -q -nx
+        -ex 'set debuginfod enabled off' -ex 'set print thread-events off'
+        -ex 'set environment G_DEBUG fatal-criticals'
+        -ex 'handle SIGPIPE SIGUSR1 SIGUSR2 nostop noprint pass'
+        -x trace.gdb --args "${launch[@]}")
+fi
 openbox > window-manager.log 2>&1 &
 wm=$!
 "${launch[@]}" > client.log 2>&1 &
