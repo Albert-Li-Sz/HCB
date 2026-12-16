@@ -4,38 +4,74 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { homedir } from 'node:os'
 import path from 'node:path'
 
-// NSH 0.8.1's development socket treats a signal during read as a disconnect.
-// Reproduced on x86_64 Linux under emulation. Keep the fix local to the GTK
-// development host. No registry edits, changes to the CLI or packaged code.
-const crate = 'nsh-dev-0.8.1'
-const checksum = '59fdf4b17e0ac71496c7eec521dbf0c281874faf64e3a3932a53a46b9ff34131'
-
+// The dev host can receive signals during a socket read on Linux under emulation.
 export function retryInterruptedRead(source) {
   const before = 'matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)'
   if (source.split(before).length !== 2) throw Error('Review the NSH development socket patch')
   return source.replace(before, 'matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted)')
 }
 
-export function linuxHostEnv(base, version) {
-  if (version !== '0.8.1') throw Error('Recheck interrupted reads before updating the NSH Linux development host')
-  const dest = path.join(base, crate + '-eintr')
+// Surface::stop drains the view map before window::clear. Unparenting the main
+// child behind GtkOverlay's back leaves a stale pointer when the window closes.
+// Only change the main child in Mounter::clear. Other parents use NSH's path.
+export function detachOverlayChild(source) {
+  const before = `            if view != root && view.parent().is_some() {
+                view.unparent();
+            }`
+  if (source.split(before).length !== 2) throw Error('Review the NSH Linux overlay patch')
+  return source.replace(before, `            if view != root && view.parent().is_some() {
+                if let Some(owner) = view.parent().and_downcast::<gtk4::Overlay>() {
+                    if owner.child().as_ref() == Some(view.upcast_ref::<gtk4::Widget>()) {
+                        owner.set_child(None::<&gtk4::Widget>);
+                        continue;
+                    }
+                }
+                view.unparent();
+            }`)
+}
+
+const platform = {
+  name: 'nsh-platform-linux',
+  checksum: '2ffa1e7308ee43e8c9fc56c7b9b4791c6131d7daba055d6b28fbfb9e43b0ecdb',
+  file: 'src/mount.rs',
+  apply: detachOverlayChild,
+}
+const dev = {
+  name: 'nsh-dev',
+  checksum: '59fdf4b17e0ac71496c7eec521dbf0c281874faf64e3a3932a53a46b9ff34131',
+  file: 'src/client.rs',
+  apply: retryInterruptedRead,
+}
+
+function patchCrate(tmp, version, { name, checksum, file, apply }) {
+  const crate = name + '-' + version
+  const cache = path.join(process.env.CARGO_HOME || path.join(homedir(), '.cargo'), 'registry/cache')
+  const cached = existsSync(cache) && readdirSync(cache)
+    .map(dir => path.join(cache, dir, crate + '.crate')).find(item => existsSync(item))
+  const archive = cached || path.join(tmp, crate + '.crate')
+  if (!cached) execFileSync('curl', ['-fL', '--retry', '3', '--proto', '=https', '-o', archive,
+    'https://static.crates.io/crates/' + name + '/' + crate + '.crate'])
+  const bytes = readFileSync(archive)
+  if (createHash('sha256').update(bytes).digest('hex') !== checksum) throw Error('Invalid NSH source: ' + crate)
+  execFileSync('tar', ['-xzf', '-', '-C', tmp], { input: bytes })
+  const target = path.join(tmp, crate, file)
+  writeFileSync(target, apply(readFileSync(target, 'utf8')))
+}
+
+export function linuxHostEnv(base, version, development = true) {
+  if (version !== '0.8.1') throw Error('Review the Linux platform fixes before updating NSH')
+  const patches = development ? [platform, dev] : [platform]
+  const stamp = createHash('sha256').update(readFileSync(import.meta.filename)).digest('hex').slice(0, 12)
+  const dest = path.resolve(base, 'linux-' + (development ? 'dev-' : 'package-') + version + '-' + stamp)
   if (!existsSync(dest)) {
     mkdirSync(base, { recursive: true })
     const tmp = mkdtempSync(path.join(base, 'host-'))
     try {
-      const cache = path.join(process.env.CARGO_HOME || path.join(homedir(), '.cargo'), 'registry/cache')
-      const cached = existsSync(cache) && readdirSync(cache)
-        .map(dir => path.join(cache, dir, crate + '.crate')).find(file => existsSync(file))
-      const file = cached || path.join(tmp, 'source.crate')
-      if (!cached) execFileSync('curl', ['-fL', '--retry', '3', '--proto', '=https', '-o', file,
-        'https://static.crates.io/crates/nsh-dev/' + crate + '.crate'])
-      const bytes = readFileSync(file)
-      if (createHash('sha256').update(bytes).digest('hex') !== checksum) throw Error('Invalid NSH development crate')
-      execFileSync('tar', ['-xzf', '-', '-C', tmp], { input: bytes })
-      const client = path.join(tmp, crate, 'src/client.rs')
-      writeFileSync(client, retryInterruptedRead(readFileSync(client, 'utf8')))
-      // Cargo is invoked by NSH. Scope --config to these processes, without
-      // replacing any existing project or user .cargo/config.toml.
+      for (const patch of patches) patchCrate(tmp, version, patch)
+      // Scope Cargo overrides to this NSH invocation, without editing the
+      // user's registry, PATH or the project's own Cargo configuration.
+      const lines = patches.map(p => p.name + ' = { path = ' + JSON.stringify(path.join(dest, p.name + '-' + version)) + ' }')
+      writeFileSync(path.join(tmp, 'host.toml'), '[patch.crates-io]\n' + lines.join('\n') + '\n')
       writeFileSync(path.join(tmp, 'cargo'), '#!/bin/sh\nPATH="$HCB_HOST_PATH"\nexport PATH\nexec cargo --config "$HCB_HOST_CONFIG" "$@"\n', { mode: 0o755 })
       try { renameSync(tmp, dest) } catch (err) {
         if (err.code !== 'ENOTEMPTY' || !existsSync(dest)) throw err
@@ -45,7 +81,7 @@ export function linuxHostEnv(base, version) {
     }
   }
   return {
-    HCB_HOST_CONFIG: 'patch.crates-io.nsh-dev.path=' + JSON.stringify(path.join(dest, crate)),
+    HCB_HOST_CONFIG: path.join(dest, 'host.toml'),
     HCB_HOST_PATH: process.env.PATH,
     PATH: dest + path.delimiter + process.env.PATH,
   }

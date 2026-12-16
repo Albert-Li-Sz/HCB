@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { linuxBundle } from './linux.mjs'
+import { createDmg } from './dmg.mjs'
 import { arch, buildWorker, config, desktop, dirs, dist, nsh, platform, read, run, sha, worker } from './tools.mjs'
 
 if (!['windows', 'macos', 'linux'].includes(platform) || !arch || (platform === 'windows' && arch !== 'x86_64')) {
@@ -69,7 +70,7 @@ function mac() {
   run('ditto', [app, path.join(payload, bundle)])
   symlinkSync('/Applications', path.join(payload, 'Applications'))
   const image = path.join(dist, stem + '.dmg')
-  run('hdiutil', ['create', '-ov', '-volname', name, '-format', 'UDZO', '-srcfolder', payload, image])
+  createDmg(name, payload, image)
   run('hdiutil', ['verify', image])
   const mount = dirs(path.join(stage, 'verify'))
   run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, image])

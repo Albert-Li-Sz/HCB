@@ -26,7 +26,7 @@ jobs:
         run: |
           shellcheck install.sh install-relay.sh
           node scripts/check-releases.mjs
-          node --test desktop/scripts/manifest.test.mjs
+          node --test desktop/scripts/*.test.mjs
       - name: Lint client isolation and pinned sources
         run: pnpm lint
       - run: pnpm build
@@ -273,7 +273,11 @@ jobs:
           deb=(dist/cc/*-linux-"$(uname -m)".deb)
           sha=$(awk -v name="$(basename "$deb")" '$2 == name {print $1}' dist/cc/*SHA256SUMS.txt)
           sudo bash cc/install-lab.sh --install "$deb" "$sha"
-          bash cc/linux/smoke.sh /usr/bin/hcb-cc
+          # Surface teardown depends on the view map's iteration order.
+          # Exercise several fresh processes and keep every GTK critical fatal.
+          for trial in {1..6}; do
+            bash cc/linux/smoke.sh /usr/bin/hcb-cc
+          done
           sudo apt-get remove -y hcb-cc
           test ! -e /usr/bin/hcb-cc
           portable=$(mktemp -d)

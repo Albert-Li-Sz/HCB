@@ -1,4 +1,5 @@
 import { checkedRuntime, appImage, rpm } from '../desktop/scripts/linux-packages.mjs'
+import { createDmg } from '../desktop/scripts/dmg.mjs'
 import { arch, dirs, platform, root, run, sha, read, invokeNsh, desktop } from '../desktop/scripts/tools.mjs'
 import {
   readFileSync,
@@ -107,7 +108,7 @@ function macos() {
   run('ditto', [app, path.join(payload, bundle)])
   symlinkSync('/Applications', path.join(payload, 'Applications'))
   const dmg = install('.dmg')
-  run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-volname', name, '-srcfolder', payload, dmg])
+  createDmg(name, payload, dmg)
   if (identity) run('codesign', ['--sign', identity, '--timestamp', dmg])
   if (profile) notarize(dmg, dmg)
   run('hdiutil', ['verify', dmg])

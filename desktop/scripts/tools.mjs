@@ -97,9 +97,15 @@ export function invokeNsh(args, opts) {
   process.env.CARGO_PROFILE_RUNNER_LTO ??= 'off'
   process.env.CARGO_PROFILE_RUNNER_CODEGEN_UNITS ??= '16'
   process.env.CARGO_PROFILE_RUNNER_OPT_LEVEL ??= '2'
-  if (platform === 'linux' && (args[0] === 'dev' || (args[0] === 'test' && args.includes('linux')))) {
-    const env = { ...process.env, ...opts?.env, ...linuxHostEnv(path.join(desktop, '.tooling'), nsVersion) }
+  const packaged = args[0] === 'package' && args.includes('linux')
+  if (platform === 'linux' && (packaged || args[0] === 'dev' || (args[0] === 'test' && args.includes('linux')))) {
+    const env = { ...process.env, ...opts?.env, ...linuxHostEnv(path.join(desktop, '.tooling'), nsVersion, !packaged) }
     run(cli, args, ui, { ...opts, env })
+    if (packaged) {
+      const lock = readFileSync(path.join(rust, 'Cargo.lock'), 'utf8')
+      const host = lock.split('[[package]]').find(entry => entry.includes('name = "nsh-platform-linux"'))
+      if (!host || host.includes('source =')) throw Error('Packaged without the project Linux overlay fix')
+    }
   } else run(cli, args, ui, opts)
 }
 export function buildWorker() {
