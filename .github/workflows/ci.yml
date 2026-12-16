@@ -180,6 +180,14 @@ jobs:
             ffmpeg cups-client desktop-file-utils xdg-utils dbus-x11 xvfb xauth xdotool x11-utils openbox fonts-noto-cjk sway jq grim \
             curl rpm rpm2cpio cpio squashfs-tools
           pnpm install --frozen-lockfile
+          # ARM64 hosts may not have Google Chrome. Use the browser revision
+          # from the locked playwright-core dependency for the same bridge test.
+          if ! CHROME_PATH=$(command -v google-chrome); then
+            pnpm exec playwright-core install --with-deps --no-shell chromium
+            CHROME_PATH=$(node --input-type=module -e "import { chromium } from 'playwright-core'; console.log(chromium.executablePath())")
+          fi
+          test -x "$CHROME_PATH"
+          export CHROME_PATH
           pnpm desktop:setup
           pnpm test:desktop
       - name: Locate the Windows installer compiler
