@@ -191,16 +191,11 @@ jobs:
             ffmpeg cups-client desktop-file-utils xdg-utils dbus-x11 xvfb xauth xdotool x11-utils openbox fonts-noto-cjk sway jq grim \
             curl rpm rpm2cpio cpio squashfs-tools apparmor
           pnpm install --frozen-lockfile
-          # ARM64 hosts may not have Google Chrome. Use the browser revision
-          # from the locked playwright-core dependency for the same bridge test.
-          if ! CHROME_PATH=$(command -v google-chrome); then
-            pnpm exec playwright-core install --with-deps --no-shell chromium
-            CHROME_PATH=$(node --input-type=module -e "import { chromium } from 'playwright-core'; console.log(chromium.executablePath())")
-          fi
-          test -x "$CHROME_PATH"
-          export CHROME_PATH
+          # Validate both profiles before compilation. No access to the host policy cache is needed.
+          for profile in cc/linux/*.apparmor; do
+            sudo apparmor_parser --skip-cache --skip-kernel-load "$profile"
+          done
           pnpm desktop:setup
-          pnpm test:desktop
       # NSH otherwise compiles all PDF and GUI dependencies at opt-level 3 even for
       # headless tests. Limit debug build cost without touching the runner profile.
       - name: Configure CC test compilation
@@ -272,11 +267,11 @@ jobs:
             bash cc/install-lab.sh --check "$package" "$sha"
           done
       - name: Open and close installed and portable CC windows
+        id: cc-linux-windows
         if: runner.os == 'Linux'
         run: |
           deb=(dist/cc/*-linux-"$(uname -m)".deb)
           sha=$(awk -v name="$(basename "$deb")" '$2 == name {print $1}' dist/cc/*SHA256SUMS.txt)
-          apparmor_parser -Q cc/linux/hcb-cc.apparmor
           sudo bash cc/install-lab.sh --install "$deb" "$sha"
           bash cc/linux/smoke.sh /usr/bin/hcb-cc
           sudo apt-get remove -y hcb-cc
@@ -293,11 +288,30 @@ jobs:
           trap 'sudo apparmor_parser -R "$policy"' EXIT
           bash cc/linux/smoke.sh /opt/hcb-cc/HCBCC
           bash cc/linux/smoke.sh /opt/hcb-cc/HCB-CC.AppImage
+      - name: Retain Linux window test inputs for diagnosis
+        if: failure() && steps.cc-linux-windows.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-cc-${{ runner.arch }}
+          retention-days: 1
+          path: dist/cc/HCB-CC-*
       - uses: actions/upload-artifact@v4
         with:
           name: hcb-cc-${{ runner.os }}-${{ runner.arch }}
           if-no-files-found: error
           path: dist/cc/HCB-CC-*
+      - name: Linux Desktop modules and browser bridge
+        if: runner.os == 'Linux'
+        run: |
+          # ARM64 hosts may not have Google Chrome. Use the browser revision
+          # from the locked playwright-core dependency for the same bridge test.
+          if ! CHROME_PATH=$(command -v google-chrome); then
+            pnpm exec playwright-core install --with-deps --no-shell chromium
+            CHROME_PATH=$(node --input-type=module -e "import { chromium } from 'playwright-core'; console.log(chromium.executablePath())")
+          fi
+          test -x "$CHROME_PATH"
+          export CHROME_PATH
+          pnpm test:desktop
       - uses: actions/setup-python@v5
         if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel'
         with:
