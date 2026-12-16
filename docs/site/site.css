@@ -32,7 +32,7 @@ svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width:
 ::selection { background: #fb9c4e55 }
 .skip { position: fixed; left: 10px; top: -100px; padding: 10px; background: var(--bg); z-index: 10 }
 .skip:focus { top: 10px }
-.layout { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr) 236px; max-width: 1480px; margin: auto }
+.layout { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr) 236px }
 .mobile, .mobile-toc, .expand, [data-menu], .shade { display: none }
 #sidebar, .toc { position: sticky; top: 0; height: 100vh; height: 100dvh }
 #sidebar { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; z-index: 3 }
@@ -77,8 +77,11 @@ kbd, .field button { margin-left: auto; border: 1px solid var(--line); padding: 
   .compact .expand { position: fixed; top: 16px; left: 13px; display: flex; z-index: 1; background: var(--panel) }
   .compact main { padding-left: 58px }
 }
-@media (min-width: 1481px) {
-  #sidebar { border-left: 1px solid var(--line) }
+@media screen and (min-width: 1481px) {
+  /* Keep the sidebar flush left and share spare width between the reading columns and right margin. */
+  body:not(.compact) .layout { grid-template-columns: clamp(var(--rail), 18vw, 320px) 1fr minmax(0, 1024px) 1fr 236px 1fr }
+  body:not(.compact) main { grid-column: 3 }
+  body:not(.compact) .toc { grid-column: 5 }
 }
 .toc { padding: 62px 24px 32px 4px; overflow-y: auto; font-size: 14px; color: var(--muted) }
 .toc>div, .mobile-toc summary { display: flex; line-height: 24px; color: var(--title); font-weight: 550 }
