@@ -38,7 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mongo:
-        image: mongo:8.0
+        # These are the same Docker Official Images, pinned by manifest digest.
+        image: public.ecr.aws/docker/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports: ['27017:27017']
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'"
@@ -198,7 +199,7 @@ jobs:
           pnpm desktop:setup
       # NSH otherwise compiles all PDF and GUI dependencies at opt-level 3 even for
       # headless tests. Limit debug build cost without touching the runner profile.
-      - name: Configure CC test compilation
+      - name: Configure CC and Desktop test compilation
         shell: bash
         run: |
           mkdir -p cc/.cargo
@@ -210,6 +211,8 @@ jobs:
           opt-level = 0
           debug = false
           EOF
+          mkdir -p desktop/ui/.cargo
+          cp cc/.cargo/config.toml desktop/ui/.cargo/config.toml
       - name: Contest Center native modules, entry and submission tests
         run: |
           cargo fmt --manifest-path cc/Cargo.toml -- --check
@@ -357,7 +360,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           docker run --rm --shm-size=1g -v "$PWD/dist/desktop:/packages:ro" -v "$PWD/desktop/scripts:/checks:ro" \
-            -e HCB_LINUX_ARCH fedora:43 bash -ec '
+            -e HCB_LINUX_ARCH public.ecr.aws/docker/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 bash -ec '
               dnf -y --setopt=install_weak_deps=False install /packages/*/*-linux-"$HCB_LINUX_ARCH".rpm \
                 xorg-x11-server-Xvfb xorg-x11-xauth openbox xdotool xwininfo findutils procps-ng shadow-utils
               rpm -V hcb-desktop
@@ -369,7 +372,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           docker run --rm --shm-size=1g -v "$PWD/dist/desktop:/packages:ro" -v "$PWD/desktop/scripts:/checks:ro" \
-            -e HCB_LINUX_ARCH -e DEBIAN_FRONTEND=noninteractive debian:13-slim bash -ec '
+            -e HCB_LINUX_ARCH -e DEBIAN_FRONTEND=noninteractive public.ecr.aws/docker/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 bash -ec '
               apt-get update
               apt-get install --no-install-recommends -y /packages/*/*-linux-"$HCB_LINUX_ARCH".deb xvfb xauth dbus-x11 xdotool x11-utils openbox sway jq grim python3-minimal
               useradd -m -s /bin/bash hcbtrial
@@ -465,7 +468,11 @@ jobs:
           go vet ./...
           go test -race -count=1 -v ./...
           go build -mod=readonly -trimpath -o "$RUNNER_TEMP/hcb-relay" .
-          docker build -t hcb-relay:ci .
+          # Override only the registry used on shared runners. Keep local builds unchanged.
+          docker build \
+            --build-context golang:1.25-alpine=docker-image://public.ecr.aws/docker/library/golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 \
+            --build-context alpine:3.22=docker-image://public.ecr.aws/docker/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
+            -t hcb-relay:ci .
       - name: Test HTTPS, Compose registration and one-time tokens
         run: python3 -B scripts/check-relay-install.py
       - name: Recover and erase on S3, FTP and SMB
