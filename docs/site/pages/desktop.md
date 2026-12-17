@@ -6,7 +6,7 @@
 
 下表列出 [V0.5.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.5.0)。请先在服务器装好[配套插件](install.md)。
 
-演练 CC 或需要 HTTP 登录、打印配对时，从 [V0.6.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0-rc.2)下载文件名以 `HCB-Desktop-` 开头的安装包。[机房部署指南](cc-setup.md)列出了配套版本。
+演练 CC 或需要 HTTP 登录、打印配对时，从 [V0.6.0-rc.3 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0-rc.3)下载文件名以 `HCB-Desktop-` 开头的安装包。[机房部署指南](cc-setup.md)列出了配套版本。
 
 | 电脑 | 安装方式 |
 | --- | --- |

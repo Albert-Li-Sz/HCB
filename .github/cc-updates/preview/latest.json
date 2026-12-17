@@ -1,67 +1,67 @@
 {
   "id": "org.hcb.contest-center",
-  "version": "0.6.0-rc.2",
-  "notes": "## 改进\n\n- CC 连接比赛、Desktop 登录和打印配对支持 HTTP，连接前会提醒明文传输风险。\n- CC 在启动和入场前检查更新。官方更新源不可用时，可通过比赛服务器核验官方签名清单。已入场的选手可以继续答题。\n- Desktop 可直接查看本机打印机和默认队列，无需先配对比赛。\n\n## 问题修复\n\n- 修复 Linux 上从榜单或授权页返回后，答题画面可能停住的问题。\n- 修复大厅大屏漏掉 DQ 队伍的问题。恢复资格后，排名和一血随成绩重新计算。\n- 修复部分打印机无法识别，以及 Hydro 域名为 `contest` 时成绩导出失败的问题。\n\n## 破坏性变更\n\n- 从 RC.2 起，CC 发现新版本或无法核验当前通道的最新版时会暂停入场。请在赛前完成更新。旧客户端不受此检查影响。",
+  "version": "0.6.0-rc.3",
+  "notes": "## 改进\n\n- CC 的本机自测移到代码下方，分为输入、标准输出和程序输出三栏。手填一组数据即可运行，填写标准输出后可查看首处差异。\n- CC 增加本地代码补全，支持关键字、常用名称和本题变量。按 Tab 采用，按 Esc 收起。\n- 赛时新增采集、开启公开直播或调整录制范围时，CC 会提示选手确认。选手可选择不接受并离场。\n\n## 问题修复\n\n- 修复部分 Hydro 题目列表无法点击的问题。点击题目行打开题面，点击「递交」直接进入代码区。\n- 修复 Markdown 题面中公式上下标错位、分式重叠和根号显示不全的问题。\n- 修复修改输入、代码或语言后容易误用上次自测结果的问题。",
   "platforms": {
     "linux-aarch64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-aarch64.AppImage",
-      "sha256": "ef582273db78c08a2eb03e60a7cd777dc66030bd87c2a38f9fd52ab24136e565",
-      "size": 32070152
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-aarch64.AppImage",
+      "sha256": "3d6814fe8218d3b0e29c98869a9d3271992cb3ca5f895683848197bea870426f",
+      "size": 32193032
     },
     "linux-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-aarch64.deb",
-      "sha256": "bb4feb0e572b5f3239b501f958f65a56b05579241fa8aa0dd96eaa87a24830cc",
-      "size": 23359802
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-aarch64.deb",
+      "sha256": "6bbc6291d18aafbe06cd0e097d13df0bb8482afd9997eb5456380d74aa3b8ebb",
+      "size": 23458736
     },
     "linux-aarch64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-aarch64.rpm",
-      "sha256": "bb4e889788a094fc9ac8232d735775371eb13251e82b5d2d194e7ba1f694faba",
-      "size": 22948041
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-aarch64.rpm",
+      "sha256": "1154e69a731d2bf1066be046be22d0aca333b55308dd7eabaa0d39d6ee05dd5d",
+      "size": 23048129
     },
     "linux-aarch64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-aarch64.tar.gz",
-      "sha256": "011cc3637fc71896ca771a0cdda455a93e8b465da1ce170ff984f1c9532173a3",
-      "size": 30176681
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-aarch64.tar.gz",
+      "sha256": "f9718eaa9359fef42c670f66e10e301e8d55d90ec9859d4773e6e2cd716b03ab",
+      "size": 30303490
     },
     "linux-x86_64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-x86_64.AppImage",
-      "sha256": "3d168f8ffe2371b6a3c751c97a3f13330fa1e7d8eff0262c3326e04a302dde54",
-      "size": 32066040
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-x86_64.AppImage",
+      "sha256": "e3911f7fa6d72e33cee4b759f7d1309ec5315f02367ee67bce4df5da42e87ccc",
+      "size": 32188920
     },
     "linux-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-x86_64.deb",
-      "sha256": "b8cf7aa7b39adc8990df4dad2ac43d3dcfe9fcdbe1911ba2847382073f094943",
-      "size": 24332176
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-x86_64.deb",
+      "sha256": "6be7edccffa55cfb8626ec8f0e9dae99638af4e490724000367b3d5d03d40236",
+      "size": 24447702
     },
     "linux-x86_64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-x86_64.rpm",
-      "sha256": "f51f123f15248fb54477783e1457af23683ba99beac649518752de417e1da09d",
-      "size": 24847701
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-x86_64.rpm",
+      "sha256": "a2789da1b727714f84e009251837240b7653f66ff785de3784721c16a8288c0c",
+      "size": 24946997
     },
     "linux-x86_64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-linux-x86_64.tar.gz",
-      "sha256": "bb9da2209306db3b06c2f239a06efcbafc439e6aecc1a2f3e2701158313ae5b4",
-      "size": 30286002
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-linux-x86_64.tar.gz",
+      "sha256": "a432fa4fe39cc28e7ff5b7b6fa020b881e5ad563c44ceff9c9ed8c131811354f",
+      "size": 30410324
     },
     "macos-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-macos-aarch64.tar.gz",
-      "sha256": "6a60266cd39f64ecc276199264b7817699e7d664b07fc3ebe4a954df3c68d7e0",
-      "size": 23731760
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-macos-aarch64.tar.gz",
+      "sha256": "88d865ea767939265092809442106c81a991f726baf36b302bf78559db551abe",
+      "size": 23855172
     },
     "macos-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-macos-x86_64.tar.gz",
-      "sha256": "5648d23eda747387b76cb0c9de99cfd36fc8b8b2b421b13def41e0121eef2182",
-      "size": 25690552
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-macos-x86_64.tar.gz",
+      "sha256": "8a956274093c1f44443f40b310758b0e0f6736cec159d2905470f3c294edf7d6",
+      "size": 25812882
     },
     "windows-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-windows-aarch64.zip",
-      "sha256": "124bb044f6db60fbd444cd2f6f65cd226fc85e2e3e8f2ded434b4bdf464445f0",
-      "size": 20291928
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-windows-aarch64.zip",
+      "sha256": "c083a9a4b4cb709c15a7a3a16925c90add23d3af58029c8d5e0a619b814db577",
+      "size": 20415174
     },
     "windows-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.2/HCB-CC-0.6.0-rc.2-windows-x86_64.zip",
-      "sha256": "52bbb14c164466af91e36463331e2075f64f367d01d13dab5ea5aa15741a0745",
-      "size": 21992304
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.3/HCB-CC-0.6.0-rc.3-windows-x86_64.zip",
+      "sha256": "43d1b8e9950b56719c790af54aacc14a231b3b7cae87965e33aa380f608fb10d",
+      "size": 22115440
     }
   }
 }
