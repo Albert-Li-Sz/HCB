@@ -2,7 +2,7 @@
 
 [在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 
-[V0.5.0 发行说明](releases/v0.5.0.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
+[V0.6.0 发行说明](releases/v0.6.0.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
 
 第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[配置比赛](contest.md)和[连接桌面端](../desktop/README.md#第一次连接比赛)。选手和志愿者可以直接使用 Hydro 网页。看榜、打印、现场颁奖和只看实时视频的比赛都可以省去 Relay。需要保存新录像时先[接入 Relay](relay.md)。
 
@@ -13,7 +13,7 @@
 | 工作 | 操作说明 |
 | --- | --- |
 | 站点管理员 | [安装与升级](usage.md#安装) · [升级备份](usage.md#升级前备份证书数据) · [卸载与恢复](usage.md#卸载与恢复) |
-| 选手端预览 | [CC 入场和答题](../cc/README.md) · [赛前联调](../cc/README.md#赛前联调) · [机房安装与回退](../cc/README.md#机房安装更新和退回旧版) |
+| HCB CC 选手端 | [CC 入场和答题](../cc/README.md) · [赛前联调](../cc/README.md#赛前联调) · [机房安装与回退](../cc/README.md#机房安装更新和退回旧版) |
 | 赛务 | [类型与预设](contest.md#办一场比赛) · [导入名单](usage.md#onsite-名单管理) · [学校标志](usage.md#学校-logo) · [座位与 IP](usage.md#座位与-ip) |
 | 榜单 | [手动分榜与奖项](contest.md#设置分榜和奖项) · [计分规则](usage.md#规则) · [核对观众视角](usage.md#管理员检查观众视角) |
 | 现场服务 | [桌面端打印管理](../desktop/README.md#连接打印工作站) · [服务器队列](usage.md#打印服务器管理) · [气球配送](usage.md#气球配送) · [机位监控](usage.md#机位监控) |
@@ -39,4 +39,4 @@
 | 中转与录像 | `pnpm test:relay` · `python3 -B scripts/check-relay-install.py`（先构建 `hcb-relay:ci` 测试镜像） · [验证记录与容量边界](verification.md) |
 | API | [CCS Contest API](usage.md#ccs-api2026-01) · [HCB 设计文档](next-generation/HCB-下一代办赛系统设计.md) · [早期接口规划图](next-generation/HCB-下一代办赛系统设计.xmind) |
 
-需要图文版时，下载 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/archive/refs/tags/v0.5.0.zip)，解压后打开 `docs/index.html` 或 `docs/media-worker.html`。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。
+需要图文版时，下载 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/archive/refs/tags/v0.6.0.zip)，解压后打开 `docs/index.html` 或 `docs/media-worker.html`。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。

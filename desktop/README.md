@@ -35,7 +35,7 @@
 
 ## 安装桌面端
 
-[V0.6.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0) 提供 Windows x64、Windows ARM64、Intel Mac 和 Apple 芯片 Mac 安装包，配套 Hydro 插件 2.5.0。请先核对[升级步骤](../docs/workstations.md#从旧版升级)。Windows 首次安装选 Setup.exe，Mac 选 DMG。Mac 的 `.tar.gz` 用于应用内更新。Linux 用户请看[下方选包说明](#linux-图形版开发测试)。
+[V0.6.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0) 提供 Windows x64、Apple 芯片 Mac、Linux x86_64 和 Linux ARM64 安装包，配套 Hydro 插件 2.5.0。Windows ARM64 和 Intel Mac 目前仅提供 [HCB CC 选手端](../cc/README.md)。请先核对[升级步骤](../docs/workstations.md#从旧版升级)。Windows 首次安装选 Setup.exe，Mac 选 DMG。Mac 的 `.tar.gz` 用于应用内更新。Linux 用户请看[下方选包说明](#linux-图形版开发测试)。
 
 | 系统 | 首次安装 |
 | --- | --- |
