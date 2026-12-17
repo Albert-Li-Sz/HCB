@@ -3,6 +3,7 @@ import { Icon } from 'nsh-icon'
 import { ArrowUpRight, Download, Laptop, Moon, Power, RefreshCw, Sun, Unplug } from 'nsh-icon-lucide'
 import { linux } from './linux'
 import { blockUpdate, type Store, type Theme } from './model'
+import { Toggle } from './home'
 import { blue, body, Btn, fill, H2, hover, Panel, row, Small } from './kit'
 
 function Line(p: { title: string; hint: string; children: JSX.Element }) {
@@ -119,6 +120,16 @@ function Updates(props: { s: Store }) {
           press={action}
         />
       </View>
+      <If when={stage() === 'downloaded' && !s.portable() && s.d.allowed('jobs') && !!blockUpdate(s.view())}>
+        <View style={{ ...row, paddingHorizontal: 18, paddingBottom: 12 }}>
+          <If when={s.view().connected && !s.view().paused}>
+            <Toggle s={s} />
+          </If>
+          <If when={s.wanted().length > 0}>
+            <Btn id="update-pending" label="查看待处理任务" press={() => s.go('jobs', 'pending')} />
+          </If>
+        </View>
+      </If>
       <If when={stage() === 'loading'}>
         <View class="bg-muted" style={{ height: 3 }}>
           <View style={{ width: `${s.progress()}%`, height: 3, backgroundColor: blue() }} />
@@ -183,11 +194,9 @@ export function Settings(props: { s: Store }) {
             </View>
           </If>
           <If when={s.area() === 'background'}>
-            <If when={linux}>
-              <Line title="后台值守" hint="隐藏窗口后继续接单。从应用菜单再次打开 HCB Desktop 即可返回。">
-                <Btn id="linux-close" label="关闭选项" press={() => s.open('background')} />
-              </Line>
-            </If>
+            <Line title="后台值守" hint="隐藏窗口会保留当前接单状态。重新打开 HCB Desktop 即可返回。">
+              <Btn id={linux ? 'linux-close' : 'hide-window'} label="隐藏窗口" press={() => s.open('background')} />
+            </Line>
             <Line title="登录时启动" hint="登录系统后打开 HCB，保留上次的接单状态。">
               <If when={s.startup() !== null}>
                 <Switch id="login" name="登录时启动" value={!!s.startup()} press={() => void s.toggleLogin()} />
@@ -221,7 +230,7 @@ export function Settings(props: { s: Store }) {
                 press={() => s.ask('disconnect')}
               />
             </If>
-            <If when={!s.view().connected}>
+            <If when={!s.view().connected && s.d.allowed('devices')}>
               <Btn id="connect" label="前往配对" press={() => s.go('devices')} />
             </If>
           </View>

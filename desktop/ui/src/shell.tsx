@@ -1,11 +1,12 @@
 import { StationPanel } from './station'
-import { Image, computed, keymap, Scroll, Text, View } from 'nsh'
+import { Image, computed, keymap, Text, View } from 'nsh'
+import { PageScroll } from './parts'
 import { TitleBar } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import { CircleHelp, CloudOff, RefreshCw, Search, ChevronsUpDown } from 'nsh-icon-lucide'
 import { Chip, body, Btn, cut, ease, fill, focus, hint, hover, row, Small, Tool } from './kit'
 import { time, type Area, type Filter, type Store } from './model'
-import { Connect, Devices, Home, Jobs } from './home'
+import { Connect, Devices, Home, IntakeBar, Jobs } from './home'
 import { Settings } from './preferences'
 import { mod, Popup } from './dialogs'
 import { groupFor, nav, printPage } from './navigation'
@@ -116,7 +117,7 @@ function Tabs(props: { s: Store }) {
         )}
       </Each>
       <View style={fill} />
-      <If when={printPage(s.area()) && s.d.allowed('jobs')}>
+      <If when={groupFor(s.area()).key === 'onsite' && s.d.allowed('jobs')}>
         <Btn id="nav-jobs" label="全部任务" ghost press={() => s.go('jobs')} />
       </If>
       <If when={s.d.busy() || s.d.loading()}>
@@ -133,6 +134,31 @@ function Tabs(props: { s: Store }) {
           void s.d.refresh()
           void s.send(s.offline() ? 'restart' : 'refresh')
         }}
+      />
+    </View>
+  )
+}
+function PrintStatus(props: { s: Store }) {
+  const s = props.s
+  const mismatch = () => printPage(s.area()) && !!s.d.owner() && s.view().connected &&
+    !s.localStation() && !s.view().revoked && !s.d.loading()
+  const label = () => mismatch() ? '打印未接入本场' : s.hostPaused() ? '主机已暂停' : '打印' + s.status()
+  const resume = () => s.view().paused && !s.toggleBlocked()
+  const action = () => resume() ? '开始接单' : '管理打印机'
+  return (
+    <View
+      testID="print-status"
+      role="button"
+      accessibilityLabel={label() + '，' + action()}
+      tooltip={hint(action())}
+      class={hover}
+      style={{ paddingHorizontal: 4, height: 30, justifyContent: 'center', borderRadius: 6 }}
+      onPress={() => resume() ? s.toggleIntake() : s.go('devices')}
+    >
+      <Chip
+        label={label()}
+        ok={!s.intakeBlock() && !s.view().paused}
+        amber={s.offline() || (s.view().connected && (!!s.intakeBlock() || s.view().paused))}
       />
     </View>
   )
@@ -238,27 +264,8 @@ export function Shell(props: { s: Store }) {
               label={s.d.user() ? '切换比赛' : '连接 Hydro'}
               press={() => s.go(s.d.user() ? 'events' : 'services')}
             />
-            <If when={s.d.allowed('devices') || s.view().connected}>
-              <Chip
-                label={
-                  s.area() === 'devices' &&
-                  s.d.owner() &&
-                  s.view().connected &&
-                  !s.localStation() &&
-                  !s.view().revoked
-                    ? '打印未接入本场'
-                    : '打印' + s.status()
-                }
-                ok={
-                  (s.area() !== 'devices' || s.localStation()) &&
-                  s.view().online &&
-                  s.view().enabled &&
-                  !s.view().paused &&
-                  !s.offline() &&
-                  !!s.available().length
-                }
-                amber={s.offline()}
-              />
+            <If when={s.d.allowed('devices')}>
+              <PrintStatus s={s} />
               <Tool id="help" icon={CircleHelp} label="配对帮助" press={() => s.open('guide')} />
             </If>
           </View>
@@ -291,6 +298,9 @@ export function Shell(props: { s: Store }) {
             </View>
           </If>
           <If when={s.ready()}>
+            <If when={printPage(s.area()) && s.d.allowed('jobs') && s.view().connected}>
+              <IntakeBar s={s} />
+            </If>
             <If when={printPage(s.area()) && s.area() !== 'devices' && !s.view().connected && !s.d.owner()}>
               <Connect s={s} />
             </If>
@@ -304,7 +314,7 @@ export function Shell(props: { s: Store }) {
                 ['settings', 'updates', 'background'].includes(s.area())
               }
             >
-              <Scroll style={{ flex: 1 }} contentStyle={{ padding: 18 }}>
+              <PageScroll s={s} padding={18}>
                 <If when={s.area() === 'home'}>
                   <Home s={s} />
                 </If>
@@ -329,7 +339,7 @@ export function Shell(props: { s: Store }) {
                 <If when={groupFor(s.area()).key === 'settings'}>
                   <Settings s={s} />
                 </If>
-              </Scroll>
+              </PageScroll>
             </If>
             <If
               when={

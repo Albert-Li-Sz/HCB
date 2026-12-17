@@ -24,7 +24,7 @@ import {
   ListChecks,
 } from 'nsh-icon-lucide'
 import { Btn, body, Chip, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
-import { Field, Head, Line, Markdown, Note, Pager, Pick, Stats, type Props } from './parts'
+import { Field, Head, Line, Markdown, Note, Pager, PageScroll, Pick, Stats, type Props } from './parts'
 import { Connect, Toggle } from './home'
 import { groupFor, defaultKeys, destinations, needs, rebindKeys, type Page } from './navigation'
 import { mod } from './dialogs'
@@ -188,15 +188,20 @@ function Connection(props: Props) {
           </Line>
         </If>
       </Panel>
-      <H2>本机打印服务</H2>
-      <Panel>
-        <Line
-          title={s.view().name || '未配对工作站'}
-          hint={s.view().host || '选择已获授权的比赛后，在本机接入打印服务。'}
-        >
-          <Btn label={s.view().connected ? '打印机管理' : '接入设备'} press={() => s.go('devices')} />
-        </Line>
-      </Panel>
+      <If when={d.allowed('devices')}>
+        <H2>本机打印服务</H2>
+        <Panel>
+          <Line
+            title={s.view().name || '未配对工作站'}
+            hint={s.view().connected ? s.view().host + ' · ' + s.status() : '选择已获授权的比赛后，在本机接入打印服务。'}
+          >
+            <If when={s.view().connected}>
+              <Toggle s={s} />
+            </If>
+            <Btn label={s.view().connected ? '打印机管理' : '接入设备'} press={() => s.go('devices')} />
+          </Line>
+        </Panel>
+      </If>
     </View>
   )
 }
@@ -374,6 +379,9 @@ function Summary(props: Props) {
         title={d.contest()?.title || '赛事总览'}
         hint={clock(d.contest()?.beginAt || '') + '  —  ' + clock(d.contest()?.endAt || '')}
       >
+        <If when={s.area() === 'equipment' && d.allowed('devices') && s.view().connected}>
+          <Toggle s={s} />
+        </If>
         <If when={d.allowed('alerts') && s.area() !== 'alerts'}>
           <Btn id="alerts" icon={Bell} label={'需关注  ' + alerts().length} press={() => s.go('alerts')} />
         </If>
@@ -672,7 +680,7 @@ export function NativePage(props: Props) {
             ? 'blocked'
             : 'data'
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>
+    <PageScroll s={s} padding={20}>
       <View style={{ gap: 14 }}>
         <If when={d.error()}>
           <Note warn text={d.error()} />
@@ -730,6 +738,6 @@ export function NativePage(props: Props) {
           </If>
         </If>
       </View>
-    </Scroll>
+    </PageScroll>
   )
 }

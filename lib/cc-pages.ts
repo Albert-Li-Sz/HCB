@@ -3,7 +3,7 @@ import type { ContestDetailHandler, ContestPrintHandler, ContestProblemListHandl
 import type { ProblemDetailHandler, ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
 import type { RecordDetailHandler, RecordListHandler } from 'hydrooj/src/handler/record';
 import { ccDocument } from './cc-document';
-import { clarificationId, announcementImages } from './cc-services';
+import { clarificationId, announcementImages, ccStatement } from './cc-services';
 import { objectIdPattern } from './contest-entry';
 import { heldProblems, type JuryState } from './jury';
 import { labelOf, describeLanguage, problemByLabel, statusOf, SubmitError } from './submit';
@@ -16,6 +16,14 @@ export function textLanguages(h: ProblemSubmitHandler) {
     }));
     h.response.body.langRange = langRange;
     return Object.keys(langRange);
+}
+
+// Match ui-default's ScratchpadToolbar for both normal and remote-judge languages.
+export function canPretest(h: ProblemSubmitHandler, key: string) {
+    const lang = SettingModel.langs[key], config = h.pdoc.config;
+    if (!lang || lang.pretest === false || typeof config !== 'object') return false;
+    return config.type === 'default' ||
+        (config.type === 'remote_judge' && !!(lang.pretest || (lang.validAs && !lang.hidden)));
 }
 
 // Keep the installed Hydro controller and theme as the source of every contest page.
@@ -169,19 +177,30 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
                 await submit.get.call(h);
                 metadata = { languages: textLanguages(h).map(k => ({
                     ...describeLanguage(k, SettingModel.langs[k]), monaco: SettingModel.langs[k].monaco,
+                    ...(!canPretest(h, k) ? { pretest: false } : {}),
                 })) };
                 name = 'contest_detail_problem_submit';
             }
         }
-        // Hydro 5 loads statements with JavaScript on a regular page. Supply that same
-        // content to the server template because the embedded document runs no site scripts.
-        if (view === 'problem') {
-            const lang = h.response.body.activeLang;
-            const parts = (await ProblemModel.getStatements(h.pdoc)).filter(row => !lang || row.lang === lang);
-            const text = parts.map(row => row.content || '').join('\n\n').replace(/@\[PDF\]\(file:\/\/[^)]+\)/gi, '').trim();
-            if (text || parts.some(row => row.file)) {
-                h.response.body.pdoc = { ...h.pdoc, content: text, html: parts.some(row => /\.html?$/i.test(row.name)) };
-            }
+        if (view === 'problem' && target) {
+            // Keep the installed problem_detail template and its content filter (Markdown/HTML,
+            // math, numbered sample fences). Do not re-render the statement in the client.
+            const { pdoc } = h;
+            const { statements } = h.response.body;
+            const owner = pdoc.reference ? await ProblemModel.get(pdoc.reference.domainId, pdoc.reference.pid) : pdoc;
+            if (!owner) throw new SubmitError('原题不可用', 404);
+            const { content, html } = await ccStatement(pdoc, owner, target.label, statements, language, h.user.viewLang || 'zh');
+            // ProblemDetailHandler skips attachment URLs on JSON requests. Give the content
+            // filter the same relative links as a normal page so it can parse images in tables,
+            // lists and inline text. CC resolves them against this problem's attachments only.
+            const files = new Set(owner.additional_file?.map(f => f.name));
+            const linked = files.size ? content.replace(/(\]\(\s*|(?:src|href)\s*=\s*["']|^\s*\[[^\]\n]+\]:\s*)file:\/\/([^\s)"'\\]+)/gmi,
+                (original, prefix, raw) => {
+                    let name;
+                    try { name = decodeURIComponent(raw.split('?')[0]); } catch { return original; }
+                    return files.has(name) ? `${prefix}./${target.pid}/file/${encodeURIComponent(name)}?tid=${id}` : original;
+                }) : content;
+            h.response.body.pdoc = { ...pdoc, content: linked, html };
         }
         const template = h.response.template;
         if (!template) throw new SubmitError('Hydro 未返回竞赛页面', 503);

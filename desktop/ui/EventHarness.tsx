@@ -217,6 +217,11 @@ const routes: RecordData = {
 }
 function TestApp() {
   let step = 0
+  // Local pairing, the server hold and the two pending documents are all simulated.
+  let paired = false, paused = true, hostPaused = false, taken = ''
+  const printers = ['A4 · 西区', 'Thermal'].map((name, i) => ({
+    ...routes.station.hosts[0].printers[0], name, enabled: !i,
+  }))
   let sessions = routes['resolver/sessions'].sessions
   let devices = [
     { id: 'hall', name: '礼堂主屏', online: true, type: 'scoreboard', boardId: null },
@@ -234,16 +239,21 @@ function TestApp() {
     answered: [],
   }
   const s = createStore(
-    async () =>
-      JSON.stringify({
+    async (action) => {
+      if (action === 'pair') paired = true
+      if (action === 'pause' || action === 'resume') paused = action === 'pause'
+      return JSON.stringify({
         View: {
           ...blank(),
-          devices: [
-            { name: 'A4 · 西区', status: 'idle', enabled: false, receipt: false, mode: 'driver', queue: 0, isDefault: true },
-            { name: 'Thermal', status: 'idle', enabled: false, receipt: false, mode: 'driver', queue: 0 },
-          ],
+          connected: paired, online: paired, paused, enabled: paired && !hostPaused,
+          stationId: paired ? 'here' : '', name: paired ? '本机' : '', host: 'example.invalid', prefixes: ['*'],
+          devices: printers.map((p, i) => ({
+            name: p.name, status: 'idle', enabled: paired && !hostPaused && p.enabled, receipt: p.kind === 'receipt',
+            width: p.receipt.width, mode: p.receipt.mode, queue: 0, isDefault: !i,
+          })),
         },
-      }),
+      })
+    },
     undefined,
     async (action, arg) => {
       const p = JSON.parse(arg)
@@ -253,6 +263,30 @@ function TestApp() {
       if (key.startsWith('/contest/' + 'b'.repeat(24))) {
         const route = key.split('/').slice(3).join('/')
         return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'] } })
+      }
+      if (key === 'station') {
+        if (p.body?.action === 'connect') return JSON.stringify({ data: { code: 'fixture' } })
+        if (paired) {
+          if (p.body?.action === 'configure') hostPaused = p.body.paused
+          if (p.body?.action === 'printer') {
+            const printer = printers.find(device => device.name === p.body.printer)
+            if (!printer || p.body.id !== 'here' || p.body.revision !== 1)
+              return JSON.stringify({ error: '请刷新主机列表' })
+            Object.assign(printer, p.body.preference)
+          }
+          if (p.body?.action === 'take') {
+            if (paused || hostPaused) return JSON.stringify({ error: '暂停期间不允许接管' })
+            taken = p.body.id
+          }
+          const station = {
+            ...routes.station.hosts[0], name: '本机', host: 'Mac', id: 'here', mine: true, paused: hostPaused, tests: [],
+            printers: printers.map(p => ({ ...p, status: paused ? 'paused' : 'idle' })),
+          }
+          return JSON.stringify({ data: {
+            ...routes.station, activeRoles: ['documents'], station, hosts: [station, ...routes.station.hosts],
+            waiting: ['paper1', 'paper2'].map(id => ({ kind: 'documents', uid: 4, id, target: taken === id ? 'here' : '' })),
+          } })
+        }
       }
       if (key === 'live/api/admin/teamView/SINGLE/hide' && p.body?.revision !== 'single-A07')
         return JSON.stringify({ error: 'Incorrect position revision' })

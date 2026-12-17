@@ -1,4 +1,4 @@
-// Reuse Hydro's panel and input. Output is untrusted text from a local process.
+// Reuse Hydro's panel and input. Output is untrusted text from Hydro’s judge.
 import { createElement as h, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSelector, useDispatch } from 'react-redux'
 import Panel from '@hydrooj/ui-default/components/scratchpad/PanelComponent'
@@ -11,12 +11,13 @@ const maxBytes = 1 << 20
 export function Pretest() {
   const dispatch = useDispatch()
   const visible = useSelector((state) => state.ui.pretest.visible)
+  const supported = useSelector((state) => window.LANGS[state.editor.lang]?.pretest !== false)
   const { input, expected, message, rows, isRunning, outdated } = useSelector((state) => state.pretest)
   const [size, setSize] = useState(38)
   const pane = useRef(null)
   const resize = (v) => setSize(Math.max(24, Math.min(68, Math.round(v))))
   const change = (field, value) => {
-    // Only large inputs can exceed the runner's UTF-8 byte limit.
+    // Only large inputs can exceed the pretest UTF-8 byte limit.
     if (value.length > maxBytes || (value.length * 3 > maxBytes && new TextEncoder().encode(value).length > maxBytes)) {
       dispatch({ type: 'CC_RESULT', payload: { message: '每栏不超过 1 MiB，本次修改未应用。', rows: [] } })
       return
@@ -33,14 +34,14 @@ export function Pretest() {
   }, [visible])
   const row = rows?.[0]
   const verdict = useMemo(() => {
-    if (isRunning) return '正在运行…'
+    if (isRunning) return message || '正在等待 Hydro…'
     if (outdated) return '代码或语言已修改，请重新运行'
-    if (!row) return message ? '运行未完成' : ''
+    if (!row) return message ? '自测未完成' : ''
     if (row.input !== input) return '输入已修改，请重新运行'
-    return (row.reason || compare(row.out, expected || undefined)) + ' · ' + row.ms + ' ms'
+    return (row.reason || compare(row.out, expected || undefined)) + ' · ' + row.ms + ' ms' + (row.memory ? ' · ' + row.memory + ' KiB' : '')
   }, [isRunning, row, input, expected, message, outdated])
   const diagnostic = useMemo(() => [message, row?.err].filter(Boolean).join('\n'), [message, row])
-  if (!visible) return null
+  if (!visible || (!supported && !isRunning)) return null
   const control = (key) => document.querySelector('[data-global-hotkey="' + key + '"]')?.click()
   const btn = (text, onClick, props) => h('button', { type: 'button', onClick, ...props }, text)
   const mismatch = diagnostic?.match(/:(\d+)(?::\d+)?:\s*(?:fatal |error|warning)|\bline (\d+)\b/i)
@@ -56,7 +57,7 @@ export function Pretest() {
     h('span', null, name),
     h(DataInput, { title: placeholder, value: key === 'input' ? input : expected, onChange: v => change(key, v) }),
   )
-  return h('section', { className: 'cc-pretest', ref: pane, 'aria-label': '本机自测', style: { flexBasis: size + '%' } },
+  return h('section', { className: 'cc-pretest', ref: pane, 'aria-label': 'Hydro 自测', style: { flexBasis: size + '%' } },
     h('div', {
       className: 'cc-grip', role: 'separator', tabIndex: 0, 'aria-label': '调整自测高度',
       'aria-orientation': 'horizontal', 'aria-valuenow': size, 'aria-valuemin': 24, 'aria-valuemax': 68,
@@ -74,12 +75,12 @@ export function Pretest() {
     }),
     h(Panel, {
       title: h('div', { className: 'cc-testbar' },
-        h('strong', null, '本机自测'),
+        h('strong', null, 'Hydro 自测'),
         h('span', { className: 'cc-verdict', role: 'status', title: verdict }, verdict),
         isRunning
-          ? btn('停止', () => post('stop-test'))
+          ? btn('停止等待', () => post('stop-test'))
           : btn('运行', () => control('f9'), { className: 'cc-run' }),
-        btn('收起', () => control('alt+p'), { 'aria-label': '收起自测' }),
+        supported && btn('收起', () => control('alt+p'), { 'aria-label': '收起自测' }),
       ),
     }, h('div', { className: 'cc-io' },
       field('input', '输入', '输入测试数据'),
@@ -89,8 +90,8 @@ export function Pretest() {
         h('div', { className: 'cc-output', role: 'group', 'aria-label': '程序输出', tabIndex: 0 },
           row && h('pre', { className: 'cc-stdout' }, row.out || '（无输出）'),
           line > 0 && btn('跳到第 ' + line + ' 行', jump),
-          diagnostic && h('pre', { className: isRunning ? 'cc-summary' : 'cc-stderr' }, diagnostic),
-          !row && !message && h('small', null, '仅在本机运行，请只测试自己信任的代码。'),
+          !isRunning && diagnostic && h('pre', { className: 'cc-stderr' }, diagnostic),
+          !row && !message && h('small', null, '代码和输入发往 Hydro 自测，不计入比赛成绩。标准输出仅在本机对比。'),
         ),
       ),
     )),

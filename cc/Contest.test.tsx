@@ -2,7 +2,8 @@ import { test, expect } from 'nsh/test'
 import { permittedPaths } from './src/internal'
 import { menu } from './src/navigation'
 import { compare } from './src/compare'
-import { createContest, duration, statement, type Request } from './src/model'
+import { createContest, duration, type Request } from './src/model'
+import { practice } from './src/practice'
 import { updates } from './src/updates'
 
 test('every CC launch asks the native verifier and never treats a failed check as current', async () => {
@@ -13,9 +14,9 @@ test('every CC launch asks the native verifier and never treats a failed check a
     expect(JSON.parse(arg).address).toBe(address)
     attempts++
     if (attempts === 1) return JSON.stringify({ error: 'offline' })
-    return JSON.stringify({ current: true, channel: 'preview', latest: '0.6.0-rc.3', source: 'contest' })
+    return JSON.stringify({ current: true, channel: 'preview', latest: '0.6.0-rc.4', source: 'contest' })
   })
-  u.setInstalledVersion('0.6.0-rc.3')
+  u.setInstalledVersion('0.6.0-rc.4')
   const blocked = await u.run('startup', undefined, address)
   expect(!!blocked.error).toBe(true)
   const retry = await u.run('check', undefined, address)
@@ -118,7 +119,6 @@ test('uncertain delivery keeps the exact pasted text and nonce, and can be verif
   expect(s.unsubmitted().length).toBe(0)
   expect(s.last()).toBe('')
   expect(duration(-100)).toBe('00:00:00')
-  expect(statement('{"zh":"题面","en":"English"}')).toBe('题面')
 })
 
 test('handover forgets both code and remote material on the replaced workstation', async () => {
@@ -206,7 +206,7 @@ test('custom output comparison skips omitted expectations and reports the first 
   expect(compare('anything')).toBe('运行完成')
 })
 
-test('local testing sends just the typed case, including empty stdin, even with Hydro samples', async () => {
+test('Hydro pretest sends just the typed case, including empty stdin, even with Hydro samples', async () => {
   const calls: string[] = []
   const s = createContest(async (action, arg) => {
     if (action === 'enter') return '{"stage":"running","problems":["A"],"editor":"internal"}'
@@ -215,10 +215,19 @@ test('local testing sends just the typed case, including empty stdin, even with 
         label: 'A', title: 'sum', content: '```input1\n2 3\n```\n```output1\n5\n```',
         languages: [{ key: 'cc', ext: 'cpp', display: 'C++' }],
       })
-    if (action === 'run') {
-      calls.push(JSON.stringify(JSON.parse(arg).inputs))
-      return JSON.stringify({ rows: [{ out: '42\n', err: '', reason: '', ms: 7 }] })
+    if (action === 'pretest') {
+      const data = JSON.parse(arg)
+      calls.push(JSON.stringify([data.input]))
+      expect(data.lang).toBe('cc')
+      expect(data.problem).toBe('A')
+      expect(data.origin).toBe('internal')
+      return JSON.stringify({ rid: 'b'.repeat(24) })
     }
+    if (action === 'pretestResult') {
+      expect(JSON.parse(arg).rid).toBe('b'.repeat(24))
+      return JSON.stringify({ pending: false, code: 'AC', out: '42\n', ms: 7 })
+    }
+    if (action === 'submit' || action === 'run') calls.push(action)
     return '{}'
   })
   s.exam.set({ stage: 'confirm' })
@@ -233,6 +242,46 @@ test('local testing sends just the typed case, including empty stdin, even with 
   await s.execute('')
   expect(s.lab.outdated()).toBe(false)
   expect(calls.join(' ')).toBe('["17 25"] [""]')
+})
+
+test('abandoning a pretest never allows an old reply to replace a newer result', async () => {
+  let resolveFirst!: (data: string) => void
+  const first = new Promise<string>(resolve => { resolveFirst = resolve })
+  let starts = 0
+  const lab = practice(async (action, data) => {
+    if (action === 'pretest') {
+      starts++
+      return JSON.stringify({ rid: (starts === 1 ? 'a' : 'b').repeat(24) })
+    }
+    if (action !== 'pretestResult') throw Error('unexpected ' + action)
+    if (JSON.parse(data).rid === 'a'.repeat(24)) return first
+    return JSON.stringify({ pending: false, code: 'AC', out: 'second\n', ms: 4 })
+  })
+  const older = lab.start('A', 'first', 'cc', '1', () => {})
+  await Promise.resolve()
+  await Promise.resolve()
+  lab.stop()
+  expect(lab.running()).toBe(false)
+  await lab.start('B', 'second', 'py', '2', () => {})
+  resolveFirst(JSON.stringify({ pending: false, code: 'AC', out: 'late\n' }))
+  await older
+  expect(lab.output()[0].out).toBe('second\n')
+  expect(starts).toBe(2)
+  lab.clear()
+  expect(lab.output().length).toBe(0)
+})
+
+test('an unavailable Hydro pretest never falls back to running or submitting the code', async () => {
+  const calls: string[] = []
+  const lab = practice(async action => {
+    calls.push(action)
+    return JSON.stringify({ error: '评测服务不可用' })
+  })
+  await lab.start('A', 'int main(){}', 'cc', '', () => {})
+  expect(calls.join(' ')).toBe('pretest')
+  expect(lab.message()).toBe('评测服务不可用')
+  expect(lab.running()).toBe(false)
+  expect(lab.output().length).toBe(0)
 })
 
 test('only Hydro submissions survive leaving, with direct submission and no disk operations', async () => {

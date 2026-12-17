@@ -39,7 +39,7 @@ function includeNotices(folder) {
   const files = [
     'HCB CC — embedded web components',
     'https://github.com/Albert-Li-Sz/HCB',
-    'Hydro Scratchpad editor and toolbar: https://github.com/hydro-dev/Hydro/tree/master/packages/ui-default',
+    'Hydro statement theme, highlighter, Scratchpad editor and toolbar: https://github.com/hydro-dev/Hydro/tree/master/packages/ui-default',
     'CC integrates them with a session-only store, a local editor loader and contest-scoped actions.',
   ]
   for (const folder of [...packages].sort()) {

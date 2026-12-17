@@ -83,7 +83,10 @@ export function attach() {
     if (e.source !== parent || !e.data) return
     if (typeof e.data.term === 'string') return find(e.data.term.slice(0, 100), e.data.step)
     if (typeof e.data.size !== 'number') return
-    document.documentElement.style.setProperty('--reading-size', e.data.size + 'px')
+    // Preserve Hydro's responsive base size. One click must always change it by a pixel.
+    const offset = e.data.size - 15
+    if (!offset) document.documentElement.style.removeProperty('--reading-size')
+    else document.documentElement.style.setProperty('--reading-size', 'calc(1em + ' + offset + 'px)')
     if (typeof e.data.y === 'number') window.scrollTo(0, e.data.y)
   })
   let scheduled = false

@@ -45,6 +45,53 @@ test('an old pairing can scan local queues but never trial print for another con
   expect(s.localStation()).toBe(true)
 })
 
+test('an intake confirmation cannot resume a stale station, revoked role, scan failure or host hold', async () => {
+  let starts = 0
+  let station = { id: 'here', paused: false }
+  const device = { name: 'A4', status: 'idle', enabled: true, receipt: false, mode: '', width: 0, queue: 0, virtual: false }
+  const v = { ...blank(), connected: true, stationId: 'here', online: true, enabled: true, devices: [device] }
+  const s = createStore(async action => {
+    if (action === 'resume') starts++
+    return JSON.stringify({ View: { ...v, paused: action !== 'resume' } })
+  }, undefined, async () => JSON.stringify({ data: { station } }))
+  s.d.contest.set({ id: 'final', title: '决赛', count: 1, beginAt: '', endAt: '', jobs: ['documents'] })
+  s.area.set('documents')
+  s.d.data.set({ station, activeRoles: ['documents'] })
+  await s.send('snapshot')
+  expect(s.canResume()).toBe(true)
+  s.toggleIntake()
+  expect(s.modal()).toBe('resume')
+  expect(s.target()).toBe('here')
+  expect(starts).toBe(0)
+  s.open('')
+  for (const patch of [{ revoked: true }, { online: false }, { scanError: 'CUPS' }, { devices: [] },
+    { devices: [{ ...device, enabled: false }] }, { stationId: 'wrong' }]) {
+    s.view.set({ ...v, ...patch })
+    expect(s.canResume()).toBe(false)
+    expect(await s.send('resume')).toBe(false)
+  }
+  s.view.set(v)
+  s.d.data.set({ station, activeRoles: [] })
+  expect(await s.send('resume')).toBe(false)
+  s.d.data.set({ station, activeRoles: ['receipts'] })
+  expect(s.canResume()).toBe(false)
+  expect(await s.send('resume')).toBe(false)
+  s.d.data.set({ station, activeRoles: ['documents'] })
+  s.d.profile.set({ jobs: ['watch'] })
+  expect(await s.send('resume')).toBe(false)
+  s.d.profile.set({ jobs: ['documents'] })
+  expect(await s.send('resume', 'another')).toBe(false)
+  station = { id: 'here', paused: true }
+  expect(await s.send('resume')).toBe(false)
+  s.area.set('home')
+  station = { id: 'other', paused: false }
+  expect(await s.send('resume')).toBe(false)
+  expect(starts).toBe(0)
+  station = { id: 'here', paused: false }
+  expect(await s.send('resume', 'here')).toBe(true)
+  expect(starts).toBe(1)
+})
+
 test('a small workstation can copy a pending code and check its status without signing in', async () => {
   const app = await open('./AuthHarness.tsx', { width: 820, height: 620 })
   await app.waitFor('id:copy-auth-code')
@@ -386,6 +433,65 @@ for (const [width, height] of [
   [1200, 790],
   [820, 620],
 ]) {
+  test('paused local intake is actionable across the contest workspace ' + width, async () => {
+    const app = await open('./EventHarness.tsx', { width, height })
+    const click = async (id: string) => {
+      await app.waitFor('id:' + id)
+      await app.press('id:' + id)
+    }
+    await click('event-' + 'a'.repeat(24))
+    await click('nav-onsite')
+    await click('station-connect')
+    await app.waitFor('id:toggle')
+    await click('page-documents')
+    await app.waitFor('id:take-paper1')
+    await app.waitFor('请先开始接单')
+    expect(app.shows('本场未开启气球配送，对应任务暂停分发。')).toBe(false)
+    expect(app.shows('id:station-control')).toBe(false)
+    await click('toggle')
+    await click('cancel')
+    await app.waitFor('请先开始接单')
+    await click('print-status')
+    await click('confirm')
+    await app.waitFor('暂停接单')
+    await click('take-paper1')
+    await click('do-action')
+    await app.waitFor('已接管')
+    await click('page-receipts')
+    await app.waitFor('id:station-control')
+    expect(app.shows('id:take-paper2')).toBe(false)
+    await click('toggle')
+    await click('nav-jobs')
+    await app.waitFor('请先开始接单')
+    await click('toggle')
+    await click('cancel')
+    await click('manage-printers')
+    await app.waitFor('id:scan')
+    await click('purpose-Thermal')
+    await click('local-receipt-58-Thermal')
+    await app.waitFor('就绪  ·  队列 0  ·  气球小票  ·  58 mm  ·  DRIVER')
+    await click('local-disable-Thermal')
+    await app.waitFor('就绪  ·  队列 0')
+    await click('purpose-Thermal')
+    await click('host-pause')
+    await click('do-action')
+    await app.waitFor('id:resume-host')
+    await click('page-documents')
+    await app.waitFor('id:take-paper2')
+    expect(app.shows('id:toggle')).toBe(true)
+    await click('resume-host')
+    await click('cancel-action')
+    await click('resume-host')
+    await click('do-action')
+    await app.waitFor('请先开始接单')
+    await click('toggle')
+    await click('cancel')
+    await click('nav-home')
+    await click('page-equipment')
+    await app.waitFor('id:toggle')
+    await click('nav-services')
+    await app.waitFor('id:toggle')
+  }, 30000)
   test(
     'pair, demo, filters, trial ticket, settings and safe exit ' + width,
     async () => {
@@ -766,6 +872,7 @@ test('restricted contest hides all unrelated panels and blocks shortcuts', async
   await app.waitFor('id:monitor-play')
   expect(app.shows('id:nav-ranking')).toBe(false)
   expect(app.shows('id:nav-broadcast')).toBe(false)
+  expect(app.shows('id:print-status')).toBe(false)
   expect(app.shows('id:page-replay')).toBe(false)
   await app.press('id:commands')
   expect(app.shows('id:cmd-打印机')).toBe(false)

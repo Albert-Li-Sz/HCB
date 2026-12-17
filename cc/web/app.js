@@ -299,7 +299,6 @@ function sharing(p) {
   )
 }
 function practicePanel() {
-  const busy = lab.running()
   const setup =
     line(
       choices(
@@ -315,37 +314,14 @@ function practicePanel() {
     ) +
     '<label for="sample">两数之和</label><textarea id="sample" class="mono" spellcheck="false">' +
     x(lab.sample()) +
-    '</textarea>' +
-    para('运行全部样例只使用本机。')
+    '</textarea>'
+  const warmup = ['confirm', 'waiting'].includes(s.stage()) && s.exam().warmup
   return two(
-    title('赛前自测') +
-      para('程序以当前用户权限在本机试运行。编译目录在运行结束后清理，请只运行自己信任的代码。') +
-      line(
-        back(),
-        primary('run-all', '运行全部样例', busy),
-        busy ? button('stop', '停止') : '',
-      ) +
-      item(setup),
-    '<div id="checks">' + diagnostic.html() + '</div>' +
-      title('运行结果') +
-      (lab.message() ? pre(lab.message()) : para('运行后在这里核对输出。')) +
-      lab
-        .output()
-        .map((r, i) =>
-          item(
-            i +
-              1 +
-              ' · ' +
-              x(r.match) +
-              ' · ' +
-              r.ms +
-              ' ms' +
-              pre(r.out) +
-              (r.err ? pre(r.err) : '') +
-              (r.expected != null ? '预期输出' + pre(r.expected) : ''),
-          ),
-        )
-        .join(''),
+    title('赛前自测') + line(back()) +
+      (warmup
+        ? para('检查环境后可把下方代码发到 Hydro 的独立自测题，不计入比赛。') + item(setup)
+        : para('可检查本机环境。连接比赛且主办方配置了公开自测题后，可在开赛前进行 Hydro 自测。')),
+    '<div id="checks">' + diagnostic.html() + '</div>',
   )
 }
 function messages() {
@@ -874,7 +850,7 @@ async function admission(task) {
   }
 }
 async function go(a, b = '') {
-  if (!a || (s.busy() && a !== 'stop')) return
+  if (!a || s.busy()) return
   if (s.revoked() && !['dismiss', 'leave', 'quit', 'stay', 'back'].includes(a)) return
   const can = s.exam().can || {}
   if (s.page() === 'exit' && !['stay', 'quit', 'dismiss', 'wait-upload'].includes(a)) return
@@ -1075,6 +1051,17 @@ async function go(a, b = '') {
       s.notice.set('已复制代码')
       info()
       return
+    } else if ((a === 'sample-input' || a === 'sample-copied') && running() && route === 'question') {
+      if (a === 'sample-input') {
+        if (s.question()?.languages.find(l => l.key === s.draft().lang)?.pretest === false)
+          return issue('Hydro 不支持当前题目或语言自测。')
+        if (new TextEncoder().encode(b).byteLength > 1 << 20) return issue('样例超过 1 MiB，请缩小自测输入。')
+        if (s.focus() === 'read') focusPane('split')
+        sidebar.fillInput(b)
+        s.notice.set('已将样例填入自测输入，按 ' + prefs.run.toUpperCase() + ' 运行。')
+      } else s.notice.set('内容已复制到剪贴板！')
+      info()
+      return
     } else if (a === 'font') {
       s.zoom.set(Math.min(26, Math.max(12, s.zoom() + Number(b))))
       hydro.resize()
@@ -1181,8 +1168,8 @@ async function go(a, b = '') {
     } else if (a === 'main-stop') await s.stopShare()
     else if (a === 'pretest') {
       if (!running() || s.atDeadline() || s.page() !== 'work' || route !== 'question' || !$('submission')) return
-      if (lab.running()) return issue('请先等待 ' + lab.target() + ' 的自测结束，或切回该题停止运行。')
-      const task = s.execute(b)
+      if (lab.running()) return issue('请先等待 ' + lab.target() + ' 的自测结束，或切回该题停止等待。')
+      const task = s.execute(b, sidebar.updateTest)
       sidebar.updateTest()
       await task
       sidebar.updateTest()
@@ -1198,15 +1185,7 @@ async function go(a, b = '') {
       lab.sample.set(sampleCode[b])
     } else if (['trial-submit', 'trial-print', 'trial-result', 'diagnose'].includes(a))
       return diagnostic.run(a)
-    else if (a === 'stop') {
-      lab.stop()
-      return
-    } else if (a === 'run-all' && s.page() === 'practice' && !lab.running()) {
-      const task = lab.start('赛前自测', lab.sample(), lab.picked(), lab.cases)
-      render()
-      await task
-      if (s.page() !== 'practice') return
-    } else return
+    else return
     if (['pdf', 'pdf-hit', 'native', 'next', 'prev'].includes(a) && $('readPane')) {
       refreshReader()
       info()

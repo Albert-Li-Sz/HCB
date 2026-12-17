@@ -10,6 +10,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     if (!ctx.server.renderers['ui-default']) {
         const ui = require('node:path').dirname(require.resolve('@hydrooj/ui-default/package.json'));
         global.addons['@hydrooj/ui-default'] = ui;
+        await require('hydrooj/src/entry/common').locale({ '@hydrooj/ui-default': ui }, []);
         const { TemplateService } = require('@hydrooj/ui-default/backendlib/template');
         const service = new TemplateService(ctx);
         await service[require('hydrooj').Service.init]();
@@ -32,7 +33,16 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     };
     const first = await account(801), other = await account(802), teammate = await account(803);
     const pid = 77001;
-    await ProblemModel.addWithId(domain, pid, 'P77001', '求和', '## 求和\n输入两个整数', 82);
+    await ProblemModel.addWithId(domain, pid, 'P77001', '求和', [
+        '## 求和', '输入两个整数 $A_i$、$B_i$，输出它们的和。', '',
+        '```input1', '2 3', '```', '```output1', '5', '```', '',
+        '```input2', '6 7', '```', '```output2', '13', '```',
+        '', '![示意图](file://diagram%20a.png)',
+    ].join('\n'), 82);
+    const diagram = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    await ProblemModel.addAdditionalFile(domain, pid, 'diagram a.png', Buffer.from(diagram, 'base64'), 82);
+    await ProblemModel.addTestdata(domain, pid, '1.in', Buffer.from('2 3\n'), 82);
+    await ProblemModel.addTestdata(domain, pid, '1.out', Buffer.from('5\n'), 82);
     await ProblemModel.edit(domain, pid, { config: 'time: 1s\nmemory: 256m\nlangs: [cc]\n', hidden: true });
     const create = async (starts, team = false) => {
         const id = await ContestModel.add(domain, 'HCB CC', '', 82, 'acm', new Date(starts), new Date(Date.now() + 3600000), [pid]);
@@ -72,7 +82,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const control = (p, mode, revision = 0, auth = browser, status = 200) => request(p + '/control', auth,
         { operation: 'participation', payload: JSON.stringify({ mode, editor: 'both', revision }) }, status);
     async function pair(p, user) {
-        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0-rc.3', protocol: 2, build: '5.000000000abc' });
+        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0-rc.4', protocol: 2, build: '6.000000000abc' });
         assert.equal(protocol, 2);
         const auth = { 'X-HCB-CC': proof };
         assert.equal((await request(p + '/cc/status', auth, {})).stage, 'pending');
@@ -88,10 +98,10 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await control(path, 'cc', 0, first, 403);
     await control(path, 'cc');
     await request(path + '/cc/connect', {}, { client: '0.2.0' }, 403);
-    await request(path + '/cc/connect', {}, { client: '0.6.0-rc.3', protocol: 1, build: '5.000000000abc' }, 403);
-    await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '5.000000000abc' }, 403);
-    for (const client of ['0.5.0', '0.6.0-rc.1', '0.6.0-rc.2', '1.0.0-rc.2']) {
-        const compatible = await request(path + '/cc/connect', {}, { client, protocol: 2, build: '5.000000000abc', manual: true });
+    await request(path + '/cc/connect', {}, { client: '0.6.0-rc.4', protocol: 1, build: '6.000000000abc' }, 403);
+    await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '6.000000000abc' }, 403);
+    for (const client of ['0.5.0', '0.6.0-rc.1', '0.6.0-rc.2', '0.6.0-rc.3', '1.0.0-rc.2']) {
+        const compatible = await request(path + '/cc/connect', {}, { client, protocol: 2, build: '6.000000000abc', manual: true });
         assert.equal(compatible.protocol, 2);
         await request(path + '/cc/exit', { 'X-HCB-CC': compatible.proof }, {});
     }
@@ -124,6 +134,12 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await action('page', { view: 'problem', problem: 'B' }, 400);
     await action('page', { view: 'detail' }, 403, first);
     const problem = await action('problem', { problem: 'A' });
+    const statementPage = await action('page', { view: 'problem', problem: 'A' });
+    assert.match(statementPage.html, /data-fragment-id="problem-description"/);
+    assert.match(statementPage.html, /<img [^>]*src="\.\/77001\/file\/diagram%20a\.png\?tid=/);
+    for (const fence of ['input1', 'output1', 'input2', 'output2']) {
+        assert.ok(statementPage.html.includes('language-' + fence), statementPage.html.slice(0, 2048));
+    }
     const listPage = await action('page', { view: 'problems' });
     assert.equal(listPage.domainId, domain);
     assert.deepEqual(listPage.problems, [pid]);
@@ -132,6 +148,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.match(listPage.html, /\/p\/77001\/submit\?tid=/);
     assert.equal(problem.title, '求和');
     assert.match(problem.content, /输入两个整数/);
+    assert.deepEqual(problem.pictures, [{ name: 'diagram a.png', src: 'data:image/png;base64,' + diagram }]);
     const state = await action('status', {});
     assert.equal('workspace' in state, false);
     assert.ok(state.can.desk && state.can.print);
@@ -153,7 +170,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.match(printer.html, /printKioskContainer/);
     if (process.env.CC_REVIEW_DIR) {
         await require('node:fs/promises').writeFile(require('node:path').join(process.env.CC_REVIEW_DIR, 'services.json'),
-            JSON.stringify({ form, inbox, printer, items: my.items, listPage }), { mode: 0o600 });
+            JSON.stringify({ form, inbox, printer, items: my.items, listPage, statementPage, pictures: problem.pictures }), { mode: 0o600 });
     }
     assert.equal(my.items[0].topic, '设备求助');
     const { ObjectId } = require('hydrooj');
@@ -175,6 +192,34 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         await request(path + '/cc-board', {}, { ticket }, 403);
     } else await action('board', {}, 403);
     const code = { nonce: randomBytes(16).toString('hex'), problem: 'A', lang: 'cc', code: 'int main() {}', origin: 'internal' };
+    const custom = { problem: 'A', lang: 'cc', origin: 'internal', code: code.code, input: '17 25\n' };
+    const { JudgeResultCallbackContext } = require('hydrooj/src/handler/judge');
+    await action('pretest', { ...custom, problem: 'B' }, 400);
+    await action('pretest', { ...custom, input: ['1', '2'] }, 400);
+    await action('pretest', { ...custom, lang: 'java' }, 403);
+    await action('pretest', { ...custom, file: 'a.cpp' }, 403);
+    const test = await action('pretest', custom);
+    const lookup = { problem: 'A', rid: test.rid };
+    const raw = await ctx.db.collection('record').findOne({ _id: new ObjectId(test.rid) });
+    assert.equal(String(raw.contest), String(require('hydrooj').RecordModel.RECORD_PRETEST));
+    assert.equal(raw.uid, 801);
+    assert.equal(raw.pid, pid);
+    assert.deepEqual(raw.input, [custom.input]);
+    const queued = await ctx.db.collection('task').findOne({ domainId: domain, rid: raw._id });
+    assert.equal(queued?.meta?.type, 'pretest');
+    assert.equal(queued.code, custom.code);
+    assert.deepEqual(queued.input, [custom.input]);
+    assert.equal((await action('pretestResult', lookup)).pending, true);
+    await JudgeResultCallbackContext.end(domain, raw._id, { status: 1, time: 7, memory: 2048, score: 100,
+        case: { id: 1, status: 1, message: ' 42\n' } });
+    const judged = await action('pretestResult', lookup);
+    assert.equal(judged.code, 'AC');
+    assert.equal(judged.out, ' 42\n');
+    assert.equal(judged.ms, 7);
+    assert.equal(JSON.stringify(judged).includes(custom.code), false);
+    assert.equal((await action('history', {})).records.length, 0);
+    assert.equal((await ProblemModel.get(domain, pid)).nSubmit || 0, 0);
+    assert.equal(await ctx.db.collection('record').countDocuments({ contest: contestId }), 0);
     assert.deepEqual(problem.languages.map(v => v.key), ['cc']);
     for (const origin of ['arbitrary', 'file']) await action('submit', { ...code, origin }, 403);
     await action('submit', { ...code, filename: 'test.cpp' }, 403);
@@ -184,6 +229,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await action('page', { view: 'record', rid: 'invalid' }, 400);
     const { rid } = await action('submit', code);
     assert.ok(rid);
+    await action('pretestResult', { problem: 'A', rid }, 403);
     assert.equal((await action('submit', code)).rid, rid);
     assert.equal((await action('submit', { ...code, origin: 'paste' })).rid, rid);
     await action('submit', { ...code, code: 'changed' }, 409);
@@ -210,6 +256,14 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request('/record/' + rid, first, undefined, 403);
     const b = await pair(path, other);
     await b.confirm();
+    const secondTest = await action('pretest', { ...custom, input: '' }, 200, b.auth);
+    await action('pretestResult', lookup, 403, b.auth);
+    await JudgeResultCallbackContext.end(domain, new ObjectId(secondTest.rid),
+        { status: 7, compilerText: 'main.cpp:4: error: missing token' });
+    const failed = await action('pretestResult', { problem: 'A', rid: secondTest.rid }, 200, b.auth);
+    assert.equal(failed.code, 'CE');
+    assert.match(failed.diagnostic, /missing token/);
+    await action('pretestResult', { problem: 'A', rid: secondTest.rid }, 403);
     assert.equal((await action('messages', {}, 200, b.auth)).items.length, 1);
     const others = await action('page', { view: 'messages', inbox: true }, 200, b.auth);
     assert.doesNotMatch(others.html, /鼠标故障|私下提问/);
@@ -278,7 +332,6 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.match(trial.rid,/^[a-f0-9]{24}$/);
     assert.equal((await probe('trialResult')).pending, true);
     // Exercise the result callback separately from a real external judger.
-    const { JudgeResultCallbackContext } = require('hydrooj/src/handler/judge');
     await JudgeResultCallbackContext.end(domain, new (require('hydrooj').ObjectId)(trial.rid),
         { status: 1, score: 100, time: 10, memory: 1024 });
     const tested = await probe('trialResult');
@@ -289,8 +342,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const reviewPath = future + '/presence/data';
     const report = (await request(reviewPath, staff)).reports.find(r => r.uid===801);
     assert.equal(report.check.replies, 3);
-    assert.equal(report.client, '0.6.0-rc.3');
-    assert.equal(report.build, '5.000000000abc');
+    assert.equal(report.client, '0.6.0-rc.4');
+    assert.equal(report.build, '6.000000000abc');
     await probe('urgent', {}, 403);
     assert.match(report.status, /自测评测 · 通过/);
     assert.equal(report._id, undefined);
@@ -306,6 +359,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         await request(future + '/cc/page', wait.auth, { view, problem: 'A' }, 403);
     }
     await request(future + '/cc/problem', wait.auth, { problem: 'A' }, 403);
+    await request(future + '/cc/pretest', wait.auth, custom, 403);
     await request(future + '/cc/source', wait.auth, { rid }, 403);
     await request(future + '/cc/history', wait.auth, {}, 403);
     await request(future + '/cc/board', wait.auth, {}, 403);

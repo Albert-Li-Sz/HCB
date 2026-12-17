@@ -36,14 +36,12 @@ function App() {
       menu: [
         { label: '打开 HCB Desktop', onSelect: show },
         { label: s.status(), disabled: true },
-        connected() && {
+        connected() && s.d.allowed('jobs') && {
           label: paused() ? '开始接单' : '暂停接单',
-          disabled: paused() && !s.canResume(),
+          disabled: s.toggleBlocked(),
           onSelect: () => {
-            if (s.view().paused) {
-              show()
-              s.ask('resume')
-            } else void s.send('pause')
+            if (s.view().paused) show()
+            s.toggleIntake()
           },
         },
         { type: 'separator' },

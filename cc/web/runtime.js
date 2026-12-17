@@ -24,7 +24,7 @@ export function request(action, arg = '{}') {
               calls.delete(id)
               reject(Error('操作超时，请重新核对'))
             },
-            action === 'update' ? 930000 : action === 'run' ? 120000 : 45000,
+            action === 'update' ? 930000 : 45000,
           )
     calls.set(id, (result) => {
       clearTimeout(timer)

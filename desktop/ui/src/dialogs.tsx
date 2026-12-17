@@ -54,8 +54,11 @@ function Palette(props: { s: Store }) {
       add('进入演练', Play, () => void s.send('demo'))
     } else if (s.d.allowed('jobs')) {
       add('查看待处理任务', History, () => s.go('jobs', 'pending'))
-      if (!s.view().paused) add('暂停接单', Pause, () => void s.send('pause'))
-      else if (s.canResume()) add('开始接单', Play, () => s.ask('resume'))
+      if (!s.view().paused) add('暂停接单', Pause, s.toggleIntake)
+      else add('开始接单', Play, () => {
+        if (s.intakeBlock()) s.go('devices')
+        else s.toggleIntake()
+      })
       if (s.view().demo) add('退出演练', Unplug, () => s.ask('disconnect'))
     }
     for (const group of nav)
@@ -201,11 +204,16 @@ function Explain(props: { s: Store }) {
       case 'background':
         return '隐藏窗口会保留当前登录和打印服务。需要返回时，从应用菜单重新打开 HCB Desktop。'
       case 'guide':
-        return '1. 连接 Hydro，选择本场比赛。\n2. 在打印机管理中接入本机并分配设备。\n3. 试打无误后开始接单。'
+        return '1. 连接 Hydro，选择本场比赛。\n2. 在打印机管理中接入本机并分配设备。\n3. 核对设备后，在打印页面顶部点击「开始接单」。'
       case 'sample':
         return '即将向 ' + s.target() + ' 发送一张真实测试页。请确认设备、纸张和打印方向。'
       case 'resume':
-        return '将从 ' + s.view().host + ' 领取任务并自动打印，请确认打印机和座位范围。'
+        return [
+          s.intakeBlock() || '确认后会自动领取符合条件的任务并实际打印，包括当前排队的任务。',
+          [s.view().host, s.d.contest()?.title, s.view().name].filter(Boolean).join(' · '),
+          s.view().prefixes.includes('*') ? '所有座位' : s.view().prefixes.join('、') || '未划分座区',
+          s.available().map(p => p.name + (p.receipt ? '（小票）' : '（文档）')).join('、'),
+        ].join('\n')
       case 'stop':
         return '本机将停止领取任务并退出程序。重新打开工作台即可启动服务，已保存的配对和打印记录会保留。'
       case 'disconnect':
@@ -240,9 +248,11 @@ function Explain(props: { s: Store }) {
         <Details s={s} />
       </If>
       <If when={s.modal() !== 'details'}>
-        <Text class="text-secondary-foreground" style={{ fontSize: 14, lineHeight: 24 }}>
-          {hint()}
-        </Text>
+        <Scroll style={{ maxHeight: 280 }}>
+          <Text class="text-secondary-foreground" style={{ fontSize: 14, lineHeight: 24 }}>
+            {hint()}
+          </Text>
+        </Scroll>
         <View style={{ ...row, justifyContent: 'flex-end' }}>
           <If when={s.modal() === 'background'}>
             <Btn label="停止后台并退出" id="linux-stop" danger press={() => s.ask('stop')} />
@@ -250,7 +260,8 @@ function Explain(props: { s: Store }) {
           <If when={s.modal() !== 'guide'}>
             <Btn label="取消" id="cancel" press={() => s.open('')} />
           </If>
-          <Btn label={s.modal() === 'guide' ? '知道了' : title()} id="confirm" primary press={confirm} />
+          <Btn label={s.modal() === 'guide' ? '知道了' : title()} id="confirm" primary
+            disabled={s.modal() === 'resume' && (s.toggleBlocked() || !s.view().paused)} press={confirm} />
         </View>
       </If>
     </View>

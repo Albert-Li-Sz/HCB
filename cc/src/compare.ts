@@ -1,4 +1,4 @@
-// Shared by the offline editor and the pre-contest compiler check. Scan each
+// Compare Hydro output to the optional expectation in memory. Scan each
 // line once, even for large runs of spaces in pasted data or program output.
 export function compare(actual: string, expected?: string) {
   if (expected === undefined) return '运行完成'

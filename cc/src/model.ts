@@ -73,7 +73,7 @@ type Exam = {
   end?: number
   now?: number
 }
-type Language = { key: string; display: string; ext: string }
+type Language = { key: string; display: string; ext: string; pretest?: boolean }
 type Problem = {
   label: string
   title: string
@@ -135,18 +135,6 @@ export function duration(ms: number) {
 export function time(ms: number) {
   const d = new Date(ms)
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':')
-}
-export function statement(content: string) {
-  try {
-    const all = JSON.parse(content)
-    if (all && typeof all === 'object') {
-      const first = all.zh || all['zh-CN'] || all.en || Object.values(all)[0]
-      if (typeof first === 'string') return first
-    }
-  } catch {
-    /* Most Hydro statements are already Markdown. */
-  }
-  return content
 }
 export function syntax(ext?: string) {
   const aliases: Record<string, string> = {
@@ -659,9 +647,9 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       notice.set('附件已下载到 ' + reply.path)
     })
   }
-  function execute(input: string) {
-    const version = (language()?.display || '').match(/(20|23)(?!\d)/)
-    return lab.start(label() + ' 题', draft().text, syntax(language()?.ext), [{ input }], version?.[1])
+  function execute(input: string, update: () => void = () => {}) {
+    if (revoked() || stage() !== 'running' || atDeadline() || !label()) return
+    return lab.start(label(), draft().text, draft().lang, input, update)
   }
   async function tick() {
     timeNow.set(Date.now())

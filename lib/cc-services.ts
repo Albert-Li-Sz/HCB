@@ -1,3 +1,4 @@
+import type { ProblemDoc, ProblemStatementDoc } from 'hydrooj/src/model/problem';
 import { ContestModel, Handler, PERM, StorageModel, type Tdoc, type Context, type ContestStatusDoc } from 'hydrooj';
 import type { ContestPrintHandler, ContestProblemListHandler } from 'hydrooj/src/handler/contest';
 import { enabled } from './contest-features';
@@ -150,4 +151,37 @@ export async function attachment(domain: string, pid: number, label: string, fil
         chunks.push(b);
     }
     return { name: f.name, problem: label, data: Buffer.concat(chunks).toString('base64') };
+}
+
+// Resolve the same language, attachments and PDF tabs for both the reader and Hydro's template.
+// The caller supplies the statements already obtained by the Hydro handler.
+export async function ccStatement(p: ProblemDoc, owner: ProblemDoc, label: string, statements: ProblemStatementDoc[],
+    language: unknown, preferred: string) {
+    const files = owner.additional_file || [];
+    const texts = statements.filter(s => s.content?.trim() || s.file);
+    const translations = [...new Set(texts.map(s => s.lang).filter(Boolean))];
+    const lang = translations.find(k => k === language) || (texts.find(s => s.lang === preferred) || texts.find(s => s.lang?.startsWith(preferred))
+        || texts[0])?.lang;
+    const selected = texts.filter(s => s.lang === lang);
+    const parts: string[] = [], books = new Set<string>();
+    const include = (name: string) => {
+        if (/\.pdf$/i.test(name) && files.some(f => f.name === name)) books.add(name);
+    };
+    const html = selected.some(s => /\.html?$/i.test(s.file || s.name)) || (!texts.length && !!p.html);
+    for (const s of selected) {
+        if (s.file && /\.pdf$/i.test(s.file)) include(s.file);
+        else if (s.file && /\.(md|txt|html?)$/i.test(s.file)) {
+            const data = await attachment(owner.domainId, owner.docId, label, files, s.file);
+            parts.push(Buffer.from(data.data, 'base64').toString('utf8'));
+        } else if (s.content) parts.push(s.content);
+    }
+    const content = (parts.join('\n\n') || (!texts.length ? p.content : '') || '').replace(
+        /@\[PDF\]\(file:\/\/([^)\n]+\.pdf)\)/gi, (original, f) => {
+            try { include(decodeURIComponent(f)); } catch { return original; }
+            return books.has(decodeURIComponent(f)) ? '' : original;
+        },
+    ).trim();
+    if (!content && !books.size && files.filter(f => /\.pdf$/i.test(f.name)).length === 1)
+        include(files.find(f => /\.pdf$/i.test(f.name))!.name);
+    return { content, html, translations, lang, books };
 }

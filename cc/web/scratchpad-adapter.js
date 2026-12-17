@@ -28,7 +28,7 @@ export const post = (type, value) => parent.postMessage({ type, value }, '*')
 export const getAvailableLangs = () => window.LANGS
 const words = {
   'Run Pretest': '运行',
-  'Pretest Your Code': '在本机运行当前输入',
+  'Pretest Your Code': '使用 Hydro 自测当前输入',
   'Submit Solution': '递交',
   'Submit Your Code': '直接递交',
   Exit: '退出',

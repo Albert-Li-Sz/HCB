@@ -43,7 +43,7 @@ function options(args) {
             if (arg === '--dir') result.target = path.resolve(value);
             if (arg === '--service') result.service = value;
             if (arg === '--version') {
-                if (!/^v?\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(value)) throw Error('请指定 HCB 版本，例如 v0.5.0 或 v0.6.0-rc.3');
+                if (!/^v?\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(value)) throw Error('请指定 HCB 版本，例如 v0.5.0 或 v0.6.0-rc.4');
                 result.version = 'tags/v' + value.replace(/^v/, '');
             }
         } else throw Error('未知参数 ' + arg);

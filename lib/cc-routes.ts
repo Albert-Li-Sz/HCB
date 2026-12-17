@@ -15,9 +15,9 @@ import { alphabeticId, describeLanguage, labelOf, parseSubmit, problemByLabel, s
 import { currentMachine, type applyVenue } from './venue-routes';
 import { autoAccount, emptyVenue, loginPolicy, venueKey } from './workstations';
 import { loginVenue } from './agent-session';
-import { ccPages, textLanguages } from './cc-pages';
+import { canPretest, ccPages, textLanguages } from './cc-pages';
 import { makeCCVersionSource } from './cc-version';
-import { attachment, ccServices } from './cc-services';
+import { attachment, ccServices, ccStatement } from './cc-services';
 import type { CCCamera } from './cc-camera';
 import pkg from '../package.json';
 
@@ -26,6 +26,7 @@ export interface Review { at: number; by: number; text: string; done: boolean }
 interface Grant {
     client?: string; build?: string; help?: number; gaps?: { from: number; to?: number; issue: string }[];
     ref?: string; check?: CheckResult; trial?: string; trialResult?: string; testPrint?: number; replacement?: number;
+    pretest?: { rid: string; pid: number };
     signal?: string; changed?: number; review?: Review;
     media?: string; gap?: { from: number; to?: number; issue: string };
     _id: string; domain: string; tid: string; ip: string; version: number; expires: Date;
@@ -457,34 +458,9 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     return;
                 }
                 const [languages, statements] = await Promise.all([this.prepareSubmit(t, problem.pid), ProblemModel.getStatements(p)]);
-                // Hydro 5 stores statements separately, including translated and referenced problems.
-                // Only send the authored text. Compiled HTML and storage metadata stay on the server.
-                const texts = statements.filter(s => s.content?.trim() || s.file);
-                const preferred = this.user.viewLang || 'zh';
-                const translations = [...new Set(texts.map(s => s.lang).filter(Boolean))];
-                const lang = translations.find(k => k === body.language) || (texts.find(s => s.lang === preferred) || texts.find(s => s.lang?.startsWith(preferred))
-                    || texts[0])?.lang;
-                const selected = texts.filter(s => s.lang === lang);
-                const parts: string[] = [], books = new Set<string>();
-                const include = (name: string) => {
-                    if (/\.pdf$/i.test(name) && files.some(f => f.name === name)) books.add(name);
-                };
-                const html = selected.some(s => /\.html?$/i.test(s.name));
-                for (const s of selected) {
-                    if (s.file && /\.pdf$/i.test(s.file)) include(s.file);
-                    else if (s.file && /\.(md|txt|html?)$/i.test(s.file)) {
-                        const data = await attachment(owner.domainId, owner.docId, problem.label, files, s.file);
-                        parts.push(Buffer.from(data.data, 'base64').toString('utf8'));
-                    } else if (s.content) parts.push(s.content);
-                }
-                const content = (parts.join('\n\n') || (!texts.length ? p.content : '') || '').replace(
-                    /@\[PDF\]\(file:\/\/([^)\n]+\.pdf)\)/gi, (original, f) => {
-                        try { include(decodeURIComponent(f)); } catch { return original; }
-                        return books.has(decodeURIComponent(f)) ? '' : original;
-                    },
-                ).trim();
-                if (!content && !books.size && files.filter(f => /\.pdf$/i.test(f.name)).length === 1)
-                    include(files.find(f => /\.pdf$/i.test(f.name))!.name);
+                const { content, html, translations, lang, books } = await ccStatement(
+                    p, owner, problem.label, statements, body.language, this.user.viewLang || 'zh',
+                );
                 // Only embed local image attachments, never fetch external statement URLs from a contestant's machine.
                 const pictures: { name: string; src: string }[] = [];
                 let remaining = 3 << 20;
@@ -501,11 +477,33 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 this.response.body = { ...problem, title: p.title, translations, language: lang, html, pictures, books: [...books],
                     files: files.map(({ name, size }) => ({ name, size })),
                     content: content || (books.size ? '' : '这道题暂时没有可显示的题面，请联系裁判核对附件。'),
-                    languages: languages.map(k => describeLanguage(k, SettingModel.langs[k])) };
+                    languages: languages.map(k => ({
+                        ...describeLanguage(k, SettingModel.langs[k]),
+                        ...(!canPretest(this as unknown as ProblemSubmitHandler, k) ? { pretest: false } : {}),
+                    })) };
                 return;
             }
-            if (action !== 'submit') throw new SubmitError('没有此操作', 404);
-            await this.sendCode(t, team, _id, grant.machine!, problem.pid);
+            if (action === 'pretestResult') {
+                const test = grant.pretest;
+                if (!test || test.rid !== body.rid || test.pid !== problem.pid) return reject('请查询本机本题最近一次自测');
+                // A Hydro pretest has a sentinel contest id. Never look up a regular submission by rid here.
+                const row = await RecordModel.coll.findOne({
+                    _id: new ObjectId(test.rid), uid: grant.uid, pid: test.pid, domainId: domain, contest: RecordModel.RECORD_PRETEST,
+                }, { projection: { status: 1, time: 1, memory: 1, compilerTexts: 1, judgeTexts: 1, 'testCases.message': 1 } });
+                if (!row) throw new SubmitError('自测记录已不可用，请重新自测', 404);
+                const status = statusOf(row.status, true);
+                // ui-default's scratchpad reads stdout from the first pretest case.
+                const output = row.testCases?.[0]?.message;
+                this.response.body = status.pending ? status : {
+                    ...status, ms: row.time, memory: row.memory,
+                    out: typeof output === 'string' ? output : '',
+                    diagnostic: [...(row.compilerTexts || []), ...(row.judgeTexts || [])]
+                        .filter(text => typeof text === 'string').join('\n').slice(0, 65536),
+                };
+                return;
+            }
+            if (action !== 'submit' && action !== 'pretest') throw new SubmitError('没有此操作', 404);
+            await this.sendCode(t, team, _id, grant.machine!, problem.pid, action === 'pretest');
         }
 
         async finish(t: Tdoc) {
@@ -569,15 +567,13 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             return textLanguages(h);
         }
 
-        async sendCode(t: Tdoc, team: number, device: string, revision: number, pid: number) {
+        async sendCode(t: Tdoc, team: number, device: string, revision: number, pid: number, pretest: boolean) {
             this.checkPerm(PERM.PERM_SUBMIT_PROBLEM);
             const body = this.request.body;
             if (!['internal', 'paste'].includes(body.origin) || 'filename' in body || 'file' in body || 'files' in body)
                 return reject('交题仅支持在线编写或粘贴的代码，不能上传文件');
             const input = parseSubmit(body, SystemModel.get('limit.codelength') || 128 * 1024);
             const domain = t.domainId, tid = String(t.docId);
-            const _id = submissionKey(domain, tid, team, body.nonce, this.user._id);
-            const digest = desktopId(JSON.stringify([pid, input.lang, input.code]));
             const h = this as unknown as ProblemSubmitHandler;
             if (!(await this.prepareSubmit(t, pid)).includes(input.lang)) return reject('请重新选择 Hydro 允许的语言');
             if ((h.team ?? this.user._id) !== team || !h.tsdoc?.attend || (typeof h.pdoc.config === 'object' &&
@@ -587,6 +583,22 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (current?.device !== device || current.revision !== revision) return reject();
             if (entryStage(t.beginAt, t.endAt, h.tsdoc, t.duration).stage !== 'running')
                 return reject('已截止，请核对提交记录');
+            if (pretest) {
+                if (typeof body.input !== 'string' || Buffer.byteLength(body.input) > 1 << 20)
+                    throw new SubmitError('自测仅支持一组不超过 1 MiB 的文本输入');
+                if (!canPretest(h, input.lang)) throw new SubmitError('Hydro 不支持当前题目或语言自测');
+                // Let Hydro apply language mappings, submission limits and its own pretest queue.
+                await submit.post.call(h, domain, input.lang, input.code, true, [body.input], t.docId);
+                const rid = String(this.response.body.rid);
+                delete this.response.redirect;
+                if (!objectIdPattern.test(rid)) throw new SubmitError('Hydro 自测未返回记录编号', 503);
+                const saved = await grants.updateOne({ _id: device, machine: revision }, { $set: { pretest: { rid, pid } } });
+                if (!saved.matchedCount) return reject();
+                this.response.body = { rid };
+                return;
+            }
+            const _id = submissionKey(domain, tid, team, body.nonce, this.user._id);
+            const digest = desktopId(JSON.stringify([pid, input.lang, input.code]));
             try {
                 await receipts.insertOne({ _id, domain, tid, team, digest, created: new Date(), state: 'pending' });
             } catch (err) {

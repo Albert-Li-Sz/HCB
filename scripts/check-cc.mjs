@@ -58,6 +58,8 @@ export async function verifyCC(browser, base) {
                 return {
                     label: arg.problem,
                     title: '求和',
+                    pictures: window.nativeDesk?.pictures || [{ name: 'diagram a.png',
+                        src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
                     content: '两个数的和\n```input1\n2 3\n```\n```output1\n5\n```\n```input2\n6 7\n```\n```output2\n13\n```',
                     books: ['statement.pdf'],
                     languages: [
@@ -72,9 +74,19 @@ export async function verifyCC(browser, base) {
                 canvas.getContext('2d').fillText('Page ' + (arg.index + 1), 20, 32);
                 return { id: 'book-test', total: 9, index: arg.index, image: canvas.toDataURL(), ratio: 1.4 };
             }
-            if (op === 'run') return { rows: arg.inputs.map((input) => ({
-                out: String(input.trim().split(/\s+/).reduce((n, v) => n + Number(v), 0)), err: '', ms: 7,
-            })) };
+            if (op === 'pretest') {
+                window.currentPretest = arg;
+                window.waiting = true;
+                return { rid: 'c'.repeat(24) };
+            }
+            if (op === 'pretestResult' && arg.rid === 'c'.repeat(24) && arg.problem === window.currentPretest?.problem) {
+                if (window.waiting) {
+                    window.waiting = false;
+                    return { pending: true, code: 'COMPILING', text: '编译中' };
+                }
+                return { pending: false, code: 'AC', ms: 7,
+                    out: String(window.currentPretest.input.trim().split(/\s+/).reduce((n, v) => n + Number(v), 0)) };
+            }
             if (op === 'pick') return { name: 'review.cpp', text: 'print only' };
             if (op === 'submit') return { state: 'received', rid: 'b'.repeat(24) };
             if (op === 'printStatus') return { tasks: [] };
@@ -107,13 +119,22 @@ export async function verifyCC(browser, base) {
                         '<a href="/p/7?tid=' + tid + '&tid=other">重复参数</a><a href="/p/9">场外题目</a>' +
                         '<a href="https://example.invalid/p/7">外部</a><a href="/record/' + 'b'.repeat(24) + '">记录详情</a></div></div>',
                 };
+            if (op === 'page' && arg.view === 'problem' && window.nativeDesk?.statementPage) {
+                const native = window.nativeDesk.statementPage;
+                return { ...native, tid, domainId: 'demo', theme: 'theme-test.css',
+                    html: native.html.replaceAll(native.tid, tid).replaceAll('/d/trial/', '/d/demo/') };
+            }
             if (op === 'page' && arg.view === 'problem')
                 return {
                     view: arg.view, tid, name: 'contest_detail_problem', problems: [7, 8], theme: 'theme-test.css',
                     html: '<div class="main"><div class="section"><div class="section__header"><h1 class="section__title">求和</h1></div>' +
-                        '<div class="section__body typo" data-fragment-id="problem-description"><p>给定两个整数，输出它们的和。</p>' +
+                        '<div class="section__body typo richmedia" data-fragment-id="problem-description"><p>给定两个整数，输出它们的和。</p>' +
                         (window.testMath || '') + '<h2>输入格式</h2><p>一行两个整数，以空格分隔。</p><h2>输出格式</h2><p>输出一个整数。</p>' +
-                        '<h2>样例输入</h2><pre>2 3</pre><h2>样例输出</h2><pre>5</pre></div></div></div>',
+                        '<pre><code class="language-input1">2 3\n</code></pre><pre><code class="language-output1">5\n</code></pre>' +
+                        '<pre><code class="language-input2">6 7\n</code></pre><pre><code class="language-output2">13\n</code></pre>' +
+                        '<pre><code class="language-cpp">int main() {}</code></pre>' +
+                        '<img alt="示意图" src="./7/file/diagram%20a.png?tid=' + tid + '">' +
+                        '<img alt="另一题" src="./8/file/diagram%20a.png"><img alt="另一场" src="./7/file/diagram%20a.png?tid=wrong"></div></div></div>',
                 };
             if (op === 'page' && arg.view === 'submit')
                 return {
@@ -308,7 +329,16 @@ export async function verifyCC(browser, base) {
         const statement = frame.locator('[data-fragment-id="problem-description"]');
         assert.equal(await statement.locator('li .katex').count(), 2);
         assert.equal(await statement.locator('li').getAttribute('style'), null);
-        assert.equal(await statement.locator('code').textContent(), '$A_i$');
+        assert.equal(await statement.locator('p code').textContent(), '$A_i$');
+        await statement.locator('.sample code.language-output2').waitFor();
+        assert.equal(await statement.locator('.row > .sample').count(), 4);
+        assert.deepEqual(await statement.locator('.sample h2').allTextContents(),
+            ['输入数据 1', '输出数据 1', '输入数据 2', '输出数据 2']);
+        assert.equal(await statement.locator('.sample .toolbar-item:not(.scratchpad-fill-button) a').count(), 4);
+        assert.equal(await statement.locator('.scratchpad-fill-button').count(), 2);
+        assert.equal(await statement.locator('code.language-cpp .token.keyword').first().textContent(), 'int');
+        assert.equal(await statement.locator('img').count(), 1);
+        assert.equal(await statement.locator('img[alt="示意图"]').evaluate(async img => { await img.decode(); return img.naturalWidth; }), 1);
         assert.equal(await statement.locator('.katex-display .mfrac .sqrt svg').count(), 1);
         const positions = await statement.locator('li .katex .msupsub .vlist-r:first-child > .vlist > span').evaluateAll(elements =>
             elements.map(el => el.style.top));
@@ -354,7 +384,7 @@ export async function verifyCC(browser, base) {
         await value('int draft;');
         const original = await editor.elementHandle();
         await page.keyboard.press('Alt+p');
-        const testPanel = sidebar.getByRole('region', { name: '本机自测' });
+        const testPanel = sidebar.getByRole('region', { name: 'Hydro 自测' });
         await testPanel.waitFor();
         const layout = await sidebar.locator('.monaco-editor').first().evaluate(el => ({
             editorEnd: el.getBoundingClientRect().bottom,
@@ -388,8 +418,16 @@ export async function verifyCC(browser, base) {
         assert.equal(await testPanel.getByText('全部样例').count(), 0);
         assert.equal(await input.inputValue(), '');
         assert.equal(await expected.inputValue(), '');
-        await input.fill('17 25');
         await expected.fill('41');
+        await statement.locator('.scratchpad-fill-button a').nth(1).click();
+        await sidebar.locator('.cc-io textarea').first().evaluate(async el => {
+            for (let attempt = 0; attempt < 30 && el.value !== '6 7\n'; attempt++)
+                await new Promise(resolve => requestAnimationFrame(resolve));
+            if (el.value !== '6 7\n') throw Error('Sample input did not reach the editor');
+        });
+        assert.equal(await expected.inputValue(), '41');
+        assert.equal(await page.evaluate(() => window.operations.some(o => o.action === 'pretest')), false);
+        await input.fill('17 25');
         await page.keyboard.press('F9');
         await output.getByText('42', { exact: true }).waitFor();
         await testPanel.getByText(/首处不同在第 1 行，第 2 列/).waitFor();
@@ -397,8 +435,10 @@ export async function verifyCC(browser, base) {
         await testPanel.getByText('运行完成 · 7 ms').waitFor();
         await expected.fill('42');
         await testPanel.getByText('输出一致 · 7 ms').waitFor();
-        const runs = await page.evaluate(() => window.operations.filter(o => o.action === 'run'));
-        assert.deepEqual(runs.map(r => r.inputs), [['17 25']]);
+        const runs = await page.evaluate(() => window.operations.filter(o => o.action === 'pretest'));
+        assert.deepEqual(runs.map(r => [r.problem, r.lang, r.code, r.input]), [['A', 'cc', 'int draft;', '17 25']]);
+        assert.equal(await page.evaluate(() => window.operations.filter(o => o.action === 'pretestResult').length), 2);
+        assert.equal(await page.evaluate(() => window.operations.some(o => o.action === 'run')), false);
         assert.ok(!Object.hasOwn(runs[0], 'expected'));
         await shot('pretest');
         await input.fill('23 2');
@@ -501,6 +541,14 @@ export async function verifyCC(browser, base) {
         await click('Hydro 题面');
         await frame.getByText('求和').waitFor();
         await click('题目工具');
+        const readingSize = () => statement.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+        const originalSize = await readingSize();
+        await click('字号 +');
+        await statement.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await readingSize(), originalSize + 1);
+        await click('字号 −');
+        await statement.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await readingSize(), originalSize);
         assert.equal(await original.evaluate(el => el.isConnected), true);
         await value('int draft;');
         await nav('media-change');
@@ -579,6 +627,25 @@ export async function verifyCC(browser, base) {
             await shot('hydro-problems-narrow');
             await frame.locator('td.col--problem-name a[data-route]').first().click();
             await value('int draft;');
+            if (nativeDesk.statementPage) {
+                await click('题目工具');
+                await click('核对最新题面');
+                await frame.locator('.problem-content .sample code.language-input1').waitFor();
+                if (nativeDesk.pictures?.length)
+                    assert.equal(await statement.locator('img[alt="示意图"]').evaluate(async img => { await img.decode(); return img.naturalWidth; }), 1);
+                const sampleRects = () => frame.locator('.sample').evaluateAll(elements =>
+                    elements.map(el => el.getBoundingClientRect().toJSON()));
+                const [smallInput, smallOutput] = await sampleRects();
+                assert.ok(smallInput.bottom <= smallOutput.top + 1);
+                await shot('hydro-statement-narrow');
+                await page.setViewportSize({ width: 1536, height: 970 });
+                await frame.locator('.sample').first().evaluate(() => new Promise(resolve =>
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+                const [wideInput, wideOutput] = await sampleRects();
+                assert.ok(wideInput.right <= wideOutput.left + 1 && wideInput.top === wideOutput.top);
+                await shot('hydro-statement');
+                await page.setViewportSize({ width: 840, height: 660 });
+            }
             await nav('problems');
             await frame.locator('td.col--problem-name a.typo-a').click();
             await value('int draft;');

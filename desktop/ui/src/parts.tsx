@@ -1,10 +1,25 @@
-import { computed, signal, Text, View, type JSX } from 'nsh'
+import { computed, effect, Scroll, signal, Text, View, type JSX, type ScrollRef } from 'nsh'
 import { Icon } from 'nsh-icon'
 import { Input, TextView } from 'nsh/base'
 import { body, Btn, cut, fill, H2, Panel, row, Small, tint } from './kit'
 import type { Store } from './model'
 import type { RecordData } from './workspace'
 export type Props = { s: Store }
+export function PageScroll(p: Props & { padding: number; children: JSX.Element }) {
+  let scroll: ScrollRef | undefined
+  let previous = p.s.area()
+  // The page body is shared across tabs. Preserve the reading position on a data refresh.
+  effect(() => {
+    const current = p.s.area()
+    if (current !== previous) scroll?.scrollTo({ y: 0, animated: false })
+    previous = current
+  })
+  return (
+    <Scroll ref={(node) => { scroll = node }} style={{ flex: 1 }} contentStyle={{ padding: p.padding }}>
+      {p.children}
+    </Scroll>
+  )
+}
 export function Head(p: { title: string; hint?: string; children?: JSX.Element }) {
   return (
     <View style={{ ...row, gap: 12 }}>

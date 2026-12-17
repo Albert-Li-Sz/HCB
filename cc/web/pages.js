@@ -6,7 +6,7 @@ import { attach } from './frame'
 import { attachDesk, deskSection } from './desk'
 import deskStyles from './desk.css'
 import { recordCode } from './record'
-import { statement, syntax } from '../src/model'
+import { syntax } from '../src/model'
 import katex from 'katex'
 import renderMath from 'katex/contrib/auto-render'
 // Only the formula source crosses the sanitizer. Never allow the site's style
@@ -87,6 +87,20 @@ const mathCSS = Array.from(document.styleSheets[0].cssRules)
   .map((r) => r.cssText)
   .filter((t) => /^@font-face.*KaTeX|^\.katex/.test(t))
   .join('\n')
+// Leave the original .typo, sample grid, heading sizes, code and image styles to Hydro.
+const problemStyles = `
+html,body{margin:0;padding:0;overflow:auto}
+.main{padding:1rem 0;min-height:0}
+.section{opacity:1;transform:none}
+.scratchpad-container,.nojs--hide,.non-scratchpad--hide,[hidden]{display:none!important}
+[data-fragment-id="problem-description"]{font-size:var(--reading-size,inherit)}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding-block:.2em}
+a[data-route]{cursor:pointer}
+@media(max-width:825px){
+  .main>.row>.medium-3{display:none}
+  .main>.row>.medium-9{width:100%}
+}
+`
 const styles = `
 .page--record_main select{appearance:auto!important;cursor:pointer}
 .page--record_main input[readonly]{text-overflow:ellipsis}
@@ -124,10 +138,6 @@ a{cursor:pointer}
 .section__body pre{overflow:auto}
 .section__body code{white-space:pre-wrap}
 .loader-container,.outer-loader-container,iframe,object,embed,.nojs--hide,[hidden],.footer,.non-scratchpad--hide,.slideout-overlay{display:none!important}
-[data-fragment-id="problem-description"]{font-size:var(--reading-size,15px);line-height:1.75}
-[data-fragment-id="problem-description"] p{margin-bottom:1em}
-[data-fragment-id="problem-description"] h2{font-size:1.18em}
-[data-fragment-id="problem-description"] img{display:block;margin:10px auto}
 .katex-display{overflow-x:auto;overflow-y:hidden;padding-block:.2em}
 .statement-tools{background:white;border-top:1px solid #dfe5ea;padding:8px}
 @media(max-width:825px){
@@ -174,6 +184,13 @@ export function pages(s, go, issue) {
   let activeFrame = null,
     frameHandler = null
   const testInputs = new Map()
+  const fillInput = (input) => {
+    const test = testInputs.get(s.label()) || { expected: '' }
+    Object.assign(test, { input, visible: true })
+    testInputs.set(s.label(), test)
+    if (activeFrame?.isConnected && activeFrame.dataset.loaded === 'submit')
+      activeFrame.contentWindow.postMessage({ sampleInput: input }, '*')
+  }
   const resultFor = (problem) => {
     const own = s.lab.target() === problem + ' 题'
     return {
@@ -360,13 +377,22 @@ export function pages(s, go, issue) {
       }
       for (const item of safe.querySelectorAll('.section--clarifications')) item.remove()
       const pictures = new Map((s.question()?.pictures || []).map((v) => [v.name, v.src]))
-      const picture = (url) => {
+      const pid = packet.problems?.[s.exam().problems?.indexOf(s.label())]
+      const filePrefix = './' + pid + '/file/'
+      const attachmentName = (url) => {
+        if (view !== 'problem') return ''
+        const raw = url.startsWith('file://') ? url.slice(7) : pid && url.startsWith(filePrefix) ? url.slice(filePrefix.length) : ''
+        if (!raw) return ''
         try {
-          return pictures.get(decodeURIComponent(url.replace(/^file:\/\//, '').split('?')[0]))
+          const [name, query] = raw.split('?')
+          const tids = new URLSearchParams(query).getAll('tid')
+          if (tids.length && (tids.length > 1 || tids[0] !== packet.tid)) return ''
+          return decodeURIComponent(name)
         } catch {
-          return null
+          return ''
         }
       }
+      const picture = (url) => pictures.get(attachmentName(url))
       for (const hidden of safe.querySelectorAll(
         '.outer-loader-container,.loader-container,.contest-problems,.slideout-overlay,.nav,.footer',
       ))
@@ -412,13 +438,6 @@ export function pages(s, go, issue) {
           node.setAttribute('role', 'link')
           node.tabIndex = 0
         }
-      }
-      if (
-        description &&
-        !description.querySelector('h1,h2,h3,p:not(blockquote p),pre,table,img,.katex') &&
-        s.question()?.content
-      ) {
-        description.innerHTML = markup(statement(s.question().content))
       }
       const current = new URL(s.base())
       const prefix = current.pathname.slice(0, current.pathname.lastIndexOf('/contest/'))
@@ -493,8 +512,8 @@ export function pages(s, go, issue) {
           linkTo(a, 'record', path.slice(8))
         else if ((live || view === 'records' || view === 'record') && path === '/record') linkTo(a, 'history')
         else if (active && can.desk && path === contest + '/clarification') linkTo(a, 'messages')
-        else if (view === 'problem' && raw.startsWith('file://')) {
-          const name = raw.slice(7)
+        else if (view === 'problem') {
+          const name = attachmentName(raw)
           if (s.bookList().includes(name)) linkTo(a, 'pdf', name)
           else if (s.question()?.files?.some((f) => f.name === name)) linkTo(a, 'attachment', name)
         }
@@ -576,6 +595,9 @@ export function pages(s, go, issue) {
       const payload = document.createElement('div')
       payload.append(service || safe)
       if (!editor && view !== 'print') typeset(payload)
+      const problem = view === 'problem'
+      const highlight = problem && payload.querySelector('pre code')
+      if (highlight) description?.classList.add('mode--scratchpad')
       const keyForScript = nonce()
       const csp =
         "default-src 'none'; script-src 'nonce-" +
@@ -589,16 +611,17 @@ export function pages(s, go, issue) {
         ' theme--light nojs"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         csp +
         '"><style>' +
-        css.replace(/<\/style/gi, '') +
+        (css || (problem ? __HYDRO_THEME__ : '')).replace(/<\/style/gi, '') +
         '\n' +
         (editor || view === 'print' ? '' : mathCSS) +
         '\n' +
-        (editor ? __HYDRO_STYLE__ + scratchpadCSS : service ? styles + deskStyles : styles) +
+        (editor ? __HYDRO_STYLE__ + scratchpadCSS : problem ? problemStyles : service ? styles + deskStyles : styles) +
         '</style><body>' +
         (editor ? '<div id="scratchpad" class="scratchpad-container"></div>' : payload.innerHTML) +
         '<script nonce="' +
         keyForScript +
         '">' +
+        (highlight ? __HYDRO_STATEMENT__ + '\n;' : '') +
         (editor ? __HYDRO_EDITOR__ : '(' + (service ? attachDesk : attach).toString() + ')()') +
         '</script></body></html>'
       const where = key(),
@@ -649,6 +672,10 @@ export function pages(s, go, issue) {
         if (['problem', 'submit'].includes(view) && type === 'move' && Math.abs(value) === 1)
           go('move', Number(value))
         if (view === 'problem') {
+          if (type === 'copied') go('sample-copied')
+          if (type === 'statement-error' && typeof value === 'string') issue(value)
+          if (type === 'sample-input' && live && editorProblem === s.label() && typeof value === 'string' &&
+              !frame.closest('[hidden]')) go('sample-input', value)
           if (type === 'found' && Number.isInteger(value?.count) && Number.isInteger(value?.at))
             go('found', value)
           if (type === 'scroll' && Number.isFinite(value)) s.scrolls.set(where, value)
@@ -672,7 +699,10 @@ export function pages(s, go, issue) {
           if (s.busy() || frame.closest('[hidden]')) return
           if (type === 'history') go('history', s.label())
           if (type === 'read') go('focus', 'read')
-          if (type === 'stop-test' && s.lab.target() === editorProblem + ' 题') s.lab.stop()
+          if (type === 'stop-test' && s.lab.target() === editorProblem + ' 题') {
+            s.lab.stop()
+            updateTest()
+          }
           if (type === 'run' && value?.code === s.draft().text && value?.lang === s.draft().lang)
             go('pretest', editor.test.input)
           if (
@@ -703,5 +733,6 @@ export function pages(s, go, issue) {
     clear,
     resize,
     updateTest,
+    fillInput,
   }
 }

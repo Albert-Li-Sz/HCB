@@ -1,4 +1,4 @@
-import { Clipboard, computed, Image, Text, View } from 'nsh'
+import { Clipboard, computed, Image, signal, Text, View } from 'nsh'
 import { Input } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import {
@@ -18,6 +18,8 @@ import {
   Unplug,
 } from 'nsh-icon-lucide'
 import { activity, devices, labels, pending, time, usable, type Job, type Store } from './model'
+import { PrinterPurpose, toggleHost } from './station'
+import { rows } from './workspace'
 import { blue, body, Btn, Chip, cut, fill, H2, hover, mint, Panel, row, Small, tint, Tool, warn } from './kit'
 import brand from './brand.png'
 
@@ -149,10 +151,55 @@ export function Toggle(props: { s: Store }) {
       id="toggle"
       primary={s.view().paused}
       icon={s.view().paused ? Play : Pause}
-      label={s.view().paused ? '开始接单' : '暂停接单'}
-      disabled={!!s.busy() || (s.view().paused && !s.canResume())}
-      press={() => (s.view().paused ? s.ask('resume') : void s.send('pause'))}
+      label={s.view().paused ? '开始接单' : s.hostPaused() ? '暂停本机接单' : '暂停接单'}
+      disabled={s.toggleBlocked()}
+      press={s.toggleIntake}
     />
+  )
+}
+
+export function IntakeBar(props: { s: Store }) {
+  const s = props.s
+  const hint = computed(() => {
+    if (s.intakeBlock()) return s.intakeBlock()
+    if (s.view().demo) return '演练只使用模拟设备，不会实际出纸。'
+    const scope = s.view().prefixes
+    const seats = scope.includes('*') ? '所有座位' : scope.length > 3 ? scope.length + ' 个座位前缀' : scope.join('、') || '未划分座区'
+    const tickets = s.available().filter(p => p.receipt).length
+    const docs = s.available().length - tickets
+    const printers = [docs && '文档 ' + docs + ' 台', tickets && '小票 ' + tickets + ' 台'].filter(Boolean).join('、')
+    return seats + '  ·  ' + printers + '  ·  ' +
+      (s.view().paused ? '开始接单后会自动打印。' : '暂停后不再领取新任务。')
+  })
+  return (
+    <View class="border-b border-border" style={{ ...row, paddingHorizontal: 18, paddingVertical: 12 }}>
+      <View style={{ ...fill, gap: 5 }}>
+        <View style={row}>
+          <H2>本机接单</H2>
+          <Chip
+            label={s.hostPaused() ? '主机已暂停' : s.view().paused ? '已暂停' : s.status()}
+            amber={s.hostPaused() || s.view().paused || !!s.intakeBlock()}
+            ok={!s.intakeBlock() && !s.view().paused}
+          />
+        </View>
+        <Text class="text-secondary-foreground" style={{ fontSize: 12, lineHeight: 17 }}>{hint()}</Text>
+      </View>
+      <If when={s.view().demo}>
+        <Btn ghost id="exit-demo" label="退出演练" press={() => s.ask('disconnect')} />
+      </If>
+      <If when={s.wanted().length > 0 && s.area() !== 'jobs'}>
+        <Btn id="pending-jobs" label={'待处理 ' + s.wanted().length} press={() => s.go('jobs', 'pending')} />
+      </If>
+      <If when={s.area() !== 'devices'}>
+        <Btn id="manage-printers" label="管理打印机" press={() => s.go('devices')} />
+      </If>
+      <If when={s.hostPaused()}>
+        <Btn id="resume-host" label="恢复主机接单" primary
+          disabled={s.d.loading() || s.d.busy() || !!s.busy() || !!s.d.error()}
+          press={() => toggleHost(s, s.d.data().station)} />
+      </If>
+      <Toggle s={s} />
+    </View>
   )
 }
 
@@ -218,6 +265,12 @@ function JobList(p: { s: Store; list: Job[]; empty: string }) {
 
 export function Devices(props: { s: Store }) {
   const s = props.s
+  const editing = signal('')
+  const local = computed(() => {
+    const station = s.d.data().station
+    if (!s.d.owner() || !s.localStation() || s.view().demo || !station?.enabled) return new Map()
+    return new Map(rows(station.printers).filter(p => p.status !== 'missing').map(p => [p.name, p]))
+  })
   const items = computed(() =>
     s
       .view()
@@ -237,8 +290,8 @@ export function Devices(props: { s: Store }) {
     if (!s.localStation()) return '当前配对与本场工作站不匹配。核对原工作站的任务后，在下方切换接入。'
     if (!v.online) return '系统队列已识别，正在等待工作站恢复连接。'
     if (!v.enabled) return '工作站已停用，请检查比赛功能和主机接单设置。'
-    if (v.paused) return '本机已暂停接单。确认设备用途并试打后，可恢复接单。'
-    return '系统队列与接单设置分别显示。请在打印主机中分配设备用途。'
+    if (v.paused) return '选择设备用途后再开始接单。暂停期间试打仍会实际出纸。'
+    return '点击「设置用途」分配文档或小票设备。试打会实际出纸。'
   })
   return (
     <View style={{ gap: 10, paddingBottom: 22 }}>
@@ -305,6 +358,10 @@ export function Devices(props: { s: Store }) {
                   label={!s.localStation() ? '未接入本场' : d().enabled ? '已启用' : '未启用'}
                 />
               </View>
+              <If when={local().has(d().name)}>
+                <Btn id={'purpose-' + d().name} label={editing() === d().name ? '收起' : '设置用途'}
+                  press={() => editing.set(editing() === d().name ? '' : d().name)} />
+              </If>
               <Btn
                 id={'sample-' + d().name}
                 icon={FileText}
@@ -313,6 +370,8 @@ export function Devices(props: { s: Store }) {
                   !s.localStation() ||
                   !s.view().enabled ||
                   !s.view().online ||
+                  !!s.view().scanError ||
+                  s.hostPaused() ||
                   s.offline() ||
                   !usable(d()) ||
                   !!s.busy()
@@ -320,6 +379,11 @@ export function Devices(props: { s: Store }) {
                 press={() => s.ask('sample', d().name)}
               />
             </View>
+            <If when={editing() === d().name && local().has(d().name)}>
+              <View style={{ paddingHorizontal: 14, paddingBottom: 14 }}>
+                <PrinterPurpose s={s} host={s.d.data().station} printer={local().get(d().name)} local />
+              </View>
+            </If>
           </Panel>
         )}
       </Each>
@@ -460,7 +524,7 @@ export function Home(props: { s: Store }) {
           <Small>
             {(s.view().demo ? '演练模式，不会出纸' : (s.view().plainHttp ? 'HTTP 明文 · ' : '') + s.view().host) +
               '   ·   ' +
-              (s.view().prefixes.join(' / ') || '全部座位') +
+              (s.view().prefixes.includes('*') ? '全部座位' : s.view().prefixes.join(' / ') || '未划分座区') +
               '   ·   ' +
               (s.view().contests ? s.view().contests + ' 场比赛' : '全部比赛')}
           </Small>
@@ -473,13 +537,7 @@ export function Home(props: { s: Store }) {
       <If when={s.view().paused && !s.canResume()}>
         <View style={{ ...row, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 7 }} class="bg-muted">
           <View style={fill}>
-            <Small>
-              {!s.view().online
-                ? '正在等待 Hydro 应答，恢复连接后可接单。'
-                : !s.view().enabled
-                  ? '请在本机打印机管理中重新接入。'
-                  : '请先检查系统打印机，再在本机启用设备。'}
-            </Small>
+            <Small>{s.intakeBlock()}</Small>
           </View>
           <Btn ghost label="查看设备" press={() => s.go('devices')} />
         </View>

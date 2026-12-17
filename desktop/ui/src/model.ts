@@ -4,7 +4,7 @@ import { Application } from 'nsh/desktop'
 import { checkForUpdate, downloadUpdate, installAndRestart, shellInfo, type AppUpdate } from 'nsh/updater'
 
 import { workspace, type Request } from './workspace'
-import { defaultKeys, validKeys, type Page } from './navigation'
+import { defaultKeys, printPage, validKeys, type Page } from './navigation'
 export type Area = Page
 export type Filter = 'all' | 'document' | 'receipt' | 'pending'
 export type Action =
@@ -203,15 +203,14 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.6.0-rc.3'
+      return shellInfo().version || '0.6.0-rc.4'
     } catch {
-      return '0.6.0-rc.3'
+      return '0.6.0-rc.4'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
   const rows = computed(() => subset(view().jobs, filter(), query()))
   const available = computed(() => view().devices.filter(usable))
-  const canResume = computed(() => !!(view().online && view().enabled && available().length))
   const status = computed(() => {
     const v = view()
     if (!ready()) return '启动中'
@@ -265,6 +264,53 @@ export function createStore(
       (v.demo || !d.owner() || (!!v.stationId && v.stationId === d.data().station?.id))
     )
   })
+  // A host hold is controlled by the contest. The local worker also starts paused
+  // after pairing, independently of the host and individual printer switches.
+  const stationPage = () => printPage(area()) && !!d.owner() && !view().demo
+  const hostPaused = computed(() => stationPage() && localStation() && !!d.data().station?.paused)
+  function deviceBlock(activeRoles?: string[]) {
+    if (!activeRoles) return ''
+    if (!activeRoles.length) return '本场未开启已授权的打印功能。'
+    if (!available().some(p => activeRoles.includes(p.receipt ? 'receipts' : 'documents')))
+      return '可用设备与本场已开启的任务不匹配，请核对打印用途。'
+    return ''
+  }
+  const intakeBlock = computed(() => {
+    const v = view()
+    if (!d.allowed('jobs')) return '当前账号没有本场打印岗位。'
+    if (offline()) return '本机打印服务已断开，请重新连接。'
+    if (v.revoked) return '本机授权已失效，请重新接入。'
+    if (!v.connected) return '请先接入打印工作站。'
+    if (stationPage()) {
+      if (d.loading() && !d.updated()) return '正在核对本场打印主机…'
+      if (d.error()) return '本场打印状态未同步，请刷新后重试。'
+      if (!localStation()) return '本机尚未接入当前比赛，请核对原工作站后切换接入。'
+      if (hostPaused()) return v.paused
+        ? '本机也已暂停。先恢复主机，再点「开始接单」。'
+        : '本机接单已开启，恢复主机后可能立即打印。'
+      if (d.data().activeRoles?.length === 0) return '本场未开启已授权的打印功能。'
+    }
+    if (!v.online) return '正在等待 Hydro 连接恢复。'
+    if (!v.enabled) return '工作站未启用，请检查主机和比赛开关。'
+    if (v.scanError) return '无法读取打印机，请检查系统队列后重新扫描。'
+    if (!available().length)
+      return v.devices.some((p) => p.enabled)
+        ? '已启用的打印机暂不可用，请检查系统队列。'
+        : '请先在打印机管理中选择设备用途并启用。'
+    return stationPage() ? deviceBlock(d.data().activeRoles) : ''
+  })
+  const canResume = computed(() => !intakeBlock())
+  const toggleBlocked = () =>
+    !!busy() || installing() || offline() || !view().connected || !!view().revoked ||
+    !d.allowed('jobs') || (stationPage() && !localStation()) || (view().paused && !canResume())
+  function toggleIntake() {
+    if (toggleBlocked()) {
+      if (intakeBlock()) say(intakeBlock())
+      return
+    }
+    if (view().paused) ask('resume')
+    else void send('pause')
+  }
   async function rescan() {
     filter.set('all')
     if (await send('refresh') && d.owner() && area() === 'devices' && !d.busy()) await d.refresh()
@@ -287,6 +333,10 @@ export function createStore(
   }
   async function send(action: Action, arg = ''): Promise<boolean> {
     if (busy() || (suspended && action !== 'restart')) return false
+    if (action === 'resume' && (toggleBlocked() || !view().paused || (arg && arg !== view().stationId))) {
+      error.set(intakeBlock() || '接单状态已变化，请重新确认。')
+      return false
+    }
     if (action === 'sample' && !localStation()) {
       error.set('请确认本机已接入当前比赛后再试打。')
       return false
@@ -302,7 +352,23 @@ export function createStore(
     const previous = view()
     const id = ++revision
     try {
-      const response = await transport(action, arg)
+      // Home, the tray and the command palette also offer resume. Recheck the
+      // selected contest before any real paper can be dispatched.
+      if (action === 'resume' && !previous.demo && d.owner()) {
+        const owner = d.owner()
+        try {
+          const { station, activeRoles } = await d.get('station')
+          if (!previous.stationId || station?.id !== previous.stationId || owner !== d.owner() || !d.allowed('jobs'))
+            throw Error('本机未接入当前比赛，请到打印机管理核对。')
+          if (station.paused) throw Error('主机已暂停，请先在打印机管理中恢复主机接单。')
+          const blocked = deviceBlock(activeRoles)
+          if (blocked) throw Error(blocked)
+        } catch (e) {
+          error.set((e as Error).message)
+          return false
+        }
+      }
+      const response = await transport(action, action === 'resume' ? '' : arg)
       if (id !== revision) return false
       if (poll && response === lastResponse && !offline()) return true
       const reply = JSON.parse(response) as { View?: Snapshot; Error?: string }
@@ -333,6 +399,7 @@ export function createStore(
         restart: '后台已连接',
       }
       if (messages[action] && !next.notice && !(action === 'refresh' && next.scanError)) say(messages[action]!)
+      if ((action === 'pause' || action === 'resume') && stationPage()) void d.refresh()
       return true
     } catch {
       offline.set(true)
@@ -346,7 +413,7 @@ export function createStore(
   }
   function ask(action: 'sample' | 'stop' | 'disconnect' | 'resume', arg = '') {
     if (view().demo && action !== 'stop') void send(action, arg)
-    else open(action, arg)
+    else open(action, action === 'resume' ? view().stationId : arg)
   }
   function changeTheme(t: Theme) {
     theme.set(t)
@@ -562,6 +629,10 @@ export function createStore(
     localStation,
     rescan,
     canResume,
+    intakeBlock,
+    hostPaused,
+    toggleBlocked,
+    toggleIntake,
     status,
     stage,
     portable,

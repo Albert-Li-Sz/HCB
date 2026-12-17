@@ -107,9 +107,6 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
     if action == "pdfPage" {
         return reader::page(&arg, None);
     }
-    if matches!(action, "run" | "stop") {
-        return runner::dispatch(action, &arg);
-    }
     let mut lock = SESSION.lock().map_err(|_| "请重新启动 HCB CC")?;
     let session = lock.get_or_insert_with(Session::default);
     if matches!(action, "connect" | "exit") {
@@ -203,7 +200,7 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
         "urgent" | "status" | "board" | "page" | "problem" | "submit" | "receipt" | "history"
         | "exit" | "messages" | "read" | "ask" | "print" | "printStatus" | "file" | "capture"
         | "closeCapture" | "ping" | "check" | "trial" | "trialPrint" | "trialResult"
-        | "trialConfig"
+        | "trialConfig" | "pretest" | "pretestResult"
             if !session.proof.is_empty() => {}
         _ => return Err("请先连接本场比赛"),
     }

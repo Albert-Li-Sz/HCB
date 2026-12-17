@@ -54,7 +54,13 @@ function start({ problem, languages, lang, code, pending, position, test, result
   const root = createRoot(document.getElementById('scratchpad'))
   root.render(h(Provider, { store }, h(Fragment, null, h(Toolbar), h(Editor), h(Pretest))))
   window.addEventListener('message', (e) => {
-    if (e.source === parent && e.data?.testResult) dispatch({ type: 'CC_RESULT', payload: e.data.testResult })
+    if (e.source !== parent) return
+    if (e.data?.testResult) dispatch({ type: 'CC_RESULT', payload: e.data.testResult })
+    if (typeof e.data?.sampleInput === 'string') {
+      dispatch({ type: 'CC_INPUT', payload: { input: e.data.sampleInput } })
+      if (!store.getState().ui.pretest.visible)
+        store.dispatch({ type: 'SCRATCHPAD_UI_TOGGLE_VISIBILITY', payload: { uiElement: 'pretest' } })
+    }
   })
   const shortcuts = { 'alt+r': 'alt+r', 'alt+p': 'alt+p', 'alt+q': 'alt+q' }
   document.addEventListener(

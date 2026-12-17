@@ -1,9 +1,30 @@
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { readdirSync } from 'node:fs'
 import { build } from 'esbuild'
 import path from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
 const dir = import.meta.dirname
+const require = createRequire(import.meta.url)
+const ui = path.dirname(require.resolve('@hydrooj/ui-default/package.json'))
+
+// Hydro uses webpack's require.context to resolve Prism grammars. Supply the same
+// registry to esbuild, leaving the installed highlighter and sample pairing intact.
+const prismContext = {
+  name: 'hydro-prism-context',
+  setup(builder) {
+    builder.onLoad({ filter: /[\\/]highlighter[\\/]prismjs\.js$/ }, ({ path: file }) => {
+      const source = readFileSync(file, 'utf8')
+      const languages = Object.keys(createRequire(file)('prismjs/components.json').languages)
+      const cases = languages.filter(id => id !== 'meta').map(id =>
+        `case './prism-${id}.js': return require('prismjs/components/prism-${id}.js')`).join('\n')
+      const contents = source.replace(/const files = require\.context\(.*\);/, () =>
+        `const files = key => { switch (key) { ${cases} } };`)
+      if (source === contents) throw Error('Hydro Prism loader changed, check statement integration')
+      return { contents, loader: 'js' }
+    })
+  },
+}
 export async function buildShell(inputs) {
   const file = (name) => readFileSync(path.join(dir, name), 'utf8')
   // The browser components use React. They should build identically before and after NSH generates its JSX config.
@@ -30,12 +51,37 @@ export async function buildShell(inputs) {
     loader: { '.ttf': 'dataurl', '.svg': 'dataurl' },
     define: { 'process.env.NODE_ENV': '"production"' },
   })
-  const editor = (ext) => {
-    const source = scratchpad.outputFiles.find((f) => f.path.endsWith(ext)).text
+  const statement = await build({
+    absWorkingDir: dir,
+    tsconfigRaw: {},
+    metafile: !!inputs,
+    entryPoints: ['web/statement.js'],
+    bundle: true,
+    platform: 'browser',
+    alias: {
+      'vj/misc/Page': '@hydrooj/ui-default/misc/Page',
+      'vj/utils': './web/statement-adapter.js',
+      'vj/components/notification/index': './web/statement-adapter.js',
+      'vj/components/notification': './web/statement-adapter.js',
+    },
+    plugins: [prismContext],
+    format: 'iife',
+    minify: true,
+    write: false,
+    outdir: 'statement',
+    target: 'safari16',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  const asset = (bundle, ext) => {
+    const source = bundle.outputFiles.find((f) => f.path.endsWith(ext)).text
     return JSON.stringify(ext === '.js' ? source.replaceAll(/<\/script/gi, '<\\/script') : source)
   }
+  const theme = path.join(ui, 'public', 'theme-' + require('@hydrooj/ui-default/package.json').version + '.css')
   const js = await build({
-    define: { __HYDRO_EDITOR__: editor('.js'), __HYDRO_STYLE__: editor('.css') },
+    define: {
+      __HYDRO_EDITOR__: asset(scratchpad, '.js'), __HYDRO_STYLE__: asset(scratchpad, '.css'),
+      __HYDRO_STATEMENT__: asset(statement, '.js'), __HYDRO_THEME__: JSON.stringify(readFileSync(theme, 'utf8')),
+    },
     loader: { '.css': 'text' },
     absWorkingDir: dir,
     tsconfigRaw: {},
@@ -60,7 +106,7 @@ export async function buildShell(inputs) {
     write: false,
   })
   if (inputs) {
-    for (const bundle of [js, css, scratchpad]) {
+    for (const bundle of [js, css, scratchpad, statement]) {
       for (const output of Object.values(bundle.metafile.outputs)) {
         for (const name of Object.keys(output.inputs)) inputs.add(path.resolve(dir, name))
       }
