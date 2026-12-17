@@ -274,7 +274,7 @@ fs.copyFileSync(path.join(process.env.TEST_RELEASE, path.basename(url.pathname))
         expect(ok.status, ok.stderr).toBe(0);
         expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.8.1');
         expect(calls().filter(call => call[1] === 'restart')).toHaveLength(1);
-    });
+    }, 30_000); // Two independent installer processes, each limited to 15 seconds by invoke().
 
     it('交互式状态检查不写入或重启，备份异常中止升级', () => {
         makePackage(target, '0.7.8');

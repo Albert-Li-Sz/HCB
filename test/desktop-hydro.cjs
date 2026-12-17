@@ -283,7 +283,7 @@ module.exports = async function desktopTrial(ctx) {
             await request(path + 'control', session, { operation: 'unlock' }, 403);
         }
         if (process.env.HCB_PROFILE_SAMPLE) {
-            await require('./profile-workstations.cjs')({ ctx, tid, request, app, watch: first, path });
+            await require('./profile-workstations.cjs')({ ctx, tid, request, app, browser, watch: first, path });
             const stats = { station: [], full: [] };
             const size = {};
             for (let i = 0; i < 55; i++) {
@@ -292,7 +292,10 @@ module.exports = async function desktopTrial(ctx) {
                     const result = await request(path + 'control/data', type === 'full' ? app : first);
                     if (i >= 5) stats[type].push(performance.now() - begin);
                     size[type] = Buffer.byteLength(JSON.stringify(result));
-                    if (type === 'station') assert.deepEqual(Object.keys(result).sort(), ['contest', 'jobs', 'services']);
+                    if (type === 'station') {
+                        assert.deepEqual(Object.keys(result).sort(), ['contest', 'jobs', 'manager', 'services']);
+                        assert.equal(result.manager, false);
+                    }
                 }
             }
             for (const type of Object.keys(stats)) {

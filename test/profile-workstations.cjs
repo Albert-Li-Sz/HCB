@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
-module.exports = async function profile({ ctx, tid, request, app, watch, path }) {
+module.exports = async function profile({ ctx, tid, request, app, browser, watch, path }) {
     assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
     assert.equal(ctx.db.db.databaseName, process.env.TRIAL_DB);
     const key = 'trial/' + tid;
@@ -39,13 +39,20 @@ module.exports = async function profile({ ctx, tid, request, app, watch, path })
             teamUid: uid % 3 ? uid : null, streams: ['screen', 'webcam'], connection: 'trial', lastSeen: start,
             secret: 'never-emit-this', createdAt: start, client: 'Chromium 140', recordingStatus: { screen: 'active' },
         })));
-        const full = await request(endpoint, watch);
+        // Only the Hydro administrator view includes the full roster and node list.
+        // Use it as the independent baseline for both restricted Desktop views.
+        const full = await request(endpoint, browser);
         assert.equal(feeds(full).length, 500);
         const expected = digest(feeds(full));
+        const { selected, ended, nodes, ...relay } = full.relay;
+        assert.equal(typeof ended, 'boolean');
+        const node = nodes.find(n => n.id === selected);
+        if (node) relay.nodeName = node.name;
+        await request(endpoint + '?view=relay', watch, undefined, 403);
         const cases = [
             ['watch', watch, '?view=watch'],
             ['relay', app, '?view=relay'],
-            ['manage', app, ''],
+            ['manage', browser, ''],
         ];
         const timings = cases.map(() => []);
         const sizes = [];
@@ -58,7 +65,7 @@ module.exports = async function profile({ ctx, tid, request, app, watch, path })
                 const elapsed = performance.now() - then;
                 if (i >= 5) timings[index].push(elapsed);
                 sizes[index] = Buffer.byteLength(JSON.stringify(result));
-                if (name === 'relay') assert.deepEqual(result.relay, full.relay);
+                if (name === 'relay') assert.deepEqual(result.relay, relay);
                 else assert.equal(digest(feeds(result)), expected);
                 if (name !== 'manage') assert.deepEqual(Object.keys(result), [name === 'watch' ? 'devices' : 'relay']);
             }
