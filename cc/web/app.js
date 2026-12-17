@@ -161,6 +161,11 @@ function info() {
 }
 const diagnostic = checks(s, { button, line, item, para, x, info })
 const updater = updateDialog(s, { x, button, line })
+const plainHttp = (address) => /^http:\/\//i.test(address.trim())
+function updateAddress(address) {
+  s.address.set(address)
+  if ($('http-warning')) $('http-warning').hidden = !plainHttp(address)
+}
 function welcome(e) {
   if (status() === 'home')
     return center(
@@ -168,10 +173,14 @@ function welcome(e) {
         para('粘贴本场 Hydro 比赛链接。已分配机位的选手可直接核对参赛信息。') +
         '<small>构建 ' +
         x(window.__ccBuild) +
+        '</small> · <small id="version-status" role="status">' +
+        x(updater.status()) +
         '</small>' +
-        '<label for="address">比赛链接</label><input id="address" autocomplete="off" spellcheck="false" placeholder="https://oj.example.com/d/main/contest/…" value="' +
+        '<label for="address">比赛链接</label><input id="address" aria-describedby="http-warning" autocomplete="off" spellcheck="false" placeholder="https://oj.example.com/d/main/contest/…" value="' +
         x(s.address()) +
         '">' +
+        '<div class="http-warning" id="http-warning" role="status"' + (plainHttp(s.address()) ? '' : ' hidden') +
+        '>HTTP 明文连接，登录信息和代码可能被读取或篡改。仅在可信内网使用，监考采集请使用 HTTPS。</div>' +
         actions(
           primary('connect', '连接比赛'),
           button('manual', '使用账号授权'),
@@ -182,6 +191,7 @@ function welcome(e) {
   if (status() === 'pending')
     return center(
       title('确认参赛账号') +
+        (plainHttp(s.address()) ? '<div class="http-warning">即将通过 HTTP 明文登录，请确认已连接可信内网。</div>' : '') +
         para('在客户端内登录 Hydro，用下方授权码确认本机。授权成功后自动返回。') +
         line(
           '<span class="code">' + x(s.auth()) + '</span>',
@@ -832,6 +842,18 @@ function paintKey() {
     s.page() === 'summary' && JSON.stringify([s.exam().summary, !!s.pending(), s.confirmation()]),
   ].join('|')
 }
+async function admission(task) {
+  const note = '正在核验 HCB CC 版本并连接比赛…'
+  s.notice.set(note)
+  for (const button of $('root').querySelectorAll('button')) button.disabled = true
+  if ($('address')) $('address').readOnly = true
+  info()
+  try {
+    await task
+  } finally {
+    if (s.notice() === note) s.notice.set('')
+  }
+}
 async function go(a, b = '') {
   if (!a || (s.busy() && a !== 'stop')) return
   if (s.revoked() && !['dismiss', 'leave', 'quit', 'stay', 'back'].includes(a)) return
@@ -896,7 +918,7 @@ async function go(a, b = '') {
     if (a === 'update' && status() === 'home') return updater.open()
     if (a === 'connect' || a === 'manual') {
       s.address.set($('address').value)
-      await s.connect(a === 'manual')
+      await admission(s.connect(a === 'manual'))
     } else if (a === 'copy') {
       await request('copy', JSON.stringify({ value: s.auth() }))
       s.notice.set('授权码已复制')
@@ -920,7 +942,7 @@ async function go(a, b = '') {
     } else if (a === 'enter') {
       if (!s.shareReady()) return
       route = 'detail'
-      await s.enter()
+      await admission(s.enter())
     } else if (a === 'leave') {
       if (s.revoked()) return go('quit')
       if (status() === 'home') return void request('quit')
@@ -1166,7 +1188,7 @@ document.addEventListener('click', (e) => {
   if (v && !v.disabled) void go(v.dataset.do, v.dataset.arg)
 })
 document.addEventListener('input', ({ target: t }) => {
-  if (t.id === 'address') s.address.set(t.value)
+  if (t.id === 'address') updateAddress(t.value)
   if (t.id === 'custom') lab.custom.set(t.value)
   if (t.id === 'sample') lab.sample.set(t.value)
   if (t.id === 'search') {
@@ -1330,7 +1352,7 @@ void request('ready')
   .then((reply) => {
     const { address, version } = JSON.parse(reply)
     if (address && $('address') && !$('address').value && !s.address()) {
-      s.address.set(address)
+      updateAddress(address)
       $('address').value = address
     }
     if (version) void updater.init(version)

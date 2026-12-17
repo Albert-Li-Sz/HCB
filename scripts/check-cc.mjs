@@ -40,7 +40,8 @@ export async function verifyCC(browser, base) {
             if (op === 'ready') return { version: '0.2.0' };
             if (op === 'update') {
                 if (['stable', 'preview'].includes(arg.op)) channel = arg.op;
-                return { channel, version: channel === 'preview' ? '0.3.0-rc.1' : undefined, ready: arg.op === 'download' };
+                return { channel, current: channel === 'stable', source: 'official',
+                    version: channel === 'preview' ? '0.3.0-rc.1' : undefined, ready: arg.op === 'download' };
             }
             if (op === 'tools') return { cpp: 'Clang 18' };
             if (op === 'connect') {
@@ -193,12 +194,21 @@ export async function verifyCC(browser, base) {
     try {
         await page.goto(url);
         await page.locator('#address').waitFor();
+        await page.locator('#version-status').filter({ hasText: '官方更新源已核验' }).waitFor();
         await shot('home');
+        const address = page.locator('#address');
+        const warning = page.locator('#http-warning');
+        await address.fill('HTTP://192.168.1.5:8888/d/demo/contest/0123456789abcdef01234567');
+        await warning.filter({ hasText: 'HTTP 明文连接' }).waitFor();
+        await shot('http-warning');
+        await address.fill('https://oj.example.org/contest/0123456789abcdef01234567');
+        await warning.waitFor({ state: 'hidden' });
+        await address.fill('');
         await click('版本与更新');
         await click('切换到预览版');
         await click('下载更新');
         await page.getByText('安装包已通过校验。').waitFor();
-        await click('稍后再说');
+        await click('返回连接页');
         await click('赛前自测');
         await click('检查环境');
         await page.getByText('Clang 18').waitFor();
@@ -342,6 +352,10 @@ export async function verifyCC(browser, base) {
         await click('上一页');
         assert.equal(await page.evaluate(() => window.operations.some((o) => o.view === 'record')), false);
         await frame.getByRole('link', { name: 'Waiting' }).click();
+        await frame.getByText('Accepted').waitFor();
+        await nav('board');
+        await nav('leave');
+        await click('继续留场');
         await frame.getByText('Accepted').waitFor();
         assert.equal(await frame.locator('code').textContent(), 'int main() { return 7; }');
         assert.equal(await frame.getByText('下载').count(), 0);

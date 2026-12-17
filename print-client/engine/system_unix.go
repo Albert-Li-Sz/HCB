@@ -129,20 +129,39 @@ func listPrinters() ([]SysPrinter, error) {
 // lpoptions quotes option values that contain spaces. Match whole options so
 // that a printer description cannot be mistaken for a state attribute.
 var cupsOption = regexp.MustCompile(`[^=\s]+=(?:'[^']*'|\S+)`)
+var cupsDevice = regexp.MustCompile(`^(?:device for (\S+): |用于(.+?)的设备[：:])`)
 
 func listCUPSDestinations() ([]SysPrinter, error) {
 	out, err := cups("lpstat", "-l", "-e")
-	if err != nil {
-		return nil, fmt.Errorf("无法读取 CUPS 打印队列：%w", err)
-	}
-	var printers []SysPrinter
+	var names []string
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
 		// Only registered queues have a permanent or temporary CUPS destination.
 		if len(fields) < 3 || (fields[1] != "permanent" && fields[1] != "temporary") {
 			continue
 		}
-		p := SysPrinter{Name: fields[0], Status: "offline"}
+		names = append(names, fields[0])
+	}
+	// Some CUPS builds only print names with -e, including unconfigured
+	// network devices. -v is limited to configured queues. Never log its URIs.
+	if err != nil || len(names) == 0 {
+		names = nil
+		list, err := cups("lpstat", "-v")
+		if err != nil {
+			return nil, fmt.Errorf("无法读取 CUPS 打印队列：%w", err)
+		}
+		for _, line := range strings.Split(list, "\n") {
+			if m := cupsDevice.FindStringSubmatch(line); m != nil {
+				names = append(names, m[1]+m[2])
+			}
+		}
+		if len(names) == 0 {
+			return nil, fmt.Errorf("无法识别 CUPS 打印队列格式")
+		}
+	}
+	printers := make([]SysPrinter, 0, len(names))
+	for _, name := range names {
+		p := SysPrinter{Name: name, Status: "offline"}
 		if options, err := cups("lpoptions", "-p", p.Name); err == nil {
 			accepting := true
 			for _, option := range cupsOption.FindAllString(options, -1) {

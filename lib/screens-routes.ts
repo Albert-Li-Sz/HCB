@@ -49,7 +49,7 @@ declare module 'hydrooj' {
 export function applyScreens(ctx: Context, dependencies: {
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
     qualification: Qualifications;
-    loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean) => Promise<BoardData>;
+    loadData: (tdoc: Tdoc, settings: BoardSettings) => Promise<BoardData>;
     screenVideos?: (tdoc: Tdoc, layoutId?: string) => Promise<(ScreenReaction & { id: string })[]>;
     screenLayouts?: (tdoc: Tdoc) => Promise<{ id: string; name: string }[]>;
     playScreenVideo?: (tdoc: Tdoc, layoutId: string, id: string, handler: Handler,
@@ -132,7 +132,7 @@ export function applyScreens(ctx: Context, dependencies: {
     async function source(tdoc: Tdoc, beforeStart = false) {
         const settings = await dependencies.loadSettings(tdoc);
         // Screens are seen by anyone in the room: same data and identity rules as the public board.
-        const raw = await dependencies.loadData(tdoc, false, settings.showIdentity, false);
+        const raw = await dependencies.loadData(tdoc, settings);
         const data = beforeStart ? beforeContestBoard(raw, settings) : raw;
         return { settings, data, boards: resolverBoards(data, settings, settings.showIdentity) };
     }

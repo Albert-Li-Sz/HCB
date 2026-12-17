@@ -42,10 +42,35 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         return '/contest/' + id;
     };
     const path = await create(Date.now() - 1000, true);
+    // A private contest still has to be able to check its signed CC version
+    // before login. The test server never contacts the live update service.
+    const originalFetch = global.fetch;
+    const manifest = global.addons['hydro-scoreboard-xcpcio-plus'] + '/.github/cc-updates/preview/latest.json';
+    const channel = 'https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/.github/cc-updates/preview/latest.json';
+    try {
+        global.fetch = (url, init) => {
+            if (url === channel || url === channel + '.sig') {
+                const bytes = require('node:fs').readFileSync(manifest + url.slice(channel.length));
+                return Promise.resolve(new Response(bytes));
+            }
+            return originalFetch(url, init);
+        };
+        // The native fallback has no Hydro session, AJAX header or referer.
+        const response = await fetch(host + '/d/trial/hcb-cc/version/preview', { redirect: 'error' });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get('cache-control'), /no-store/);
+        const report = await response.json();
+        assert.equal(Buffer.from(report.manifest, 'base64').toString(), require('node:fs').readFileSync(manifest, 'utf8'));
+        assert.ok(Math.abs(Date.now() - report.checkedAt) < 10000);
+        await request('/hcb-cc/version/unknown', {}, undefined, 503);
+        await request(path + '/cc', first, undefined, 403);
+    } finally {
+        global.fetch = originalFetch;
+    }
     const control = (p, mode, revision = 0, auth = browser, status = 200) => request(p + '/control', auth,
         { operation: 'participation', payload: JSON.stringify({ mode, editor: 'both', revision }) }, status);
     async function pair(p, user) {
-        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0-rc.1', protocol: 2, build: '3.000000000abc' });
+        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0-rc.2', protocol: 2, build: '4.000000000abc' });
         assert.equal(protocol, 2);
         const auth = { 'X-HCB-CC': proof };
         assert.equal((await request(p + '/cc/status', auth, {})).stage, 'pending');
@@ -61,7 +86,13 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await control(path, 'cc', 0, first, 403);
     await control(path, 'cc');
     await request(path + '/cc/connect', {}, { client: '0.2.0' }, 403);
-    await request(path + '/cc/connect', {}, { client: '0.6.0-rc.1', protocol: 1, build: '3.000000000abc' }, 403);
+    await request(path + '/cc/connect', {}, { client: '0.6.0-rc.2', protocol: 1, build: '4.000000000abc' }, 403);
+    await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '4.000000000abc' }, 403);
+    for (const client of ['0.5.0', '0.6.0-rc.1', '1.0.0-rc.2']) {
+        const compatible = await request(path + '/cc/connect', {}, { client, protocol: 2, build: '4.000000000abc', manual: true });
+        assert.equal(compatible.protocol, 2);
+        await request(path + '/cc/exit', { 'X-HCB-CC': compatible.proof }, {});
+    }
     const before = await pair(path, first);
     await control(path, 'web', 1);
     await before.confirm(403);
@@ -250,8 +281,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const reviewPath = future + '/presence/data';
     const report = (await request(reviewPath, staff)).reports.find(r => r.uid===801);
     assert.equal(report.check.replies, 3);
-    assert.equal(report.client, '0.6.0-rc.1');
-    assert.equal(report.build, '3.000000000abc');
+    assert.equal(report.client, '0.6.0-rc.2');
+    assert.equal(report.build, '4.000000000abc');
     await probe('urgent', {}, 403);
     assert.match(report.status, /自测评测 · 通过/);
     assert.equal(report._id, undefined);

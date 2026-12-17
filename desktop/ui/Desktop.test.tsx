@@ -3,6 +3,48 @@ import { checkDue, activity, blank, blockUpdate, createStore, subset, type Job }
 import { workspace } from './src/workspace'
 import { linuxUpdates } from './src/linux'
 
+test('a pasted code warns before HTTP pairing and an old inspection cannot overwrite the new one', async () => {
+  let finish!: (reply: string) => void
+  const s = createStore(async (action, arg) => {
+    expect(action).toBe('inspectPair')
+    if (arg.endsWith('wait')) return new Promise<string>((resolve) => { finish = resolve })
+    if (arg.endsWith('bad')) return JSON.stringify({ Error: '配对码不完整' })
+    return JSON.stringify({ View: { host: 'lab.example:8080', plainHttp: arg.endsWith('http') } })
+  })
+  await s.setPairing('hcb-pair:http')
+  expect(s.pairHint().includes('HTTP 连接 lab.example:8080')).toBe(true)
+  expect(s.pairBlocked()).toBe(false)
+  const old = s.setPairing('hcb-pair:wait')
+  expect(s.pairBlocked()).toBe(true)
+  await s.setPairing('hcb-pair:https')
+  finish(JSON.stringify({ View: { host: 'previous', plainHttp: true } }))
+  await old
+  expect(s.pairHint()).toBe('')
+  expect(s.pairBlocked()).toBe(false)
+  await s.setPairing('hcb-pair:bad')
+  expect(s.pairBlocked()).toBe(true)
+  await s.setPairing('')
+  expect(s.pairHint()).toBe('')
+})
+
+test('an old pairing can scan local queues but never trial print for another contest', async () => {
+  let samples = 0
+  const v = { ...blank(), connected: true, stationId: 'old', online: true, enabled: true }
+  const s = createStore(async (action) => {
+    if (action === 'sample') samples++
+    return JSON.stringify({ View: v })
+  })
+  s.d.contest.set({ id: 'final', title: '决赛', count: 1, beginAt: '', endAt: '' })
+  s.d.data.set({ station: { id: 'here' } })
+  await s.send('refresh')
+  expect(s.toast()).toBe('系统已识别 0 台打印机')
+  expect(s.localStation()).toBe(false)
+  expect(await s.send('sample', 'A4')).toBe(false)
+  expect(samples).toBe(0)
+  s.d.data.set({ station: { id: 'old' } })
+  expect(s.localStation()).toBe(true)
+})
+
 test('a small workstation can copy a pending code and check its status without signing in', async () => {
   const app = await open('./AuthHarness.tsx', { width: 820, height: 620 })
   await app.waitFor('id:copy-auth-code')
@@ -479,6 +521,10 @@ test('admin at a small desk can configure an individual login and operate a diff
   }
   await click('event-' + 'a'.repeat(24))
   await click('nav-onsite')
+  await app.waitFor('本机打印机 · 已识别 2 台')
+  await app.waitFor('系统默认  ·  就绪  ·  队列 0')
+  await click('scan')
+  await app.waitFor('id:station-connect')
   await click('manage-host-west')
   await click('host-test-resolve-waiting')
   await app.waitFor('取消待领取的试打')

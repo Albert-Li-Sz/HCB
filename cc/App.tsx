@@ -8,6 +8,7 @@ import {
   signal,
   computed,
   mount,
+  platform,
   WebView,
   type WebViewRef,
 } from 'nsh'
@@ -141,8 +142,8 @@ function App() {
         result = await Contest.request('home', '{}')
         updater.setInstalledVersion(JSON.parse(result).version || '')
       } else if (action === 'update' && !base && !exam().stage && !connecting && !locked()) {
-        const { op, version } = JSON.parse(arg)
-        result = JSON.stringify(await updater.run(op, version))
+        const { op, version, address } = JSON.parse(arg)
+        result = JSON.stringify(await updater.run(op, version, address))
       } else if (action === 'toolbar') {
         const v = JSON.parse(arg)
         selected.set(v.current)
@@ -448,7 +449,17 @@ function App() {
               </Text>
             </View>
           </If>
-          <View style={{ flex: 1, display: panel() ? 'none' : 'flex' }}>
+          {/* Keep WebKitGTK mapped while a board or authorization page covers
+              the workspace. Remapping can leave its last frame frozen on X11. */}
+          <View
+            style={
+              !panel()
+                ? { flex: 1 }
+                : platform.os === 'linux'
+                  ? { height: 1, width: 1, overflow: 'hidden', pointerEvents: 'none' }
+                  : { display: 'none' }
+            }
+          >
             <WebView
               testID="hydro"
               incognito

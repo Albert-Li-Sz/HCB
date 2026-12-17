@@ -529,7 +529,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const reactions = config.live !== false && config.liveCapture !== false ? applyReactions(ctx, {
         loadSettings, loadData: rawData, links, screenDuringContest: async (tdoc): Promise<boolean> => enabled(tdoc, 'live') && !!(await live?.capture?.get(tdoc))?.screenDuringContest,
     }) : undefined;
-    applyScreens(ctx, { loadSettings, loadData, qualification, machines: monitor.machines, balloons: balloons.screen, balloonColors: balloons.screenColors, links,
+    applyScreens(ctx, { loadSettings, loadData: (tdoc, settings) => loadData(tdoc, false, settings.showIdentity, false, settings, 'display'),
+        qualification, machines: monitor.machines, balloons: balloons.screen, balloonColors: balloons.screenColors, links,
         screenVideos: reactions?.screenVideos, playScreenVideo: reactions?.playScreenVideo, screenLayouts: reactions?.screenLayouts });
     applyOverview(ctx, { loadSettings, loadData });
     const { contestProblems } = createCcsSourceLoader(Hydro);

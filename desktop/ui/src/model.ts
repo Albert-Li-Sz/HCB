@@ -22,6 +22,7 @@ export type Action =
   | 'stopForUpgrade'
 export type Theme = 'light' | 'dark' | 'system'
 export interface Device {
+  isDefault?: boolean
   name: string
   status: string
   enabled: boolean
@@ -41,6 +42,8 @@ export interface Job {
   detail: string
 }
 export interface Snapshot {
+  scanError?: string
+  plainHttp?: boolean
   name: string
   host: string
   worker?: string
@@ -73,7 +76,7 @@ export const blank = (): Snapshot => ({
   devices: [],
   jobs: [],
 })
-export type Transport = (action: Action, arg: string) => Promise<string>
+export type Transport = (action: Action | 'inspectPair', arg: string) => Promise<string>
 export type Popup =
   | 'background'
   | 'guide'
@@ -167,6 +170,30 @@ export function createStore(
   const modal = signal<Popup>(''),
     target = signal(''),
     pairing = signal('')
+  const pairHint = signal(''), pairBlocked = signal(false)
+  let inspection = 0
+  async function setPairing(raw: string) {
+    const id = ++inspection
+    pairing.set(raw)
+    pairHint.set('')
+    const code = raw.trim()
+    const inspect = code.startsWith('hcb-pair:')
+    pairBlocked.set(inspect)
+    if (!inspect) return
+    try {
+      const { View, Error: message } = JSON.parse(await transport('inspectPair', code))
+      if (id !== inspection) return
+      if (message || !View?.host) {
+        pairHint.set(message || '无法识别配对站点，请重新复制配对码。')
+        return
+      }
+      if (View.plainHttp)
+        pairHint.set('将通过 HTTP 连接 ' + View.host + '。配对凭证和打印内容会明文传输，仅在可信内网使用。')
+      pairBlocked.set(false)
+    } catch {
+      if (id === inspection) pairHint.set('无法核对配对站点，请重新粘贴配对码。')
+    }
+  }
   const error = signal(''),
     toast = signal(''),
     theme = signal<Theme>('system')
@@ -176,9 +203,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.6.0-rc.1'
+      return shellInfo().version || '0.6.0-rc.2'
     } catch {
-      return '0.6.0-rc.1'
+      return '0.6.0-rc.2'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -229,6 +256,19 @@ export function createStore(
       if(!await send('disconnect')) throw Error('请在本机打印服务中确认停止接单')
     }
   })
+  // A persistent worker can still be paired to a previous contest.
+  const localStation = computed(() => {
+    const v = view()
+    return (
+      v.connected &&
+      !v.revoked &&
+      (v.demo || !d.owner() || (!!v.stationId && v.stationId === d.data().station?.id))
+    )
+  })
+  async function rescan() {
+    filter.set('all')
+    if (await send('refresh') && d.owner() && area() === 'devices' && !d.busy()) await d.refresh()
+  }
   function go(next: Area, by: Filter = 'all') {
     if (!d.allowed(next)) { say('当前账号未获此岗位权限'); return }
     if (d.busy()) {
@@ -237,7 +277,7 @@ export function createStore(
     }
     batch(() => {
       modal.set('')
-      pairing.set('')
+      void setPairing('')
       query.set('')
       filter.set(next === 'documents' ? 'document' : next === 'receipts' ? 'receipt' : by)
       area.set(next)
@@ -247,6 +287,10 @@ export function createStore(
   }
   async function send(action: Action, arg = ''): Promise<boolean> {
     if (busy() || (suspended && action !== 'restart')) return false
+    if (action === 'sample' && !localStation()) {
+      error.set('请确认本机已接入当前比赛后再试打。')
+      return false
+    }
     const poll = action === 'snapshot'
     if (poll && reading) return false
     if (poll) reading = true
@@ -254,7 +298,7 @@ export function createStore(
       busy.set(action)
       error.set('')
     }
-    if (action === 'pair') pairing.set('')
+    if (action === 'pair') void setPairing('')
     const previous = view()
     const id = ++revision
     try {
@@ -283,12 +327,12 @@ export function createStore(
         pair: '已接入，请选择设备用途并试打后开始接单。',
         pause: '已暂停领取新任务',
         resume: '开始接单',
-        refresh: '设备状态已刷新',
+        refresh: next.demo ? '设备状态已刷新' : '系统已识别 ' + next.devices.length + ' 台打印机',
         disconnect: previous.demo ? '已退出演练' : '已解除本机连接',
         sample: previous.demo ? '模拟试打完成，未实际出纸' : '测试页已送入系统打印队列',
         restart: '后台已连接',
       }
-      if (messages[action] && !next.notice) say(messages[action]!)
+      if (messages[action] && !next.notice && !(action === 'refresh' && next.scanError)) say(messages[action]!)
       return true
     } catch {
       offline.set(true)
@@ -499,6 +543,9 @@ export function createStore(
     modal,
     target,
     pairing,
+    pairHint,
+    pairBlocked,
+    setPairing,
     error,
     toast,
     theme,
@@ -512,6 +559,8 @@ export function createStore(
     wanted,
     rows,
     available,
+    localStation,
+    rescan,
     canResume,
     status,
     stage,

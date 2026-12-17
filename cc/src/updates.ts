@@ -23,12 +23,17 @@ export function updates(request: Request) {
     if (!reply.ok) throw Error()
     return reply
   }
-  async function run(op: string, version?: string) {
+  async function run(op: string, version?: string, address?: string) {
     if (busy) return { error: '请等待当前更新操作结束' }
     busy = true
     applying = op === 'download' || op === 'install'
     await init
+    const saved = preference
+    // Always check the installed channel first. Keep a newer required build
+    // selected during retries or downloads, even with a different saved choice.
+    if (op === 'startup') preference = defaultChannel
     let channel = preference ?? defaultChannel
+    let latest: string | undefined
     try {
       if (op === 'stable' || op === 'preview') {
         await Storage.setItem(key, op)
@@ -36,12 +41,22 @@ export function updates(request: Request) {
         selected = null
         ready = false
       }
-      if (op === 'check' || op === 'stable' || op === 'preview') {
+      if (op === 'startup' || op === 'check' || op === 'stable' || op === 'preview') {
         ready = false
         selected = null
+        if (channel === defaultChannel) {
+          const proof = JSON.parse(await request('version', JSON.stringify({ address })))
+          if (proof.error || proof.channel !== channel || !proof.latest) throw Error()
+          if (proof.current === true) {
+            if (op === 'startup') preference = saved
+            return { channel: preference ?? channel, source: proof.source, current: true, ready }
+          }
+          latest = proof.latest
+        }
         const found: Update | null = linux
           ? (await worker('check', channel)).info
           : await checkForUpdate({ locale: 'zh-CN', channel })
+        if (latest && found?.version !== latest) throw Error()
         if (
           found &&
           (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(found.version) ||
@@ -67,9 +82,11 @@ export function updates(request: Request) {
     } catch {
       return {
         channel,
-        error: ['check', 'stable', 'preview'].includes(op)
-          ? '暂时无法获取已签名的版本信息。可以继续连接比赛。'
-          : '更新操作未完成。请检查网络、磁盘空间和安装权限。',
+        error: latest
+          ? '需要更新至 ' + latest + '。下载源不可用，请联系工作人员安装已验证的新版。'
+          : ['startup', 'check', 'stable', 'preview'].includes(op)
+            ? '无法核验版本。请填写比赛链接后重试，核验通过才能入场。'
+            : '更新操作未完成。请检查网络、磁盘空间和安装权限。',
       }
     } finally {
       busy = false

@@ -3,6 +3,44 @@ import { permittedPaths } from './src/internal'
 import { menu } from './src/navigation'
 import { compare, examples } from './src/practice'
 import { createContest, duration, statement, type Request } from './src/model'
+import { updates } from './src/updates'
+
+test('every CC launch asks the native verifier and never treats a failed check as current', async () => {
+  const address = 'https://oj.example.org/d/qa/contest/' + 'a'.repeat(24)
+  let attempts = 0
+  const u = updates(async (op, arg) => {
+    expect(op).toBe('version')
+    expect(JSON.parse(arg).address).toBe(address)
+    attempts++
+    if (attempts === 1) return JSON.stringify({ error: 'offline' })
+    return JSON.stringify({ current: true, channel: 'preview', latest: '0.6.0-rc.2', source: 'contest' })
+  })
+  u.setInstalledVersion('0.6.0-rc.2')
+  const blocked = await u.run('startup', undefined, address)
+  expect(!!blocked.error).toBe(true)
+  const retry = await u.run('check', undefined, address)
+  expect(retry.current).toBe(true)
+  expect(retry.source).toBe('contest')
+  await u.run('startup', undefined, address)
+  expect(attempts).toBe(3)
+})
+
+test('failed admission stays on confirmation and can be retried without reconnecting', async () => {
+  let rejected = true
+  const s = createContest(async (op) => {
+    if (op === 'connect') return '{"base":"https://oj.example.org","expires":0}'
+    if (op === 'status') return '{"stage":"confirm","revision":1}'
+    if (op === 'enter' && rejected) return '{"error":"版本无法确认"}'
+    return '{"stage":"running","problems":[]}'
+  })
+  await s.connect()
+  await s.enter()
+  expect(s.error()).toBe('版本无法确认')
+  expect(s.stage()).toBe('confirm')
+  rejected = false
+  await s.enter()
+  expect(s.stage()).toBe('running')
+})
 
 test('uncertain delivery keeps the exact pasted text and nonce, and can be verified', async () => {
   const sent: string[] = []

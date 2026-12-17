@@ -44,6 +44,8 @@ func Bridge(ctx context.Context, dir string, input io.Reader, output io.Writer) 
 
 func dispatch(ctx context.Context, dir string, req request) (station.View, error) {
 	switch req.Action {
+	case "inspectPair":
+		return station.PairTarget(req.Argument)
 	case "boot", "restart":
 		if err := Ensure(ctx, dir); err != nil {
 			return station.View{}, err

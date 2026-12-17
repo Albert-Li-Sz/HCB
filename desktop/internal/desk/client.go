@@ -46,11 +46,11 @@ var exportPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/results/export/(stan
 
 func site(raw, domain string) (string, error) {
 	u, e := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
-	bad := errors.New("请输入 HTTPS 站点地址和 Hydro 域 ID，也可以粘贴 /d/域ID 地址")
+	bad := errors.New("请输入 HTTP 或 HTTPS 站点地址和 Hydro 域 ID，也可以粘贴 /d/域ID 地址")
 	if e != nil || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(u.Host, " \r\n\\") {
 		return "", bad
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) {
+	if u.Scheme != "https" && u.Scheme != "http" {
 		return "", bad
 	}
 	if strings.HasPrefix(u.Path, "/d/") {
@@ -100,13 +100,21 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 	if secret == "" {
 		return fail("请重新授权桌面端", 401)
 	}
+	var exportKind string
 	switch action {
 	case "start", "poll", "end", "lens":
 		p = "/hcb-desktop/device"
 		in.Body, _ = json.Marshal(map[string]string{"action": action, "contest": in.Path})
 	case "api", "export":
 		u, e := url.ParseRequestURI(p)
-		if e != nil || u.Host != "" || u.Scheme != "" || u.RawPath != "" || !apiPath.MatchString(u.Path) || strings.Contains(u.Path, "//") || (exportPath.MatchString(u.Path) != (action == "export")) {
+		if e != nil || u.Host != "" || u.Scheme != "" || u.RawPath != "" || !apiPath.MatchString(u.Path) || strings.Contains(u.Path, "//") {
+			return fail("无效的赛事接口", 400)
+		}
+		// Match the relative route once. The Hydro domain itself can be named "contest".
+		if match := exportPath.FindStringSubmatch(u.Path); match != nil {
+			exportKind = match[1]
+		}
+		if (exportKind != "") != (action == "export") {
 			return fail("无效的赛事接口", 400)
 		}
 	default:
@@ -139,7 +147,7 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 	t := time.Now()
 	r, e := c.http.Do(req)
 	if e != nil {
-		return fail("连接失败，请检查站点、网络和 HTTPS 证书", 0)
+		return fail("连接失败，请检查站点地址、网络和服务器配置", 0)
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode > 299 {
@@ -162,7 +170,7 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 		return fail(msg, r.StatusCode)
 	}
 	if action == "export" {
-		return saveExport(r, exportPath.FindStringSubmatch(req.URL.Path[strings.Index(req.URL.Path, "/contest/"):])[1])
+		return saveExport(r, exportKind)
 	}
 	const max = 12 << 20
 	body, e := io.ReadAll(io.LimitReader(r.Body, max+1))

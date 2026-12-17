@@ -4,6 +4,7 @@ mod reader;
 mod runner;
 #[cfg(target_os = "linux")]
 mod update_pipe;
+mod version;
 use nsh_base as _;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
@@ -24,14 +25,23 @@ struct Session {
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 fn contest_url(input: &str) -> Result<String, &'static str> {
-    let mut url = Url::parse(input.trim()).map_err(|_| "请粘贴 Hydro 比赛完整地址")?;
-    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    let input = input.trim();
+    let bad = "请使用完整的 HTTP 或 HTTPS 比赛地址，网址中不要包含账号和密码";
+    let (scheme, rest) = input.split_once("://").ok_or(bad)?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http")
+        || rest.starts_with('/')
+        || input.contains('\\')
+        || input.chars().any(char::is_control)
+    {
+        return Err(bad);
+    }
+    let mut url = Url::parse(input).map_err(|_| bad)?;
     if !url.username().is_empty()
         || url.password().is_some()
         || !url.has_host()
-        || !(url.scheme() == "https" || local && url.scheme() == "http")
+        || !matches!(url.scheme(), "http" | "https")
     {
-        return Err("请使用 HTTPS 比赛地址，本机调试可使用回环地址");
+        return Err(bad);
     }
     let parts: Vec<_> = url.path().trim_end_matches('/').split('/').collect();
     let tid = match parts.as_slice() {
@@ -48,7 +58,7 @@ fn contest_url(input: &str) -> Result<String, &'static str> {
     }
     let path = format!(
         "{}/contest/{}",
-        url.path().split("/contest/").next().unwrap_or(""),
+        url.path().rsplit_once("/contest/").unwrap().0,
         tid.to_ascii_lowercase()
     );
     url.set_path(&path);
@@ -79,6 +89,10 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
     let mut arg: Value = serde_json::from_str(data).map_err(|_| "请求内容无效")?;
     if action == "home" {
         return Ok(json!({"address":preset(),"version":env!("CARGO_PKG_VERSION")}));
+    }
+    if action == "version" {
+        let base = arg["address"].as_str().and_then(|s| contest_url(s).ok());
+        return version::inspect(base.as_deref());
     }
     #[cfg(target_os = "linux")]
     if action == "linuxUpdate" {
@@ -164,6 +178,7 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
     match action {
         "connect" => {
             let base = contest_url(arg["address"].as_str().unwrap_or(""))?;
+            version::check(&base)?;
             *session = Session {
                 base,
                 proof: String::new(),
@@ -182,10 +197,13 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
             *lock = None;
             return Ok(json!({"exited":true}));
         }
-        "urgent" | "enter" | "status" | "board" | "page" | "problem" | "submit" | "receipt"
-        | "history" | "exit" | "messages" | "read" | "ask" | "print" | "printStatus" | "file"
-        | "capture" | "closeCapture" | "ping" | "check" | "trial" | "trialPrint"
-        | "trialResult" | "trialConfig"
+        "enter" if !session.proof.is_empty() => {
+            version::check(&session.base)?;
+        }
+        "urgent" | "status" | "board" | "page" | "problem" | "submit" | "receipt" | "history"
+        | "exit" | "messages" | "read" | "ask" | "print" | "printStatus" | "file" | "capture"
+        | "closeCapture" | "ping" | "check" | "trial" | "trialPrint" | "trialResult"
+        | "trialConfig"
             if !session.proof.is_empty() => {}
         _ => return Err("请先连接本场比赛"),
     }
@@ -289,9 +307,21 @@ mod tests {
             contest_url(&format!("{base}/problems?x=1#v")).unwrap(),
             base
         );
-        assert!(contest_url(&format!("http://127.0.0.1:18888/contest/{tid}")).is_ok());
-        for url in [
+        for site in [
+            "http://127.0.0.1:18888",
+            "http://192.168.1.5:8888/d/test",
             "http://oj.example.org",
+            "http://[fd00::1]:8888/d/contest",
+        ] {
+            let link = format!("{site}/contest/{tid}");
+            assert_eq!(contest_url(&format!("{link}/cc/?x=1#abc")).unwrap(), link);
+        }
+        for url in [
+            "ftp://oj.example.org",
+            "http://admin:pass@oj.example.org",
+            "http:///oj.example.org",
+            "http:oj.example.org",
+            "ht\ntp://oj.example.org",
             "https://user@oj.example.org",
             "file:///tmp",
             "https://oj.example.org/wrong",

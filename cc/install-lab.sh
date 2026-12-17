@@ -14,7 +14,10 @@ case "$mode" in --check|--install|--rollback) ;; *) usage ;; esac
 [[ -f "$file" && "$sha" =~ ^[a-f0-9]{64}$ ]] || usage
 [[ "$file" = /* ]] || file="$PWD/$file"
 if [[ -n "$address" ]]; then
-    [[ "$address" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?(/d/[^/?#[:space:]]+)?/contest/[0-9a-fA-F]{24}/?$ ]] || usage
+    [[ "$address" =~ ^[Hh][Tt][Tt][Pp][Ss]?://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?(/d/[^/?#[:space:]]+)?/contest/[0-9a-fA-F]{24}/?$ ]] || usage
+    if [[ "$address" =~ ^[Hh][Tt][Tt][Pp]:// ]]; then
+        echo 'Warning: HTTP sends credentials and code in plaintext. Only use it on trusted networks.' >&2
+    fi
 fi
 verify_package(){
     if command -v sha256sum >/dev/null; then sha256sum < "$file"

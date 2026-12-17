@@ -57,6 +57,34 @@ esac
 	}
 }
 
+func TestLocalizedCUPSWithShortDestinationList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("CUPS")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for name, cmd := range map[string]string{
+		"lpstat": `#!/bin/sh
+case "$*" in
+    -p) printf '打印机Office闲置\n打印机Lab已停用\n' ;;
+    '-l -e') printf 'Office\nLab\nNearby\n' ;;
+    -v) printf '用于Office的设备：socket://office\ndevice for Lab: ipp://lab\n' ;;
+    -d) printf '系统默认目的位置：Office\n' ;;
+esac
+`,
+		"lpoptions": "#!/bin/sh\n[ \"$2\" = Office ] || exit 1\necho printer-state=3\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(cmd), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := listPrinters()
+	if err != nil || len(p) != 2 || p[0].Name != "Office" || !p[0].IsDefault || p[0].Status != "idle" ||
+		p[1].Name != "Lab" || p[1].Status != "offline" {
+		t.Fatal(p, err)
+	}
+}
+
 func TestCUPSCountsAllQueuesAndHonorsRejectedJobs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("CUPS is used on macOS and Linux")

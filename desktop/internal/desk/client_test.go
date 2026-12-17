@@ -17,9 +17,15 @@ import (
 const contest = "/contest/0123456789abcdef01234567/"
 
 func TestSiteAndScope(t *testing.T) {
-	for _, s := range []string{"http://oj.example", "https://a:b@oj.example", "https://oj.example/path", "https://oj.example/d/..", "https://oj.example/d/a%2fb", "https://oj.example/?sid=abc", "http://localhost.example", "file:///var/www"} {
+	for _, s := range []string{"http://user:pass@oj.example", "https://a:b@oj.example", "https://oj.example/path", "https://oj.example/d/..", "https://oj.example/d/a%2fb", "https://oj.example/?sid=abc", "ftp://localhost.example", "file:///var/www"} {
 		if _, err := site(s, "system"); err == nil {
 			t.Errorf("accepted %s", s)
+		}
+	}
+	for _, origin := range []string{"http://oj.example", "http://192.168.1.5:8888", "http://[fd00::1]:8888"} {
+		got, err := site(origin+"/d/school/", "system")
+		if err != nil || got != origin+"/d/school" {
+			t.Fatalf("HTTP site: %s %v", got, err)
 		}
 	}
 	for _, s := range []string{"https://oj.example/d/school/", "https://oj.example/d/school", "https://oj.example"} {
@@ -91,7 +97,7 @@ func TestPrivatePipeAndExports(t *testing.T) {
 		if len(key) != 64 || key != proof || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
 			t.Error("missing or reused browser authorization")
 		}
-		switch strings.TrimPrefix(r.URL.Path, "/d/school") {
+		switch strings.TrimPrefix(r.URL.Path, "/d/contest") {
 		case "/hcb-desktop/device":
 			var input map[string]string
 			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&input) != nil {
@@ -135,7 +141,7 @@ func TestPrivatePipeAndExports(t *testing.T) {
 		b, _ := json.Marshal(params)
 		_ = json.NewEncoder(&commands).Encode(map[string]string{"Action": a, "Argument": string(b)})
 	}
-	send("start", input{Site: server.URL, Domain: "school"})
+	send("start", input{Site: server.URL, Domain: "contest"})
 	send("poll", input{})
 	send("api", input{Path: contest + "control/data"})
 	send("api", input{Path: contest + "resolver/sessions/session/playback", Control: "test-ctrl", Body: json.RawMessage(`{"index":1}`)})

@@ -24,6 +24,7 @@ import brand from './brand.png'
 export function Connect(props: { s: Store; compactBrand?: boolean }) {
   const s = props.s
   const pair = () => {
+    if (s.pairBlocked()) return
     if (s.pairing().trim()) void s.send('pair', s.pairing().trim())
     else s.say('请先粘贴一次性配对码')
   }
@@ -34,13 +35,20 @@ export function Connect(props: { s: Store; compactBrand?: boolean }) {
         s.say('剪贴板中没有 HCB 配对码')
         return
       }
-      s.pairing.set(code)
+      void s.setPairing(code)
     } catch {
       s.say('无法读取剪贴板，请手动粘贴')
     }
   }
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 28 }}>
+    <View
+      style={{
+        flex: s.area() === 'devices' ? undefined : 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingBottom: 28,
+      }}
+    >
       <View style={{ width: '90%', maxWidth: 400, alignItems: 'center', gap: 9 }}>
         {props.compactBrand ? (
           <Icon icon={Printer} size={46} class="text-primary" />
@@ -83,7 +91,7 @@ export function Connect(props: { s: Store; compactBrand?: boolean }) {
               masked
               value={s.pairing()}
               maxLength={8192}
-              onChange={(e) => s.pairing.set(e.value)}
+              onChange={(e) => void s.setPairing(e.value)}
               onSubmit={pair}
               placeholder="仅用于旧版站点的一次性配对码"
               class="text-foreground"
@@ -91,6 +99,11 @@ export function Connect(props: { s: Store; compactBrand?: boolean }) {
             />
             <Tool id="paste" label="从剪贴板粘贴" icon={ClipboardPaste} press={() => void paste()} />
           </View>
+          <If when={!!s.pairHint()}>
+            <Text style={{ color: warn(), fontSize: 12, lineHeight: 18 }}>
+              {s.pairHint()}
+            </Text>
+          </If>
           <View style={row}>
             <Btn
               id="pair"
@@ -100,7 +113,7 @@ export function Connect(props: { s: Store; compactBrand?: boolean }) {
               icon={ArrowRight}
               label={s.busy() === 'pair' ? '正在连接…' : '连接工作站'}
               press={pair}
-              disabled={!!s.busy()}
+              disabled={!!s.busy() || s.pairBlocked()}
             />
             <Btn
               id="demo"
@@ -206,31 +219,56 @@ function JobList(p: { s: Store; list: Job[]; empty: string }) {
 export function Devices(props: { s: Store }) {
   const s = props.s
   const items = computed(() =>
-    s.view().devices.filter((d) => s.filter() === 'all' || (d.receipt ? 'receipt' : 'document') === s.filter()),
+    s
+      .view()
+      .devices.filter(
+        (d) =>
+          !s.localStation() || s.filter() === 'all' || (d.receipt ? 'receipt' : 'document') === s.filter(),
+      ),
   )
+  const hint = computed(() => {
+    const v = s.view()
+    if (v.scanError) return v.scanError + (v.devices.length ? '。下方保留上次扫描的设备，暂不可用。' : '。')
+    if (s.offline()) return '本机打印服务未连接，请先重新连接。'
+    if (v.demo) return '演练设备仅供模拟，不会实际出纸。'
+    if (v.revoked) return '打印授权已失效，请重新接入本场。'
+    if (!v.connected) return '已读取系统队列。接入工作站后可设置用途并试打。'
+    if (s.d.owner() && s.d.loading()) return '正在核对本场打印工作站…'
+    if (!s.localStation()) return '当前配对与本场工作站不匹配。核对原工作站的任务后，在下方切换接入。'
+    if (!v.online) return '系统队列已识别，正在等待工作站恢复连接。'
+    if (!v.enabled) return '工作站已停用，请检查比赛功能和主机接单设置。'
+    if (v.paused) return '本机已暂停接单。确认设备用途并试打后，可恢复接单。'
+    return '系统队列与接单设置分别显示。请在打印主机中分配设备用途。'
+  })
   return (
-    <View style={{ gap: 18 }}>
+    <View style={{ gap: 10, paddingBottom: 22 }}>
       <View style={row}>
         <View style={{ ...fill, gap: 6 }}>
-          <H2>本机打印机</H2>
-          <Small>
-            {s.view().connected
-              ? '在本机选择设备用途，启用后先试打。'
-              : '已读取系统打印队列，接入本场工作站后可分配用途并试打。'}
-          </Small>
+          <H2>
+            {'本机打印机 · ' +
+              (s.view().scanError
+                ? '扫描失败'
+                : s.view().demo
+                  ? '模拟设备'
+                  : '已识别 ' + s.view().devices.length + ' 台')}
+          </H2>
+          <Small>{hint()}</Small>
+          <If when={!!s.view().plainHttp}>
+            <Text style={{ color: warn(), fontSize: 12 }}>HTTP 明文传输 · 仅限可信内网</Text>
+          </If>
         </View>
         <Btn
           id="scan"
           icon={Printer}
-          label="重新扫描"
-          press={() => void s.send('refresh')}
+          label={s.busy() === 'refresh' ? '扫描中…' : '重新扫描'}
+          press={() => void s.rescan()}
           disabled={!!s.busy()}
         />
       </View>
       <Each of={items()} key={(d) => d.name}>
         {(d) => (
           <Panel>
-            <View style={{ ...row, gap: 16, padding: 20 }}>
+            <View style={{ ...row, gap: 12, padding: 14 }}>
               <View
                 style={{
                   width: 44,
@@ -248,33 +286,44 @@ export function Devices(props: { s: Store }) {
                   {d().name}
                 </Text>
                 <Small>
-                  {(!s.view().connected
-                    ? '本机系统队列'
-                    : d().receipt
-                      ? '气球小票  ·  ' + d().width + ' mm  ·  ' + d().mode.toUpperCase()
-                      : '文档  ·  系统打印') + (d().virtual ? '  ·  虚拟设备' : '')}
+                  {(d().isDefault ? '系统默认  ·  ' : '') +
+                    (devices[d().status] || d().status) +
+                    '  ·  队列 ' +
+                    Math.max(d().queue, 0) +
+                    (!s.localStation() || !d().enabled
+                      ? ''
+                      : d().receipt
+                        ? '  ·  气球小票  ·  ' + d().width + ' mm  ·  ' + d().mode.toUpperCase()
+                        : '  ·  文档') +
+                    (d().virtual ? '  ·  虚拟设备' : '')}
                 </Small>
               </View>
               <View style={{ gap: 6, width: 92 }}>
                 <Chip
-                  ok={usable(d())}
-                  amber={d().enabled && !usable(d())}
-                  label={!s.view().connected || d().enabled ? devices[d().status] || d().status : '未启用'}
+                  ok={s.localStation() && d().enabled && usable(d()) && !s.view().scanError}
+                  amber={s.localStation() && d().enabled && !usable(d())}
+                  label={!s.localStation() ? '未接入本场' : d().enabled ? '已启用' : '未启用'}
                 />
-                <Small>{'队列  ' + Math.max(d().queue, 0)}</Small>
               </View>
               <Btn
                 id={'sample-' + d().name}
                 icon={FileText}
                 label={s.view().demo ? '模拟试打' : '试打'}
-                disabled={!s.view().connected || !usable(d()) || !!s.busy()}
+                disabled={
+                  !s.localStation() ||
+                  !s.view().enabled ||
+                  !s.view().online ||
+                  s.offline() ||
+                  !usable(d()) ||
+                  !!s.busy()
+                }
                 press={() => s.ask('sample', d().name)}
               />
             </View>
           </Panel>
         )}
       </Each>
-      <If when={!items().length}>
+      <If when={!items().length && !s.view().scanError && !s.offline()}>
         <Empty
           label={s.view().devices.length ? '没有此类型的打印机' : '未找到设备，请检查系统打印队列后重新扫描'}
         />
@@ -409,7 +458,7 @@ export function Home(props: { s: Store }) {
             </Text>
           </View>
           <Small>
-            {(s.view().demo ? '演练模式，不会出纸' : s.view().host) +
+            {(s.view().demo ? '演练模式，不会出纸' : (s.view().plainHttp ? 'HTTP 明文 · ' : '') + s.view().host) +
               '   ·   ' +
               (s.view().prefixes.join(' / ') || '全部座位') +
               '   ·   ' +

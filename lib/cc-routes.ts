@@ -16,6 +16,7 @@ import { currentMachine, type applyVenue } from './venue-routes';
 import { autoAccount, emptyVenue, loginPolicy, venueKey } from './workstations';
 import { loginVenue } from './agent-session';
 import { ccPages, textLanguages } from './cc-pages';
+import { makeCCVersionSource } from './cc-version';
 import { attachment, ccServices } from './cc-services';
 import type { CCCamera } from './cc-camera';
 import pkg from '../package.json';
@@ -97,10 +98,31 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         return { status, team, venue: venue?.revision ?? 0 };
     }
 
+    const latest = makeCCVersionSource();
+    class CCVersion extends Handler {
+        noCheckPermView = true;
+        notUsage = true;
+        async get() {
+            this.response.type = 'application/json';
+            this.response.addHeader('Cache-Control', 'no-store');
+            try {
+                this.response.body = await latest(String(this.request.params.channel));
+            } catch {
+                this.response.status = 503;
+                this.response.body = { error: '暂时无法核验 HCB CC 最新版' };
+            }
+        }
+    }
+    ctx.Route('hcb_cc_version', '/hcb-cc/version/:channel', CCVersion);
+
     // Browser authorization confirms identity only. It never takes the active machine.
     class Approval extends Handler {
         notUsage = true;
         contest!: Tdoc;
+        async onerror(error: Parameters<Handler['onerror']>[0] | SubmitError) {
+            if (error instanceof SubmitError) return super.onerror(new Hydro.ForbiddenError(error.message));
+            return super.onerror(error);
+        }
         async prepare() {
             await this.limitRate('hcb_cc_approval', 60, 40, '{{ip}}@{{user}}');
             this.response.addHeader('Cache-Control', 'private, no-store');
@@ -166,9 +188,11 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (action === 'connect') {
                 if (ContestModel.isDone(t)) return reject('比赛已结束');
                 const { client, build, protocol } = body;
-                if (protocol !== 2 || typeof client !== 'string' || !/^0\.(?:[6-9]|[1-9]\d{1,3})\.\d{1,5}(?:-rc\.[1-9]\d{0,3})?$/.test(client)
+                // Compatibility follows the wire protocol. Release policy belongs to the client.
+                if (protocol !== 2 || typeof client !== 'string' || client.length > 64
+                    || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.test(client)
                     || typeof build !== 'string' || !/^\d{1,8}\.[0-9a-f]{12}$/.test(build))
-                    return reject('请升级至 HCB CC 0.6.0-rc.1 或更新的兼容版本，旧版不能入场');
+                    return reject('客户端协议或构建信息不兼容，请联系比赛工作人员');
                 // Simultaneous first requests can collide when Hydro upserts its first counter
                 // for a new minute. Recheck the same counter once, never bypass the limit.
                 try {

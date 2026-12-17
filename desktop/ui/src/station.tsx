@@ -12,11 +12,7 @@ export function StationPanel(props: Props) {
     reason = signal('')
   const status = computed(() => d.data().station)
   const savedZone = () => status()?.prefixes?.join(', ') || ''
-  const ready = () =>
-    !!status() &&
-    s.view().connected &&
-    !s.view().revoked &&
-    (!s.view().stationId || status()?.id === s.view().stationId)
+  const ready = () => !!status() && s.localStation()
   const held = computed(() => {
     const roles = (d.data().roles ?? []) as string[]
     const active = (d.data().activeRoles ?? roles) as string[]
@@ -69,15 +65,19 @@ export function StationPanel(props: Props) {
       >
         <Btn label="刷新" ghost press={() => void d.refresh()} />
       </Head>
+      <If when={d.base().startsWith('http://') && !ready()}>
+        <Note warn text="接入此 HTTP 站点会明文传输配对凭证和打印内容。仅在可信内网使用。" />
+      </If>
       <If
         when={
-          ready() &&
-          !rows(status()?.printers).some((p) => p.enabled && !['error', 'offline', 'paused', 'missing'].includes(p.status))
+          ready() && !s.view().paused && !status()?.paused && !s.view().scanError && !s.available().length
         }
       >
         <Note
           warn
-          text="本机没有可用的打印设备。请检查设备、启用备用机，或在其他工作站手动接管未开印的任务。"
+          text={s.view().devices.some((p) => p.enabled)
+            ? '已启用的打印机暂不可用。请检查系统队列或手动接管未开印任务。'
+            : '本机尚未启用打印机。请在打印主机中选择设备用途并启用。'}
         />
       </If>
       <If when={d.error()}>
@@ -454,7 +454,7 @@ function Fleet(props: Props) {
   const hosts = () => rows(d.data().hosts)
   const expanded = signal<string | null>(null),
     editing = signal<RecordData | null>(null)
-  const hostId = () => expanded() ?? d.data().station?.id
+  const hostId = () => expanded() ?? (s.localStation() ? d.data().station?.id : '')
   const blocked = () => d.loading() || d.busy()
   const change = (host: RecordData, action: string, values: RecordData, message: string) =>
     d.act('station', { action, id: host.id, revision: host.revision, ...values }, message)
@@ -549,7 +549,7 @@ function Fleet(props: Props) {
           ' 在线 · 可调整接单范围及每台设备的用途。'
         }
       />
-      <Table items={hosts()} hint="搜索主机、打印机或座区" empty="尚未接入打印主机">
+      <Table items={hosts()} hint="搜索主机、打印机或座区" empty="本场暂无已接入的打印主机">
         {(h) => (
           <View class="bg-card border border-border" style={{ borderRadius: 9 }}>
             <Line

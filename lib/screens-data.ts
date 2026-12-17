@@ -257,7 +257,19 @@ export function screenData(data: BoardData, members: Set<string> | null, context
     // problem, so it has no first solve (lib/award-policy.mjs) and no per-problem statistics.
     const { hiddenFrom } = data;
     const hidden = (index: number) => hiddenFrom !== undefined && index >= hiddenFrom;
-    const teams = data.teams.filter((team) => !members || members.has(team.team_id)).map((team) => {
+    // Keep excluded teams out of the shared scoring and statistics input. Only
+    // the public scoreboard adds them back, after all ranked and starred rows.
+    const disqualified: { id: string; name: string; displayName: string; organizationName: string; logo: string; unrank: true }[] = [];
+    const teams = data.teams.filter((team) => {
+        if (members && !members.has(team.team_id)) return false;
+        if (!team.dq) return true;
+        const school = (team.organization || '').trim();
+        disqualified.push({
+            id: team.team_id, name: team.name, displayName: team.name, organizationName: school, unrank: true,
+            logo: schoolLogoUrl(context.logoNames[schoolKey(school)]) || `${resolverAssetBase}/assets/img/icpc-logo.png`,
+        });
+        return false;
+    }).map((team) => {
         const school = (team.organization || '').trim();
         const logo = schoolLogoUrl(context.logoNames[schoolKey(school)]);
         return {
@@ -352,7 +364,7 @@ export function screenData(data: BoardData, members: Set<string> | null, context
     const trend = context.trend ? rankTrend(c, result.standings, lastEventMs, frozen) : undefined;
     c.submissions = (c.submissions as any[]).slice(-100);
     return {
-        outcomes: visible, seats, trend, hiddenFrom,
+        outcomes: visible, seats, trend, hiddenFrom, disqualified,
         // Unranked (打星) rows carry rank 0; show them with a star as the resolver does, not as "0".
         contest: c, results, standings: result.standings.map((row) => (row.unrank ? { ...row, rank: '*' } : row)), firstSolves, frozen,
         stats: { submissions: stats, lastEventMs },
@@ -424,7 +436,13 @@ type Balloon = { teamId: string; problemId: string; submissionId: string };
 
 /** Only the fields required by the selected view go to a token holder. */
 export function screenProjection(type: ScreenType, item: ScreenItem, data: ScreenProjection, pendingBalloons: Balloon[] = []) {
-    const { contest, standings, results, outcomes, seats, trend, ...common } = data;
+    const { contest, standings, results, outcomes, seats, trend, disqualified, ...common } = data;
+    if (type === 'scoreboard' && disqualified.length) {
+        return {
+            ...common, results, contest: { ...contest, teams: [...contest.teams, ...disqualified] },
+            standings: [...standings, ...disqualified.map(team => ({ teamId: team.id, rank: 'DQ', solved: 0, time: 0, unrank: true }))],
+        };
+    }
     const { hiddenFrom } = common;
     if (type === 'rank-trend') return trend;
     // CCPC 新榜单模式: only the labelled columns are problems every team shares.

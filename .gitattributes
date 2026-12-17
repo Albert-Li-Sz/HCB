@@ -1,0 +1,3 @@
+# Signed update manifests must be byte-identical on all build hosts.
+.github/cc-updates/**/latest.json* text eol=lf
+.github/desktop-updates/**/latest.json* text eol=lf

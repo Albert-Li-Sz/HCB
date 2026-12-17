@@ -20,7 +20,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const Version = "HCB Desktop/0.6.0-rc.1"
+const Version = "HCB Desktop/0.6.0-rc.2"
 
 var revoked = errors.New("打印授权已失效，请在 Desktop 的打印机管理中重新接入")
 var offline = errors.New("暂时无法连接 Hydro，后台将自动重试")
@@ -79,22 +79,41 @@ type hydro struct {
 
 func allowed(c engine.Connection) bool {
 	u, err := url.Parse(c.URL)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || c.ID == "" || strings.ContainsAny(c.ID, "/?#") || c.Token == "" {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(c.URL, "#") || c.ID == "" || strings.ContainsAny(c.ID, "/?#") || c.Token == "" {
 		return false
 	}
-	return u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1"))
+	return u.Scheme == "https" || u.Scheme == "http"
 }
 func newHydro(c engine.Connection) *hydro {
 	return &hydro{conn: c, client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
-func exchange(ctx context.Context, raw string) (*hydro, error) {
+func parsePair(raw string) (engine.Connection, error) {
 	raw = strings.TrimSpace(raw)
 	if len(raw) > 8192 || !strings.HasPrefix(raw, "hcb-pair:") {
-		return nil, errors.New("请从打印服务器管理页复制 hcb-pair: 开头的配对码")
+		return engine.Connection{}, errors.New("请从打印服务器管理页复制 hcb-pair: 开头的配对码")
 	}
 	c, err := engine.ParseCode("hydro-print:" + strings.TrimPrefix(raw, "hcb-pair:"))
 	if err != nil || !allowed(c) {
-		return nil, errors.New("配对码格式有误，请使用 HTTPS 站点生成的完整配对码")
+		return engine.Connection{}, errors.New("配对码格式有误，请使用 HTTP 或 HTTPS 站点生成的完整配对码")
+	}
+	return c, nil
+}
+
+// PairTarget identifies the destination before any network call. The UI never
+// needs the decoded token or the server's full path.
+func PairTarget(raw string) (View, error) {
+	c, err := parsePair(raw)
+	if err != nil {
+		return View{}, err
+	}
+	u, _ := url.Parse(c.URL)
+	return View{Host: u.Host, PlainHTTP: u.Scheme == "http"}, nil
+}
+
+func exchange(ctx context.Context, raw string) (*hydro, error) {
+	c, err := parsePair(raw)
+	if err != nil {
+		return nil, err
 	}
 	h := newHydro(c)
 	var reply struct{ Token string }

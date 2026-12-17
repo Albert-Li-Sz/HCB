@@ -4,6 +4,8 @@ import { resolverBoards } from '../lib/resolver-data';
 import { broadcastRows, decodePoster, defaultScreenConfig, hiddenBeforeStart, normalizeScreenConfig, presentationItem, saveScreenConfig,
     reactionPlaylist, screenCategories, screenData, screenProjection, screenTypes } from '../lib/screens-data';
 import { hideProblemLabels } from '../lib/ccpc-board';
+import { scoreData } from '../lib/qualification';
+import { ContestView } from '../resolver/public/js/render/java-contest.js';
 import { ScreenDevices, pairingAlphabet, pairingCode, deviceItem, deviceState, remoteAcks, screenClient, screenOnline, screenThumb, writeHeartbeat } from '../lib/screen-devices';
 import { scalableTypes } from '../lib/screens-data';
 import { PortHost } from '../resolver/public/js/render/presentation-ports.js';
@@ -77,6 +79,29 @@ describe('big-screen configuration', () => {
 });
 
 describe('additional screens', () => {
+    it('puts DQ last on public and scoped scoreboards without affecting any other projection', () => {
+        const original = demoData();
+        const decision = { revision: 1, excluded: new Set(['1']) };
+        const displayed = scoreData(original, decision, true);
+        const eligible = scoreData(original, decision);
+        const config = defaultScreenConfig().items;
+        for (const scope of [null, new Set(['1', '4', '7']), new Set(['1']), new Set(['4', '7'])]) {
+            const shared = screenData(displayed, scope, env);
+            const baseline = screenData(eligible, scope, env);
+            const data = screenProjection('scoreboard', config.scoreboard, shared);
+            const view = new ContestView(data);
+            const ordered = view.getOrderedTeams();
+            if (!scope || scope.has('1')) {
+                const last = ordered.at(-1)!;
+                expect(last.id).toBe('1');
+                expect(view.getStanding(last)).toEqual({ rank: 'DQ', numSolved: 0, time: 0 });
+                expect(view.getResult(last, 0).numSubmissions).toBe(0);
+            } else expect(ordered.some(t => t.id === '1')).toBe(false);
+            for (const type of ['leaders', 'first-solves', 'problem-stats', 'groups', 'outcomes', 'team-intro'] as const) {
+                expect(screenProjection(type, config[type], shared)).toEqual(screenProjection(type, config[type], baseline));
+            }
+        }
+    });
     it('uses uploaded and bundled school logos in both the wall and team introduction', () => {
         const id = 'a'.repeat(64);
         const uploaded = `/xcpcio-school-logos/${id}.png`;
@@ -229,7 +254,6 @@ describe('big-screen data', () => {
         expect(Object.values(stats.results).every((cells: any) => cells.length === 1)).toBe(true);
         // The scoreboard keeps every column; the queue and the other ICPC Tools views find no first solve past them.
         expect((screenProjection('scoreboard', config.items.scoreboard, view) as any).contest.problems).toHaveLength(4);
-        const { ContestView } = await import('../resolver/public/js/render/java-contest.js');
         const fts = new ContestView(screenProjection('queue', config.items.queue, view)).getAllSubmissions()
             .filter((row: { firstToSolve: boolean }) => row.firstToSolve).map((row: { teamId: string; problemIndex: number }) => `${row.teamId}:${row.problemIndex}`);
         expect(fts).toEqual(['1:0']);

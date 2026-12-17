@@ -616,6 +616,14 @@ module.exports = async function desktopTrial(ctx) {
         assert.equal(affected.rows.at(-1).dq, true);
         assert.ok(!JSON.stringify(affected).includes(reason));
         assert.deepEqual((await request(root + 'results?desktop=1', browser)).rows, affected.rows);
+        const screenLinks = JSON.parse((await request(root + 'screens', browser)).runtimeJson).links;
+        const publicScreen = async type => (await request(screenLinks[type].slice('/d/trial'.length) + '/data', {})).data;
+        const dqBoard = await publicScreen('scoreboard');
+        assert.equal(dqBoard.standings.at(-1).teamId, '83');
+        assert.equal(dqBoard.standings.at(-1).rank, 'DQ');
+        assert.equal(dqBoard.standings.at(-1).solved, 0);
+        assert.ok(!JSON.stringify(dqBoard).includes(reason));
+        assert.ok(!(await publicScreen('leaders')).standings.some(row => row.teamId === '83'));
         await request(rulings, browser, { action: 'restore', uid: 83, revision: ruling.revision });
         assert.deepEqual((await ContestModel.getStatus('trial', ongoing, 83)).journal, journal.journal);
         const recovered = (await request(root + 'desktop-board')).rows.find((row) => row.id === '83');

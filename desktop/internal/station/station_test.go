@@ -33,7 +33,7 @@ func (f *fakeSpooler) List() ([]engine.SysPrinter, error) {
 	if f.missing {
 		return nil, errors.New("no driver")
 	}
-	return []engine.SysPrinter{{Name: "laser", Status: "idle"}, {Name: "thermal", Status: "idle"}}, nil
+	return []engine.SysPrinter{{Name: "laser", Status: "idle", IsDefault: true}, {Name: "thermal", Status: "idle"}}, nil
 }
 func (f *fakeSpooler) Submit(p string, j engine.Job) error {
 	f.mu.Lock()
@@ -180,6 +180,78 @@ func (f *fixture) expect(state string, submits int) {
 		f.t.Fatalf("expected %s, %d calls, got %+v / %d", state, submits, v, len(f.hw.calls["laser"]))
 	}
 }
+func TestScannerIndependentOfContest(t *testing.T) {
+	hw := &fakeSpooler{}
+	s, err := Open(filepath.Join(t.TempDir(), "scanner.db"), &memoryVault{}, hw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	scan := func() View {
+		if err := s.Command(context.Background(), "refresh", ""); err != nil {
+			t.Fatal(err)
+		}
+		return s.Snapshot()
+	}
+	if v := scan(); v.Connected || len(v.Devices) != 2 || !v.Devices[0].IsDefault || v.Devices[0].Enabled {
+		t.Fatalf("unpaired: %+v", v)
+	}
+	hw.missing = true
+	if v := scan(); v.ScanError == "" || len(v.Devices) != 2 || v.Devices[0].Status != "offline" {
+		t.Fatalf("scan failure: %+v", v)
+	}
+	hw.missing = false
+	if v := scan(); v.ScanError != "" || v.Devices[0].Status != "idle" {
+		t.Fatalf("recovery: %+v", v)
+	}
+}
+
+func TestSystemPrinterDiscovery(t *testing.T) {
+	expected := os.Getenv("HCB_EXPECT_PRINTER")
+	if expected == "" {
+		t.Skip("set HCB_EXPECT_PRINTER to check installed OS queues without printing")
+	}
+	s, err := Open(filepath.Join(t.TempDir(), "scanner.db"), &memoryVault{}, Native{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Command(context.Background(), "refresh", ""); err != nil {
+		t.Fatal(err)
+	}
+	v := s.Snapshot()
+	if v.ScanError != "" || v.Connected {
+		t.Fatal(v.ScanError, v.Connected)
+	}
+	got := map[string]bool{}
+	for _, p := range v.Devices {
+		t.Logf("%s %s default=%v jobs=%d", p.Name, p.Status, p.IsDefault, p.Queue)
+		got[p.Name] = true
+	}
+	for _, name := range strings.Split(expected, ",") {
+		if !got[name] {
+			t.Errorf("missing OS queue %q", name)
+		}
+	}
+}
+
+func TestRescanNeverPullsANewJob(t *testing.T) {
+	h := &site{}
+	f := setup(t, h)
+	f.command("resume", "")
+	count := h.count("next")
+	f.command("refresh", "")
+	if count == 0 || h.count("next") != count {
+		t.Fatal("manual refresh must only update printer information")
+	}
+	beats := h.count("heartbeat")
+	f.station.handleError(revoked)
+	f.command("refresh", "")
+	if h.count("heartbeat") != beats || len(f.station.Snapshot().Devices) != 2 {
+		t.Fatal("revoked worker must only scan the local queues")
+	}
+}
+
 func TestConcurrentDocumentAndTicket(t *testing.T) {
 	h := &site{jobs: []engine.Job{{ID: documentID, Title: "A-023", Lines: [][][2]string{{{"", "source_private"}}}}, {ID: ticketID, Kind: "receipt", Printer: "thermal", Receipt: &engine.Receipt{Width: 80, Mode: "driver"}}}}
 	f := setup(t, h)
@@ -266,6 +338,20 @@ func TestReceiptOnlyAndLocalTestPage(t *testing.T) {
 		t.Fatal("ticket-only site")
 	}
 }
+func TestPairTarget(t *testing.T) {
+	for _, scheme := range []string{"http", "https"} {
+		payload := []byte(`{"url":"` + scheme + `://[fd00::8]:8888/d/demo","token":"sensitive","id":"abc"}`)
+		v, err := PairTarget("hcb-pair:" + base64.RawURLEncoding.EncodeToString(payload))
+		if err != nil || v.Host != "[fd00::8]:8888" || v.PlainHTTP != (scheme == "http") {
+			t.Fatalf("invalid pairing preview: %v", err)
+		}
+		view, _ := json.Marshal(v)
+		if bytes.Contains(view, []byte("sensitive")) || bytes.Contains(view, []byte("/d/demo")) {
+			t.Fatal("pairing preview exposed the token or path")
+		}
+	}
+}
+
 func TestRequiredGuardAndSecureExchange(t *testing.T) {
 	h := &site{legacy: true}
 	f := setup(t, h)
@@ -275,7 +361,10 @@ func TestRequiredGuardAndSecureExchange(t *testing.T) {
 	if f.station.Command(context.Background(), "resume", "") == nil || h.count("next") != 0 {
 		t.Fatal("unguarded resume")
 	}
-	for _, raw := range []string{"hydro-print:xxx", "hcb-pair:xxx", "hcb-pair:" + base64.RawURLEncoding.EncodeToString([]byte(`{"url":"http://example.org","id":"abc","token":"test"}`))} {
+	if !f.station.Snapshot().PlainHTTP || !allowed(engine.Connection{URL: "http://192.168.2.3:8888/d/test", ID: "abc", Token: "test"}) {
+		t.Fatal("HTTP pairing must retain the plaintext warning")
+	}
+	for _, raw := range []string{"hydro-print:xxx", "hcb-pair:xxx", "hcb-pair:" + base64.RawURLEncoding.EncodeToString([]byte(`{"url":"http://user@example.org","id":"abc","token":"test"}`))} {
 		if _, err := exchange(context.Background(), raw); err == nil || errors.Is(err, offline) {
 			t.Errorf("unsafe code reached network")
 		}

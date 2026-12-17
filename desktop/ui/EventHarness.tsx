@@ -239,7 +239,7 @@ function TestApp() {
         View: {
           ...blank(),
           devices: [
-            { name: 'A4 · 西区', status: 'idle', enabled: false, receipt: false, mode: 'driver', queue: 0 },
+            { name: 'A4 · 西区', status: 'idle', enabled: false, receipt: false, mode: 'driver', queue: 0, isDefault: true },
             { name: 'Thermal', status: 'idle', enabled: false, receipt: false, mode: 'driver', queue: 0 },
           ],
         },

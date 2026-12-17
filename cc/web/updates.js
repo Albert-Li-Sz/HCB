@@ -5,10 +5,12 @@ export function updateDialog(s, { x, button, line }) {
   dialog.setAttribute('aria-label', '版本与更新')
   document.body.append(dialog)
   let current = '',
+    status = '正在核验 HCB CC 版本…',
     value = {},
     pending = ''
   const home = () => s.stage() === 'home' && !s.busy() && !!document.getElementById('address')
   const labels = {
+    startup: '正在核验当前安装版本…',
     check: '正在检查更新…',
     download: '正在下载并校验安装包…',
     install: '正在打开安装程序…',
@@ -26,10 +28,12 @@ export function updateDialog(s, { x, button, line }) {
       x(current) +
       '</div><h2>版本与更新</h2>' +
       line(
-        '<strong>当前通道 · ' + (preview ? '预览版' : '稳定版') + '</strong>',
+        '<strong>下载通道 · ' + (preview ? '预览版' : '稳定版') + '</strong>',
         act(preview ? 'stable' : 'preview', preview ? '切换到稳定版' : '切换到预览版'),
       ) +
-      '<p>只在连接比赛前自动检查。下载和安装均由你决定。</p>' +
+      '<p>此机安装了' +
+      (current.includes('-') ? '预览版' : '稳定版') +
+      '。入场前必须通过该通道的最新版核验。切换下载通道不会改变入场要求。</p>' +
       (version
         ? '<h3>发现新版本 ' +
           x(version) +
@@ -55,7 +59,7 @@ export function updateDialog(s, { x, button, line }) {
               true,
             )
           : act('check', '检查更新', true),
-        '<button type="button" data-close>稍后再说</button>',
+        '<button type="button" data-close>返回连接页</button>',
       )
   }
   async function exec(op, quiet = false) {
@@ -64,19 +68,35 @@ export function updateDialog(s, { x, button, line }) {
     if (dialog.open) paint(labels[op])
     let message = ''
     try {
-      const reply = JSON.parse(await request('update', JSON.stringify({ op, version: value.version })))
+      const address = document.getElementById('address').value.trim()
+      const reply = JSON.parse(
+        await request('update', JSON.stringify({ op, version: value.version, address })),
+      )
       if (reply.error) {
-        if (reply.channel && reply.channel !== value.channel) value = { channel: reply.channel }
+        if (reply.channel && ['startup', 'check', 'stable', 'preview'].includes(op))
+          value = { channel: reply.channel }
         throw Error(reply.error)
       }
       value = reply
-      if (['stable', 'preview', 'check'].includes(op) && !value.version) message = '已是当前通道的最新版本。'
+      if (value.current)
+        message = (value.source === 'contest' ? '比赛服务器' : '官方更新源') + '已核验 · 当前为最新版'
+      else if (['stable', 'preview', 'check'].includes(op) && !value.version)
+        message = '此通道暂无可安装的更新。'
       if (op === 'download') message = '安装包已通过校验。'
       if (op === 'install' && value.format) message = '已交给系统处理，请按系统提示完成安装或替换。'
     } catch (err) {
       message = err.message
     } finally {
       pending = ''
+    }
+    if (
+      op === 'startup' ||
+      (['stable', 'preview', 'check'].includes(op) && (value.channel === 'preview') === current.includes('-'))
+    ) {
+      status =
+        message || (value.version ? '需要更新至 ' + value.version + ' 后入场' : '连接比赛时将重新核验版本')
+      const el = document.getElementById('version-status')
+      if (el) el.textContent = status
     }
     if (home() && (dialog.open || (quiet && value.version && !message))) {
       paint(message)
@@ -92,11 +112,12 @@ export function updateDialog(s, { x, button, line }) {
   return {
     init(version) {
       current = version
-      return exec('check', true)
+      return exec('startup', true)
     },
+    status: () => status,
     open() {
       if (home()) {
-        paint(labels[pending])
+        paint(labels[pending] || status)
         dialog.showModal()
         if (!pending && !value.channel) void exec('status')
       }

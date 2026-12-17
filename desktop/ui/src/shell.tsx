@@ -141,7 +141,7 @@ function PrintTabs(props: { s: Store }) {
   const s = props.s
   return (
     <View style={{ ...row, marginBottom: 12 }}>
-      <Each of={filters} key={(f) => f[0]}>
+      <Each of={s.area() === 'devices' ? filters.slice(0, 3) : filters} key={(f) => f[0]}>
         {(f) => (
           <Btn
             id={'tab-' + f()[0]}
@@ -240,8 +240,17 @@ export function Shell(props: { s: Store }) {
             />
             <If when={s.d.allowed('devices') || s.view().connected}>
               <Chip
-                label={'打印' + s.status()}
+                label={
+                  s.area() === 'devices' &&
+                  s.d.owner() &&
+                  s.view().connected &&
+                  !s.localStation() &&
+                  !s.view().revoked
+                    ? '打印未接入本场'
+                    : '打印' + s.status()
+                }
                 ok={
+                  (s.area() !== 'devices' || s.localStation()) &&
                   s.view().online &&
                   s.view().enabled &&
                   !s.view().paused &&
@@ -282,7 +291,7 @@ export function Shell(props: { s: Store }) {
             </View>
           </If>
           <If when={s.ready()}>
-            <If when={printPage(s.area()) && !s.view().connected && !s.d.owner()}>
+            <If when={printPage(s.area()) && s.area() !== 'devices' && !s.view().connected && !s.d.owner()}>
               <Connect s={s} />
             </If>
             <If when={s.area() === 'home' && !s.d.user() && !s.view().connected}>
@@ -291,7 +300,7 @@ export function Shell(props: { s: Store }) {
             <If
               when={
                 (s.area() === 'home' && !s.d.user() && s.view().connected) ||
-                (printPage(s.area()) && (s.view().connected || !!s.d.owner())) ||
+                (printPage(s.area()) && (s.area() === 'devices' || s.view().connected || !!s.d.owner())) ||
                 ['settings', 'updates', 'background'].includes(s.area())
               }
             >
@@ -299,14 +308,17 @@ export function Shell(props: { s: Store }) {
                 <If when={s.area() === 'home'}>
                   <Home s={s} />
                 </If>
-                <If when={printPage(s.area()) && s.d.owner() && !s.view().demo}>
-                  <StationPanel s={s} />
-                </If>
                 <If when={s.area() === 'devices'}>
-                  <If when={s.view().connected}>
+                  <If when={s.localStation()}>
                     <PrintTabs s={s} />
                   </If>
                   <Devices s={s} />
+                  <If when={!s.view().connected && !s.d.owner()}>
+                    <Connect s={s} compactBrand />
+                  </If>
+                </If>
+                <If when={printPage(s.area()) && s.d.owner() && !s.view().demo}>
+                  <StationPanel s={s} />
                 </If>
                 <If when={['jobs', 'documents', 'receipts'].includes(s.area())}>
                   <If when={s.area() === 'jobs'}>

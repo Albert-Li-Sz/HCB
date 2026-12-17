@@ -25,14 +25,15 @@ func (Native) List() ([]engine.SysPrinter, error)       { return engine.List() }
 func (Native) Submit(name string, job engine.Job) error { return engine.Submit(name, job) }
 
 type Device struct {
-	Name    string `json:"name"`
-	Status  string `json:"status"`
-	Enabled bool   `json:"enabled"`
-	Receipt bool   `json:"receipt"`
-	Width   int    `json:"width"`
-	Mode    string `json:"mode"`
-	Queue   int    `json:"queue"`
-	Virtual bool   `json:"virtual"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Enabled   bool   `json:"enabled"`
+	Receipt   bool   `json:"receipt"`
+	Width     int    `json:"width"`
+	Mode      string `json:"mode"`
+	Queue     int    `json:"queue"`
+	Virtual   bool   `json:"virtual"`
+	IsDefault bool   `json:"isDefault,omitempty"`
 }
 type View struct {
 	Worker    string   `json:"worker"`
@@ -46,6 +47,8 @@ type View struct {
 	Paused    bool     `json:"paused"`
 	Demo      bool     `json:"demo"`
 	Notice    string   `json:"notice"`
+	ScanError string   `json:"scanError,omitempty"`
+	PlainHTTP bool     `json:"plainHttp,omitempty"`
 	LastBeat  int64    `json:"lastBeat"`
 	Prefixes  []string `json:"prefixes"`
 	Contests  int      `json:"contests"`
@@ -107,7 +110,7 @@ func (s *Station) attach(h *hydro) {
 	s.remote = h
 	s.revoked = false
 	host, _ := url.Parse(h.conn.URL)
-	s.view = View{StationID: h.conn.ID, Connected: true, Host: host.Host, Paused: s.view.Paused}
+	s.view = View{StationID: h.conn.ID, Connected: true, Host: host.Host, PlainHTTP: host.Scheme == "http", Paused: s.view.Paused}
 	s.prefs = heart{}
 	s.nextScan = time.Time{}
 }
@@ -119,7 +122,7 @@ func (s *Station) publish() {
 		v.Devices = []Device{}
 		for _, p := range s.printers {
 			pref := s.prefs.Preferences[p.Name]
-			v.Devices = append(v.Devices, Device{Name: p.Name, Status: p.Status, Queue: p.Queue, Enabled: pref.Enabled,
+			v.Devices = append(v.Devices, Device{Name: p.Name, Status: p.Status, Queue: p.Queue, Enabled: pref.Enabled, IsDefault: p.IsDefault,
 				Virtual: p.Virtual, Receipt: pref.Kind == "receipt", Width: pref.Receipt.Width, Mode: pref.Receipt.Mode})
 		}
 		var err error
@@ -147,7 +150,7 @@ func (s *Station) Poll(ctx context.Context) time.Duration {
 		return 5 * time.Second
 	}
 	defer s.publish()
-	err := s.cycle(ctx)
+	err := s.cycle(ctx, true)
 	if err != nil {
 		s.handleError(err)
 		return 6 * time.Second
@@ -170,28 +173,35 @@ func (s *Station) handleError(err error) {
 	s.view.Notice = err.Error()
 	s.view.Online = false
 }
-func (s *Station) cycle(ctx context.Context) error {
-	scanFailed := false
+func (s *Station) cycle(ctx context.Context, allowClaim bool) error {
 	if time.Now().After(s.nextScan) {
 		ps, err := s.hw.List()
 		if err != nil {
 			// A local driver failure must not interrupt result recovery.
-			scanFailed = true
-			s.printers = nil
+			// Keep the names (and their routing) visible, never reuse stale readiness.
+			s.view.ScanError = "无法读取系统打印队列，请检查打印服务后重新扫描"
+			if runtime.GOOS != "windows" {
+				s.view.ScanError = "无法读取系统打印队列，请检查 CUPS 和 lpstat 后重新扫描"
+			}
+			for i := range s.printers {
+				s.printers[i].Status = "offline"
+			}
+			s.nextScan = time.Now().Add(5 * time.Second)
 			// Non-printing Linux desks may not have a CUPS server.
 			if runtime.GOOS != "linux" || s.remote != nil {
-				s.view.Notice = "读取打印机失败，请检查系统打印服务"
+				s.view.Notice = s.view.ScanError
 			}
 		} else {
 			s.printers = ps
+			s.view.ScanError = ""
 			s.view.Notice = ""
 			s.nextScan = time.Now().Add(12 * time.Second)
 		}
 	}
-	if s.remote == nil {
+	if s.remote == nil || s.revoked {
 		return nil
 	}
-	if !scanFailed {
+	if s.view.ScanError == "" {
 		s.view.Notice = ""
 	}
 	r, err := s.remote.beat(ctx, s.printers, s.view.Paused)
@@ -206,7 +216,7 @@ func (s *Station) cycle(ctx context.Context) error {
 	if err = s.recover(ctx); err != nil {
 		return err
 	}
-	if s.view.Paused || !r.Enabled {
+	if !allowClaim || s.view.Paused || !r.Enabled || s.view.ScanError != "" {
 		return nil
 	}
 	slots := s.balancer.Slots(s.printers, r.Preferences)
@@ -436,6 +446,9 @@ func (s *Station) Command(ctx context.Context, cmd, arg string) error {
 		if s.remote == nil || s.revoked {
 			return errors.New("请先连接工作站")
 		}
+		if s.view.ScanError != "" {
+			return errors.New(s.view.ScanError)
+		}
 		prefs, err := s.remote.beat(ctx, s.printers, s.view.Paused)
 		if err != nil {
 			return err
@@ -466,7 +479,8 @@ func (s *Station) Command(ctx context.Context, cmd, arg string) error {
 	default:
 		return errors.New("未知操作")
 	}
-	if err := s.cycle(ctx); err != nil {
+	// A manual system scan must not pull work from a previously paired contest.
+	if err := s.cycle(ctx, cmd != "refresh"); err != nil {
 		s.handleError(err)
 	}
 	return nil

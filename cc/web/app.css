@@ -8,6 +8,7 @@ button:hover{color:#005fa8;background:#eff6fc;border-color:#b2cde3}
 button.primary{background:#1674bd;color:white;border-color:#166fb4}
 button.primary:hover{background:#0d609f}
 button.danger{color:#ae3026}
+.http-warning{margin-top:10px;padding:9px 12px;border-left:3px solid #d48619;background:#fff5db;color:#7b4308;line-height:1.6;font-size:13px}
 button.sel{color:#075e9b;background:#e4f2fd;border-color:#b6d6f0}
 button:disabled{opacity:.5;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #3894db;outline-offset:1px}

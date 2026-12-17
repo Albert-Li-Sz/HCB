@@ -126,7 +126,10 @@ function Connection(props: Props) {
               <Field id="site" hint="https://oj.example.org" value={d.site()} set={(v) => d.site.set(v)} />
               <Field id="domain" hint="域 ID" value={d.domain()} set={(v) => d.domain.set(v)} width={122} />
             </View>
-            <Small>可粘贴带 /d/域ID 的网址。远程站点需要 HTTPS。</Small>
+            <Small>可粘贴带 /d/域ID 的网址。建议使用 HTTPS。</Small>
+            <If when={d.site().trim().toLowerCase().startsWith('http://')}>
+              <Note warn text="HTTP 明文连接，登录信息和授权凭证可能被读取或篡改。仅在可信内网使用。" />
+            </If>
             <View style={row}>
               <Btn
                 primary
@@ -143,6 +146,9 @@ function Connection(props: Props) {
         <If when={!!d.code()}>
           <View style={{ padding: 20, gap: 12 }}>
             <Small>{d.base()}</Small>
+            <If when={d.base().startsWith('http://')}>
+              <Note warn text="正在通过 HTTP 明文授权，请核对站点地址和当前网络。" />
+            </If>
             <H2>将授权码粘贴到 Hydro，确认后自动进入比赛列表</H2>
             <View style={row}>
               <Text class="text-primary" style={{ fontSize: 34, fontWeight: 650 }}>
