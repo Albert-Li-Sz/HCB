@@ -14,7 +14,7 @@ import {
 } from 'nsh'
 import { Application, currentWindow } from 'nsh/desktop'
 import { Contest } from 'hcb/contest'
-import { menu, sharingScope, type SessionSummary } from './src/navigation'
+import { canQuitFromHome, menu, sharingScope, type SessionSummary } from './src/navigation'
 import { guardFor, originOf, panelNames, type Panel } from './src/internal'
 import logo from './src/brand.png'
 import { updates } from './src/updates'
@@ -61,9 +61,8 @@ function App() {
   let captureFrame: WebViewRef | undefined
   const finishing = signal(false)
   let releaseTimer: ReturnType<typeof setTimeout> | undefined
-  let frame: WebViewRef | undefined,
-    base = '',
-    ready = false
+  let frame: WebViewRef | undefined
+  let base = ''
   let serial = 0,
     loadingBoard = false
   const panel = signal<Panel | null>(null)
@@ -124,7 +123,10 @@ function App() {
   win.set({ closeOnPress: false })
   const close = () => {
     hide()
-    if (!ready && !base) return Application.quit()
+    // The idle home window can close even if WebKit is busy checking for updates.
+    if (canQuitFromHome({
+      base, stage: exam().stage, connecting, applying: updater.applying(), locked: locked(), finishing: finishing(),
+    })) return Application.quit()
     frame?.postMessage(JSON.stringify({ seal, close: true }))
   }
   cleanup(win.on('closePress', close))
@@ -138,7 +140,6 @@ function App() {
       id = packet.id
       const { action, arg } = packet
       if (action === 'ready') {
-        ready = true
         result = await Contest.request('home', '{}')
         updater.setInstalledVersion(JSON.parse(result).version || '')
       } else if (action === 'update' && !base && !exam().stage && !connecting && !locked()) {

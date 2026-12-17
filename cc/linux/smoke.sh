@@ -43,12 +43,18 @@ kill -0 "$pid"
 xdotool getwindowname "$id" | grep -Fx 'HCB CC'
 xdotool getwindowgeometry --shell "$id" | grep -E '^(WIDTH|HEIGHT)='
 timeout 10 xdotool windowactivate --sync "$id"
-xdotool key alt+F4
+xdotool key --clearmodifiers --delay 80 alt+F4
 for ((i=0; i<30; ++i)); do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 1
 done
-if kill -0 "$pid" 2>/dev/null; then echo 'The home window did not close'; exit 1; fi
+if kill -0 "$pid" 2>/dev/null; then
+    echo "The home window did not close (window $id, process $pid)"
+    xdotool getactivewindow getwindowname || true
+    xwininfo -root -tree || true
+    ps -p "$pid" -o pid,stat,wchan,etime,comm || true
+    exit 1
+fi
 wait "$pid"
 if grep -Eqi 'uncaught exception|Gtk-CRITICAL|failed to initialize|panicked at' client.log; then exit 1; fi
 echo "OK visible CC window via $1"

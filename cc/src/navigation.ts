@@ -29,6 +29,19 @@ export type SessionSummary = {
   seat?: string
   unread?: number
 }
+
+// Only a completely idle connection window may bypass the page's exit flow.
+export function canQuitFromHome(state: {
+  base: string
+  stage?: string
+  connecting: boolean
+  applying: boolean
+  locked: boolean
+  finishing: boolean
+}) {
+  return !state.base && !state.stage && !state.connecting && !state.applying && !state.locked && !state.finishing
+}
+
 // Ignore transient stream state, bitrate and heartbeat changes. Older servers
 // expose the same flags without a policy id.
 export function sharingScope(p?: SessionSummary['sharing']) {

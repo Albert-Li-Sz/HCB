@@ -1,10 +1,22 @@
 import { test, expect } from 'nsh/test'
 import { permittedPaths } from './src/internal'
-import { menu } from './src/navigation'
+import { canQuitFromHome, menu } from './src/navigation'
 import { compare } from './src/compare'
 import { createContest, duration, type Request } from './src/model'
 import { practice } from './src/practice'
 import { updates } from './src/updates'
+
+test('only an idle home window can quit without waiting for the embedded page', () => {
+  const idle = { base: '', connecting: false, applying: false, locked: false, finishing: false }
+  expect(canQuitFromHome(idle)).toBe(true)
+  for (const flag of ['connecting', 'applying', 'locked', 'finishing']) {
+    expect(canQuitFromHome({ ...idle, [flag]: true })).toBe(false)
+  }
+  expect(canQuitFromHome({ ...idle, base: 'https://oj.example.org/contest/demo' })).toBe(false)
+  for (const stage of ['pending', 'confirm', 'waiting', 'running', 'ended']) {
+    expect(canQuitFromHome({ ...idle, stage })).toBe(false)
+  }
+})
 
 test('every CC launch asks the native verifier and never treats a failed check as current', async () => {
   const address = 'https://oj.example.org/d/qa/contest/' + 'a'.repeat(24)
