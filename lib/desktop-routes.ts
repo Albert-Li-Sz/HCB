@@ -4,6 +4,7 @@ import { ContestModel, type Context, ForbiddenError, Handler, PERM, PRIV, UserMo
 import {
     allowedGrant,
     desktopCode,
+    desktopConfiguration,
     desktopId,
     desktopRoute,
     desktopMutation,
@@ -77,7 +78,8 @@ export function applyDesktop(ctx: Context) {
         // /device uses the private proof to complete or close an authorization.
         if (path === auth + '/device') return;
         if (!isSecret(key) || !desktopRoute(path, method, read)) throw deny();
-        if (method === 'POST' && !desktopMutation(path, h.request.body)) throw deny();
+        if (method === 'POST' && (!desktopMutation(path, h.request.body)
+            || ['operation', 'action', 'payload'].some(key => Object.hasOwn(h.request.query || {}, key)))) throw deny();
         const domain = h.domain._id;
         let id = desktopId(key);
         if (read) {
@@ -95,9 +97,17 @@ export function applyDesktop(ctx: Context) {
             const doc =
                 user.role === 'root' ? null : await venues.findOne({ _id: venueKey(domain, route[1]) }, { projection: { staff: 1 } });
             const canManage = user.role === 'root' || user.hasPerm(PERM.PERM_EDIT_CONTEST);
-            const checkOwner = /^(?:control\/data|station|presence|workstations|balloons\/dispatch)(?:\/|$)/.test(route[2]);
+            const config = desktopConfiguration(route[2], method, h.request.body || {}, h.request.query?.view);
+            const checkOwner = config || /^(?:control\/data|station|presence|workstations|balloons\/dispatch)(?:\/|$)/.test(route[2]);
             const contest = !canManage && checkOwner && await ContestModel.get(domain, new ObjectId(route[1]));
-            const roles = permissions(doc, user._id, user.role, canManage || !!(contest && user.own(contest)));
+            const manager = canManage || !!(contest && user.own(contest));
+            const roles = permissions(doc, user._id, user.role, manager);
+            if (config) return manager ? roles : [];
+            if (route[2] === 'live/capture/data') {
+                // Never fall through to the unrestricted browser configuration response.
+                const job = h.request.query?.view === 'relay' ? 'storage' : 'watch';
+                return roles.includes(job) ? roles : [];
+            }
             const needed = requiredJobs(route[2], method, h.request.body?.operation);
             return roles.some((role) => needed.includes(role)) ? roles : [];
         };

@@ -918,20 +918,48 @@ async function interactions(browser, base) {
         check(where, (await awardsFile.text()).includes('"顽强拼搏奖",3,"陈言"'), 'awards CSV omits the special award winner');
         check(where, (await results.getByRole('link', { name: '下载全部代码' }).getAttribute('href')).endsWith('/code?all=true'), 'full native code export link is missing');
         await checkLayout(results, where);
-        // Print management follows changes made elsewhere without reloading (its poll is 30 s).
+        // Inventory follows changes made elsewhere before the fallback poll.
         where = 'printers push';
         const printers = await open(context, base, '/manage/xcpcio-printers', where);
-        await printers.waitForTimeout(1500);
+        await printers.locator('#inventory-empty').waitFor();
         const other = await open(context, base, '/manage/xcpcio-printers', where);
         const name = `冒烟 ${Date.now() % 100000}`;
-        await other.evaluate(async (serverName) => {
-            await fetch('/manage/xcpcio-printers', {
+        const station = await other.evaluate(async (serverName) => {
+            const response = await fetch('/manage/xcpcio-printers', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ operation: 'create', payload: JSON.stringify({ name: serverName, origin: location.origin }) }),
             });
+            const { code } = await response.json();
+            return JSON.parse(atob(code.split(':')[1].replaceAll('-', '+').replaceAll('_', '/')));
         }, name);
-        const seen = await printers.getByText(name).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
-        check(where, seen, 'a print server added elsewhere did not appear');
+        const report = names => other.evaluate(async ({ id, token, names }) => {
+            const res = await fetch('/xcpcio-print/' + id + '/heartbeat', {
+                method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ printers: names.map(name => ({ name, status: 'idle', queue: 0 })) }),
+            });
+            if (!res.ok) throw new Error('preview print heartbeat ' + res.status);
+        }, { ...station, names });
+        await printers.getByRole('button', { name: '刷新', exact: true }).click();
+        await printers.waitForTimeout(550);
+        check(where, !(await printers.getByText(name).count()), 'unpaired print host appeared');
+        const printer = printers.getByText(name, { exact: true }).first();
+        await report(['A4 · ' + name]);
+        await printer.waitFor({ timeout: 5000 });
+        await checkLayout(printers, where);
+        await report([]);
+        await printer.waitFor({ state: 'hidden', timeout: 5000 });
+        await report(['小票 · ' + name]);
+        await printer.waitFor({ timeout: 5000 });
+        check(where, !(await printers.getByText('A4 · ' + name).count()), 'removed printer returned');
+        await printers.setViewportSize({ width: 390, height: 800 });
+        await checkLayout(printers, where + ' narrow');
+        check(where, await printer.evaluate(node => {
+            const cells = node.closest('tr').cells;
+            const boxes = Array.from(cells, cell => cell.getBoundingClientRect());
+            return boxes[0].bottom <= boxes[1].top && boxes[1].bottom <= boxes[2].top;
+        }), 'printer, station and status overlap on narrow screens');
+        await report([]);
+        await printers.locator('#inventory-empty').waitFor();
         // 气球配送: enabling lists the balloons; one is delivered from its card; the settings render.
         where = 'balloons';
         const balloons = await open(context, base, `${contest}/balloons`, where);

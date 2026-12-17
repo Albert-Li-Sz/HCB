@@ -9,7 +9,7 @@ import {
     CLAIM_TIMEOUT_MS, connectionCode, desktopPairCode, hashToken, headerFields, languageOfFile, lineCount, MAX_ATTEMPTS, MAX_PRINT_BYTES,
     newPrintToken, normalizePrinterPreference, normalizePrintSettings, normalizeServerInput, ONLINE_MS, PAIR_LIFETIME_MS, REVIEW_AFTER_MS, PrintError,
     type PrinterPreference, type PrintServerInput, type PrintSettings, seatOf, serverTakes, stationPreference as preferenceFor, tokenMatches,
-    TYPE_CONTEST_PRINT,
+    printInventory, TYPE_CONTEST_PRINT,
 } from './print';
 import { desktopClaims, notStarted } from './desktop-print';
 import type { ReceiptQueue } from './balloon-routes';
@@ -43,6 +43,7 @@ interface ServerDoc extends PrintServerInput {
     createdAt: Date;
     createdBy: number;
     lastSeen: Date | null;
+    reportedAt?: Date;
     client: { version: string; host: string; os: string; ip: string; capabilities?: string[] } | null;
     printers: ClientPrinter[];
     preferences: Record<string, PrinterPreference>;
@@ -394,6 +395,16 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
         async get() {
             const now = Date.now();
             await releaseStale(now);
+            if (this.request.query?.view === 'inventory') {
+                const [stations, pending] = await Promise.all([
+                    servers.find({ enabled: true, reportedAt: { $gt: new Date(now - ONLINE_MS) } })
+                        .project({ name: 1, enabled: 1, paused: 1, seatPrefixes: 1, reportedAt: 1, printers: 1, preferences: 1,
+                            'client.capabilities': 1 }).sort({ createdAt: 1 }).toArray() as Promise<ServerDoc[]>,
+                    documents.countDocuments({ docType: TYPE_CONTEST_PRINT, status: 'pending' }),
+                ]);
+                this.response.body = printInventory(stations, pending);
+                return;
+            }
             const settings = await loadSettings();
             const [list, contests, counts, perPrinter, recent] = await Promise.all([
                 servers.find({}).sort({ createdAt: 1 }).toArray() as Promise<ServerDoc[]>,
@@ -431,15 +442,12 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 })),
                 servers: list.map((doc) => {
                     const online = !!doc.lastSeen && now - new Date(doc.lastSeen).getTime() < ONLINE_MS;
-                    const reported = new Set(doc.printers.map((printer) => printer.name));
-                    const printers = [...doc.printers, ...Object.keys(doc.preferences || {}).filter((name) => !reported.has(name))
-                        .map((name) => ({ name, status: 'missing', queue: 0, message: '', isDefault: false, virtual: false }))];
                     return {
                         id: String(doc._id), name: doc.name, note: doc.note, enabled: doc.enabled, contests: doc.contests, seatPrefixes: doc.seatPrefixes,
                         online, lastSeen: doc.lastSeen, client: doc.client, stats: doc.stats, lastTest: doc.lastTest, testsWaiting: doc.tests?.length || 0,
                         receipts: printsReceipts(doc),
-                        printers: printers.map((printer) => ({
-                            ...printer, status: online ? printer.status : printer.status === 'missing' ? 'missing' : 'offline',
+                        printers: doc.printers.map((printer) => ({
+                            ...printer, status: online ? printer.status : 'offline',
                             preference: preferenceFor(doc, printer),
                             printed: printed.get(`${doc._id}\n${printer.name}`) || 0,
                             tickets: tickets.get(`${doc._id}\n${printer.name}`) || 0,
@@ -624,7 +632,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 // A confirmed switch ends the previous binding on this PC only.
                 await servers.updateMany({ desktopGrant: this.owner.desktopGrant, _id: { $ne: id } },
                     { $set: { enabled: false, tokenHash: '' }, $unset: { pairing: '' } });
-                if (doc) await servers.updateOne(this.owner, { $set: { ...settings, preferences: {}, printers: [], paused: false }, $inc: { revision: 1 } });
+                if (doc) await servers.updateOne(this.owner, { $set: { ...settings, preferences: {}, printers: [], paused: false, lastSeen: null }, $unset: { reportedAt: '' }, $inc: { revision: 1 } });
                 else await servers.insertOne({ ...this.owner, ...settings, _id: id, createdAt: new Date(), lastSeen: null, client: null,
                     printers: [], preferences: {}, stats: { printed: 0, failed: 0 }, tests: [], lastTest: null });
                 this.response.body = { code };
@@ -748,7 +756,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const result = await servers.updateOne({
                 _id: this.doc._id, enabled: true, 'pairing.hash': this.doc.pairing!.hash,
                 'pairing.until': { $gt: new Date() },
-            }, { $set: { tokenHash: hashToken(token), lastSeen: null }, $unset: { pairing: '' } });
+            }, { $set: { tokenHash: hashToken(token), lastSeen: null }, $unset: { pairing: '', reportedAt: '' } });
             if (!result.modifiedCount) throw new PrintError('配对码已过期、使用或撤销', 401);
             this.response.body = { token };
             changed();
@@ -782,9 +790,12 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             })).filter((printer: ClientPrinter) => printer.name);
             const capabilities = (Array.isArray(body.capabilities) ? body.capabilities : []).map((value: unknown) => text(value, 20)).filter(Boolean).slice(0, 10);
             const client = { version: text(body.version, 40), host: text(body.host, 100), os: text(body.os, 60), ip: String(this.request.ip || ''), capabilities };
-            await servers.updateOne({ _id: this.doc._id }, { $set: { lastSeen: new Date(), client, printers } });
+            const reportedAt = new Date();
+            const updated = await servers.updateOne({ _id: this.doc._id, tokenHash: this.doc.tokenHash },
+                { $set: { reportedAt, lastSeen: reportedAt, client, printers } });
+            if (!updated.matchedCount) throw new PrintError('连接已变更，请重新接入本机', 401);
             // Heartbeats come every few seconds: only coming back online or a printer change is news.
-            const wasOnline = !!this.doc.lastSeen && Date.now() - new Date(this.doc.lastSeen).getTime() < ONLINE_MS;
+            const wasOnline = !!this.doc.reportedAt && +reportedAt - +this.doc.reportedAt < ONLINE_MS;
             if (!wasOnline || JSON.stringify(printers) !== JSON.stringify(this.doc.printers)
                 || JSON.stringify(capabilities) !== JSON.stringify(this.doc.client?.capabilities || [])) changed();
             const receiptsKnown = capabilities.includes('receipt');

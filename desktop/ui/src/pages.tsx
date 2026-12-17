@@ -1,3 +1,5 @@
+import { ContestSetup, Publication } from './contest-setup'
+import { Recording } from './recording'
 import { copyText } from './clipboard'
 import { computed, Image, Scroll, Text, View } from 'nsh'
 import brand from './brand.png'
@@ -26,7 +28,7 @@ import {
 import { Btn, body, Chip, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
 import { Field, Head, Line, Markdown, Note, Pager, PageScroll, Pick, Stats, type Props } from './parts'
 import { Connect, Toggle } from './home'
-import { groupFor, defaultKeys, destinations, needs, rebindKeys, type Page } from './navigation'
+import { configurationPage, groupFor, defaultKeys, destinations, needs, rebindKeys, type Page } from './navigation'
 import { mod } from './dialogs'
 import { clock, payload, rows, type Desk, type RecordData } from './workspace'
 import { Ranking, Rolling } from './ranking'
@@ -504,57 +506,13 @@ function Control(props: Props) {
   const s = props.s
   const d = s.d,
     v = d.profile
-  function change(key: string) {
-    const { current, names, prerequisites } = v().services
-    const features = { ...current.features }
-    features[key] = !features[key]
-    const affected = [(features[key] ? '开启' : '关闭') + names[key]]
-    const parent = prerequisites[key]
-    if (features[key] && parent && !features[parent]) {
-      features[parent] = true
-      affected.push('同时开启' + names[parent])
-    }
-    if (!features[key])
-      for (const id of Object.keys(prerequisites)) {
-        if (prerequisites[id] === key && features[id]) {
-          features[id] = false
-          affected.push('同时关闭' + names[id])
-        }
-      }
-    const reason = affected.join('，')
-    const request = payload('features', {
-      kind: current.kind,
-      features,
-      revision: current.revision,
-      _versions: v().versions,
-      _reason: reason,
-    })
-    d.question(
-      reason,
-      '只修改本场比赛。打印与气球总开关会同步，录制和公开直播仍须另行授权。',
-      () => void d.act('control', request, '已更新功能开关'),
-    )
-  }
-  const apply = (r: RecordData) =>
-    d.question(
-      '应用「' + r.name + '」',
-      d.contest()!.title + ' 的模块、打印和气球总开关将同步修改。录像和公开直播授权单独管理。',
-      () =>
-        void d.act(
-          'control',
-          payload('features', {
-            kind: r.kind,
-            features: r.features,
-            revision: v().services.current.revision,
-            _versions: v().versions,
-            _reason: '桌面工作台套用预设',
-          }),
-          '已应用预设',
-        ),
-    )
   return (
     <View style={{ gap: 15 }}>
-      <Head title="现场控制" hint={d.contest()?.title} />
+      <Head title="现场控制" hint={d.contest()?.title}>
+        <If when={d.manager()}>
+          <Btn label="比赛配置" press={() => s.go('configuration')} />
+        </If>
+      </Head>
       <Panel>
         <Line
           title="榜单解封"
@@ -584,37 +542,14 @@ function Control(props: Props) {
           />
         </Line>
       </Panel>
-      <H2>功能预设</H2>
+      <H2>本场服务</H2>
       <Panel>
-        <Each of={[...rows(v().services?.builtins), ...rows(v().services?.presets)]} key={(x) => x.id}>
-          {(x) => (
-            <Line
-              title={x().name}
-              hint={Object.keys(x().features)
-                .filter((k) => x().features[k])
-                .map((k) => v().services.names[k])
-                .join('、')}
-            >
-              <Btn label="应用" press={() => apply(x())} />
-            </Line>
-          )}
-        </Each>
-      </Panel>
-      <H2>{'功能开关 · ' + (v().services?.kinds?.[v().services?.current?.kind] || '本场比赛')}</H2>
-      <Panel>
-        <Each of={Object.keys(v().services?.names || {})} key={(x) => x}>
-          {(key) => (
-            <Line title={v().services.names[key()]}>
-              <Chip label={d.feature(key()) ? '已开启' : '已关闭'} ok={d.feature(key())} />
-              <Btn
-                id={'feature-' + key()}
-                label={d.feature(key()) ? '关闭' : '开启'}
-                disabled={d.busy()}
-                press={() => change(key())}
-              />
-            </Line>
-          )}
-        </Each>
+        <Line title={v().services?.kinds?.[v().services?.current?.kind] || '本场比赛'}
+          hint={Object.keys(v().services?.names || {}).filter(k => d.feature(k)).map(k => v().services.names[k]).join('、') || '尚未启用服务'}>
+          <If when={d.manager() && d.feature('capture')}>
+            <Btn label="采集与录像" press={() => s.go('recording')} />
+          </If>
+        </Line>
       </Panel>
       <H2>操作记录</H2>
       <Panel>
@@ -679,6 +614,35 @@ export function NativePage(props: Props) {
           : d.blocked()
             ? 'blocked'
             : 'data'
+  // Keep section navigation and save controls visible while the settings list scrolls.
+  const editing = () => configurationPage(p()) && mode() === 'data' && !!d.updated()
+  return (
+    <View style={fill}>
+      <If when={editing()}>
+        <View style={{ ...fill, paddingHorizontal: 20, paddingTop: 18, gap: 12 }}>
+          <If when={d.error()}>
+            <Note warn text={d.error()} />
+          </If>
+          <If when={p() === 'configuration'}>
+            <ContestSetup s={s} />
+          </If>
+          <If when={p() === 'recording'}>
+            <Recording s={s} />
+          </If>
+          <If when={p() === 'publication'}>
+            <Publication s={s} />
+          </If>
+        </View>
+      </If>
+      <If when={!editing()}>
+        <WorkspaceContent s={s} mode={mode()} />
+      </If>
+    </View>
+  )
+}
+
+function WorkspaceContent(props: Props & { mode: string }) {
+  const s = props.s, d = s.d, p = s.area, mode = () => props.mode
   return (
     <PageScroll s={s} padding={20}>
       <View style={{ gap: 14 }}>
@@ -695,10 +659,10 @@ export function NativePage(props: Props) {
           <Events s={s} />
         </If>
         <If when={mode() === 'blocked'}>
-          <Note text="这场比赛尚未启用此功能。请在现场控制中检查预设和授权。" />
-          <If when={d.allowed('control')}>
+          <Note text="本场尚未启用此功能。请比赛管理员在「赛事管理 → 比赛配置」中开启。" />
+          <If when={d.manager()}>
             <View style={row}>
-              <Btn label="现场控制" press={() => s.go('control')} />
+              <Btn label="比赛配置" press={() => s.go('configuration')} />
             </View>
           </If>
         </If>

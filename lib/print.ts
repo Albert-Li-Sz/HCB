@@ -180,6 +180,28 @@ export function stationPreference(doc: {
     return preferenceOf(saved, () => normalizePrinterPreference({ enabled: !printer.virtual && !doc.client?.capabilities?.includes('guard-v1') }));
 }
 
+/** The read-only inventory is leased by an actual device report. Polls and job
+ * acknowledgements can keep a worker alive but must never renew that lease. */
+export function printInventory(stations: (Pick<PrintServerInput, 'name' | 'enabled' | 'seatPrefixes'> & {
+    reportedAt?: Date | number;
+    paused?: boolean;
+    printers: { name: string; status: string; queue: number; virtual?: boolean }[];
+    preferences?: Record<string, PrinterPreference>;
+    client?: { capabilities?: string[] } | null;
+})[], pending: number, now = Date.now()) {
+    const servers = stations.flatMap(station => {
+        const remaining = Number(station.reportedAt) + ONLINE_MS - now;
+        if (!station.enabled || !(remaining > 0)) return [];
+        const printers = station.printers.filter(p => p.status !== 'missing').map(p => {
+            const { kind, enabled } = stationPreference(station, p);
+            return { name: p.name, status: p.status, queue: p.queue, kind, enabled };
+        });
+        return printers.length ? [{ name: station.name, paused: !!station.paused, seatPrefixes: station.seatPrefixes,
+            expiresIn: Math.min(remaining, ONLINE_MS), printers }] : [];
+    });
+    return { servers, queue: { pending } };
+}
+
 export function desktopPairCode(url: string, id: string, token: string) {
     return connectionCode(url, id, token).replace(/^hydro-print:/, 'hcb-pair:');
 }

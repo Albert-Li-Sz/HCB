@@ -7,7 +7,7 @@ import type { BoardData } from '../lib/board';
 import {
     CLAIM_TIMEOUT_MS, connectionCode, hashToken, headerFields, languageOfFile, lineCount, MAX_ATTEMPTS, newPrintToken, normalizePrinterPreference,
     normalizePrintSettings, normalizeServerInput, ONLINE_MS, PrintError, type PrinterPreference, type PrintServerInput, seatOf, serverTakes,
-    desktopPairCode, PAIR_LIFETIME_MS, REVIEW_AFTER_MS, stationPreference as preference, TICKET_CLAIM_MS, tokenMatches,
+    desktopPairCode, PAIR_LIFETIME_MS, printInventory, REVIEW_AFTER_MS, stationPreference as preference, TICKET_CLAIM_MS, tokenMatches,
 } from '../lib/print';
 import { printJob } from '../lib/print-render';
 import type { ReceiptConfig, ReceiptPrinter } from '../lib/balloons';
@@ -17,6 +17,7 @@ import { toScriptJson } from '../lib/settings';
 import { previewAdminPassword } from './manage';
 
 interface Server extends PrintServerInput {
+    reportedAt?: number;
     id: string; tokenHash: string; lastSeen: number | null; pairing?: { hash: string; until: number };
     client: { capabilities: string[]; version: string; host: string; os: string; ip: string } | null;
     printers: { name: string; status: string; queue: number; message: string; isDefault: boolean; virtual?: boolean }[];
@@ -162,6 +163,7 @@ export function createPrintersPreview(env: Environment, version: string, demo: (
         const now = Date.now();
         server.lastSeen = now;
         if (action === 'heartbeat') {
+            server.reportedAt = now;
             server.client = { version: String(body.version || ''), host: String(body.host || ''), os: String(body.os || ''), ip: '127.0.0.1',
                 capabilities: (Array.isArray(body.capabilities) ? body.capabilities : []).map(String) };
             server.printers = (body.printers || []).slice(0, 50);
@@ -318,6 +320,7 @@ export function createPrintersPreview(env: Environment, version: string, demo: (
                     if (!server.enabled || !server.pairing || server.pairing.until <= Date.now()
                         || !tokenMatches(token, server.pairing.hash)) throw new PrintError('配对码无效', 401);
                     delete server.pairing;
+                    delete server.reportedAt;
                     const secret = newPrintToken();
                     server.tokenHash = hashToken(secret);
                     json({ token: secret });
@@ -329,7 +332,13 @@ export function createPrintersPreview(env: Environment, version: string, demo: (
                 changed();
                 return true;
             }
-            if (url.pathname === '/manage/xcpcio-printers/data') { json(overview()); return true; }
+            if (url.pathname === '/manage/xcpcio-printers/data') {
+                if (url.searchParams.get('view') === 'inventory') {
+                    release(Date.now());
+                    json(printInventory(servers, tasks.filter(task => task.status === 'pending').length));
+                } else json(overview());
+                return true;
+            }
             if (url.pathname !== '/manage/xcpcio-printers') return false;
             if (request.method === 'POST') { json(await admin(body.operation, JSON.parse(body.payload || '{}'), `http://${request.headers.host}`)); changed(); return true; }
             const menu = [['控制面板', '#'], ['脚本管理', '#'], ['导入用户', '#'], ['用户配置', '/manage/xcpcio-users'], ['用户权限', '#'], ['系统设置', '#'], ['配置管理', '#'],

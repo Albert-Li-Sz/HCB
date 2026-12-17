@@ -48,7 +48,8 @@ export function qualityPreset(source: SourceName, preset: Preset): Quality {
 }
 export const defaultRecordingSettings = (): RecordingSettings => ({
     clips: { enabled: false, scope: 'all', beforeSeconds: 20, afterAcceptedSeconds: 40, afterOtherSeconds: 10, screen: qualityPreset('clipScreen', 'standard'), webcam: qualityPreset('clipWebcam', 'standard') },
-    archive: { enabled: false, screen: qualityPreset('archiveScreen', 'archiveHd'), webcam: qualityPreset('archiveWebcam', 'archiveHd'), segmentSeconds: 60 },
+    // Match normalizeRecording's field order so the first unrelated save keeps the recording revision stable.
+    archive: { enabled: false, segmentSeconds: 60, screen: qualityPreset('archiveScreen', 'archiveHd'), webcam: qualityPreset('archiveWebcam', 'archiveHd') },
     autoDowngrade: false, planning: { uplinkMbps: null, submissionsPerTeam: 40, acceptedPerTeam: 10, peakFactor: 3 },
 });
 const object = (raw: unknown): Record<string, any> => raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, any> : {};

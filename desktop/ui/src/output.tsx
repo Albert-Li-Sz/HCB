@@ -1,5 +1,6 @@
 import { copyText } from './clipboard'
-import { cleanup, computed, effect, signal, Text, View, WebView } from 'nsh'
+import { cleanup, computed, effect, Scroll, signal, Text, View, WebView } from 'nsh'
+import { Dialog } from 'nsh/base'
 import { configurable, Highlights, Materials, TeamMixer, WidgetSettings } from './director'
 import { guard, layoutKey, screenNumber } from './display'
 import { linux } from './linux'
@@ -442,6 +443,13 @@ export function Broadcast(props: Props) {
   ].map(([id, name]) => ({ id, name }))
   const onAirOnly = signal(false)
   const settings = signal<RecordData | null>(null)
+  const choosing = signal(false)
+  const adjustable = computed(() => rows(v().widgets).filter(w => configurable.includes(w.id) && w.revision))
+  function closeSettings() {
+    if (d.busy() || d.decision()) return
+    choosing.set(false)
+    settings.set(null)
+  }
   const livePositions = computed(() => positions.filter((p) => v().positions?.[p.id.split('/')[1]]?.shown))
   const shown = computed(() => rows(v().widgets).filter((w) => w.shown))
   const pairs = computed(() => {
@@ -594,6 +602,7 @@ export function Broadcast(props: Props) {
             label={onAirOnly() ? '全部组件' : '只看已上屏'}
             press={() => onAirOnly.set(!onAirOnly())}
           />
+          <Btn id="director-settings" label="组件设置" disabled={!adjustable().length} press={() => choosing.set(true)} />
           <Btn
             label={preview() ? '收起预览' : '预览输出'}
             disabled={!src()}
@@ -660,8 +669,38 @@ export function Broadcast(props: Props) {
             </Each>
           </Panel>
         </If>
-        <If when={!!settings()}>
-          <WidgetSettings s={s} widget={settings()!} close={() => settings.set(null)} />
+        <If when={choosing() || !!settings()}>
+          <Dialog
+            open
+            class="bg-card border border-border"
+            style={{ width: 640, alignSelf: 'center', marginVertical: 'auto', borderRadius: 14, padding: 16, gap: 12 }}
+            backdropStyle={{ backgroundColor: '#00000055' }}
+            onOpenChange={e => { if (!e.open) closeSettings() }}
+          >
+            <If when={!settings()}>
+              <Head title="组件设置" hint="可提前配置未上屏的组件。正在播出的组件会在保存前提醒。">
+                <Btn id="widget-close" label="关闭" press={closeSettings} />
+              </Head>
+              <Scroll style={{ maxHeight: 426 }}>
+                <Panel>
+                  <Each of={adjustable()} key={w => w.id}>
+                    {w => (
+                      <Line title={w().name}>
+                        <Chip label={w().shown ? '已上屏' : '未显示'} ok={w().shown} />
+                        <Btn id={'choose-' + w().id} label="设置" press={() => settings.set(w())} />
+                      </Line>
+                    )}
+                  </Each>
+                </Panel>
+              </Scroll>
+            </If>
+            <If when={!!settings()}>
+              <Scroll style={{ maxHeight: 465 }} contentStyle={{ gap: 10 }}>
+                <If when={d.error()}><Note warn text={d.error()} /></If>
+                <WidgetSettings s={s} widget={settings()!} close={() => settings.set(null)} />
+              </Scroll>
+            </If>
+          </Dialog>
         </If>
         <Materials s={s} />
         <Highlights s={s} />

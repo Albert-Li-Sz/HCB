@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     connectionCode, defaultPrintSettings, hashToken, languageOf, languageOfFile, lineCount, newPrintToken, normalizePrinterPreference, normalizePrintSettings,
-    normalizeServerInput, parseConnectionCode, seatOf, serverTakes, tokenMatches,
+    normalizeServerInput, ONLINE_MS, parseConnectionCode, printInventory, seatOf, serverTakes, tokenMatches,
 } from '../lib/print';
 import { tokenize } from '../lib/print-highlight';
 import { printJob } from '../lib/print-render';
@@ -131,5 +131,25 @@ describe('打印服务器', () => {
         // A catch-all bound to another contest does not count.
         const elsewhere = { id: 'e', contests: ['system/6740a0000000000000000002'], seatPrefixes: [] };
         expect(serverTakes(a, { contest, seat: '' }, [...active, elsewhere])).toBe(false);
+    });
+});
+
+describe('系统打印概览', () => {
+    it('只展示当前设备报告，移除、超时和登出不清除历史配置，重连恢复用途', () => {
+        const now = 1900000000000;
+        const receipt = normalizePrinterPreference({ kind: 'receipt', enabled: true });
+        const host = { ...normalizeServerInput({ name: '东楼' }), reportedAt: new Date(now), lastSeen: now + ONLINE_MS,
+            tokenHash: 'private', client: { capabilities: ['guard-v1'] }, preferences: { 票据: receipt, 旧队列: receipt },
+            printers: [{ name: '票据', status: 'idle', queue: 1 }, { name: '新机', status: 'paused', queue: 0 }] };
+        const data = (input: typeof host, time = now) => printInventory([input], 2, time);
+        expect(data(host)).toEqual({ queue: { pending: 2 }, servers: [{
+            name: '东楼', seatPrefixes: [], paused: false, expiresIn: ONLINE_MS,
+            printers: [{ ...host.printers[0], kind: 'receipt', enabled: true }, { ...host.printers[1], kind: 'document', enabled: false }],
+        }] });
+        expect(data({ ...host, printers: [] }).servers).toEqual([]);
+        expect(data({ ...host, enabled: false }).servers).toEqual([]);
+        expect(data(host, now + ONLINE_MS).servers).toEqual([]);
+        expect(data({ ...host, reportedAt: new Date(now + ONLINE_MS) }, now + ONLINE_MS)).toEqual(data(host));
+        expect(host.preferences.旧队列).toBe(receipt);
     });
 });

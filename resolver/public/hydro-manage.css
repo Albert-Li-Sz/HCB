@@ -261,3 +261,28 @@
     .xcpcio-manage .manage-toolbar .manage-spacer { display:none; }
     .xcpcio-manage .control-links>.button { flex:1 1 auto; margin:0; }
 }
+
+/* Read-only, current device inventory on the Hydro management page. */
+.xcpcio-manage .inventory-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 12px; }
+.xcpcio-manage .inventory-stats strong { display: block; font-size: 24px; font-weight: 500; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.xcpcio-manage #inventory-time { margin-right: 12px; }
+.xcpcio-manage #inventory-table { table-layout: fixed; }
+.xcpcio-manage #inventory-table :is(td, th) { white-space: normal; overflow-wrap: anywhere; }
+.xcpcio-manage #inventory-table :is(th, td):nth-child(-n+2) { width: 29%; }
+.xcpcio-manage .inventory-ready { color: #187448; }
+.theme--dark .xcpcio-manage .inventory-ready { color: #89e1ab; }
+.xcpcio-manage .inventory-help { line-height: 1.6; }
+.xcpcio-manage #inventory-table .manage-empty { width: auto; padding: 24px 12px; }
+.xcpcio-manage #inventory-empty[hidden] { display: none; }
+.xcpcio-manage .inventory-queue { text-align: right; }
+@media (max-width: 760px) {
+    .xcpcio-manage #inventory-time { display: none; }
+    .xcpcio-manage #inventory-table, .xcpcio-manage #inventory-rows, .xcpcio-manage #inventory-empty:not([hidden]) :is(tr,td), .xcpcio-manage #inventory-empty:not([hidden]) { display: block; }
+    .xcpcio-manage #inventory-table thead { display: none; }
+    .xcpcio-manage #inventory-rows :is(tr, td) { height: auto; line-height: 1.5; }
+    .xcpcio-manage #inventory-rows tr { display: grid; grid-template-columns: 1fr auto auto; padding: 12px 16px; align-items: center; gap: 6px 12px; }
+    .xcpcio-manage #inventory-rows tr td:nth-child(n) { display: block; width: auto; padding: 0; border: 0; }
+    .xcpcio-manage #inventory-rows td:nth-child(-n+2) { grid-column: 1 / -1; }
+    .xcpcio-manage #inventory-rows td div { display: inline; margin-right: 8px; }
+    .xcpcio-manage #inventory-rows .inventory-queue::before { content: '队列 '; }
+}

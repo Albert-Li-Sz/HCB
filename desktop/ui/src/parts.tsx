@@ -46,9 +46,9 @@ export function Note(p: { text: string; warn?: boolean }) {
     </View>
   )
 }
-export function Line(p: { title: string; hint?: string; children?: JSX.Element; warn?: boolean }) {
+export function Line(p: { title: string; hint?: string; children?: JSX.Element; warn?: boolean; stretch?: boolean }) {
   return (
-    <View class="border-b border-border" style={{ ...row, padding: 13, gap: 8 }}>
+    <View class="border-b border-border" style={{ ...row, padding: 13, gap: 8, flexGrow: p.stretch ? 1 : 0 }}>
       <View style={{ ...fill, gap: 4 }}>
         <Text class={p.warn ? 'text-destructive' : 'text-foreground'} style={{ ...body, lineHeight: 19 }}>
           {p.title}

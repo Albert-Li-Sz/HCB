@@ -14,6 +14,7 @@ import {
 } from 'hydrooj';
 import type { BoardData } from '../board';
 import { applyRecording } from '../recording-routes';
+import { presets as recordingPresets } from '../recording';
 import { seatOf } from '../print';
 import { toScriptJson } from '../settings';
 import { isTeamEntry, loadSeats, memberIds, type TeamEntry } from '../teams';
@@ -189,6 +190,10 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             if ((relayTransport(doc?.relayRequired) === 'missing' || (doc?.relayId && !relayAvailable(doc.relayId))) && (input as Partial<CaptureSettings>)?.enabled === true)
                 throw new CaptureError('本场必须经过视频中转，请先恢复中转配置', 503);
             const edited = input && typeof input === 'object' ? Object.keys(input) : [];
+            // Monitor-only revokes both kinds of recording and broadcast consent,
+            // even when the submitted patch only toggles monitorOnly.
+            if ((input as Partial<CaptureSettings>)?.monitorOnly === true)
+                edited.push('recording', 'allowBroadcast', 'screenDuringContest');
             checkRevision(Object.fromEntries(Object.entries(previous).filter(([key]) => edited.includes(key))), base);
             const settings = normalizeCaptureSettings(input, previous);
             const newRecording = (settings.recording.archive.enabled && !previous.recording.archive.enabled)
@@ -382,7 +387,6 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
 
         @param('payload', Types.String)
         async postRelay(_domainId: string, input: string) {
-            if (isDesk(this, this.tdoc)) throw new CaptureError('请使用比赛管理员账号切换节点', 403);
             const { id, previous } = this.payload(input);
             const key = helpers.key(this.tdoc);
             const doc: CaptureConfigDoc | null = await configs.findOne({ _id: key });
@@ -414,8 +418,20 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         @param('payload', Types.String)
         async postSettings(_domainId: string, input: string) {
             const payload = this.payload(input);
+            if (isDesk(this, this.tdoc)) {
+                const patch = payload?.settings;
+                const fields = defaultCaptureSettings();
+                if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !payload.versions || Object.keys(patch).some(k => !Object.hasOwn(fields, k)
+                    || k === 'iceServers' || typeof payload.versions[k] !== 'string')) throw new CaptureError('采集配置已变化，请重新读取', 409);
+                if (patch.recording?.archive?.enabled && !featureEnabled(this.tdoc, 'recording'))
+                    throw new CaptureError('请先在比赛配置中开启全程录制');
+                if (patch.recording?.clips?.enabled && !featureEnabled(this.tdoc, 'reactions'))
+                    throw new CaptureError('请先在比赛配置中开启 Reaction');
+                if ((patch.allowBroadcast || patch.screenDuringContest) && !featureEnabled(this.tdoc, 'live'))
+                    throw new CaptureError('请先在比赛配置中开启直播导播');
+            }
             const settings = await saveSettings(this.tdoc, payload.settings, this.user._id, payload.versions, editReason(payload.reason, '采集与录制设置'));
-            this.response.body = { settings, versions: revisions(settings) };
+            this.response.body = isDesk(this, this.tdoc) ? { ok: true } : { settings, versions: revisions(settings) };
         }
     }
 
@@ -426,7 +442,22 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const contestKey = helpers.key(this.tdoc);
             const now = Date.now();
             const view = isDesk(this, this.tdoc) ? this.request.query?.view : undefined;
-            const watch = view === 'watch' && isDesk(this, this.tdoc, 'watch');
+            if (view === 'settings') {
+                // Use the saved values for editing. An unavailable node or disabled
+                // feature must not make saving a different field erase a preference.
+                const doc: CaptureConfigDoc | null = await configs.findOne({ _id: contestKey });
+                const { iceServers, ...settings } = savedSettings(doc);
+                const selected = doc?.relayId || primaryRelay;
+                const missing = relayTransport(doc?.relayRequired) === 'missing' || (doc?.relayId && !relayAvailable(selected));
+                const info = missing ? { enabled: true, online: false } : await relayStatus(selected);
+                this.response.body = {
+                    settings, versions: revisions(settings), networkCount: iceServers.length, presets: recordingPresets,
+                    relay: { selected, enabled: info.enabled, online: info.online, ended: now >= +this.tdoc.endAt,
+                        nodes: relayNodes().filter(n => !n.disabled).map(({ id, name }) => ({ id, name })) },
+                };
+                return;
+            }
+            const watch = isDesk(this, this.tdoc, 'watch') && view !== 'relay';
             const config = loadSettings(contestKey, this.tdoc);
             const status = async () => {
                 const { relayId: selected = primaryRelay, relayMissing } = await config;

@@ -4,7 +4,7 @@ import { isDesk } from './workstations';
 import { createHash } from 'node:crypto';
 import { Context, ContestModel, Handler, ObjectId, param, PRIV, RecordModel, Tdoc, Types } from 'hydrooj';
 import { recordingTransfer, relayEnabled, uploadGrant } from './live/video-relay';
-import { captureSecretMatches, deviceRecording, isCaptureOnline, type CaptureDevice, type CaptureSettings } from './live/capture';
+import { CAPTURE_ONLINE_MS, captureSecretMatches, deviceRecording, isCaptureOnline, normalizeCaptureSettings, type CaptureDevice, type CaptureSettings } from './live/capture';
 import type { CaptureHelpers } from './live/capture-routes';
 import {
     clipPriority, clipWindow, estimateRecording, missingIntervals, inScope, normalizeRecording, presets, uploadedRecordingQuality, RecordingError,
@@ -380,7 +380,14 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         async get() { this.page('recordings'); }
         async postEstimate() {
             const capture = await hooks.loadSettings(hooks.key(this.tdoc));
-            this.response.body = await plan(this.tdoc, capture, this.input().recording);
+            const { recording, profile } = this.input();
+            // A draft may change camera availability and capture height together
+            // with the recording quality. Never persist anything during estimation.
+            const draft = profile ? normalizeCaptureSettings({ webcam: profile.webcam, screenHeight: profile.screenHeight,
+                webcamHeight: profile.webcamHeight, monitorOnly: false, recording }, capture) : capture;
+            const [result, freeBytes] = await Promise.all([plan(this.tdoc, draft, profile ? undefined : recording),
+                isDesk(this, this.tdoc) ? store.freeBytes(capture.relayId) : undefined]);
+            this.response.body = { ...result, freeBytes };
         }
         checkCleanup() {
             if (isDesk(this, this.tdoc) || !this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM)) throw new RecordingError('仅系统管理员可清理录像', 403);
@@ -417,6 +424,23 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
     }
     class TestPage extends Admin {
         async get() {
+            if (isDesk(this, this.tdoc)) {
+                const contestKey = hooks.key(this.tdoc);
+                const [targets, recent] = await Promise.all([
+                    hooks.devices.find({ contestKey, connection: { $ne: null }, lastSeen: { $gt: new Date(Date.now() - CAPTURE_ONLINE_MS) } })
+                        .project({ name: 1, seat: 1 }).sort({ seat: 1, name: 1 }).toArray(),
+                    store.tests.find({ contestKey, kind: { $in: ['device', 'venue'] } })
+                        .project({ kind: 1, startedAt: 1, endedAt: 1, durationSeconds: 1, targets: 1, summary: 1 })
+                        .sort({ startedAt: -1 }).limit(10).toArray(),
+                ]);
+                this.response.body = {
+                    devices: targets.map((d: CaptureDevice) => ({ id: d._id, name: d.name, seat: d.seat })),
+                    tests: recent.map((t: Record<string, any>) => ({ id: t._id, kind: t.kind, startedAt: t.startedAt, endedAt: t.endedAt,
+                        count: t.targets.length, durationSeconds: t.durationSeconds, passed: t.summary?.passed,
+                        failed: t.summary?.failedDevices?.length, peakMbps: t.summary?.peakMbps })),
+                };
+                return;
+            }
             if (!this.request.json) { this.page('tests'); return; }
             this.response.body = { tests: await tests.rows(hooks.key(this.tdoc)) };
         }
@@ -424,7 +448,10 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const key = hooks.key(this.tdoc), capture = await hooks.loadSettings(key);
             if (!capture.enabled) throw new RecordingError('请先启用画面采集');
             if (capture.monitorOnly) throw new RecordingError('仅监考模式不允许录像自检', 403);
-            this.response.body = await tests.start(key, this.input(), deviceRecording(capture), await online(key));
+            const input = this.input();
+            if (isDesk(this, this.tdoc) && (!Array.isArray(input.deviceIds) || !input.deviceIds.length
+                || (input.kind === 'device' && input.deviceIds.length !== 1))) throw new RecordingError('请先选择在线试录设备');
+            this.response.body = await tests.start(key, input, deviceRecording(capture), await online(key));
         }
         async postStorage() {
             await this.limitRate('xcpcio_recording_storage_probe', 60, 3);

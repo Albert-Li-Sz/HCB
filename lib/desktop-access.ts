@@ -10,9 +10,9 @@ export const shiftTime = 8 * 3600_000;
 // A workstation is never a general Hydro login. No wildcard access to /manage,
 // user credentials, print-worker pairing, arbitrary contests or the public API.
 const reads =
-    /^(?:workstations\/seats|station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|recordings\/data))?|reactions\/manage\/data)$/;
+    /^(?:workstations\/seats|station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:presence\/data|workstations\/seats|station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture\/(?:tests|recordings)|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:presence\/data|workstations\/seats|station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -50,6 +50,21 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
     return (method === 'GET' && reads.test(match[2])) || (method === 'POST' && writes.test(match[2]));
 }
 
+const controlSettings = ['features', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation'];
+
+// A settings request is authorized independently of operational jobs. A contest
+// owner can configure recording without gaining access to a camera or replay.
+export function desktopConfiguration(resource: string, method: string, body: Record<string, unknown>, view?: unknown) {
+    if (method === 'GET') return resource === 'live/capture/tests' || (view === 'settings' &&
+        ['control/data', 'live/capture/data', 'reactions/manage/data'].includes(resource));
+    if (method !== 'POST') return false;
+    return (resource === 'control' && controlSettings.includes(body.operation as string))
+        || resource === 'live/capture'
+        || (resource === 'live/capture/tests' && body.operation === 'start')
+        || (resource === 'live/capture/recordings' && body.operation === 'estimate')
+        || (resource === 'reactions/manage' && body.action === 'public');
+}
+
 // The Hydro dispatcher invokes post<Operation> in addition to post().
 // Bind the body to the endpoint as well, including commands nested in payload.
 export function desktopMutation(path: string, body: Record<string, unknown>) {
@@ -60,7 +75,9 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
         case 'presence/data':
             return op === undefined && body.action === 'review' && typeof body.ref === 'string' && /^[a-f0-9]{24}$/.test(body.ref);
         case 'control':
-            return op === 'features' || op === 'unlock';
+            return op === 'unlock' || controlSettings.includes(op as string);
+        case 'live/capture':
+            return (op === 'settings' || op === 'relay') && typeof body.payload === 'string';
         case 'jury':
             return op === 'hold' || op === 'release';
         case 'balloons/dispatch':
@@ -77,8 +94,9 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
         case 'screens':
             return op === 'bind_resolver';
         case 'live/capture/tests':
-            return op === 'storage';
+            return op === 'storage' || (op === 'start' && typeof body.payload === 'string');
         case 'live/capture/recordings': {
+            if (op === 'estimate') return typeof body.payload === 'string';
             if (op !== 'preview_delete' && op !== 'delete') return false;
             try {
                 const selected = JSON.parse(String(body.payload));
@@ -97,7 +115,7 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
     if (resource === 'station') return ['connect', 'printer', 'area', 'take', 'resolve', 'release', 'configure', 'remove', 'test', 'cancelTest', 'settleTest', 'forget'].includes(String(body.action));
     if (resource === 'live/overlays') return body.action === 'identify' || body.action === 'reload';
     if (resource === 'reactions/manage')
-        return body.payload === undefined && ['hide', 'restore', 'retry'].includes(body.action as string);
+        return body.payload === undefined && ['hide', 'restore', 'retry', 'public'].includes(body.action as string);
     if (resource === 'screens/devices' || resource === 'clarification-desk/data') {
         if (typeof body.payload !== 'string') return false;
         try {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedGrant, desktopCode, desktopId, desktopMutation, desktopRoute, desktopSecret, isSecret } from '../lib/desktop-access';
+import { allowedGrant, desktopCode, desktopConfiguration, desktopId, desktopMutation, desktopRoute, desktopSecret, isSecret } from '../lib/desktop-access';
 import { routeAllowed, builtIn } from '../lib/contest-features';
 
 const root = '/contest/' + '1'.repeat(24) + '/';
@@ -60,6 +60,25 @@ describe('desktop authorization boundary', () => {
         ]) {
             expect(desktopRoute(endpoint, 'GET', false)).toBe(false);
         }
+    });
+
+    it('separates settings from media, rendering and storage jobs', () => {
+        for (const path of ['live/capture/data', 'control/data', 'reactions/manage/data']) {
+            expect(desktopConfiguration(path, 'GET', {}, 'settings')).toBe(true);
+            expect(desktopConfiguration(path, 'GET', {})).toBe(false);
+        }
+        expect(desktopConfiguration('live/capture/recordings/data', 'GET', {}, 'settings')).toBe(false);
+        for (const [path, operation] of [['live/capture', 'settings'], ['live/capture', 'relay'], ['live/capture/tests', 'start'],
+            ['live/capture/recordings', 'estimate'], ['control', 'feature_preset'], ['control', 'board']]) {
+            const body = { operation, payload: '{}' };
+            expect(desktopRoute(root + path, 'POST', false)).toBe(true);
+            expect(desktopMutation(root + path, body)).toBe(true);
+            expect(desktopConfiguration(path, 'POST', body)).toBe(true);
+        }
+        expect(desktopConfiguration('live/capture/tests', 'POST', { operation: 'storage' })).toBe(false);
+        expect(desktopMutation(root + 'live/capture', { operation: 'delete', payload: '{}' })).toBe(false);
+        expect(desktopConfiguration('reactions/manage', 'POST', { action: 'public' })).toBe(true);
+        expect(desktopConfiguration('reactions/manage', 'POST', { action: 'retry' })).toBe(false);
     });
 
     it('blocks other operations on a shared Hydro route', () => {

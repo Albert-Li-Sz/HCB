@@ -21,24 +21,48 @@ const control = {
   contest,
   versions: {},
   capture: { archive: true },
+  participation: { mode: 'web', revision: 0 },
+  board: { tieBreak: 'hydro', ccpcBoard: { enabled: false, revealBasis: 'count', reveal: 50, revealPercent: 20 },
+    honors: { enabled: false, highest: 25, high: 50, standard: 100 }, unfreezePolicy: 'scheduled',
+    medalBasis: 'count', medalRanking: 'team', medals: { gold: 1, silver: 2, bronze: 3 },
+    podiumEnabled: true, podiumNames: ['冠军', '亚军', '季军'], podiumCounts: [1, 1, 1], podiumBasis: 'team', podiumTie: 'shared' },
+  presets: [{ id: 'icpc', name: 'ICPC 区域赛', changes: [{ label: '同分规则', before: 'Hydro', after: 'ICPC' }] }],
+  balloons: { enabled: true, first: { style: 'problem' }, afterFreeze: 'hold', tickets: false },
+
   services: {
     current: {
       kind: 'onsite',
-      features: { board: true, capture: true, live: true, recording: true, print: true },
+      features: { board: true, capture: true, live: true, recording: true, print: true, reactions: true, balloons: true,
+        monitor: true, resolver: true, screens: true, results: true, presence: true, desk: true, jury: true },
       revision: 1,
     },
-    kinds: { onsite: '线下赛' },
+    kinds: { online: '线上赛', onsite: '线下赛', training: '训练赛' },
+    canManage: true,
     names: {
       board: 'XCPCIO 榜单',
+      resolver: '滚榜与颁奖',
+      screens: '场馆大屏',
+      results: '成绩快照与导出',
+      archive: '比赛代码归档',
+      overview: '赛况总览',
+      reactions: 'Reaction',
+      monitor: '评测队列与监控',
+      jury: '裁判操作',
+      desk: '答疑与公告',
+      perspective: '选手视角',
+      submit: '命令行 Submit',
+      balloons: '气球配送',
+      presence: '机位与在线状态',
       capture: '实时画面采集',
       live: '直播导播与 OBS',
       recording: '全程录制',
       print: '现场打印',
     },
     builtins: [
+      { id: 'online', kind: 'online', name: '线上赛', features: { board: true, capture: true, print: false } },
       { id: 'onsite', kind: 'onsite', name: '线下赛', features: { board: true, capture: true, print: true } },
     ],
-    prerequisites: { recording: 'capture' },
+    prerequisites: { recording: 'capture', reactions: 'capture', archive: 'results' },
   },
 }
 const routes: RecordData = {
@@ -75,8 +99,13 @@ const routes: RecordData = {
       ],
     },
     widgets: {
-      scoreboard: { shown: true },
+      scoreboard: { shown: true, revision: 'board' },
       queue: { shown: true, revision: 'queue', settings: { horizontal: false } },
+      fullScreenClock: { revision: 'clock' },
+      medalCutoff: { revision: 'medal' },
+      teamLocator: { revision: 'team' },
+      problemFocus: { revision: 'problem' },
+      overview: { revision: 'overview' },
     },
     positions: { SINGLE: { shown: true, settings: { teamId: 'A07' } } },
   },
@@ -197,6 +226,31 @@ const routes: RecordData = {
     boards,
     standingsTypes: ['scoreboard'],
   },
+  'live/capture/data?view=settings': {
+    settings: {
+      enabled: true, screenHeight: 1080, screenFps: 15, webcam: true, webcamAudio: false, prompt: true,
+      monitorOnly: false, allowBroadcast: true, screenDuringContest: false, webcamHeight: 720, webcamFps: 30,
+      recording: {
+        archive: { enabled: false, screen: { preset: 'standard', height: 480, fps: 1, kbps: 100 }, webcam: null },
+        clips: { enabled: true, scope: 'accepted', beforeSeconds: 20, afterAcceptedSeconds: 40, afterOtherSeconds: 10,
+          screen: { preset: 'standard', height: 720, fps: 10, kbps: 1000 }, webcam: { preset: 'standard', height: 480, fps: 15, kbps: 500 } },
+        planning: { uplinkMbps: 1000, submissionsPerTeam: 40, acceptedPerTeam: 10, peakFactor: 3 },
+      },
+    },
+    versions: { recording: 'original' }, networkCount: 1,
+    presets: {
+      archiveScreen: { low: [480, 0.5, 50], standard: [480, 1, 100], high: [720, 2, 250], archiveHd: [720, 24, 1200] },
+      archiveWebcam: { low: [240, 1, 30], standard: [360, 2, 60], high: [480, 5, 150], archiveHd: [720, 24, 1200] },
+      clipScreen: { low: [720, 5, 500], standard: [720, 10, 1000], high: [1080, 15, 2500] },
+      clipWebcam: { low: [360, 15, 300], standard: [480, 15, 500], high: [720, 30, 1200] },
+    },
+    relay: { online: true, enabled: true, selected: 'east', nodes: [{ id: 'east', name: '东楼中转' }, { id: 'west', name: '西楼中转' }] },
+  },
+  'live/capture/tests': { devices: [{ id: 'camera1', name: '东楼 201', seat: 'A-07' }], tests: [] },
+  'reactions/manage/data?view=settings': {
+    config: { scope: 'accepted', timing: 'unlock', screen: 'none', school: 'board', layoutId: 'portrait', enabled: false, download: false },
+    versions: { scope: 'first' }, layouts: [{ id: 'portrait', name: '竖屏' }, { id: 'wide', name: '横屏' }],
+  },
   'live/capture/data': {
     devices: [{ id: 'one', seat: 'A-07', team: { name: '云帆' }, online: true, streams: ['screen'] }],
     relay: { enabled: true, online: true, publishers: 42, viewers: 2 },
@@ -263,6 +317,27 @@ function TestApp() {
       if (key.startsWith('/contest/' + 'b'.repeat(24))) {
         const route = key.split('/').slice(3).join('/')
         return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'] } })
+      }
+      if (p.path?.endsWith('?view=settings') && routes[key + '?view=settings'])
+        return JSON.stringify({ data: routes[key + '?view=settings'] })
+      if (key === 'live/capture' && p.body) {
+        const input = JSON.parse(p.body.payload)
+        const config = routes['live/capture/data?view=settings']
+        if (p.body.operation === 'settings' && input.versions?.recording === config.versions.recording) {
+          config.settings = { ...config.settings, ...input.settings }
+          config.versions = { recording: 'after-save' }
+        } else if (p.body.operation === 'relay' && input.previous === config.relay.selected) config.relay.selected = input.id
+        else return JSON.stringify({ error: '错误的采集请求' })
+        return JSON.stringify({ data: { ok: true } })
+      }
+      if (key === 'live/capture/recordings' && p.body?.operation === 'estimate')
+        return JSON.stringify({ data: { stats: { teams: 128, seconds: 18000 }, freeBytes: 214748364800,
+          estimate: { storageBytes: 107374182400, averageMbps: 47, peakMbps: 141, utilization: 0.141 } } })
+      if (key === 'live/capture/tests' && p.body) {
+        const input = JSON.parse(p.body.payload)
+        if (input.deviceIds?.join(',') !== 'camera1' || input.kind !== 'device')
+          return JSON.stringify({ error: '试录目标不正确' })
+        routes[key].tests = [{ id: 'trial', kind: 'device', startedAt: Date.now(), durationSeconds: 30, count: 1 }]
       }
       if (key === 'station') {
         if (p.body?.action === 'connect') return JSON.stringify({ data: { code: 'fixture' } })

@@ -17,7 +17,7 @@ import { serveRecordingMedia } from './recording-store';
 import { proxyReactionMedia } from './reaction-media';
 import { VERDICT_CHANGED } from './verdict-event';
 import { workerLeaseHash, workerLeaseMs } from './reactions-connection';
-import { contestHistory } from './contest-ops';
+import { checkRevision, contestHistory, revisions as fieldVersions, RevisionConflict } from './contest-ops';
 
 const maxVideo = 200 * 1024 ** 2;
 const fileId = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{24}$/.test(s);
@@ -115,7 +115,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             this.tdoc = doc;
         }
         async onerror(error: Parameters<Handler['onerror']>[0]) {
-            if (error instanceof ReactionError) {
+            if (error instanceof ReactionError || error instanceof RevisionConflict) {
                 this.response.status = error.status;
                 this.response.body = { error: error.message };
                 return;
@@ -164,12 +164,20 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             const b = this.input(),
                 action = b.action;
             if (action === 'public') {
-                const before = store.policy(await store.cfg(this.key));
+                const doc = await store.cfg(this.key);
+                const before = store.policy(doc);
+                if (isDesk(this, this.tdoc)) checkRevision(before, b.versions ?? null);
                 const policy = publicSettings(b.settings, before);
                 if (!(await store.versions(this.key)).some((v) => v.layout.id === policy.layoutId)) throw new ReactionError('版式不存在');
                 if (policy.enabled && policy.timing === 'live' && (await deps.loadSettings(this.tdoc)).ccpcBoard.enabled)
                     throw new ReactionError('CCPC 隐藏题号模式不能开启赛中公开');
-                await store.configs.updateOne({ _id: this.key }, { $set: { public: policy } }, { upsert: true });
+                try {
+                    await store.configs.updateOne({ _id: this.key, public: doc.public ?? { $exists: false } },
+                        { $set: { public: policy } }, { upsert: true });
+                } catch (error) {
+                    if ((error as { code?: number }).code === 11000) throw new ReactionError('公开设置已变更，请重新读取', 409);
+                    throw error;
+                }
                 await history.write(this.tdoc, this.user._id, '反应视频', '公开与下载权限设置', before, policy);
             } else if (action === 'layout') {
                 const history = await store.versions(this.key);
@@ -248,6 +256,15 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
     }
     class AdminData extends Admin {
         async get() {
+            if (isDesk(this, this.tdoc) && this.request.query?.view === 'settings') {
+                const [doc, layouts, board] = await Promise.all([
+                    store.cfg(this.key), store.versions(this.key), deps.loadSettings(this.tdoc),
+                ]);
+                const config = store.policy(doc);
+                this.response.body = { config, versions: fieldVersions(config), ccpc: board.ccpcBoard.enabled,
+                    layouts: store.latest(layouts).map(({ id, name, canvas }) => ({ id, name, canvas })) };
+                return;
+            }
             await store.sync(this.tdoc);
             const query = this.request.query;
             const listing = query.page ? await store.adminPage(this.tdoc, query) : null;

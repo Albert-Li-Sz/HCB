@@ -1,6 +1,6 @@
 import { copyText, type Writer } from './clipboard'
 import { batch, cleanup, computed, openUrl, signal, Storage } from 'nsh'
-import { groupFor, landing, needs, permittedPage, printPage, type Page } from './navigation'
+import { configurationPage, groupFor, landing, needs, permittedPage, printPage, type Page } from './navigation'
 
 export type RecordData = Record<string, any>
 export interface Contest {
@@ -135,7 +135,9 @@ export function workspace(
   const drafts = signal<Record<string, string>>({})
   const render = signal<RecordData>({})
   const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
-  const allowed = (p: Page) => (p !== 'seats' || !!contest()?.manager) && permittedPage(p, roles())
+  const manager = () => profile().manager ?? !!contest()?.manager
+  const unsaved = signal(false)
+  const allowed = (p: Page) => (p !== 'seats' || manager()) && permittedPage(p, roles(), manager())
   const feature = (k: string) => profile().services?.current?.features?.[k] !== false
   const blocked = computed(() => {
     if (!allowed(page())) return true
@@ -152,6 +154,7 @@ export function workspace(
     active = false
   const clear = () => {
     seq++
+    unsaved.set(false)
     data.set({})
     error.set('')
     updated.set(0)
@@ -300,6 +303,7 @@ export function workspace(
     const effects = []
     if (projection().length || award()) effects.push('停止当前比赛的本机投屏和颁奖画面')
     if (Object.values(drafts()).some((text) => text.trim())) effects.push('清空尚未发送的答疑和公告草稿')
+    if (unsaved()) effects.push('放弃未保存的比赛设置')
     if (effects.length)
       question('切换比赛', '将' + effects.join('，并') + '，再进入「' + item.title + '」。', change)
     else change()
@@ -321,6 +325,12 @@ export function workspace(
       case 'equipment':
       case 'diagnosis':
         return {}
+      case 'configuration':
+        return profile()
+      case 'recording':
+        return get('live/capture/data?view=settings')
+      case 'publication':
+        return get('reactions/manage/data?view=settings')
       case 'control':
         return get('control/history')
       case 'ranking':
@@ -459,9 +469,10 @@ export function workspace(
       if (
         owner() &&
         p !== 'events' &&
-        (!profile().contest || inspect || blocked() || (!background && !updated()))
+        (!profile().contest || configurationPage(p) || inspect || blocked() || (!background && !updated()))
       ) {
-        const state = await get('control/data')
+        const view = p === 'configuration' ? '?view=settings' : configurationPage(p) ? '?view=profile' : ''
+        const state = await get('control/data' + view)
         if (gen !== seq) return
         applyProfile(state)
         if (!allowed(p)) {
@@ -501,7 +512,7 @@ export function workspace(
         }
         // Clearing updated unmounts the editor and its unsaved input. Keep it
         // only after a successful read on this page, never after access is lost.
-        if (temporary && updated() && ['devices', 'receipts', 'seats', 'director', 'desk'].includes(p)) {
+        if (temporary && updated() && (configurationPage(p) || ['devices', 'receipts', 'seats', 'director', 'desk'].includes(p))) {
           error.set('同步中断，当前显示上次读取的数据，请刷新后核对。' + message)
           return
         }
@@ -738,6 +749,8 @@ export function workspace(
     checkOutputs,
     refresh,
     blocked,
+    manager,
+    unsaved,
     roles,
     allowed,
     render,

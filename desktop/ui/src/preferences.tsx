@@ -21,7 +21,7 @@ function Line(p: { title: string; hint: string; children: JSX.Element }) {
     </View>
   )
 }
-function Switch(p: { id: string; value: boolean; name: string; press: () => void }) {
+export function Switch(p: { id: string; value: boolean; name: string; press: () => void }) {
   return (
     <View
       role="switch"

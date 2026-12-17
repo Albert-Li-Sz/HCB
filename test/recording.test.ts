@@ -9,10 +9,16 @@ import {
 } from '../lib/recording';
 import { inspectSegment, RecordingStore, segmentId, serveRecordingMedia } from '../lib/recording-store';
 import { defaultCaptureSettings, normalizeCaptureSettings, readCaptureSettings } from '../lib/live/capture';
+import { revisions } from '../lib/contest-ops';
 import * as relay from '../lib/live/video-relay';
 import { previewDatabase } from '../preview/resolver-memory-db';
 
 describe('recording settings and match planning', () => {
+    it('keeps the recording revision stable across an unrelated first save', () => {
+        const initial = defaultCaptureSettings();
+        const saved = normalizeCaptureSettings({ screenFps: 10 }, initial);
+        expect(revisions(readCaptureSettings(saved)).recording).toBe(revisions(initial).recording);
+    });
     it('makes old capture settings opt in, preserves recording independently of edits to capture', () => {
         const old = normalizeCaptureSettings({ webcam: false, screenHeight: 720 });
         expect(old.recording.clips.enabled).toBe(false);

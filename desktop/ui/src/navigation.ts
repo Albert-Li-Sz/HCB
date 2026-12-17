@@ -29,6 +29,7 @@ export const groups = [
       ['events', '比赛列表'],
       ['preflight', '赛前检查'],
       ['control', '现场控制'],
+      ['configuration', '比赛配置'],
     ],
   ],
   [
@@ -61,6 +62,7 @@ export const groups = [
       ['director', '导播工作台'],
       ['obs', 'OBS 控制'],
       ['reactions', 'Reaction'],
+      ['publication', '公开设置'],
     ],
   ],
   [
@@ -71,6 +73,7 @@ export const groups = [
       ['watch', '多路监看'],
       ['patrol', '自动轮巡'],
       ['replay', '录像回放'],
+      ['recording', '采集与录像'],
     ],
   ],
   [
@@ -149,6 +152,8 @@ export const needs: Partial<Record<Page, string>> = {
   watch: 'capture',
   patrol: 'capture',
   replay: 'capture',
+  recording: 'capture',
+  publication: 'reactions',
   storage: 'capture',
   relay: 'capture',
   balloons: 'balloons',
@@ -224,7 +229,9 @@ const entitlement: Partial<Record<Page, string[]>> = {
   storage: ['storage'],
   diagnosis: ['control'],
 }
-export function permittedPage(p: Page, jobs?: string[]) {
+export const configurationPage = (p: Page) => ['configuration', 'recording', 'publication'].includes(p)
+export function permittedPage(p: Page, jobs?: string[], manager = false) {
+  if (configurationPage(p)) return manager
   const allowed = entitlement[p]
   return !jobs || !allowed || allowed.some((k) => jobs.includes(k))
 }

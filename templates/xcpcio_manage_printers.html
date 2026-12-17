@@ -5,10 +5,26 @@
 <link rel="stylesheet" href="{{ codeBase }}/hydro-manage.css">
 <div class="resolver-config xcpcio-manage" id="hydro-resolver-config" data-page="printers">
   <section class="section visible">
-    <div class="section__header"><h1 class="section__title" data-heading>打印设备与队列</h1></div>
-    <div class="section__body" id="manage-overview"><p class="supplementary">加载中…</p></div>
+    <div class="section__header">
+      <h1 class="section__title" data-heading>打印设备与队列</h1>
+      <div class="section__tools">
+        <small class="supplementary" id="inventory-time"></small>
+        <button type="button" class="tool-button" id="inventory-refresh"><span class="icon icon-refresh" aria-hidden="true"></span> 刷新</button>
+      </div>
+    </div>
+    <div class="section__body">
+      <div class="inventory-stats" id="manage-overview" aria-live="polite">正在获取设备…</div>
+      <div role="status" id="inventory-message" hidden></div>
+    </div>
+    <div class="section__body no-padding" id="manage-root">
+      <table id="inventory-table" class="data-table" aria-label="当前打印设备">
+        <thead><tr><th>打印机</th><th>工作站与座区</th><th>用途</th><th>状态</th><th class="inventory-queue">系统队列</th></tr></thead>
+        <tbody id="inventory-rows"></tbody>
+        <tbody id="inventory-empty" hidden><tr><td colspan="5" class="manage-empty">暂无在线工作站报告打印机</td></tr></tbody>
+      </table>
+    </div>
+    <div class="section__body supplementary inventory-help">仅显示在线工作站最近上报的设备。请在 HCB Desktop 的「现场服务 → 打印机管理」中配置设备或检查连接。</div>
   </section>
-  <div id="manage-root"></div>
 </div>
 <script type="application/json" id="manage-runtime">{{ runtimeJson | safe }}</script>
 <script type="module" src="{{ codeBase }}/js/hydro-manage-printers.js"></script>

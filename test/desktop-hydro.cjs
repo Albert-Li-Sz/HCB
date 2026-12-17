@@ -163,13 +163,53 @@ module.exports = async function desktopTrial(ctx) {
                 _reason: '本地演练',
             }),
         });
+        const inventory = () => request('/manage/xcpcio-printers/data?view=inventory', browser);
+        const inventoryBefore = await inventory();
+        assert.equal(inventoryBefore.servers[0].printers[0].name, '预备机');
+        assert.equal(inventoryBefore.servers[0].printers[0].enabled, true);
+        assert.ok(!inventoryBefore.recent && !inventoryBefore.servers[0].client);
+        await request(stagedApi + 'heartbeat', stagedAuth, { printers: [] });
+        assert.equal((await inventory()).servers.length, 0);
+        assert.equal((await request(station)).station.printers[0].status, 'missing');
         const activated = await request(stagedApi + 'heartbeat', stagedAuth, report);
         assert.equal(activated.enabled, true);
         assert.equal(activated.preferences['预备机'].enabled, true);
         await request(station, app, { action: 'release' });
         await request(stagedApi + 'heartbeat', stagedAuth, report, 401);
+        assert.equal((await inventory()).servers.length, 0);
         console.log('OK training station setup, wildcard, queues gated until activation, revoked credentials denied');
         assert.ok(cfg.jobs.includes('render') && cfg.jobs.includes('watch'));
+        const setup = await request(path + 'control/data?view=settings');
+        assert.equal(setup.manager, true);
+        assert.equal(setup.participation.mode, 'web');
+        const capturePath = path + 'live/capture';
+        const captureSettings = () => request(capturePath + '/data?view=settings');
+        const raw = await captureSettings();
+        assert.ok(raw.presets?.archiveScreen?.standard);
+        assert.ok(!raw.settings.iceServers && !raw.devices && !raw.teams);
+        const save = (operation, value) => ({ operation, payload: JSON.stringify(value) });
+        const patch = save('settings', { settings: { screenFps: 10 }, versions: raw.versions });
+        await request(capturePath, app, patch);
+        assert.equal((await captureSettings()).settings.screenFps, 10);
+        await request(capturePath, app, patch, 409);
+        await request(capturePath, app, save('settings', {
+            settings: { screenFps: 15, iceServers: [] }, versions: (await captureSettings()).versions,
+        }), 409);
+        const draft = { archive: { enabled: true, screen: { preset: 'high' } } };
+        const plan = await request(capturePath + '/recordings', app, save('estimate', { recording: draft, profile: { webcam: false } }));
+        assert.ok(plan.estimate.storageBytes > 0);
+        assert.equal(plan.estimate.sources.archiveWebcam, 0);
+        assert.equal((await captureSettings()).settings.recording.archive.enabled, false);
+        assert.deepEqual((await request(capturePath + '/tests')).devices, []);
+        await request(capturePath, app, save('settings', { settings: { recording: draft }, versions: raw.versions }), 503);
+        const publication = await request(path + 'reactions/manage/data?view=settings');
+        assert.ok(!publication.videos && publication.layouts.length);
+        const policy = { action: 'public', settings: { download: !publication.config.download }, versions: publication.versions };
+        await request(path + 'reactions/manage', app, policy);
+        await request(path + 'reactions/manage', app, policy, 409);
+        const restore = await request(path + 'reactions/manage/data?view=settings');
+        await request(path + 'reactions/manage', app, { ...policy, settings: publication.config, versions: restore.versions });
+        console.log('OK current inventory, manager capture edit, conflict, read-only estimate, missing Relay and Reaction policy');
         const renderApi = path + 'reactions/desktop/reactions/';
         const workerHeaders = { ...app, 'X-Hydro-Reaction-Template': 'icpc-v1' };
         await request(renderApi + 'layouts.json', workerHeaders);
@@ -196,6 +236,30 @@ module.exports = async function desktopTrial(ctx) {
             second = await connect(helper);
         assert.equal((await request(list, first)).contests.length, 0);
         await request(venues, helper, undefined, 403);
+        // An owner with no assigned monitoring, rendering or replay jobs can set
+        // rules, but cannot use a configuration URL to retrieve private media.
+        await ContestModel.edit('trial', tid, { owner: uid });
+        try {
+            const ownerSetup = await request(path + 'control/data?view=settings', first);
+            assert.ok(ownerSetup.manager && !ownerSetup.services.canManage);
+            assert.ok(!ownerSetup.jobs.includes('watch') && !ownerSetup.jobs.includes('replay'));
+            const profile = await request(path + 'control/data?view=profile', first);
+            assert.ok(profile.manager && !profile.board && !profile.participation);
+            const ownerCapture = await request(capturePath + '/data?view=settings', first);
+            await request(capturePath, first, save('settings', {
+                settings: { prompt: !ownerCapture.settings.prompt }, versions: ownerCapture.versions,
+            }));
+            assert.equal((await captureSettings()).settings.prompt, !ownerCapture.settings.prompt);
+            await request(capturePath, first, save('settings', {
+                settings: { prompt: ownerCapture.settings.prompt }, versions: (await captureSettings()).versions,
+            }));
+            await request(capturePath + '/data', first, undefined, 403);
+            await request(capturePath + '/recordings/data?view=settings', first, undefined, 403);
+            await request(path + 'reactions/manage/data', first, undefined, 403);
+            assert.ok((await request(path + 'reactions/manage/data?view=settings', first)).config);
+        } finally {
+            await ContestModel.edit('trial', tid, { owner: 82 });
+        }
         await request(venues, browser, { action: 'grant', uid, jobs: ['documents', 'watch', 'board'], revision: 0 });
         if (process.env.HCB_UI_CAPTURE_DIR)
             await require('../scripts/check-venue.cjs')(host, '/d/trial/contest/' + tid, sid, process.env.HCB_UI_CAPTURE_DIR);
@@ -203,7 +267,15 @@ module.exports = async function desktopTrial(ctx) {
             assert.deepEqual((await request(list, session)).contests[0].jobs.sort(), ['board', 'documents', 'watch']);
             await request(path + 'control/checks', session, undefined, 403);
             await request(path + 'desktop-board', session);
-            await request(path + 'live/capture/data', session);
+            assert.deepEqual(Object.keys(await request(path + 'live/capture/data', session)), ['devices']);
+            await request(path + 'live/capture/data?view=settings', session, undefined, 403);
+            await request(path + 'live/capture/tests', session, undefined, 403);
+            await request(path + 'live/capture/tests', session, save('start', { kind: 'venue' }), 403);
+            await request(capturePath, session, patch, 403);
+            await request(capturePath, session, save('relay', { id: 'default' }), 403);
+            await request(path + 'control/data?view=settings', session, undefined, 403);
+            await request(path + 'control', session, save('preset', { id: 'icpc' }), 403);
+            await request(path + 'reactions/manage', session, policy, 403);
             await request(path + 'jury/data', session, undefined, 403);
             await request(path + 'live/api/admin/workstation', session, undefined, 403);
             await request(path + 'reactions/manage/data', session, undefined, 403);

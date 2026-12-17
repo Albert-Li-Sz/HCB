@@ -148,8 +148,8 @@ export function applyControl(ctx: Context, dependencies: {
         @param('payload', Types.String)
         async postParticipation(_domainId: string, input: string) {
             const t = this.tdoc;
-            if (isDesk(this, t) || !(this.user.role === 'root' || this.user.own(t) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
-                throw new ControlError('请使用本场管理员账号在 Hydro 设置参赛方式', 403);
+            if (!(this.user.role === 'root' || this.user.own(t) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
+                throw new ControlError('请使用本场管理员账号设置参赛方式', 403);
             const { patch, reason } = this.input(input, '选择选手参赛方式');
             const before = entryOf(t);
             const next = nextEntry(t, patch);
@@ -313,15 +313,17 @@ export function applyControl(ctx: Context, dependencies: {
         async get() {
             this.response.type = 'application/json';
             const grant = deskGrant(this);
-            if (grant && !grant.roles.includes('control')) {
+            const manager = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) || this.user.own(this.tdoc);
+            const configuration = grant && manager && this.request.query?.view === 'settings';
+            if (grant && !configuration && (!grant.roles.includes('control') || this.request.query?.view === 'profile')) {
                 // No standings, awards, history, media or domain preset queries for a station profile.
                 const { current } = featureState(profileOf(this.tdoc), [], false);
-                this.response.body = { contest: contestInfo(this.tdoc), services: { current }, jobs: grant.roles };
+                this.response.body = { contest: contestInfo(this.tdoc), services: { current }, manager, jobs: grant.roles };
                 return;
             }
             const value = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
                 this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
-            this.response.body = { ...value, jobs: grant?.roles, participation: grant ? undefined : {
+            this.response.body = { ...value, manager, jobs: grant?.roles, participation: grant && !configuration ? undefined : {
                 ...entryOf(this.tdoc),
                 sharedLimit: SystemModel.get('limit.by_user') ? null : Number(SystemModel.get('limit.add_record') || SystemModel.get('limit.submission')),
             } };
