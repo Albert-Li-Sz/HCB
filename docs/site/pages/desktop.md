@@ -4,7 +4,9 @@
 
 ## 选择安装包
 
-本页对应 [V0.5.0 发行版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.5.0)。请先在服务器装好[配套插件](install.md)。
+下表列出 [V0.5.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.5.0)。请先在服务器装好[配套插件](install.md)。
+
+演练 CC 或需要 HTTP 登录、打印配对时，从 [V0.6.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0-rc.2)下载文件名以 `HCB-Desktop-` 开头的安装包。[机房部署指南](cc-setup.md)列出了配套版本。
 
 | 电脑 | 安装方式 |
 | --- | --- |
@@ -23,7 +25,7 @@
 3. 输入这台电脑显示的八位授权码，三分钟内点击 **确认授权这台电脑**。只确认自己发起的连接。
 4. 回到 Desktop，选择比赛，在 **服务管理 → Hydro 连接** 核对账号和比赛。看不到比赛时先检查[岗位授权](seats.md)。
 
-远程站点使用 HTTPS。反向代理需要透传 `X-HCB-Desktop`、`X-Resolver-Control` 以及 WebSocket 升级请求。现场 IP 自动登录账号和代登状态不能确认桌面授权。
+推荐使用 HTTPS。从 RC.2 开始，Desktop 也支持显式输入 `http://`，授权凭证和比赛信息会明文传输，仅在可信内网使用。旧版仍要求远程站点使用 HTTPS。反向代理需要透传 `X-HCB-Desktop`、`X-Resolver-Control` 以及 WebSocket 升级请求。现场 IP 自动登录账号和代登状态不能确认桌面授权。
 
 ![已连接比赛的 HCB Desktop 主界面](../../images/hcb-desktop.png)
 
