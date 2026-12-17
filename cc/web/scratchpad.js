@@ -6,8 +6,10 @@ import { Provider } from 'react-redux'
 import { createStore } from 'redux'
 import Editor from '@hydrooj/ui-default/components/scratchpad/ScratchpadEditorContainer'
 import { post } from './scratchpad-adapter'
+import { Pretest } from './pretest'
+import './pretest.css'
 
-function start({ problem, languages, lang, code, pending, position }) {
+function start({ problem, languages, lang, code, pending, position, test, result }) {
   window.initialPosition = position
   window.LANGS = Object.fromEntries(languages.map((v) => [v.key, v]))
   window.UiContext = {
@@ -19,8 +21,8 @@ function start({ problem, languages, lang, code, pending, position }) {
   const Toolbar = require('@hydrooj/ui-default/components/scratchpad/ScratchpadToolbarContainer').default
   const initial = {
     editor: { code, lang },
-    pretest: { isRunning: false, input: '' },
-    ui: { settings: { config: {} }, pretest: {}, records: {}, isPosting: pending },
+    pretest: { ...test, ...result },
+    ui: { settings: { config: {} }, pretest: { visible: test.visible }, records: {}, isPosting: pending },
   }
   const store = createStore((state = initial, { type, payload }) => {
     if (type === 'SCRATCHPAD_EDITOR_UPDATE_CODE')
@@ -28,6 +30,13 @@ function start({ problem, languages, lang, code, pending, position }) {
     if (type === 'SCRATCHPAD_EDITOR_SET_LANG' && Object.hasOwn(window.LANGS, payload))
       return { ...state, editor: { ...state.editor, lang: payload } }
     if (type === 'SCRATCHPAD_POST_SUBMIT') return { ...state, ui: { ...state.ui, isPosting: true } }
+    if (type === 'CC_RESULT' || type === 'CC_INPUT')
+      return { ...state, pretest: { ...state.pretest, ...payload } }
+    if (type === 'SCRATCHPAD_POST_PRETEST' ||
+        (type === 'SCRATCHPAD_UI_TOGGLE_VISIBILITY' && payload.uiElement === 'pretest')) {
+      const visible = type === 'SCRATCHPAD_POST_PRETEST' || !state.ui.pretest.visible
+      return { ...state, ui: { ...state.ui, pretest: { visible } } }
+    }
     return state
   })
   const dispatch = store.dispatch
@@ -35,12 +44,18 @@ function start({ problem, languages, lang, code, pending, position }) {
     const result = dispatch(action)
     if (action.type === 'SCRATCHPAD_EDITOR_UPDATE_CODE') post('code', action.payload)
     if (action.type === 'SCRATCHPAD_EDITOR_SET_LANG') post('language', action.payload)
-    if (action.type === 'SCRATCHPAD_UI_TOGGLE_VISIBILITY')
-      post(action.payload.uiElement === 'records' ? 'history' : 'run')
+    if (action.type === 'SCRATCHPAD_UI_TOGGLE_VISIBILITY' && action.payload.uiElement === 'records')
+      post('history')
+    if (action.type === 'CC_INPUT') post('test-input', action.payload)
+    if (action.type === 'SCRATCHPAD_UI_TOGGLE_VISIBILITY' || action.type === 'SCRATCHPAD_POST_PRETEST')
+      post('test-panel', store.getState().ui.pretest.visible)
     return result
   }
   const root = createRoot(document.getElementById('scratchpad'))
-  root.render(h(Provider, { store }, h(Fragment, null, h(Toolbar), h(Editor))))
+  root.render(h(Provider, { store }, h(Fragment, null, h(Toolbar), h(Editor), h(Pretest))))
+  window.addEventListener('message', (e) => {
+    if (e.source === parent && e.data?.testResult) dispatch({ type: 'CC_RESULT', payload: e.data.testResult })
+  })
   const shortcuts = { 'alt+r': 'alt+r', 'alt+p': 'alt+p', 'alt+q': 'alt+q' }
   document.addEventListener(
     'keydown',

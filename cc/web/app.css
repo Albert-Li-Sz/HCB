@@ -121,6 +121,15 @@ main[data-local] button.primary:hover,dialog.cc-updates button.primary:hover{bac
 .cc-modal::backdrop{background:#0f263b66}
 .cc-modal .head{padding:0 0 10px}
 .cc-modal h2{margin:0}
+#cc-consent{width:460px;padding:22px}
+#consent-title:focus{outline:none}
+#cc-consent dl{display:grid;grid-template-columns:auto 1fr;gap:7px 22px;background:var(--tint,#f3f7fb);padding:12px 15px;margin:14px 0;border-radius:4px}
+#cc-consent dt{color:var(--dull)}
+#cc-consent dd{margin:0;font-weight:600}
+#cc-consent .actions{justify-content:flex-end}
+#cc-consent [role=status]{color:#a14c09}
+.night #cc-consent{--tint:#202d3b}
+.night #cc-consent [role=status]{color:#ffbd77}
 .cc-options,.cc-options label{display:flex;gap:12px}
 .cc-options{flex-direction:column;padding-top:12px}
 .cc-options label{justify-content:space-between;align-items:center;margin:0}
@@ -141,5 +150,7 @@ main[data-local] button.primary:hover,dialog.cc-updates button.primary:hover{bac
 .night button.sel,.night button:hover,.night .tag{background:#20557f;color:#fff}
 .night .cc-pair .changed{background:#68491f}
 .night #save.final-minute{color:#f5b291}
+.night #network{color:#79dbac}
+.night #network.err,.night #cc-consent button.danger{color:#ffada1}
 .night iframe:not(#submission){filter:invert(.91) hue-rotate(180deg)}
 .night .cc-pages img,.night #book>img{filter:invert(.89) hue-rotate(180deg)}

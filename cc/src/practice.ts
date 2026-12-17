@@ -1,39 +1,10 @@
 import { signal } from 'nsh'
+import { compare } from './compare'
 import type { Request } from './model'
 
 type Output = { out: string; err: string; reason: string; ms: number }
 type Run = { build: Output | null; rows: Output[] }
-export type Example = { input: string; expected?: string }
-export function examples(content: string) {
-  const pairs = new Map<string, Partial<Example>>()
-  const fences = /^```\s*(input|output)\s*#?(\d*)[^\n]*\n([\s\S]*?)^```\s*$/gim
-  let inputs = 0,
-    outputs = 0
-  for (const item of content.replaceAll('\r\n', '\n').matchAll(fences)) {
-    const input = item[1].toLowerCase() === 'input'
-    const key = item[2] || String(input ? ++inputs : ++outputs)
-    const row = pairs.get(key) || {}
-    if (input) row.input = item[3]
-    else row.expected = item[3]
-    pairs.set(key, row)
-  }
-  return [...pairs.values()].filter((r): r is Example => r.input !== undefined)
-}
-export function compare(actual: string, expected?: string) {
-  if (expected === undefined) return '运行完成'
-  const clean = (s: string) =>
-    s
-      .replaceAll('\r\n', '\n')
-      .replace(/[ \t]+$/gm, '')
-      .trimEnd()
-  const a = clean(actual),
-    b = clean(expected)
-  if (a === b) return '样例通过'
-  let i = 0
-  while (a[i] === b[i]) i++
-  const head = a.slice(0, i).split('\n')
-  return '首处不同在第 ' + head.length + ' 行，第 ' + (head[head.length - 1].length + 1) + ' 列'
-}
+type Example = { input: string; expected?: string }
 export const sampleCode = {
   cpp: '#include <iostream>\nint main() {\n    int a, b;\n    std::cin >> a >> b;\n    std::cout << a + b << "\\n";\n}\n',
   python: 'a, b = map(int, input().split())\nprint(a + b)\n',
@@ -42,10 +13,10 @@ export const sampleCode = {
 }
 export function practice(request: Request) {
   const running = signal(false),
+    outdated = signal(false),
     message = signal(''),
-    output = signal<(Output & { expected?: string; match: string })[]>([])
-  const custom = signal(''),
-    target = signal(''),
+    output = signal<(Output & { input: string; expected?: string; match: string })[]>([])
+  const target = signal(''),
     picked = signal<keyof typeof sampleCode>('cpp')
   const sample = signal(sampleCode.cpp)
   const cases = [
@@ -57,9 +28,10 @@ export function practice(request: Request) {
     if (running() || !inputs.length) return
     const seq = ++id
     target.set(label)
+    outdated.set(false)
     output.set([])
     running.set(true)
-    message.set('正在本机运行 · 编译最长 30 秒，每组最长 4 秒')
+    message.set('正在本机运行 · 编译最长 30 秒，运行最长 4 秒')
     try {
       const res: Run & { error?: string } = JSON.parse(
         await request(
@@ -75,12 +47,19 @@ export function practice(request: Request) {
       }
       const rows = res.rows.map((r, i) => ({
         ...r,
+        input: inputs[i].input,
         expected: inputs[i].expected,
         match: r.reason || compare(r.out, inputs[i].expected),
       }))
       output.set(rows)
+      // The contest panel compares against its editable expectation, while
+      // the compiler check uses fixed cases and needs a batch summary.
+      if (inputs.every((test) => test.expected === undefined)) {
+        message.set(res.build?.err || '')
+        return
+      }
       message.set(
-        (rows.every((r) => r.match === '样例通过') ? '全部样例通过 · 尚未提交' : label + ' · 本机运行结束') +
+        (rows.every((r) => r.match === '输出一致') ? '全部样例通过 · 尚未提交' : label + ' · 本机运行结束') +
           (res.build?.err ? '\n' + res.build.err : ''),
       )
     } catch (err) {
@@ -98,16 +77,16 @@ export function practice(request: Request) {
     running.set(false)
     message.set('')
     output.set([])
-    custom.set('')
     target.set('')
+    outdated.set(false)
     picked.set('cpp')
     sample.set(sampleCode.cpp)
   }
   return {
     running,
+    outdated,
     message,
     output,
-    custom,
     target,
     start,
     stop,

@@ -1,6 +1,7 @@
 // Narrow adapters for ui-default's vj/ imports. No site login, storage or
 // arbitrary HTTP methods are available to this frame.
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api'
+import { registerCompletion } from './completion'
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching'
 import 'monaco-editor/esm/vs/editor/contrib/clipboard/browser/clipboard'
 import 'monaco-editor/esm/vs/editor/contrib/comment/browser/comment'
@@ -27,14 +28,14 @@ export const post = (type, value) => parent.postMessage({ type, value }, '*')
 export const getAvailableLangs = () => window.LANGS
 const words = {
   'Run Pretest': '运行',
-  'Pretest Your Code': '用样例运行',
+  'Pretest Your Code': '在本机运行当前输入',
   'Submit Solution': '递交',
   'Submit Your Code': '直接递交',
   Exit: '退出',
   'Quit Scratchpad': '返回题面',
   Pretest: '自测',
   Records: '记录',
-  'Toggle Pretest Panel': '自定义测试',
+  'Toggle Pretest Panel': '展开或收起自测',
   'Toggle Records Panel': '本题提交记录',
 }
 export const i18n = (key) => words[key] || key
@@ -46,6 +47,7 @@ export const request = {
 export const ctx = {
   scratchpad: {
     init(editor) {
+      registerCompletion(editor)
       const language = document.querySelector('select')
       language.name = 'lang'
       language.setAttribute('aria-label', '编程语言')
@@ -72,15 +74,12 @@ export const ctx = {
             node.nodeValue = change(node.nodeValue)
           }
         }
-        editor.updateOptions({ fontSize: p.size, lineHeight: Math.round(p.size * 1.55) })
+        editor.updateOptions({
+          fontSize: p.size, lineHeight: Math.round(p.size * 1.55),
+          quickSuggestions: { other: p.completion, comments: false, strings: false },
+        })
         editor.getModel()?.updateOptions({ tabSize: p.tab, indentSize: p.tab, insertSpaces: p.spaces })
         monaco.editor.setTheme(p.dark ? 'vs-dark' : 'vs')
-        if (event.data.jumpTo > 0) {
-          const line = Math.min(event.data.jumpTo, editor.getModel().getLineCount())
-          editor.setPosition({ lineNumber: line, column: 1 })
-          editor.revealLineInCenter(line)
-          editor.focus()
-        }
       }
       window.addEventListener('message', configure)
       editor.onDidDispose(() => window.removeEventListener('message', configure))
@@ -124,6 +123,10 @@ export async function load() {
       links: false,
       contextmenu: false,
       dragAndDrop: false,
+      wordBasedSuggestions: 'off',
+      quickSuggestionsDelay: 95,
+      acceptSuggestionOnEnter: 'off',
+      suggest: { showWords: false, showStatusBar: false, preview: false },
       dropIntoEditor: { enabled: false },
       pasteAs: { enabled: false },
       copyWithSyntaxHighlighting: false,

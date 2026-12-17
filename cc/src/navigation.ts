@@ -3,6 +3,11 @@ export type SessionSummary = {
   can?: { board?: boolean; desk?: boolean; print?: boolean }
   mediaIssue?: string
   sharing?: {
+    policyId?: string
+    broadcast?: boolean
+    archive?: boolean
+    clips?: boolean
+    relay?: boolean
     ready?: boolean
     screenOn?: boolean
     webcamOn?: boolean
@@ -23,6 +28,13 @@ export type SessionSummary = {
   account?: string
   seat?: string
   unread?: number
+}
+// Ignore transient stream state, bitrate and heartbeat changes. Older servers
+// expose the same flags without a policy id.
+export function sharingScope(p?: SessionSummary['sharing']) {
+  if (!p) return ''
+  return JSON.stringify([p.policyId, !!p.webcam, !!p.audio, !!p.recording, !!p.archive,
+    !!p.clips, !!p.broadcast, !!p.relay, !!p.blocked])
 }
 export function menu(e: SessionSummary) {
   const live = e.stage === 'running',

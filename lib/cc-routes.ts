@@ -319,7 +319,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (action === 'capture' || action === 'closeCapture') {
                 if (!camera || clock.stage === 'ended' || body.slot !== 'main') return reject('此时无法共享画面');
                 await grants.updateOne({ _id }, { $set: { lastSeen: new Date() } });
-                if (action === 'capture') this.response.body = await camera.issue(t, _id, team, body.slot, !!grant.machine);
+                if (action === 'capture') this.response.body = await camera.issue(t, _id, team, body.slot, !!grant.machine, body.policyId);
                 else {
                     await camera.close(_id, body.slot);
                     this.response.body = { stopped: true };

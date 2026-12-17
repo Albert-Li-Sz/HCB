@@ -72,7 +72,8 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         const settings = await hooks.loadSettings(hooks.key(t), t);
         const rules = policy(t, settings);
         if (!rules) return null;
-        const row = await cameras.findOne({ _id: grant + '/main', consent: signature(rules), expires: { $gt: new Date() } });
+        const policyId = signature(rules);
+        const row = await cameras.findOne({ _id: grant + '/main', consent: policyId, expires: { $gt: new Date() } });
         const local = row && connected(row) ? row.streams || [] : [];
         const device = active && local.length && row?.device ? await hooks.lookup(row.device) : null;
         const online = device && isCaptureOnline(device, Date.now()) ? device.streams : [];
@@ -81,17 +82,20 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         const audioOn = rules.audio && webcamOn && !!row?.audioOn;
         const ready = !rules.blocked && screenOn && (!rules.webcam || webcamOn) && (!rules.audio || audioOn);
         const health = active && local.length ? row?.health : undefined;
-        return { ...rules, health, ready, screenOn, webcamOn, audioOn };
+        return { ...rules, policyId, health, ready, screenOn, webcamOn, audioOn };
     }
-    async function issue(t: Tdoc, grant: string, team: number, slot: Slot, active: boolean) {
+    async function issue(t: Tdoc, grant: string, team: number, slot: Slot, active: boolean, policyId?: string) {
         const contest = hooks.key(t);
         const settings = await hooks.loadSettings(contest, t), rules = policy(t, settings);
         if (!rules || rules.blocked) return deny('本场未开放这一路采集，或视频中转未就绪');
+        // Keep old clients compatible. New clients bind consent to the exact notice displayed.
+        const consent = signature(rules);
+        if (policyId !== undefined && policyId !== consent) return deny('共享要求已更新，请刷新后重新确认');
         if (rules.recording) await assertRecordingRelay();
         const ticket = desktopSecret(), expires = new Date(Math.min(Date.now() + 120000, +t.endAt));
         const _id = grant + '/' + slot;
         const old = await cameras.findOneAndReplace({ _id }, {
-            grant, team, slot, contest, expires, ticket: desktopId(ticket), consent: signature(rules),
+            grant, team, slot, contest, expires, ticket: desktopId(ticket), consent,
         }, { upsert: true, returnDocument: 'before', includeResultMetadata: false });
         if (old?.device) hooks.kick(contest, old.device);
         if (!active) await grants.updateOne({ _id: grant, machine: { $exists: false } }, { $set: { expires: new Date(Math.min(+t.endAt, Date.now() + 600000)) } });

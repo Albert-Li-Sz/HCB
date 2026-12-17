@@ -3,6 +3,7 @@ export const prefs = {
   size: 14,
   tab: 4,
   spaces: true,
+  completion: true,
   dark: false,
   run: 'f9',
   submit: 'f10',
@@ -10,8 +11,8 @@ export const prefs = {
   split: 54,
 }
 export function editorPrefs() {
-  const { size, tab, spaces, dark, run, submit } = prefs
-  return { size, tab, spaces, dark, run, submit }
+  const { size, tab, spaces, dark, run, submit, completion } = prefs
+  return { size, tab, spaces, dark, run, submit, completion }
 }
 function dialog(title) {
   document.querySelector('dialog.cc-modal')?.remove()
@@ -35,6 +36,7 @@ export function settings(done) {
     ['size', '代码字号', [12, 14, 16, 18, 20, 22, 24, 28, 32]],
     ['tab', '缩进宽度', [2, 4, 8]],
     ['spaces', '插入空格'],
+    ['completion', '代码补全（Tab 接受）'],
     ['dark', '深色阅读'],
     ['run', '运行快捷键', keys],
     ['submit', '提交快捷键', keys],

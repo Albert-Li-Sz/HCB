@@ -1,7 +1,8 @@
 import { batch, computed, signal } from 'nsh'
+import { sharingScope } from './navigation'
 
 export type Request = (action: string, arg: string) => Promise<string>
-import { examples, practice } from './practice'
+import { practice } from './practice'
 type Message = {
   id: string
   time: number
@@ -15,6 +16,7 @@ type Message = {
 type Task = { id: string; title: string; status: string; time: number }
 type Stage = 'home' | 'pending' | 'confirm' | 'waiting' | 'running' | 'ended'
 type Sharing = {
+  policyId?: string
   webcam: boolean
   audio: boolean
   audioOn?: boolean
@@ -118,7 +120,6 @@ type Page =
   | 'history'
   | 'exit'
   | 'practice'
-  | 'run'
   | 'messages'
   | 'print'
   | 'tools'
@@ -196,6 +197,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   const book = signal<Book | null>(null),
     bookName = signal(''),
     pdfZoom = signal(100)
+  const consentRequired = signal(false)
   const sharing = computed(() => exam().sharing),
     shareReady = computed(() => !sharing() || exam().returning || (sharing()?.ready && !sharing()?.blocked))
   const scrolls = new Map<string, number>()
@@ -258,7 +260,6 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       await status()
     })
   }
-  const tests = computed(() => examples(statement(question()?.content || '')))
   const zoom = signal(15)
   const inbox = signal<Message[]>([]),
     tasks = signal<Task[]>([])
@@ -279,6 +280,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   let refreshResultsAt = 0
   // The old machine must never retain the team's code after a confirmed handover.
   function revoke() {
+    consentRequired.set(false)
     lab.clear()
     clearServices()
     drafts.clear()
@@ -324,7 +326,10 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   }
   function edit(change: Partial<Draft>) {
     if (!label() || revoked() || stage() !== 'running') return
-    const next = { ...draft(), ...change }
+    const previous = draft()
+    const next = { ...previous, ...change }
+    if (lab.target() === label() + ' 题' && (previous.text !== next.text || previous.lang !== next.lang))
+      lab.outdated.set(true)
     if (change.lang) preferredLanguage = change.lang
     drafts.set(label(), next)
     draft.set(next)
@@ -359,6 +364,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
           q.languages[0]?.key ||
           '',
       })
+      if (lab.target() === problem + ' 题' && old.lang !== draft().lang) lab.outdated.set(true)
       page.set('work')
     })
     if (
@@ -407,7 +413,15 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     }
     if (next.review && next.review.at !== exam().review?.at)
       notice.set((next.review.done ? '工作人员已处理 · ' : '工作人员提示 · ') + next.review.text)
+    const changed = sharingScope(next.sharing) !== sharingScope(sharing())
+    if (!next.sharing || !['running', 'waiting'].includes(next.stage) || next.sharing.ready) {
+      consentRequired.set(false)
+    } else if ((changed && (stage() === 'running' || stage() === 'waiting' || stage() === 'confirm')) ||
+      (stage() === 'confirm' && exam().returning && !sharing()?.ready)) {
+      consentRequired.set(true)
+    }
     const lost =
+      !changed &&
       next.stage === 'running' &&
       stage() === 'running' &&
       next.sharing &&
@@ -423,7 +437,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
           .filter(Boolean)
           .join('、') + '共享中断。可继续交题，请打开「检查共享」重新连接。',
       )
-    if (!lost && next.mediaIssue && next.mediaIssue !== exam().mediaIssue)
+    if (!lost && !consentRequired() && next.mediaIssue && next.mediaIssue !== exam().mediaIssue)
       notice.set(next.mediaIssue + '。可继续答题，请检查共享或联系工作人员。')
     if (next.now) offset.set(next.now - Date.now())
     timeNow.set(Date.now())
@@ -645,10 +659,9 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       notice.set('附件已下载到 ' + reply.path)
     })
   }
-  function execute(idx = -1) {
-    const inputs = idx === -2 ? [{ input: lab.custom() }] : idx < 0 ? tests() : [tests()[idx]]
+  function execute(input: string) {
     const version = (language()?.display || '').match(/(20|23)(?!\d)/)
-    return lab.start(label() + ' 题', draft().text, syntax(language()?.ext), inputs, version?.[1])
+    return lab.start(label() + ' 题', draft().text, syntax(language()?.ext), [{ input }], version?.[1])
   }
   async function tick() {
     timeNow.set(Date.now())
@@ -699,6 +712,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     } catch {
       notice.set('本机已断开，服务器未确认退出。下次入场请核对机位。')
     }
+    consentRequired.set(false)
     lab.clear()
     clearServices()
     zoom.set(15)
@@ -735,12 +749,12 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     bookName,
     pdfZoom,
     sharing,
+    consentRequired,
     shareReady,
     shareTitle,
     stopShare,
     scrolls,
     lab,
-    tests,
     zoom,
     inbox,
     tasks,

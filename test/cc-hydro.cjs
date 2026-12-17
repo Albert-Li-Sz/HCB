@@ -15,7 +15,9 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         await service[require('hydrooj').Service.init]();
     }
     // CLI skips worker routes. Exercise the actual HTTP handlers and their permission checks.
+    ctx.Route('contest_detail', '/contest/:tid', require('hydrooj/src/handler/contest').ContestDetailHandler, PERM.PERM_VIEW_CONTEST);
     ctx.Route('contest_print', '/contest/:tid/print', require('hydrooj/src/handler/contest').ContestPrintHandler, PERM.PERM_VIEW_CONTEST);
+    ctx.Route('problem_detail', '/p/:pid', require('hydrooj/src/handler/problem').ProblemDetailHandler);
     ctx.Route('problem_submit', '/p/:pid/submit', require('hydrooj/src/handler/problem').ProblemSubmitHandler, PERM.PERM_SUBMIT_PROBLEM);
     ctx.Route('contest_problemlist', '/contest/:tid/problems', require('hydrooj/src/handler/contest').ContestProblemListHandler, PERM.PERM_VIEW_CONTEST);
     ctx.Route('record_main', '/record', require('hydrooj/src/handler/record').RecordListHandler);
@@ -70,7 +72,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const control = (p, mode, revision = 0, auth = browser, status = 200) => request(p + '/control', auth,
         { operation: 'participation', payload: JSON.stringify({ mode, editor: 'both', revision }) }, status);
     async function pair(p, user) {
-        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0-rc.2', protocol: 2, build: '4.000000000abc' });
+        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0-rc.3', protocol: 2, build: '5.000000000abc' });
         assert.equal(protocol, 2);
         const auth = { 'X-HCB-CC': proof };
         assert.equal((await request(p + '/cc/status', auth, {})).stage, 'pending');
@@ -86,10 +88,10 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await control(path, 'cc', 0, first, 403);
     await control(path, 'cc');
     await request(path + '/cc/connect', {}, { client: '0.2.0' }, 403);
-    await request(path + '/cc/connect', {}, { client: '0.6.0-rc.2', protocol: 1, build: '4.000000000abc' }, 403);
-    await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '4.000000000abc' }, 403);
-    for (const client of ['0.5.0', '0.6.0-rc.1', '1.0.0-rc.2']) {
-        const compatible = await request(path + '/cc/connect', {}, { client, protocol: 2, build: '4.000000000abc', manual: true });
+    await request(path + '/cc/connect', {}, { client: '0.6.0-rc.3', protocol: 1, build: '5.000000000abc' }, 403);
+    await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '5.000000000abc' }, 403);
+    for (const client of ['0.5.0', '0.6.0-rc.1', '0.6.0-rc.2', '1.0.0-rc.2']) {
+        const compatible = await request(path + '/cc/connect', {}, { client, protocol: 2, build: '5.000000000abc', manual: true });
         assert.equal(compatible.protocol, 2);
         await request(path + '/cc/exit', { 'X-HCB-CC': compatible.proof }, {});
     }
@@ -122,6 +124,12 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await action('page', { view: 'problem', problem: 'B' }, 400);
     await action('page', { view: 'detail' }, 403, first);
     const problem = await action('problem', { problem: 'A' });
+    const listPage = await action('page', { view: 'problems' });
+    assert.equal(listPage.domainId, domain);
+    assert.deepEqual(listPage.problems, [pid]);
+    assert.deepEqual(listPage.aliases, ['P77001']);
+    assert.match(listPage.html, /\/p\/P77001\?tid=/);
+    assert.match(listPage.html, /\/p\/77001\/submit\?tid=/);
     assert.equal(problem.title, '求和');
     assert.match(problem.content, /输入两个整数/);
     const state = await action('status', {});
@@ -145,7 +153,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.match(printer.html, /printKioskContainer/);
     if (process.env.CC_REVIEW_DIR) {
         await require('node:fs/promises').writeFile(require('node:path').join(process.env.CC_REVIEW_DIR, 'services.json'),
-            JSON.stringify({ form, inbox, printer, items: my.items }), { mode: 0o600 });
+            JSON.stringify({ form, inbox, printer, items: my.items, listPage }), { mode: 0o600 });
     }
     assert.equal(my.items[0].topic, '设备求助');
     const { ObjectId } = require('hydrooj');
@@ -281,8 +289,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const reviewPath = future + '/presence/data';
     const report = (await request(reviewPath, staff)).reports.find(r => r.uid===801);
     assert.equal(report.check.replies, 3);
-    assert.equal(report.client, '0.6.0-rc.2');
-    assert.equal(report.build, '4.000000000abc');
+    assert.equal(report.client, '0.6.0-rc.3');
+    assert.equal(report.build, '5.000000000abc');
     await probe('urgent', {}, 403);
     assert.match(report.status, /自测评测 · 通过/);
     assert.equal(report._id, undefined);
@@ -317,8 +325,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal(onlinePC.state.sharing.broadcast, false);
     assert.equal(onlinePC.state.sharing.recording, false);
     await onlinePC.confirm(409);
-    const camera = async slot => {
-        const { ticket } = await request(online + '/cc/capture', onlinePC.auth, { slot });
+    const camera = async (slot, policyId) => {
+        const { ticket } = await request(online + '/cc/capture', onlinePC.auth, { slot, policyId });
         const data = { token: ticket, redeem: true };
         const { channel } = await request(online + '/cc-camera', {}, data);
         await request(online + '/cc-camera', {}, data, 403);
@@ -334,9 +342,14 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal(preview.webcam, false);
     assert.equal(preview.webcamOn, false);
     assert.equal(preview.ready, true);
+    assert.ok(preview.policyId);
     await changeCamera(true, true);
-    const microphone = await camera('main');
+    await request(online + '/cc/capture', onlinePC.auth, { slot: 'main', policyId: preview.policyId }, 403);
     const monitor = async () => (await request(online + '/cc/status', onlinePC.auth, {})).sharing;
+    const updated = await monitor();
+    assert.equal(updated.ready, false);
+    assert.notEqual(updated.policyId, preview.policyId);
+    const microphone = await camera('main', updated.policyId);
     await request(online + '/cc-camera', {}, microphone);
     assert.equal((await monitor()).ready, false);
     await onlinePC.confirm(409);

@@ -1,7 +1,7 @@
 import { test, expect } from 'nsh/test'
 import { permittedPaths } from './src/internal'
 import { menu } from './src/navigation'
-import { compare, examples } from './src/practice'
+import { compare } from './src/compare'
 import { createContest, duration, statement, type Request } from './src/model'
 import { updates } from './src/updates'
 
@@ -13,9 +13,9 @@ test('every CC launch asks the native verifier and never treats a failed check a
     expect(JSON.parse(arg).address).toBe(address)
     attempts++
     if (attempts === 1) return JSON.stringify({ error: 'offline' })
-    return JSON.stringify({ current: true, channel: 'preview', latest: '0.6.0-rc.2', source: 'contest' })
+    return JSON.stringify({ current: true, channel: 'preview', latest: '0.6.0-rc.3', source: 'contest' })
   })
-  u.setInstalledVersion('0.6.0-rc.2')
+  u.setInstalledVersion('0.6.0-rc.3')
   const blocked = await u.run('startup', undefined, address)
   expect(!!blocked.error).toBe(true)
   const retry = await u.run('check', undefined, address)
@@ -40,6 +40,43 @@ test('failed admission stays on confirmation and can be retried without reconnec
   rejected = false
   await s.enter()
   expect(s.stage()).toBe('running')
+})
+
+test('mid-contest sharing requires consent for a new purpose, not for heartbeat or connection changes', async () => {
+  let state: Record<string, unknown> = { stage: 'waiting' }
+  const s = createContest(async (op) => {
+    expect(op).toBe('status')
+    return JSON.stringify(state)
+  })
+  s.exam.set({ stage: 'waiting' })
+  const screen = { webcam: false, audio: false, broadcast: false, recording: false, ready: false }
+  state = { stage: 'waiting', sharing: screen }
+  await s.refresh()
+  expect(s.consentRequired()).toBe(true)
+  state = { stage: 'running', sharing: { ...screen, health: { backlog: 10 } } }
+  await s.refresh()
+  expect(s.consentRequired()).toBe(true)
+  state.sharing = { ...screen, screenOn: true, ready: true }
+  await s.refresh()
+  expect(s.consentRequired()).toBe(false)
+  state.sharing = screen
+  await s.refresh()
+  expect(s.consentRequired()).toBe(false)
+  expect(s.notice().includes('共享中断')).toBe(true)
+  for (const extra of [{ broadcast: true }, { webcam: true }, { recording: true, archive: true, relay: true }]) {
+    state.sharing = { ...screen, ...extra }
+    await s.refresh()
+    expect(s.consentRequired()).toBe(true)
+    state.sharing = { ...screen, screenOn: true, ready: true }
+    await s.refresh()
+    expect(s.consentRequired()).toBe(false)
+  }
+  state.sharing = { ...screen, policyId: 'new' }
+  await s.refresh()
+  expect(s.consentRequired()).toBe(true)
+  state = { stage: 'ended' }
+  await s.refresh()
+  expect(s.consentRequired()).toBe(false)
 })
 
 test('uncertain delivery keeps the exact pasted text and nonce, and can be verified', async () => {
@@ -161,16 +198,41 @@ test('the print preview is separate from the online editor and never sends autom
   expect(s.draft().text).toBe('')
 })
 
-test('Hydro sample pairs are matched by number and an empty output is different from a missing sample', () => {
-  const cases = examples(
-    '```input2\r\n9\r\n```\r\n```input1\n2\n```\n```output1\n4\n```\n```output2\n81\n```',
-  )
-  expect(cases.length).toBe(2)
-  expect(cases[0].expected).toBe('81\n')
-  expect(compare('4  \r\n', cases[1].expected)).toBe('样例通过')
+test('custom output comparison skips omitted expectations and reports the first difference', () => {
+  expect(compare('4  \r\n5\t\n', '4\n5')).toBe('输出一致')
+  expect(compare('1\n2', '1\n2\n3')).toBe('首处不同在第 3 行，第 1 列')
   expect(compare('0\n', '')).toBe('首处不同在第 1 行，第 1 列')
   expect(compare('12\n183', '12\n184')).toBe('首处不同在第 2 行，第 3 列')
   expect(compare('anything')).toBe('运行完成')
+})
+
+test('local testing sends just the typed case, including empty stdin, even with Hydro samples', async () => {
+  const calls: string[] = []
+  const s = createContest(async (action, arg) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A"],"editor":"internal"}'
+    if (action === 'problem')
+      return JSON.stringify({
+        label: 'A', title: 'sum', content: '```input1\n2 3\n```\n```output1\n5\n```',
+        languages: [{ key: 'cc', ext: 'cpp', display: 'C++' }],
+      })
+    if (action === 'run') {
+      calls.push(JSON.stringify(JSON.parse(arg).inputs))
+      return JSON.stringify({ rows: [{ out: '42\n', err: '', reason: '', ms: 7 }] })
+    }
+    return '{}'
+  })
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  s.edit({ text: 'int main(){}' })
+  await s.execute('17 25')
+  expect(s.lab.output()[0].out).toBe('42\n')
+  s.edit({ sent: 'int main(){}' })
+  expect(s.lab.outdated()).toBe(false)
+  s.edit({ text: 'int main(){return 0;}' })
+  expect(s.lab.outdated()).toBe(true)
+  await s.execute('')
+  expect(s.lab.outdated()).toBe(false)
+  expect(calls.join(' ')).toBe('["17 25"] [""]')
 })
 
 test('only Hydro submissions survive leaving, with direct submission and no disk operations', async () => {

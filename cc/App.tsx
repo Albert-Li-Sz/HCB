@@ -14,7 +14,7 @@ import {
 } from 'nsh'
 import { Application, currentWindow } from 'nsh/desktop'
 import { Contest } from 'hcb/contest'
-import { menu, type SessionSummary } from './src/navigation'
+import { menu, sharingScope, type SessionSummary } from './src/navigation'
 import { guardFor, originOf, panelNames, type Panel } from './src/internal'
 import logo from './src/brand.png'
 import { updates } from './src/updates'
@@ -191,6 +191,8 @@ function App() {
         const board = action === 'board'
         if (!base || revoked() || (board ? !items().some((i) => i[0] === 'board') : !exam().sharing))
           throw Error()
+        if (!board && JSON.parse(arg).scope !== sharingScope(exam().sharing))
+          throw Error('共享要求已更新，请刷新后重新确认')
         if (!board && camera()) {
           panel.set('capture')
           result = '{}'
@@ -200,7 +202,8 @@ function App() {
           const stamp = serial
           loadingBoard = true
           try {
-            const data = JSON.parse(await Contest.request(action, board ? '{}' : '{"slot":"main"}'))
+            const args = board ? {} : { slot: 'main', policyId: exam().sharing?.policyId }
+            const data = JSON.parse(await Contest.request(action, JSON.stringify(args)))
             const prefix = base + (board ? '/cc-board?connect=1#' : '/cc-camera#')
             if (data.error) result = JSON.stringify({ error: data.error })
             else if (stamp !== serial) result = '{}'
@@ -248,6 +251,13 @@ function App() {
           const e = JSON.parse(result)
           if (e.stage) {
             if (e.stage === 'ended' && camera()) finishCapture()
+            // A change in purpose or devices must not reuse a previously approved WebView.
+            // Bring the notice forward even when the contestant is looking at the scoreboard.
+            if (e.stage !== 'ended' && sharingScope(e.sharing) !== sharingScope(exam().sharing)) {
+              closeCapture()
+              if (panel() === 'board' && e.sharing) hide()
+              else if (loadingBoard) serial++
+            }
             exam.set(e)
             if (e.stage !== 'pending') {
               code.set('')

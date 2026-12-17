@@ -1,0 +1,98 @@
+// Reuse Hydro's panel and input. Output is untrusted text from a local process.
+import { createElement as h, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSelector, useDispatch } from 'react-redux'
+import Panel from '@hydrooj/ui-default/components/scratchpad/PanelComponent'
+import DataInput from '@hydrooj/ui-default/components/scratchpad/DataInputComponent'
+import { compare } from '../src/compare'
+import { post } from './scratchpad-adapter'
+
+const maxBytes = 1 << 20
+
+export function Pretest() {
+  const dispatch = useDispatch()
+  const visible = useSelector((state) => state.ui.pretest.visible)
+  const { input, expected, message, rows, isRunning, outdated } = useSelector((state) => state.pretest)
+  const [size, setSize] = useState(38)
+  const pane = useRef(null)
+  const resize = (v) => setSize(Math.max(24, Math.min(68, Math.round(v))))
+  const change = (field, value) => {
+    // Only large inputs can exceed the runner's UTF-8 byte limit.
+    if (value.length > maxBytes || (value.length * 3 > maxBytes && new TextEncoder().encode(value).length > maxBytes)) {
+      dispatch({ type: 'CC_RESULT', payload: { message: '每栏不超过 1 MiB，本次修改未应用。', rows: [] } })
+      return
+    }
+    dispatch({ type: 'CC_INPUT', payload: { [field]: value } })
+  }
+  useLayoutEffect(() => {
+    // Background WebKit views may defer Monaco's ResizeObserver until focus returns.
+    window.editor?.layout()
+    if (!visible) return
+    pane.current.querySelectorAll('label textarea').forEach((el, i) => {
+      el.setAttribute('aria-label', i ? '标准输出' : '自测输入')
+    })
+  }, [visible])
+  const row = rows?.[0]
+  const verdict = useMemo(() => {
+    if (isRunning) return '正在运行…'
+    if (outdated) return '代码或语言已修改，请重新运行'
+    if (!row) return message ? '运行未完成' : ''
+    if (row.input !== input) return '输入已修改，请重新运行'
+    return (row.reason || compare(row.out, expected || undefined)) + ' · ' + row.ms + ' ms'
+  }, [isRunning, row, input, expected, message, outdated])
+  const diagnostic = useMemo(() => [message, row?.err].filter(Boolean).join('\n'), [message, row])
+  if (!visible) return null
+  const control = (key) => document.querySelector('[data-global-hotkey="' + key + '"]')?.click()
+  const btn = (text, onClick, props) => h('button', { type: 'button', onClick, ...props }, text)
+  const mismatch = diagnostic?.match(/:(\d+)(?::\d+)?:\s*(?:fatal |error|warning)|\bline (\d+)\b/i)
+  const line = Number(mismatch?.[1] || mismatch?.[2])
+  const jump = () => {
+    const editor = window.editor
+    const lineNumber = Math.min(line, editor.getModel().getLineCount())
+    editor.setPosition({ lineNumber, column: 1 })
+    editor.revealLineInCenter(lineNumber)
+    editor.focus()
+  }
+  const field = (key, name, placeholder) => h('label', null,
+    h('span', null, name),
+    h(DataInput, { title: placeholder, value: key === 'input' ? input : expected, onChange: v => change(key, v) }),
+  )
+  return h('section', { className: 'cc-pretest', ref: pane, 'aria-label': '本机自测', style: { flexBasis: size + '%' } },
+    h('div', {
+      className: 'cc-grip', role: 'separator', tabIndex: 0, 'aria-label': '调整自测高度',
+      'aria-orientation': 'horizontal', 'aria-valuenow': size, 'aria-valuemin': 24, 'aria-valuemax': 68,
+      onPointerDown: (e) => e.currentTarget.setPointerCapture(e.pointerId),
+      onPointerMove: (e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+        const { bottom, height } = pane.current.parentNode.getBoundingClientRect()
+        resize(100 * (bottom - e.clientY) / height)
+      },
+      onKeyDown: (e) => {
+        if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
+        e.preventDefault()
+        resize(size + (e.key === 'ArrowUp' ? 4 : -4))
+      },
+    }),
+    h(Panel, {
+      title: h('div', { className: 'cc-testbar' },
+        h('strong', null, '本机自测'),
+        h('span', { className: 'cc-verdict', role: 'status', title: verdict }, verdict),
+        isRunning
+          ? btn('停止', () => post('stop-test'))
+          : btn('运行', () => control('f9'), { className: 'cc-run' }),
+        btn('收起', () => control('alt+p'), { 'aria-label': '收起自测' }),
+      ),
+    }, h('div', { className: 'cc-io' },
+      field('input', '输入', '输入测试数据'),
+      field('expected', '标准输出', '可选，填入后自动对比'),
+      h('div', { className: 'cc-outputs' },
+        h('span', null, '程序输出'),
+        h('div', { className: 'cc-output', role: 'group', 'aria-label': '程序输出', tabIndex: 0 },
+          row && h('pre', { className: 'cc-stdout' }, row.out || '（无输出）'),
+          line > 0 && btn('跳到第 ' + line + ' 行', jump),
+          diagnostic && h('pre', { className: isRunning ? 'cc-summary' : 'cc-stderr' }, diagnostic),
+          !row && !message && h('small', null, '仅在本机运行，请只测试自己信任的代码。'),
+        ),
+      ),
+    )),
+  )
+}

@@ -199,6 +199,6 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
             : running && (view === 'submit' || view === 'problem')
                 ? t.pids.map(pid => String(h.pdoc.docId === pid ? h.pdoc.pid || pid : pid))
                 : [];
-        return { ...metadata, view, name, html, theme, tid: id, aliases, problems: running ? t.pids : [] };
+        return { ...metadata, view, name, html, theme, tid: id, domainId, aliases, problems: running ? t.pids : [] };
     };
 }

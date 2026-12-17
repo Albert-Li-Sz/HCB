@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { buildShell } from '../cc/bundle.mjs';
 
@@ -57,7 +58,7 @@ export async function verifyCC(browser, base) {
                 return {
                     label: arg.problem,
                     title: '求和',
-                    content: '两个数的和',
+                    content: '两个数的和\n```input1\n2 3\n```\n```output1\n5\n```\n```input2\n6 7\n```\n```output2\n13\n```',
                     books: ['statement.pdf'],
                     languages: [
                         { key: 'cc', display: 'C++', ext: 'cpp' },
@@ -71,6 +72,9 @@ export async function verifyCC(browser, base) {
                 canvas.getContext('2d').fillText('Page ' + (arg.index + 1), 20, 32);
                 return { id: 'book-test', total: 9, index: arg.index, image: canvas.toDataURL(), ratio: 1.4 };
             }
+            if (op === 'run') return { rows: arg.inputs.map((input) => ({
+                out: String(input.trim().split(/\s+/).reduce((n, v) => n + Number(v), 0)), err: '', ms: 7,
+            })) };
             if (op === 'pick') return { name: 'review.cpp', text: 'print only' };
             if (op === 'submit') return { state: 'received', rid: 'b'.repeat(24) };
             if (op === 'printStatus') return { tasks: [] };
@@ -83,13 +87,39 @@ export async function verifyCC(browser, base) {
                     : '<div class="section section--clarifications"><div class="section__header">赛时答疑</div><div class="section__body">暂无消息<button data-desk="pick-print">伪造操作</button></div>' +
                       '<div class="section__header"><h1 class="section__title">提问</h1></div><div class="section__body typo"><form method="post"><div class="row"><div class="columns form__item"><label>主题<select name="subject" class="select"><option value="0">一般问题</option><option value="-1">技术问题</option><option value="77001">A. 求和</option></select></label></div>' +
                       '<div class="columns form__item"><label>内容<textarea name="content" class="textbox"></textarea></label></div></div><button type="submit" class="primary rounded button">提交</button></form></div></div>';
-                return { view: arg.view, name: arg.view === 'print' ? 'contest_print' : 'contest_problemlist', tid,
-                    problems: [77001], html, ...window.nativeDesk?.[key], theme: 'theme-test.css' };
+                return { view: arg.view, name: arg.view === 'print' ? 'contest_print' : 'contest_problemlist',
+                    problems: [77001], html, ...window.nativeDesk?.[key], tid, domainId: 'demo', theme: 'theme-test.css' };
             }
+            if (op === 'page' && arg.view === 'problems' && window.nativeDesk?.listPage) {
+                const list = window.nativeDesk.listPage;
+                return { ...list, tid, domainId: 'demo', theme: 'theme-test.css',
+                    html: list.html.replaceAll(list.tid, tid).replaceAll('/d/trial/', '/d/demo/') };
+            }
+            if (op === 'page' && arg.view === 'problems')
+                return {
+                    tid, view: 'problems', name: 'contest_problemlist', problems: [7, 8], aliases: ['LOJ3000', 'LOJ3001'],
+                    html: '<div class="main"><div class="section"><table class="data-table"><tbody>' +
+                        '<tr><td>未提交</td><td class="col--problem-name"><a href="/p/LOJ3000?tid=' + tid +
+                        '"><b>A</b> Road Development</a><a class="typo-a" target="_blank" href="/p/7/submit?tid=' + tid + '">递交</a></td></tr>' +
+                        '<tr><td>未提交</td><td class="col--problem-name"><a href="/d/DeMo/p/LOJ%33%30%30%31?tid=' + tid.toUpperCase() +
+                        '"><b>B</b> Building</a></td></tr></tbody></table>' +
+                        '<a href="/d/another/p/8">跨域</a><a href="/p/7?tid=other">跨场</a>' +
+                        '<a href="/p/7?tid=' + tid + '&tid=other">重复参数</a><a href="/p/9">场外题目</a>' +
+                        '<a href="https://example.invalid/p/7">外部</a><a href="/record/' + 'b'.repeat(24) + '">记录详情</a></div></div>',
+                };
+            if (op === 'page' && arg.view === 'problem')
+                return {
+                    view: arg.view, tid, name: 'contest_detail_problem', problems: [7, 8], theme: 'theme-test.css',
+                    html: '<div class="main"><div class="section"><div class="section__header"><h1 class="section__title">求和</h1></div>' +
+                        '<div class="section__body typo" data-fragment-id="problem-description"><p>给定两个整数，输出它们的和。</p>' +
+                        (window.testMath || '') + '<h2>输入格式</h2><p>一行两个整数，以空格分隔。</p><h2>输出格式</h2><p>输出一个整数。</p>' +
+                        '<h2>样例输入</h2><pre>2 3</pre><h2>样例输出</h2><pre>5</pre></div></div></div>',
+                };
             if (op === 'page' && arg.view === 'submit')
                 return {
                     view: arg.view,
                     tid,
+                    theme: 'theme-test.css',
                     name: 'contest_detail_problem_submit',
                     problems: [7, 8],
                     languages: [
@@ -242,6 +272,16 @@ export async function verifyCC(browser, base) {
         assert.equal(await page.evaluate(() => window.operations.filter(o => o.action === 'enter').length), 1);
         await page.setViewportSize({ width: 1230, height: 740 });
         await page.reload();
+        const dir = path.resolve(import.meta.dirname, '../node_modules/@hydrooj/ui-default/public');
+        const theme = readdirSync(dir).find(file => /^theme-.*\.css$/.test(file));
+        await page.evaluate(css => { window.hydroTheme = css; }, readFileSync(path.join(dir, theme), 'utf8'));
+        // Use the same HTML as Hydro's server-side math renderer, plus raw TeX.
+        const katex = createRequire(path.resolve(dir, '../package.json'))('katex');
+        const inline = katex.renderToString('A_i');
+        const display = katex.renderToString('\\frac{T_i}{\\sqrt{N^2+1}}', { displayMode: true });
+        await page.evaluate(html => { window.testMath = html; },
+            '<ul><li style="position:fixed">如果 ' + inline + ' 和 $B_i$ 不连通，加入一条白色边。</li></ul>' +
+            display + '<p>代码示例 <code>$A_i$</code></p>');
         await enter();
         assert.equal(await page.locator('[data-do=update]').count(), 0);
         await frame.getByRole('link', { name: '成绩表' }).waitFor();
@@ -249,8 +289,54 @@ export async function verifyCC(browser, base) {
         assert.equal(await frame.getByRole('link').count(), 2);
         await frame.getByRole('link', { name: '成绩表' }).click();
         await page.waitForFunction(() => window.operations.some((o) => o.action === 'board'));
-        await open();
+        await nav('problems');
+        await frame.getByRole('link', { name: '记录详情' }).waitFor();
+        assert.equal(await frame.getByRole('link').count(), 4);
+        assert.equal(await frame.locator('a[href], a[target]').count(), 0);
+        await frame.getByText('未提交', { exact: true }).first().click();
+        await sidebar.getByLabel('A 题在线编程', { exact: false }).first().waitFor({ state: 'attached' });
+        await nav('problems');
+        await frame.getByRole('link', { name: /Building/ }).press('Enter');
+        await sidebar.getByLabel('B 题在线编程', { exact: false }).first().waitFor({ state: 'attached' });
+        await nav('problems');
+        await frame.getByRole('link', { name: '递交' }).click();
+        await value('');
+        assert.equal(await page.locator('#readPane').count(), 0);
+        await nav('problems');
+        await frame.getByRole('link', { name: /Road Development/ }).click();
         await frame.getByText('求和').waitFor();
+        const statement = frame.locator('[data-fragment-id="problem-description"]');
+        assert.equal(await statement.locator('li .katex').count(), 2);
+        assert.equal(await statement.locator('li').getAttribute('style'), null);
+        assert.equal(await statement.locator('code').textContent(), '$A_i$');
+        assert.equal(await statement.locator('.katex-display .mfrac .sqrt svg').count(), 1);
+        const positions = await statement.locator('li .katex .msupsub .vlist-r:first-child > .vlist > span').evaluateAll(elements =>
+            elements.map(el => el.style.top));
+        assert.ok(positions.length >= 2 && positions.every(top => top.endsWith('em')), JSON.stringify(positions));
+        await shot('markdown');
+        await value('');
+        await sidebar.locator('.view-lines').click({ position: { x: 4, y: 10 } });
+        await page.keyboard.type('vec');
+        await sidebar.locator('.suggest-widget.visible').getByText('vector', { exact: true }).first().waitFor();
+        await shot('completion');
+        await page.keyboard.press('Tab');
+        await value('vector');
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('retu');
+        await sidebar.locator('.suggest-widget.visible').getByText('return', { exact: true }).first().waitFor();
+        await page.keyboard.press('Escape');
+        await value('retu');
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('int numberCount;');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('numbe');
+        await sidebar.locator('.suggest-widget.visible').getByText('numberCount', { exact: true }).first().waitFor();
+        await page.keyboard.press('Tab');
+        await value('int numberCount;\nnumberCount');
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.press('Backspace');
+        await value('');
+        await frame.getByText('求和').click();
         await page.keyboard.press('ControlOrMeta+f');
         await page.locator('#search').fill('求和');
         await frame.locator('mark').first().waitFor();
@@ -267,6 +353,95 @@ export async function verifyCC(browser, base) {
         await page.keyboard.type('int draft;');
         await value('int draft;');
         const original = await editor.elementHandle();
+        await page.keyboard.press('Alt+p');
+        const testPanel = sidebar.getByRole('region', { name: '本机自测' });
+        await testPanel.waitFor();
+        const layout = await sidebar.locator('.monaco-editor').first().evaluate(el => ({
+            editorEnd: el.getBoundingClientRect().bottom,
+            panelTop: el.ownerDocument.querySelector('.cc-pretest').getBoundingClientRect().top,
+        }));
+        assert.ok(layout.editorEnd <= layout.panelTop + 1, JSON.stringify(layout));
+        const input = sidebar.getByLabel('自测输入');
+        const expected = sidebar.getByRole('textbox', { name: '标准输出' });
+        const output = testPanel.getByRole('group', { name: '程序输出' });
+        const assertColumns = async () => {
+            const columns = await testPanel.locator('.cc-io > *').evaluateAll(nodes => nodes.map(node => {
+                const { x, y, width } = node.getBoundingClientRect();
+                return { x, y, width };
+            }));
+            assert.equal(columns.length, 3);
+            const fields = await testPanel.locator('.cc-io textarea, .cc-output').evaluateAll(nodes =>
+                nodes.map(node => {
+                    const style = getComputedStyle(node);
+                    return [node.getBoundingClientRect().top, style.fontFamily, style.lineHeight];
+                }));
+            assert.deepEqual(fields[0], fields[2]);
+            assert.deepEqual(fields[1], fields[2]);
+            columns.forEach(({ x, y, width }, i) => {
+                assert.equal(y, columns[0].y);
+                assert.ok(width > 75 && Math.abs(width - columns[0].width) < 1);
+                if (i > 0) assert.ok(x >= columns[i - 1].x + columns[i - 1].width - 1);
+            });
+        };
+        await assertColumns();
+        assert.equal(await testPanel.locator('select').count(), 0);
+        assert.equal(await testPanel.getByText('全部样例').count(), 0);
+        assert.equal(await input.inputValue(), '');
+        assert.equal(await expected.inputValue(), '');
+        await input.fill('17 25');
+        await expected.fill('41');
+        await page.keyboard.press('F9');
+        await output.getByText('42', { exact: true }).waitFor();
+        await testPanel.getByText(/首处不同在第 1 行，第 2 列/).waitFor();
+        await expected.fill('');
+        await testPanel.getByText('运行完成 · 7 ms').waitFor();
+        await expected.fill('42');
+        await testPanel.getByText('输出一致 · 7 ms').waitFor();
+        const runs = await page.evaluate(() => window.operations.filter(o => o.action === 'run'));
+        assert.deepEqual(runs.map(r => r.inputs), [['17 25']]);
+        assert.ok(!Object.hasOwn(runs[0], 'expected'));
+        await shot('pretest');
+        await input.fill('23 2');
+        await testPanel.getByText('输入已修改，请重新运行').waitFor();
+        await input.fill('17 25');
+        await testPanel.getByRole('button', { name: '运行', exact: true }).click();
+        await testPanel.getByText('输出一致 · 7 ms').waitFor();
+        await testPanel.getByRole('separator').press('ArrowUp');
+        await testPanel.getByRole('button', { name: '收起自测' }).click();
+        await testPanel.waitFor({ state: 'hidden' });
+        await editor.press('Alt+p');
+        assert.equal(await input.inputValue(), '17 25');
+        await value('int draft;');
+        assert.equal(await original.evaluate(el => el.isConnected), true);
+        await testPanel.getByRole('button', { name: '收起自测' }).click();
+        assert.equal(await page.evaluate(() => window.operations.some(o => o.action === 'submit')), false);
+        // A new purpose must interrupt the board/editor, not grant camera access silently.
+        const consent = page.getByRole('dialog', { name: '比赛共享要求已更新' });
+        const cameraCalls = () => page.evaluate(() => window.operations.filter(o => o.action === 'capture').length);
+        await register({ sharing: { ...devices, broadcast: true, policyId: 'public' } });
+        await nav('refresh');
+        await consent.getByText('整个屏幕、摄像头、麦克风').waitFor();
+        await consent.getByText('允许公开播出').waitFor();
+        await shot('consent');
+        await page.keyboard.press('Escape');
+        await nav('history');
+        assert.equal(await consent.isVisible(), true);
+        assert.equal(await cameraCalls(), 0);
+        await click('确认开启');
+        await consent.getByText(/等待设备就绪/).waitFor();
+        assert.equal(await cameraCalls(), 1);
+        await register({ sharing: { ...acquired, broadcast: true, policyId: 'public' } });
+        await nav('media-change');
+        await consent.waitFor({ state: 'hidden' });
+        assert.equal(await original.evaluate(el => el.isConnected), true);
+        await value('int draft;');
+        await register({ sharing: { ...acquired, broadcast: true, policyId: 'public', ready: false, audioOn: false } });
+        await nav('refresh');
+        await page.getByText(/麦克风共享中断/).waitFor();
+        assert.equal(await consent.count(), 0);
+        await register({ sharing: undefined });
+        await nav('refresh');
+        await page.locator('#notice').waitFor({ state: 'hidden' });
         const divider = page.getByRole('separator');
         await divider.press('ArrowLeft');
         assert.equal(await divider.getAttribute('aria-valuenow'), '51');
@@ -274,6 +449,7 @@ export async function verifyCC(browser, base) {
         const options = page.getByRole('dialog', { name: '答题设置' });
         await options.locator('[name=size]').selectOption('18');
         await options.locator('[name=dark]').check();
+        await options.locator('[name=completion]').uncheck();
         await options.locator('[name=run]').selectOption('f10');
         await click('应用设置');
         await options.getByText('运行和提交不能使用相同的快捷键。').waitFor();
@@ -282,9 +458,15 @@ export async function verifyCC(browser, base) {
         await sidebar.locator('[data-global-hotkey=f9]').filter({ hasText: 'F7' }).waitFor();
         assert.equal(await page.locator('html.night').count(), 1);
         await value('int draft;');
+        assert.equal(await editor.evaluate(el => el.ownerDocument.defaultView.ccKeys.completion), false);
+        await editor.press('Alt+p');
+        await testPanel.waitFor();
+        assert.equal(await testPanel.locator('.cc-stdout').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
         await shot('work-night');
+        await testPanel.getByRole('button', { name: '收起自测' }).click();
         await click('设置');
         await options.locator('[name=dark]').uncheck();
+        await options.locator('[name=completion]').check();
         await options.locator('[name=run]').selectOption('f9');
         await click('应用设置');
         const measure = performance.now();
@@ -331,11 +513,25 @@ export async function verifyCC(browser, base) {
         await sidebar.locator('[name=lang]').selectOption('py');
         await click('B');
         await sidebar.locator('textarea[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
+        await sidebar.locator('[data-global-hotkey="alt+p"]').click();
+        assert.equal(await input.inputValue(), '');
+        assert.equal(await expected.inputValue(), '');
         await click('A');
         await sidebar.locator('textarea[aria-label*="A 题在线编程"]').waitFor({ state: 'attached' });
         await value('int draft;');
         assert.equal(await sidebar.locator('[name=lang]').inputValue(), 'py');
         await page.setViewportSize({ width: 840, height: 532 });
+        await sidebar.locator('[data-global-hotkey="alt+p"]').click();
+        assert.equal(await input.inputValue(), '17 25');
+        assert.equal(await expected.inputValue(), '42');
+        await assertColumns();
+        await testPanel.getByText('代码或语言已修改，请重新运行').waitFor();
+        await output.getByText('42', { exact: true }).waitFor();
+        await testPanel.getByRole('button', { name: '运行', exact: true }).click();
+        await testPanel.getByText('输出一致 · 7 ms').waitFor();
+        await shot('pretest-narrow');
+        assert.ok(await testPanel.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await testPanel.getByRole('button', { name: '收起自测' }).click();
         assert.equal(await page.evaluate(() => document.querySelector('main').scrollWidth <= innerWidth), true);
         await shot('work-narrow');
         await sidebar.getByRole('button', { name: /记录/ }).click();
@@ -374,14 +570,20 @@ export async function verifyCC(browser, base) {
         assert.equal(await frame.locator('select[name=status]').inputValue(), '0');
         await click('返回');
         await value('int draft;');
-        const dir = path.resolve(import.meta.dirname, '../node_modules/@hydrooj/ui-default/public');
-        const theme = readdirSync(dir).find(file => /^theme-.*\.css$/.test(file));
         const capture = process.env.CC_REVIEW_DIR && path.join(process.env.CC_REVIEW_DIR, 'services.json');
         const nativeDesk = capture && existsSync(capture) ? JSON.parse(readFileSync(capture, 'utf8')) : undefined;
-        await page.evaluate(({ css, desk }) => {
-            window.hydroTheme = css;
-            window.nativeDesk = desk;
-        }, { css: readFileSync(path.join(dir, theme), 'utf8'), desk: nativeDesk });
+        await page.evaluate(desk => { window.nativeDesk = desk; }, nativeDesk);
+        if (nativeDesk?.listPage) {
+            await nav('problems');
+            await frame.locator('td.col--problem-name a[data-route]').first().waitFor();
+            await shot('hydro-problems-narrow');
+            await frame.locator('td.col--problem-name a[data-route]').first().click();
+            await value('int draft;');
+            await nav('problems');
+            await frame.locator('td.col--problem-name a.typo-a').click();
+            await value('int draft;');
+            await click('分栏');
+        }
         const deskClick = name => frame.getByRole('button', { name, exact: true }).click();
         const reviewDesk = async name => {
             await page.setViewportSize({ width: 395, height: 645 });
@@ -459,8 +661,17 @@ export async function verifyCC(browser, base) {
         assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
         await page.locator('#save').filter({ hasText: 'Hydro 已收到' }).waitFor();
         assert.equal(await page.locator('#notice').isVisible(), false);
-        await nav('leave');
+        await register({ sharing: { webcam: false, audio: false, recording: false, broadcast: false } });
+        await nav('refresh');
+        await consent.getByText('不公开', { exact: true }).waitFor();
+        const beforeDecline = await cameraCalls();
+        await click('不接受，离场');
+        await click('继续留场');
+        await consent.waitFor();
+        await click('不接受，离场');
         await click('确认离场');
+        assert.equal(await cameraCalls(), beforeDecline);
+        await register({ sharing: undefined });
         await enter();
         await open();
         await value('');

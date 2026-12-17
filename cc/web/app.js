@@ -1,6 +1,7 @@
 import { prefs, settings, splitter, compare, confirmRestore, forgetRecords } from './preferences'
 import { mountBook, stopBook } from './pdf'
 import { createContest, time } from '../src/model'
+import { sharingScope } from '../src/navigation'
 import { updateDialog } from './updates'
 import { checks } from './checks'
 import { sampleCode } from '../src/practice'
@@ -100,6 +101,7 @@ function statuses() {
 }
 let receiptKey = ''
 function info() {
+  syncConsent()
   const e = s.exam(),
     alert = s.error() || s.notice() || (e.review && !e.review.done ? '工作人员提示 · ' + e.review.text : '')
   if ($('notice').hidden === !!alert) $('notice').hidden = !alert
@@ -152,7 +154,7 @@ function info() {
   const toolbar = JSON.stringify({
     current,
     clock: running() || status() === 'waiting' ? s.left() : status() === 'ended' ? '已结束' : '',
-    locked: s.busy() || s.page() === 'exit',
+    locked: s.busy() || s.page() === 'exit' || s.consentRequired(),
   })
   if (toolbar !== lastToolbar) {
     lastToolbar = toolbar
@@ -218,6 +220,55 @@ function welcome(e) {
       ),
   )
 }
+function disclosure(p) {
+  return para(
+    '经本场授权的监考岗位可查看画面。' +
+      (p.broadcast ? '授权的导播可选择画面公开播出。' : '不会用于公开直播。'),
+  ) + (p.recording
+    ? para(
+        '录像由 Relay 保存，仅授权岗位可在 Desktop 回放。' +
+          x(s.exam().retention || '删除日期未公布，请向主办方确认。'),
+      )
+    : '')
+}
+// Keep the underlying Hydro editor mounted while a new permission is pending.
+function syncConsent() {
+  const current = $('cc-consent')
+  const p = s.sharing()
+  if (!p || !s.consentRequired() || s.page() === 'exit' || s.revoked()) {
+    current?.close()
+    current?.remove()
+    return
+  }
+  const scope = sharingScope(p)
+  if (current?.dataset.scope === scope) return
+  for (const other of document.querySelectorAll('dialog.cc-modal')) {
+    other.close()
+    other.remove()
+  }
+  const dialog = document.createElement('dialog')
+  dialog.id = 'cc-consent'
+  dialog.className = 'cc-modal'
+  dialog.dataset.scope = scope
+  dialog.setAttribute('aria-labelledby', 'consent-title')
+  dialog.setAttribute('aria-describedby', 'consent-summary')
+  const devices = ['整个屏幕', p.webcam && '摄像头', p.audio && '麦克风'].filter(Boolean)
+  const recordings = [p.archive && '全程录像', p.clips && '提交片段'].filter(Boolean)
+  dialog.innerHTML =
+    '<h2 id="consent-title" tabindex="-1" autofocus>比赛共享要求已更新</h2>' +
+    '<p id="consent-summary">请确认本场新增或调整的采集要求。确认后，按系统提示选择共享设备。</p>' +
+    '<dl><dt>采集设备</dt><dd>' + devices.join('、') +
+    '</dd><dt>公开直播</dt><dd>' + (p.broadcast ? '允许公开播出' : '不公开') +
+    '</dd><dt>录像</dt><dd>' + (p.recording ? recordings.join('、') || '开启' : '不录像') +
+    '</dd><dt>传输方式</dt><dd>' + (p.relay ? '通过 Relay' : '直连') + '</dd></dl>' +
+    disclosure(p) +
+    '<p role="status">' + (p.blocked ? '中转不可用，请联系工作人员。恢复后可重新确认。' : '') + '</p>' +
+    actions(button('leave', '不接受，离场', '', 'danger'),
+      p.blocked ? primary('refresh', '重新检查') : primary('accept-sharing', '确认开启'))
+  dialog.oncancel = (e) => e.preventDefault()
+  document.body.append(dialog)
+  dialog.showModal()
+}
 function sharing(p) {
   return center(
     title('本机共享') +
@@ -237,16 +288,7 @@ function sharing(p) {
           p.relay ? '经过 Relay' : '直连',
         ].join(' · '),
       ) +
-      para(
-        '经本场授权的监考岗位可查看画面。' +
-          (p.broadcast ? '授权的导播可选择画面公开播出。' : '不会用于公开直播。'),
-      ) +
-      (p.recording
-        ? para(
-            '录像由 Relay 保存，仅授权岗位可在 Desktop 回放。' +
-              (s.exam().retention || '删除日期未公布，请向主办方确认。'),
-          )
-        : '') +
+      disclosure(p) +
       (p.blocked ? para('中转服务暂时不可用，请联系工作人员。') : '') +
       actions(
         primary('capture', p.screenOn || p.webcamOn ? '查看共享' : '选择共享设备', p.blocked),
@@ -256,55 +298,37 @@ function sharing(p) {
       ),
   )
 }
-function runPanel(trial) {
+function practicePanel() {
   const busy = lab.running()
-  const tests = trial ? lab.cases : s.tests()
-  const setup = trial
-    ? line(
-        choices(
-          'pick-demo',
-          [
-            ['cpp', 'C++'],
-            ['c', 'C'],
-            ['java', 'Java'],
-            ['python', 'Python'],
-          ],
-          lab.picked(),
-        ),
-      ) +
-      '<label for="sample">两数之和</label><textarea id="sample" class="mono" spellcheck="false">' +
-      x(lab.sample()) +
-      '</textarea>' +
-      para('运行全部样例只使用本机。')
-    : tests
-        .map((t, i) =>
-          item(
-            line(
-              '样例 ' + (i + 1),
-              button('example', '运行', i, '', busy),
-              button('copy-example', '复制到输入框', i),
-            ) +
-              pre(t.input) +
-              (t.expected != null ? '预期输出' + pre(t.expected) : ''),
-          ),
-        )
-        .join('') +
-      '<label for="custom">自定义输入</label><textarea id="custom">' +
-      x(lab.custom()) +
-      '</textarea>' +
-      button('custom', '运行自定义输入', '', '', busy)
+  const setup =
+    line(
+      choices(
+        'pick-demo',
+        [
+          ['cpp', 'C++'],
+          ['c', 'C'],
+          ['java', 'Java'],
+          ['python', 'Python'],
+        ],
+        lab.picked(),
+      ),
+    ) +
+    '<label for="sample">两数之和</label><textarea id="sample" class="mono" spellcheck="false">' +
+    x(lab.sample()) +
+    '</textarea>' +
+    para('运行全部样例只使用本机。')
   return two(
-    title(trial ? '赛前自测' : s.label() + ' 题 · 本机运行') +
+    title('赛前自测') +
       para('程序以当前用户权限在本机试运行。编译目录在运行结束后清理，请只运行自己信任的代码。') +
       line(
         back(),
-        primary('run-all', '运行全部样例', busy || !tests.length),
+        primary('run-all', '运行全部样例', busy),
         busy ? button('stop', '停止') : '',
       ) +
       item(setup),
-    (trial ? '<div id="checks">' + diagnostic.html() + '</div>' : '') +
+    '<div id="checks">' + diagnostic.html() + '</div>' +
       title('运行结果') +
-      (lab.message() ? errorButton() + pre(lab.message()) : para('运行后在这里核对输出。')) +
+      (lab.message() ? pre(lab.message()) : para('运行后在这里核对输出。')) +
       lab
         .output()
         .map((r, i) =>
@@ -593,11 +617,6 @@ function reader(q) {
     '</section>'
   )
 }
-function errorButton() {
-  const match = lab.message()?.match(/:(\d+)(?::\d+)?:\s*(?:fatal |error|warning)|\bline (\d+)\b/i)
-  const line = Number(match?.[1] || match?.[2])
-  return s.page() === 'run' && line > 0 ? button('error-line', '跳到第 ' + line + ' 行', String(line)) : ''
-}
 function work() {
   const q = s.question(),
     enabled = running() && !s.revoked()
@@ -719,7 +738,7 @@ function content() {
             )
           : actions(primary('stay', '继续留场'), button('quit', '确认离场', '', 'danger'))),
     )
-  if (page === 'practice' || page === 'run') return runPanel(page === 'practice')
+  if (page === 'practice') return practicePanel()
   if (page === 'share' && s.sharing()) return sharing(s.sharing())
   if (['home', 'pending', 'confirm'].includes(status())) return welcome(e)
   if (page === 'summary') return summary(e)
@@ -777,7 +796,7 @@ function render() {
   const page = s.page()
   $('root').toggleAttribute(
     'data-local',
-    ['practice', 'run', 'summary', 'exit'].includes(page) || s.revoked(),
+    ['practice', 'summary', 'exit'].includes(page) || s.revoked(),
   )
   $('root').innerHTML = content()
   $('root').scrollTop = 0
@@ -860,7 +879,30 @@ async function go(a, b = '') {
   const can = s.exam().can || {}
   if (s.page() === 'exit' && !['stay', 'quit', 'dismiss', 'wait-upload'].includes(a)) return
   try {
-    if (document.querySelector('dialog.cc-modal[open]') && !['leave', 'quit'].includes(a)) return
+    const consent = $('cc-consent')
+    if (consent) {
+      if (a === 'accept-sharing') {
+        const p = s.sharing()
+        if (!s.consentRequired() || !p || p.blocked || consent.dataset.scope !== sharingScope(p)) return
+        const button = consent.querySelector('[data-do=accept-sharing]')
+        const note = consent.querySelector('[role=status]')
+        if (button.disabled) return
+        button.disabled = true
+        note.textContent = '正在打开共享设备…'
+        try {
+          const result = JSON.parse(await request('capture', JSON.stringify({ slot: 'main', scope: sharingScope(p) })))
+          if (result.error) throw Error(result.error)
+          note.textContent = '等待设备就绪。若系统未授权，请重新选择共享设备。'
+          button.textContent = '返回共享设备'
+        } catch (error) {
+          note.textContent = error.message
+        } finally {
+          button.disabled = false
+        }
+        return
+      }
+      if (!['leave', 'refresh', 'media-change'].includes(a)) return
+    } else if (document.querySelector('dialog.cc-modal[open]') && !['leave', 'quit'].includes(a)) return
     if (a === 'settings' && running() && s.page() === 'work')
       return settings(() => {
         sidebar.resize()
@@ -893,11 +935,6 @@ async function go(a, b = '') {
         s.notice.set('已恢复到 ' + b.problem + ' 题草稿，未提交。')
         render()
       })
-    }
-    if (a === 'error-line' && running() && s.page() === 'run') {
-      sidebar.jump(Number(b))
-      s.focus.set('split')
-      return go('back')
     }
     if (a === 'stay' && s.page() !== 'exit') return
     if (s.page() === 'print' && ['back', 'history', 'question', 'detail', 'problems', 'messages'].includes(a))
@@ -980,14 +1017,14 @@ async function go(a, b = '') {
         info()
         return
       }
-      route = 'question'
       if (a === 'submit-page') s.focus.set('write')
+      else if (b && route === 'problems' && s.focus() === 'write') s.focus.set('split')
+      route = 'question'
       s.page.set('work')
     } else if (a === 'refresh-page') force = true
     else if (a === 'focus') {
       return focusPane(b)
     } else if (a === 'back') {
-      if (s.page() === 'run') route = 'question'
       if (s.page() === 'practice') {
         lab.clear()
         diagnostic.clear()
@@ -1138,16 +1175,19 @@ async function go(a, b = '') {
       } else printConfirm = true
     } else if (a === 'share' && s.sharing()) s.page.set('share')
     else if (a === 'capture') {
-      const result = JSON.parse(await request('capture', JSON.stringify({ slot: 'main' })))
+      const result = JSON.parse(await request('capture', JSON.stringify({ slot: 'main', scope: sharingScope(s.sharing()) })))
       if (result.error) throw Error(result.error)
       return
     } else if (a === 'main-stop') await s.stopShare()
-    else if (a === 'run-now' && running() && !lab.running()) {
-      s.page.set('run')
-      if (s.tests().length) return go('run-all')
-      lab.message.set('本题没有可直接运行的样例，请填写自定义输入。')
-      lab.output.set([])
-    } else if (a === 'practice' || a === 'run') {
+    else if (a === 'pretest') {
+      if (!running() || s.atDeadline() || s.page() !== 'work' || route !== 'question' || !$('submission')) return
+      if (lab.running()) return issue('请先等待 ' + lab.target() + ' 的自测结束，或切回该题停止运行。')
+      const task = s.execute(b)
+      sidebar.updateTest()
+      await task
+      sidebar.updateTest()
+      return
+    } else if (a === 'practice') {
       s.page.set(a)
       if (!lab.running()) {
         lab.message.set('')
@@ -1158,19 +1198,14 @@ async function go(a, b = '') {
       lab.sample.set(sampleCode[b])
     } else if (['trial-submit', 'trial-print', 'trial-result', 'diagnose'].includes(a))
       return diagnostic.run(a)
-    else if (a === 'copy-example') lab.custom.set(s.tests()[Number(b)].input)
     else if (a === 'stop') {
       lab.stop()
       return
-    } else if (['run-all', 'custom', 'example'].includes(a) && !lab.running()) {
-      const current = s.page()
-      const task =
-        current === 'practice'
-          ? lab.start('赛前自测', lab.sample(), lab.picked(), lab.cases)
-          : s.execute(a === 'custom' ? -2 : a === 'example' ? Number(b) : -1)
+    } else if (a === 'run-all' && s.page() === 'practice' && !lab.running()) {
+      const task = lab.start('赛前自测', lab.sample(), lab.picked(), lab.cases)
       render()
       await task
-      if (s.page() !== current) return
+      if (s.page() !== 'practice') return
     } else return
     if (['pdf', 'pdf-hit', 'native', 'next', 'prev'].includes(a) && $('readPane')) {
       refreshReader()
@@ -1189,7 +1224,6 @@ document.addEventListener('click', (e) => {
 })
 document.addEventListener('input', ({ target: t }) => {
   if (t.id === 'address') updateAddress(t.value)
-  if (t.id === 'custom') lab.custom.set(t.value)
   if (t.id === 'sample') lab.sample.set(t.value)
   if (t.id === 'search') {
     clearTimeout(searchTimer)

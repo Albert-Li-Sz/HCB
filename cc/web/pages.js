@@ -6,8 +6,54 @@ import { attach } from './frame'
 import { attachDesk, deskSection } from './desk'
 import deskStyles from './desk.css'
 import { recordCode } from './record'
-import { syntax } from '../src/model'
+import { statement, syntax } from '../src/model'
+import katex from 'katex'
 import renderMath from 'katex/contrib/auto-render'
+// Only the formula source crosses the sanitizer. Never allow the site's style
+// attributes or SVG through just to preserve KaTeX's positioning.
+const purifier = DOMPurify(window)
+const formulas = new WeakMap()
+purifier.addHook('uponSanitizeElement', (node, { tagName }) => {
+  if (tagName !== 'span' || !node.classList.contains('katex-mathml')) return
+  const formula = node.parentElement
+  if (!formula?.classList.contains('katex')) return
+  const source = node.querySelector('math > semantics > annotation[encoding="application/x-tex"]')
+  if (source) formulas.set(formula, source.textContent)
+})
+const mathOptions = { throwOnError: false, trust: false, strict: 'ignore', maxExpand: 500, maxSize: 20 }
+const autoMath = {
+  ...mathOptions,
+  ignoredClasses: ['katex', 'katex-display', 'katex-error'],
+  delimiters: [
+    { left: '$$', right: '$$', display: true },
+    { left: '$', right: '$', display: false },
+    { left: '\\(', right: '\\)', display: false },
+    { left: '\\[', right: '\\]', display: true },
+    ...['equation', 'align', 'alignat', 'gather', 'CD'].map((env) => ({
+      left: '\\begin{' + env + '}', right: '\\end{' + env + '}', display: true,
+    })),
+  ],
+}
+function typeset(root) {
+  for (const formula of root.querySelectorAll('span.katex')) {
+    const tex = formulas.get(formula)
+    if (tex === undefined) continue
+    const display = formula.parentElement?.matches('span.katex-display')
+    const target = display ? formula.parentElement : formula
+    const content = document.createElement('span')
+    try {
+      katex.render(tex, content, { ...mathOptions, displayMode: !!display })
+      target.replaceWith(...content.childNodes)
+    } catch {
+      target.textContent = tex
+    }
+  }
+  // Hydro leaves long expressions as TeX for its browser renderer.
+  const selector = '[data-fragment-id="problem-description"],.richmedia'
+  for (const region of root.querySelectorAll(selector)) {
+    if (!region.parentElement?.closest(selector)) renderMath(region, autoMath)
+  }
+}
 const md = markdown({ html: false, linkify: false, breaks: true })
 md.disable('image')
 // Markdown in messages is read-only. Do not expose link targets to the WebView
@@ -34,18 +80,7 @@ export function richText(text, pictures = []) {
   }
   const box = document.createElement('div')
   box.innerHTML = local.render(text || '')
-  renderMath(box, {
-    throwOnError: false,
-    trust: false,
-    maxExpand: 500,
-    maxSize: 20,
-    delimiters: [
-      { left: '$$', right: '$$', display: true },
-      { left: '$', right: '$', display: false },
-      { left: '\\(', right: '\\)', display: false },
-      { left: '\\[', right: '\\]', display: true },
-    ],
-  })
+  renderMath(box, autoMath)
   return box.innerHTML
 }
 const mathCSS = Array.from(document.styleSheets[0].cssRules)
@@ -55,8 +90,8 @@ const mathCSS = Array.from(document.styleSheets[0].cssRules)
 const styles = `
 .page--record_main select{appearance:auto!important;cursor:pointer}
 .page--record_main input[readonly]{text-overflow:ellipsis}
-.record_main__table tbody tr[data-route]{cursor:pointer}
-.record_main__table tbody tr[data-route]:hover{background:#eef7ff}
+tbody tr[data-route]{cursor:pointer}
+tbody tr[data-route]:hover,tbody tr[data-route]:focus-within{background:#eef7ff}
 .record_main__table{min-width:min(720px,100%)}
 .record_main__table td{overflow-wrap:normal}
 .page--record_main .section__body.no-padding{overflow-x:auto}
@@ -71,7 +106,8 @@ const styles = `
 .page--record_detail .compiler-text,.page--record_detail .judge-text{max-height:45vh;overflow:auto;white-space:pre-wrap}
 .page--record_detail .compiler-text-mask{display:none!important}
 @media(max-width:690px){.page--record_main form .columns{width:50%!important;float:left!important}.page--record_main form .medium-2:nth-child(3){display:none}}
-a[data-route]{cursor:pointer}
+a[data-route]{cursor:pointer;color:#397eb7}
+a[data-route]:hover{text-decoration:underline}
 a[data-route]:focus-visible{outline:2px solid #1576bd}
 .col--problem-name .typo-a{float:right}
 .col--problem-name .problem__tag-item{font-size:.75rem;margin:0;padding:0 5px!important}
@@ -92,6 +128,7 @@ a{cursor:pointer}
 [data-fragment-id="problem-description"] p{margin-bottom:1em}
 [data-fragment-id="problem-description"] h2{font-size:1.18em}
 [data-fragment-id="problem-description"] img{display:block;margin:10px auto}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding-block:.2em}
 .statement-tools{background:white;border-top:1px solid #dfe5ea;padding:8px}
 @media(max-width:825px){
   .main{padding:8px!important}.main>.row>.columns{width:100%!important;float:none!important;padding:0!important}
@@ -136,9 +173,22 @@ export function pages(s, go, issue) {
     positions = new Map()
   let activeFrame = null,
     frameHandler = null
-  let jumpTo = 0
+  const testInputs = new Map()
+  const resultFor = (problem) => {
+    const own = s.lab.target() === problem + ' 题'
+    return {
+      isRunning: own && s.lab.running(),
+      outdated: own && s.lab.outdated(),
+      message: own ? s.lab.message() : '',
+      rows: own ? s.lab.output() : [],
+    }
+  }
+  const updateTest = () => {
+    if (activeFrame?.isConnected && activeFrame.dataset.loaded === 'submit')
+      activeFrame.contentWindow.postMessage({ testResult: resultFor(s.label()) }, '*')
+  }
   const resize = (y) =>
-    activeFrame?.contentWindow?.postMessage({ size: s.zoom(), y, preferences: editorPrefs(), jumpTo }, '*')
+    activeFrame?.contentWindow?.postMessage({ size: s.zoom(), y, preferences: editorPrefs() }, '*')
   window.addEventListener('message', (e) => {
     if (
       activeFrame?.isConnected &&
@@ -155,7 +205,7 @@ export function pages(s, go, issue) {
   const key = () => s.label() + '/' + (s.question()?.language || '')
   function clear() {
     serial++
-    jumpTo = 0
+    testInputs.clear()
     activeFrame = null
     frameHandler = null
     domain = ''
@@ -216,7 +266,7 @@ export function pages(s, go, issue) {
     try {
       const packet = await load(view, force, params)
       if (!frame.isConnected || s.revoked() || id !== serial) return
-      const safe = DOMPurify.sanitize(packet.html, {
+      const safe = purifier.sanitize(packet.html, {
         FORBID_TAGS: [
           'script',
           'area',
@@ -286,7 +336,10 @@ export function pages(s, go, issue) {
         if (!available.length) throw Error('本题没有可用的文本提交语言，请联系裁判')
         s.question.set({ ...s.question(), languages: available })
         if (!available.some((l) => l.key === s.draft().lang)) s.edit({ lang: available[0].key })
+        const test = testInputs.get(s.label()) || { input: '', expected: '', visible: false }
+        testInputs.set(s.label(), test)
         editor = {
+          test, result: resultFor(s.label()),
           problem: s.label(),
           position: positions.get(s.label()),
           languages: available,
@@ -362,24 +415,32 @@ export function pages(s, go, issue) {
       }
       if (
         description &&
-        !description.querySelector('h1,h2,h3,p:not(blockquote p),pre,table,img') &&
+        !description.querySelector('h1,h2,h3,p:not(blockquote p),pre,table,img,.katex') &&
         s.question()?.content
       ) {
-        description.innerHTML = markup(s.question().content)
-        renderMath(description, {
-          throwOnError: false,
-          delimiters: [
-            { left: '$$', right: '$$', display: true },
-            { left: '$', right: '$', display: false },
-          ],
-        })
+        description.innerHTML = markup(statement(s.question().content))
       }
       const current = new URL(s.base())
       const prefix = current.pathname.slice(0, current.pathname.lastIndexOf('/contest/'))
       const contest = '/contest/' + packet.tid
+      if (current.pathname !== prefix + contest) throw Error('比赛编号不一致，请重新连接本场比赛')
       const live = s.stage() === 'running'
       const can = s.exam().can || {}
-      const aliases = packet.aliases || []
+      // Hydro can omit /d/<domain> on a domain's own host, including /d/system.
+      // Resolve only known objects into local actions. Never navigate to the href.
+      const domain = (prefix ? decodeURIComponent(prefix.slice(3)) : packet.domainId || 'system').toLowerCase()
+      if (packet.domainId && packet.domainId.toLowerCase() !== domain) throw Error('比赛所属域已变更，请重新连接')
+      const problems = new Map()
+      if (live) {
+        const labels = s.exam().problems || []
+        packet.problems.forEach((_, i) => {
+          const label = labels[i]
+          if (label && packet.aliases?.[i]) problems.set(packet.aliases[i], label)
+        })
+        packet.problems.forEach((pid, i) => {
+          if (labels[i]) problems.set(String(pid), labels[i])
+        })
+      }
       for (const a of safe.querySelectorAll('a')) {
         const raw = a.getAttribute('href') || ''
         a.removeAttribute('href')
@@ -387,13 +448,15 @@ export function pages(s, go, issue) {
           active = false
         try {
           const url = new URL(raw, current)
+          const scoped = url.pathname.match(/^\/d\/([^/]+)(\/.*)$/)
+          const tids = url.searchParams.getAll('tid')
           if (
-            raw &&
+            raw && !url.username && !url.password &&
             url.origin === current.origin &&
-            url.pathname.startsWith(prefix + '/') &&
-            (!url.searchParams.has('tid') || url.searchParams.get('tid') === packet.tid)
+            (!scoped || decodeURIComponent(scoped[1]).toLowerCase() === domain) &&
+            (!tids.length || (tids.length === 1 && tids[0].toLowerCase() === packet.tid))
           ) {
-            path = url.pathname.slice(prefix.length).replace(/\/$/, '')
+            path = (scoped ? scoped[2] : url.pathname).replace(/\/$/, '')
             active = true
           }
         } catch {
@@ -413,9 +476,15 @@ export function pages(s, go, issue) {
         )
           linkTo(a, 'translation', a.dataset.lang)
         else if (live && token) {
-          const i = packet.problems.findIndex((n, i) => String(n) === token[1] || aliases[i] === token[1])
-          const label = s.exam().problems?.[i]
-          if (label) linkTo(a, token[2] ? 'submit-page' : 'question', label)
+          let label
+          try {
+            label = problems.get(decodeURIComponent(token[1]))
+          } catch { /* Ignore invalid escaped problem ids. */ }
+          if (label) {
+            linkTo(a, token[2] ? 'submit-page' : 'question', label)
+            const row = a.closest('td.col--problem-name')?.closest('tr')
+            if (view === 'problems' && !token[2] && row) linkTo(row, 'question', label)
+          }
         } else if (s.stage() !== 'ended' && path === contest) linkTo(a, 'detail')
         else if (live && can.board && path === contest + '/scoreboard') linkTo(a, 'board')
         else if (live && path === contest + '/problems') linkTo(a, 'problems')
@@ -442,7 +511,7 @@ export function pages(s, go, issue) {
           if (packet.concealed.includes(routes[Number(link.dataset.route)]?.[1])) link.textContent = '待公布'
         }
       }
-      if (view === 'records') {
+      if (view === 'records' || view === 'problems') {
         for (const row of safe.querySelectorAll('table.record_main__table tr[data-rid]')) {
           const rid = row.dataset.rid
           if (!/^[a-f0-9]{24}$/.test(rid)) continue
@@ -506,6 +575,7 @@ export function pages(s, go, issue) {
         })
       const payload = document.createElement('div')
       payload.append(service || safe)
+      if (!editor && view !== 'print') typeset(payload)
       const keyForScript = nonce()
       const csp =
         "default-src 'none'; script-src 'nonce-" +
@@ -548,13 +618,16 @@ export function pages(s, go, issue) {
               : s.page() !== 'work' || !['running', 'waiting'].includes(s.stage()))
         )
           return
-        if (type === 'init' && editor) frame.contentWindow.postMessage({ editor }, '*')
+        if (type === 'init' && editor) {
+          editor.result = resultFor(editorProblem)
+          frame.contentWindow.postMessage({ editor }, '*')
+        }
         if (type === 'ready') {
           frame.dataset.loaded = view
           if (packet.verdicts) frame.dataset.verdicts = JSON.stringify(packet.verdicts)
           frame.parentElement.querySelector('.load')?.remove()
           resize(view === 'problem' ? s.scrolls.get(where) || 0 : 0)
-          if (editor) jumpTo = 0
+          if (editor && editor.result.isRunning) updateTest()
         }
         if (service) {
           if (type === 'desk' && value && typeof value.action === 'string')
@@ -584,13 +657,24 @@ export function pages(s, go, issue) {
         if (editor && live && s.stage() === 'running' && editorProblem === s.label()) {
           if (type === 'position' && [value?.lineNumber, value?.column, value?.top].every(Number.isFinite))
             positions.set(s.label(), value)
-          if (type === 'code' && typeof value === 'string') s.edit({ text: value })
-          if (type === 'language' && editor.languages.some((l) => l.key === value)) s.edit({ lang: value })
+          if ((type === 'code' && typeof value === 'string') ||
+              (type === 'language' && editor.languages.some((l) => l.key === value))) {
+            const outdated = s.lab.outdated()
+            s.edit(type === 'code' ? { text: value } : { lang: value })
+            if (!outdated && s.lab.outdated())
+              frame.contentWindow.postMessage({ testResult: { outdated: true } }, '*')
+          }
+          if (type === 'test-panel' && typeof value === 'boolean') editor.test.visible = value
+          if (type === 'test-input') {
+            for (const field of ['input', 'expected'])
+              if (typeof value?.[field] === 'string' && value[field].length <= 1 << 20) editor.test[field] = value[field]
+          }
           if (s.busy() || frame.closest('[hidden]')) return
           if (type === 'history') go('history', s.label())
           if (type === 'read') go('focus', 'read')
-          if (type === 'run')
-            go(value?.code === s.draft().text && value?.lang === s.draft().lang ? 'run-now' : 'run')
+          if (type === 'stop-test' && s.lab.target() === editorProblem + ' 题') s.lab.stop()
+          if (type === 'run' && value?.code === s.draft().text && value?.lang === s.draft().lang)
+            go('pretest', editor.test.input)
           if (
             type === 'submit' &&
             !s.pending() &&
@@ -618,8 +702,6 @@ export function pages(s, go, issue) {
     mount,
     clear,
     resize,
-    jump(line) {
-      jumpTo = line
-    },
+    updateTest,
   }
 }
