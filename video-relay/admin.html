@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>节点管理 · HCB Relay</title>
+  <link rel="stylesheet" href="./admin.css">
+  <script defer src="./admin.js"></script>
+</head>
+<body>
+<header class="nav"><div class="wrap">
+  <strong><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="13" cy="13" r="2.2"/><path d="M8.4 8a7 7 0 0 0 0 10M17.6 8a7 7 0 0 1 0 10M5 5a11.4 11.4 0 0 0 0 16M21 5a11.4 11.4 0 0 1 0 16"/></svg>HCB Relay</strong>
+  <span id="hostname"></span><a id="hydro">Hydro 系统管理</a><button class="link" id="logout">退出</button>
+</div></header>
+<div class="wrap layout">
+  <aside><nav aria-label="节点管理">
+    <a href="#overview">运行概览</a><a href="#live">视频流</a><a href="#files">录像管理</a>
+    <a href="#storage">存储设置</a><a href="#pair">节点配对</a><a href="#network">网络诊断</a>
+  </nav></aside>
+  <main>
+    <div id="alert" role="alert" hidden></div>
+    <div class="row top"><h1 id="title">运行概览</h1><small id="time"></small><button id="refresh">刷新</button></div>
+    <section data-panel="overview">
+      <article>
+        <div class="row"><h2>服务器状态</h2><small id="uptime"></small></div>
+        <div id="metrics" class="metrics"></div>
+        <div id="warning" hidden></div>
+      </article>
+      <article>
+        <div class="row"><h2>实时带宽</h2><small id="scope"></small></div>
+        <div class="legend"><span id="upload">上行 —</span><span id="download">下行 —</span></div>
+        <canvas id="graph" aria-label="当前浏览器最近 60 次上下行采样"></canvas>
+      </article>
+      <article><h2>按比赛查看资源占用</h2>
+        <p class="hint">流量为当前在线流的累计值。录像用量约每 30 秒更新一次，也可手动刷新。</p>
+        <div id="usage"></div>
+      </article>
+    </section>
+    <section data-panel="live" hidden>
+      <article>
+        <div class="row"><h2>当前视频流</h2><input type="search" placeholder="搜索比赛或设备" aria-label="搜索比赛或设备" id="search"></div>
+        <p class="hint">只显示经过本机的实时视频。请在 HCB Desktop 查看画面。</p>
+        <div id="streams"></div>
+        <div class="row end"><small id="pages"></small><button id="prev">上一页</button><button id="next">下一页</button></div>
+      </article>
+    </section>
+    <section data-panel="files" hidden>
+      <article><h2>本机录像</h2><p class="hint">只列出 Hydro 已登记的录像分片。比赛结束后可预览并清理本节点的录像。</p>
+        <div id="contests"></div>
+      </article>
+      <article id="filelist" hidden>
+        <div class="row"><h2 id="filetitle"></h2><button id="closefiles">收起</button></div>
+        <div id="segments"></div>
+        <div class="row end"><small id="filepage"></small><button id="back">上一页</button><button id="more">下一页</button></div>
+      </article>
+    </section>
+    <section data-panel="storage" hidden>
+      <article><h2>远端副本</h2><p id="destination"></p>
+        <p class="hint">录像先保存在本地。配置远端后，后台会补传已有录像、校验副本并保留本地文件。清理时同步清理远端。</p>
+        <div id="tasks"></div>
+      </article>
+      <article id="settings"><h2>连接设置</h2>
+        <form id="config" autocomplete="off">
+          <label>存储类型<select name="kind"><option value="s3">S3 兼容存储</option><option value="ftps">FTP 显式 TLS</option><option value="ftp">FTP 明文</option><option value="smb">SMB</option></select></label>
+          <label><span id="hostLabel">服务地址</span><input name="host" maxlength="255"></label>
+          <label>区域<input name="region" placeholder="例如 us-east-1"></label>
+          <label hidden>端口<input name="port" type="number" min="1" max="65535"></label>
+          <label><span id="rootLabel">存储路径</span><input name="root" required maxlength="512"></label>
+          <label><span id="userLabel">账号</span><input name="user" required maxlength="256"></label>
+          <label><span id="passLabel">密码</span><input name="password" required type="password" autocomplete="new-password" maxlength="1024"></label>
+          <p class="wide" id="ftpWarning" hidden>FTP 会明文发送账号和录像，请仅在受控内网使用。</p>
+          <div class="row wide"><button value="test">测试读取</button><button class="primary" value="save">验证并保存</button></div>
+        </form>
+        <p role="status" id="configResult"></p>
+      </article>
+    </section>
+    <section data-panel="pair" hidden><article>
+      <h2>生成配对 Token</h2><p>仅用于把本机重新接入已授权的 Hydro 站点。有效期 10 分钟，使用一次后失效。</p>
+      <button id="issue" class="primary">生成 Token</button>
+      <div id="issued" hidden><label>配对 Token<input readonly id="token"></label>
+        <div class="row"><button id="copy">复制</button><button id="hide">隐藏并清空</button><small id="copied" role="status"></small></div>
+      </div>
+    </article></section>
+    <section data-panel="network" hidden><article>
+      <h2>连接检查</h2><p>检查浏览器到 Relay、Relay 到 Hydro 的连接，以及本机媒体端口的监听状态。</p>
+      <button id="diagnose">检查连接</button><div id="diagnosis" role="status"></div>
+    </article><article>
+      <h2>带宽测试</h2><p>浏览器和本机之间各传输 2 MiB 测试数据。结果仅反映当前 HTTPS 链路，无法验证选手机的 UDP 连通性。</p>
+      <button id="speed" class="primary">开始测速</button><div id="results" role="status"></div>
+    </article></section>
+  </main>
+</div>
+<dialog id="review" aria-labelledby="reviewTitle"><h2 id="reviewTitle">确认清理录像</h2>
+  <p id="range"></p><p>本节点的本地录像及其关联远端副本都将删除。远端任务会在后台重试。其他节点不受影响。此操作无法撤销。</p>
+  <div class="row end"><button id="cancel" autofocus>取消</button><button id="remove" class="danger">确认删除</button></div>
+</dialog>
+</body></html>

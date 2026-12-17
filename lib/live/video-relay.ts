@@ -1,19 +1,52 @@
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { Context } from 'hydrooj';
 import { RecordingError } from '../recording';
 
 type Message = Record<string, unknown>;
 const id = () => randomBytes(16).toString('hex');
-export interface RelayConnection { url: string; backend: string; key: string }
-let connection: RelayConnection | undefined;
-const observers = new Set<() => void>();
-export function onRelayChanged(refresh: () => void) {
+export interface RelayConnection { url: string; backend: string; key: string; name?: string; disabled?: boolean }
+export interface RelayRegistry extends RelayConnection { nodes?: Record<string, RelayConnection> }
+let connection: RelayRegistry | undefined;
+export const primaryRelay = 'default';
+export const relayId = (url: string) => createHash('sha256').update(url).digest('hex').slice(0, 24);
+export function relayNodes() {
+    const root = connection ?? environment();
+    if (!root?.url) return [];
+    return [[primaryRelay, root] as const, ...Object.entries(connection?.nodes ?? {})].map(([id, item]) => ({
+        id, name: item.name || item.url, url: item.url, disabled: !!item.disabled,
+    }));
+}
+function environment() {
+    const url = process.env.HCB_RELAY_URL?.trim().replace(/\/+$/, '') || '';
+    return { key: process.env.HCB_RELAY_KEY?.trim() || '', url, backend: process.env.HCB_RELAY_INTERNAL_URL?.trim().replace(/\/+$/, '') || url, name: '', disabled: false };
+}
+export function configuredRegistry(): RelayRegistry | undefined {
+    return connection ?? (environment().url ? environment() : undefined);
+}
+export function relayAvailable(node = primaryRelay) {
+    const target = node === primaryRelay ? connection ?? environment() : connection?.nodes?.[node];
+    return !!target?.url && !target.disabled && !!target.key;
+}
+export async function contestRelay(ctx: Context, key: string) {
+    const configs: any = ctx.db.collection('xcpcio.live.capture.config' as never);
+    const c = await configs.findOne({ _id: key }, { projection: { relayId: 1 } });
+    return String(c?.relayId || primaryRelay);
+}
+const observers = new Set<(changed: Set<string>) => void>();
+export function onRelayChanged(refresh: (changed: Set<string>) => void) {
     observers.add(refresh);
     return () => { observers.delete(refresh); };
 }
-export function setRelayConnection(next?: RelayConnection) {
-    if (next?.key === connection?.key && next?.url === connection?.url && next?.backend === connection?.backend) return;
+export function setRelayConnection(next?: RelayRegistry) {
+    if (JSON.stringify(next) === JSON.stringify(connection)) return;
+    const old = configuredRegistry();
     connection = next;
-    for (const refresh of observers) refresh();
+    const changed = new Set<string>();
+    for (const node of [primaryRelay, ...Object.keys(old?.nodes ?? {}), ...Object.keys(next?.nodes ?? {})]) {
+        const a = node === primaryRelay ? old : old?.nodes?.[node], b = node === primaryRelay ? next : next?.nodes?.[node];
+        if (a?.key !== b?.key || a?.backend !== b?.backend || a?.url !== b?.url || !!a?.disabled !== !!b?.disabled) changed.add(node);
+    }
+    for (const refresh of observers) refresh(changed);
 }
 export function relayEnabled() {
     return !!(connection || process.env.HCB_RELAY_URL || process.env.HCB_RELAY_INTERNAL_URL || process.env.HCB_RELAY_KEY || process.env.HCB_RELAY_REQUIRED === '1');
@@ -23,16 +56,16 @@ export function relayEnabled() {
 export function relayTransport(pinned = false) {
     return relayEnabled() ? 'relay' : pinned ? 'missing' : 'direct';
 }
-function config() {
-    const key = connection?.key ?? (process.env.HCB_RELAY_KEY?.trim() || '');
-    const url = connection?.url ?? (process.env.HCB_RELAY_URL?.trim().replace(/\/+$/, '') || '');
-    const backend = connection?.backend ?? (process.env.HCB_RELAY_INTERNAL_URL?.trim().replace(/\/+$/, '') || url);
+function config(node = primaryRelay) {
+    const target = node === primaryRelay ? connection ?? environment() : connection?.nodes?.[node];
+    if (!target || target.disabled) throw new RecordingError('本场指定的中转节点不可用', 503);
+    const { key, url, backend } = target;
     if (key.length < 32 || !/^https:\/\/|^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/.test(url)
         || !/^https?:\/\//.test(backend)) throw new RecordingError('中转配置不完整，请检查地址和服务密钥', 503);
     return { key, url, backend };
 }
-export async function relayRequest<T = Message>(action: string, payload: Message = {}, timeout = 5500): Promise<T> {
-    const { backend, key } = config();
+export async function relayRequest<T = Message>(action: string, payload: Message = {}, timeout = 5500, node = primaryRelay): Promise<T> {
+    const { backend, key } = config(node);
     try {
         const response = await fetch(backend + '/v1/' + action, {
             method: 'POST', body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout), redirect: 'error',
@@ -44,68 +77,91 @@ export async function relayRequest<T = Message>(action: string, payload: Message
     } catch { throw new RecordingError('视频中转暂时不可用，正在重试', 503); }
 }
 
-export async function relayStatus() {
-    if (!relayEnabled()) return { enabled: false, online: false };
+export async function relayStatus(node = primaryRelay) {
+    if (!relayEnabled() && node === primaryRelay) return { enabled: false, online: false };
     try {
-        const status = await relayRequest('status', {}, 1800);
+        const status = await relayRequest('status', {}, 1800, node);
         return { ...status, enabled: true, online: true };
     } catch { return { enabled: true, online: false }; }
 }
 
-export async function assertRecordingRelay() {
+const checks = new Map<string, Promise<Awaited<ReturnType<typeof relayStatus>>>>();
+export async function assertRecordingRelay(node = primaryRelay) {
     if (!relayEnabled()) throw new RecordingError('录像和试录需要 HCB Relay，请先在系统管理中连接视频中转', 409);
-    if (!(await relayStatus()).online) throw new RecordingError('HCB Relay 离线，暂时无法开始录制', 503);
+    // Share one in-flight probe across a wave of CC logins, never cache a failure.
+    const pending = checks.get(node) ?? relayStatus(node).finally(() => checks.delete(node));
+    checks.set(node, pending);
+    if (!(await pending).online) throw new RecordingError('HCB Relay 离线，暂时无法开始录制', 503);
 }
 
-function sign(text: string) {
-    return createHmac('sha256', config().key).update(text).digest('hex');
+function sign(text: string, node?: string) {
+    return createHmac('sha256', config(node).key).update(text).digest('hex');
 }
-function ticket(meta: Message) {
+function ticket(meta: Message, node?: string) {
     const body = Buffer.from(JSON.stringify(meta)).toString('base64url');
-    return body + '.' + sign(body);
+    return body + '.' + sign(body, node);
 }
 
 export interface Transfer {
-    id: string; ticket: string; bytes: number; mime: string;
+    id: string; ticket: string; bytes: number; mime: string; node?: string;
 }
 // All fields that determine ownership and use are bound. Clients never choose an object path.
-export function recordingTransfer(identity: (string | number | null)[], bytes: number, mime: string, receipt?: unknown): Transfer {
+export function recordingTransfer(identity: (string | number | null)[], bytes: number, mime: string, receipt?: unknown, node = primaryRelay): Transfer {
     if (!Number.isSafeInteger(bytes) || bytes < 12 || bytes > 20 * 1024 * 1024) throw new RecordingError('无效录像大小', 413);
     if (!['video/mp4', 'video/webm'].includes(mime)) throw new RecordingError('无效录像格式', 415);
-    const scope = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+    // A fragment already uploaded before a switch must be sealed on its original node.
+    // This hint only selects a configured key. The MAC and scoped identity are checked below.
+    if (typeof receipt === 'string' && receipt.length <= 2113) {
+        try {
+            const hint = JSON.parse(Buffer.from(receipt.split('.')[0], 'base64url').toString())?.node || primaryRelay;
+            if (typeof hint === 'string' && (hint === primaryRelay || /^[a-f0-9]{24}$/.test(hint))) node = hint;
+        } catch { throw new RecordingError('中转凭证无效', 409); }
+    }
+    const scope = createHash('sha256').update(JSON.stringify(node === primaryRelay ? identity : [node, ...identity])).digest('hex');
     const now = Math.floor(Date.now() / 1000);
     if (receipt === undefined) {
         const key = id();
-        return { id: key, bytes, mime, ticket: ticket({ op: 'upload', id: key, size: bytes, mime, exp: now + 600, scope }) };
+        return { id: key, bytes, mime, node, ticket: ticket({ op: 'upload', id: key, size: bytes, mime, exp: now + 600, scope, node }, node) };
     }
     if (typeof receipt === 'string' && /^[\w-]{1,2048}\.[\da-f]{64}$/.test(receipt)) {
         const [body, mac] = receipt.split('.');
-        if (timingSafeEqual(Buffer.from(sign(body)), Buffer.from(mac))) {
+        if (timingSafeEqual(Buffer.from(sign(body, node)), Buffer.from(mac))) {
             const g = JSON.parse(Buffer.from(body, 'base64url').toString());
             if (g.op === 'upload' && g.scope === scope && g.exp > now && g.size === bytes && g.mime === mime && /^[a-f0-9]{32}$/.test(g.id)) {
-                return { id: g.id, ticket: receipt, bytes, mime };
+                return { id: g.id, ticket: receipt, bytes, mime, node };
             }
         }
     }
     throw new RecordingError('中转凭证已失效或录像归属已变更', 409);
 }
 export function uploadGrant(t: Transfer) {
-    return { ticket: t.ticket, url: config().url + '/v1/upload' };
+    return { ticket: t.ticket, url: config(t.node).url + '/v1/upload' };
 }
 export async function sealRecording(t: Transfer) {
-    const { sha256 } = await relayRequest('seal', { ticket: t.ticket });
+    const { sha256 } = await relayRequest('seal', { ticket: t.ticket }, 5500, t.node);
     if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) throw new RecordingError('中转文件校验失败', 503);
-    return 'relay/' + t.id + '/' + sha256;
+    return 'relay/' + (t.node && t.node !== primaryRelay ? t.node + '/' : '') + t.id + '/' + sha256;
+}
+export function relayObject(path: string) {
+    const match = /^relay\/(?:([a-f0-9]{24})\/)?([a-f0-9]{32})(?:\/([a-f0-9]{64}))?$/.exec(path);
+    if (!match) throw new RecordingError('中转文件标识无效', 404);
+    return { node: match[1] || primaryRelay, id: match[2], hash: match[3] };
 }
 export function mediaLink(file: { path: string; bytes: number; mime: string }, download = false) {
-    const [, key, hash] = /^relay\/([a-f0-9]{32})(?:\/([a-f0-9]{64}))?$/.exec(file.path) || [];
-    if (!key) throw new RecordingError('中转文件标识无效', 404);
-    const grant = ticket({ op: 'read', id: key, hash, size: file.bytes, mime: file.mime, exp: Math.floor(Date.now() / 1000) + 300 });
-    return config().url + '/v1/media?ticket=' + grant + (download ? '&download=1' : '');
+    const { node, id: key, hash } = relayObject(file.path);
+    const grant = ticket({ op: 'read', id: key, hash, size: file.bytes, mime: file.mime, exp: Math.floor(Date.now() / 1000) + 300 }, node);
+    return config(node).url + '/v1/media?ticket=' + grant + (download ? '&download=1' : '');
 }
 export async function deleteRelayFiles(paths: string[]) {
-    const ids = paths.map(p => p.split('/')[1]);
-    for (let n = 0; n < ids.length; n += 250) await relayRequest('delete', { ids: ids.slice(n, n + 250) }, 20000);
+    const groups = new Map<string, string[]>();
+    for (const path of paths) {
+        const { node, id } = relayObject(path);
+        if (!groups.has(node)) groups.set(node, []);
+        groups.get(node)!.push(id);
+    }
+    for (const [node, ids] of groups) {
+        for (let n = 0; n < ids.length; n += 250) await relayRequest('delete', { ids: ids.slice(n, n + 250) }, 20000, node);
+    }
 }
 type Source = { id: string; device: string; stream: string; viewers: Set<string>; ready: Promise<void> };
 type Watch = { id: string; viewer: string; source: Source };
@@ -162,7 +218,7 @@ export class VideoBridge {
         } catch { for (const p of active) this.end(p); }
         finally { this.checking = false; }
     }
-    handle(device: string, m: Message) {
+    handle(device: string, m: Message, contest = '', sourceInfo?: { title: string; label: string }) {
         const session = String(m.session);
         if (m.type === 'stop') { this.remove(session); return; }
         if (m.type === 'ice') {
@@ -177,7 +233,7 @@ export class VideoBridge {
             const source: Source = { id: id(), device, stream, viewers: new Set(), ready: Promise.resolve() };
             this.sources.set(key, source);
             this.publishes.set(source.id, source);
-            source.ready = this.call({ op: 'publish', id: source.id, audio: stream === 'webcam' }).then(({ sdp }) => {
+            source.ready = this.call({ op: 'publish', id: source.id, audio: stream === 'webcam', ...(contest ? { contest, device, stream, title: sourceInfo?.title, label: sourceInfo?.label } : {}) }).then(({ sdp }) => {
                 if (!this.publishes.has(source.id)) return this.close(source.id);
                 this.device(device, { type: 'offer', sdp, session: source.id, stream });
             });

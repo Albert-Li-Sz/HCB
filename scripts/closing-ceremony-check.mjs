@@ -180,6 +180,8 @@ async function devices(context, browser, base, photo) {
         assert.ok(result.links.some(r => r.id === 'screen-devices' && r.count === 1 && !r.error));
         await program(display, 'pair');
         assert.equal((await context.request.get(photo.url)).status(), 404);
+        // The projected photo is revalidated on paint. Background tabs can suspend animation frames.
+        await photo.page.bringToFront();
         await photo.page.waitForFunction(url => window.ICPCResolver.view._images.get(new URL(url).pathname)?.failed, photo.url, timeout);
         assert.equal((await context.request.get(oldFixed)).status(), 404);
         await admin.reload();

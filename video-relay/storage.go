@@ -23,6 +23,9 @@ import (
 type storage struct {
 	seeks                                      seekCache
 	dir, remote, tool                          string
+	managed                                    atomic.Pointer[destination]
+	configuring                                atomic.Bool
+	rescan                                     chan struct{}
 	reserve                                    int64
 	reserved                                   atomic.Int64
 	pending, failed, written, copied, restored atomic.Int64
@@ -32,8 +35,11 @@ type storage struct {
 }
 
 func newStorage(dir, remote string, reserve int64) (*storage, error) {
-	s := &storage{dir: dir, remote: strings.TrimRight(remote, "/"), reserve: reserve, tool: value("RCLONE", "rclone"), notify: make(chan struct{}, 1)}
-	if remote != "" {
+	s := &storage{dir: dir, rescan: make(chan struct{}, 1), remote: strings.TrimRight(remote, "/"), reserve: reserve, tool: value("RCLONE", "rclone"), notify: make(chan struct{}, 1)}
+	if err := s.loadDestination(); err != nil {
+		return nil, err
+	}
+	if s.target() != "" {
 		if _, err := exec.LookPath(s.tool); err != nil {
 			return nil, err
 		}
@@ -43,6 +49,28 @@ func newStorage(dir, remote string, reserve int64) (*storage, error) {
 			return nil, err
 		}
 	}
+	// Count durable jobs once, before any workers can change the queue.
+	queue, err := os.Open(filepath.Join(dir, "queue"))
+	if err != nil {
+		return nil, err
+	}
+	defer queue.Close()
+	var pending int64
+	for {
+		names, err := queue.Readdirnames(256)
+		for _, name := range names {
+			if validID(name) {
+				pending++
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	s.pending.Store(pending)
 	return s, nil
 }
 func (s *storage) lock(id string) func() {
@@ -302,14 +330,20 @@ func (s *storage) seal(g grant) error {
 	if e := syncDir(filepath.Dir(dest)); e != nil {
 		return e
 	}
-	if s.remote != "" && job == "" && !exists(dest+".synced") {
+	if s.target() != "" && job == "" && !exists(dest+".synced") {
 		return s.enqueue(g.ID, "copy")
 	}
 	return nil
 }
 func (s *storage) enqueue(id, action string) error {
+	// The caller holds the per-object lock. Replacing a pending copy with
+	// a delete must not double count it.
+	queued := exists(s.job(id))
 	if e := marker(s.job(id), action); e != nil {
 		return e
+	}
+	if !queued {
+		s.pending.Add(1)
 	}
 	select {
 	case s.notify <- struct{}{}:
@@ -319,12 +353,12 @@ func (s *storage) enqueue(id, action string) error {
 }
 func (s *storage) erase(id string) error {
 	defer s.lock(id)()
-	if s.remote != "" {
+	if s.target() != "" {
 		if err := s.enqueue(id, "delete"); err != nil {
 			return err
 		}
 	}
-	if s.remote == "" && (exists(s.file(id)+".synced") || exists(s.job(id))) {
+	if s.target() == "" && (exists(s.file(id)+".synced") || exists(s.job(id))) {
 		return errors.New("remote not configured")
 	}
 	return s.eraseLocal(id)
@@ -345,10 +379,13 @@ func (s *storage) eraseLocal(id string) error {
 	}
 	return syncDir(filepath.Dir(s.stage(id)))
 }
-func (s *storage) remoteFile(id string) string { return s.remote + "/" + id[:2] + "/" + id }
+func (s *storage) remoteFile(id string) string { return s.target() + "/" + id[:2] + "/" + id }
 func (s *storage) run(ctx context.Context, w io.Writer, args ...string) error {
 	c, stop := context.WithTimeout(ctx, 90*time.Second)
 	defer stop()
+	if s.managed.Load() != nil {
+		args = append([]string{"--config", s.managedFile()}, args...)
+	}
 	cmd := exec.CommandContext(c, s.tool, append([]string{"--retries", "1", "--low-level-retries", "2", "--timeout", "30s"}, args...)...)
 	cmd.Stdout = w
 	return cmd.Run()
@@ -400,7 +437,7 @@ func (s *storage) process(ctx context.Context, id string) error {
 		}
 	case "delete":
 		// Filter by the full, generated object name. Deleting an already absent file is a success.
-		if err = s.run(ctx, io.Discard, "delete", s.remote+"/"+id[:2], "--include", "/"+id, "--max-depth", "1"); err != nil {
+		if err = s.run(ctx, io.Discard, "delete", s.target()+"/"+id[:2], "--include", "/"+id, "--max-depth", "1"); err != nil {
 			return err
 		}
 	default:
@@ -419,7 +456,11 @@ func (s *storage) process(ctx context.Context, id string) error {
 	} else if err := s.eraseLocal(id); err != nil {
 		return err
 	}
-	return drop(s.job(id))
+	if err := drop(s.job(id)); err != nil {
+		return err
+	}
+	s.pending.Add(-1)
+	return nil
 }
 func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	if g.Size < 12 || g.Size > 20<<20 {
@@ -448,7 +489,7 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 		s.seeks.forget(g.ID)
 	}
 	digest := ""
-	if missing && s.remote != "" && op == "" {
+	if missing && s.target() != "" && op == "" {
 		digest = g.Hash
 		if digest == "" && exists(p+".synced") {
 			saved, _ := os.ReadFile(p + ".sha")
@@ -489,7 +530,7 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 // A crash may occur after the data is durably renamed but before the copy
 // job is written. Reconcile once on startup, keeping pending deletions intact.
 func (s *storage) reconcile(ctx context.Context) {
-	if s.remote == "" {
+	if s.target() == "" {
 		return
 	}
 	for i := 0; i < 256; i++ {
@@ -533,35 +574,52 @@ func (s *storage) maintain() {
 	}
 }
 func (s *storage) drain(ctx context.Context) {
-	if s.remote == "" || !s.busy.CompareAndSwap(false, true) {
+	if s.target() == "" || !s.busy.CompareAndSwap(false, true) {
 		return
 	}
 	defer s.busy.Store(false)
-	jobs, _ := os.ReadDir(filepath.Join(s.dir, "queue"))
+	dir, err := os.Open(filepath.Join(s.dir, "queue"))
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	jobs, err := dir.Readdirnames(256)
+	if len(jobs) == 0 {
+		if err == io.EOF {
+			s.failed.Store(0)
+		}
+		return
+	}
 	q := make(chan string)
 	var wg sync.WaitGroup
 	var failed atomic.Int64
-	s.pending.Store(int64(len(jobs)))
-	for range number("WORKERS", 4) {
+	for range min(number("WORKERS", 4), len(jobs)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for id := range q {
 				if err := s.process(ctx, id); err != nil {
 					failed.Add(1)
-				} else {
-					s.pending.Add(-1)
 				}
 			}
 		}()
 	}
-	for _, j := range jobs {
-		if ctx.Err() != nil {
+	for len(jobs) > 0 && ctx.Err() == nil {
+		for _, id := range jobs {
+			if ctx.Err() != nil {
+				break
+			}
+			if validID(id) {
+				q <- id
+			}
+		}
+		if err != nil {
 			break
 		}
-		if validID(j.Name()) {
-			q <- j.Name()
-		}
+		jobs, err = dir.Readdirnames(256)
+	}
+	if err != nil && err != io.EOF {
+		failed.Add(1)
 	}
 	close(q)
 	wg.Wait()
@@ -579,6 +637,9 @@ func (s *storage) worker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.rescan:
+			s.reconcile(ctx)
+			s.drain(ctx)
 		case <-slow.C:
 			s.maintain()
 		case <-fast.C:

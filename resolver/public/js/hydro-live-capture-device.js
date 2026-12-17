@@ -174,6 +174,10 @@ function reportStatus() {
 }
 
 function useStream(kind, stream) {
+    const track = stream.getVideoTracks()[0];
+    if (track && 'contentHint' in track) {
+        try { track.contentHint = kind === 'screen' ? 'detail' : 'motion'; } catch { /* Older WebKit. */ }
+    }
     state[kind] = stream;
     const changed = () => {
         if (state[kind] !== stream || state.stopped) return;
@@ -241,7 +245,7 @@ async function captureWebcam() {
         try {
             const selected = runtime.cc ? $('cc-device').value : '';
             const stream = await mediaDevices.getUserMedia({
-                video: { ...(selected ? { deviceId: { exact: selected } } : {}), width: { ideal: webcam.width }, height: { ideal: webcam.height }, frameRate: { ideal: webcam.frameRate } },
+                video: { ...(selected ? { deviceId: { exact: selected } } : {}), width: { ideal: webcam.width }, height: { ideal: webcam.height }, frameRate: { ideal: webcam.frameRate, max: webcam.frameRate } },
                 audio: webcam.audio,
             });
             if (!state.profile?.webcam || state.stopped || state.profile.webcam.audio !== webcam.audio) {
@@ -298,13 +302,14 @@ async function capture(fromClick = false) {
 async function applyProfile(previous) {
     const { screen, webcam } = state.profile;
     const video = (settings) => ({ width: { ideal: settings.width }, height: { ideal: settings.height }, frameRate: { ideal: settings.frameRate, max: settings.frameRate } });
-    await state.screen?.getVideoTracks()[0]?.applyConstraints(video(screen)).catch(() => {});
+    const differs = (from, to) => to && ['width', 'height', 'frameRate'].some(key => from?.[key] !== to[key]);
+    if (differs(previous.screen, screen)) await state.screen?.getVideoTracks()[0]?.applyConstraints(video(screen)).catch(() => {});
     // Screens only now, or the webcam's sound turned on or off: close the webcam (opened again by capture() if still wanted).
     if (state.webcam && (!webcam || previous.webcam?.audio !== webcam.audio)) {
         for (const session of [...state.sessions.values()]) if (session.stream === 'webcam') session.end(webcam ? '摄像头设置已更新' : '本场比赛不再采集摄像头');
         for (const track of state.webcam.getTracks()) track.stop();
         state.webcam = null;
-    } else if (webcam) await state.webcam?.getVideoTracks()[0]?.applyConstraints(video(webcam)).catch(() => {});
+    } else if (differs(previous.webcam, webcam)) await state.webcam?.getVideoTracks()[0]?.applyConstraints(video(webcam)).catch(() => {});
 }
 
 async function answer(message) {
@@ -319,7 +324,7 @@ async function answer(message) {
         stream: message.stream, pc, incomingIce: [],
         end: (reason) => {
             clearTimeout(stallTimer);
-            if (!state.sessions.has(message.session)) return;
+            if (state.sessions.get(message.session) !== session) return;
             state.sessions.delete(message.session);
             pc.close();
             send({ type: 'ended', session: message.session, reason });
@@ -364,6 +369,9 @@ async function answer(message) {
             if (sender.track?.kind !== 'video') continue;
             const parameters = sender.getParameters();
             if (!parameters.encodings?.length) continue;
+            const profile = state.profile?.[message.stream];
+            if (!profile) continue;
+            if (profile.frameRate > 0) parameters.encodings[0].maxFramerate = profile.frameRate;
             parameters.encodings[0].maxBitrate = message.stream === 'screen' ? (state.profile.screen.height >= 1080 ? 3_000_000 : 1_800_000) : 900_000;
             if (message.stream === 'screen') parameters.degradationPreference = 'maintain-resolution';
             sender.setParameters(parameters).catch(() => {});
@@ -443,6 +451,12 @@ function connect() {
         state.sessions.clear();
         render();
         if (state.stopped) return;
+        // A relay change is a transport restart. Keep the authorized local tracks and recorder.
+        if (event.code === 4012) {
+            setStatus('中转节点已更新，正在重新连接…', 'warn');
+            state.reconnect = setTimeout(connect, 200 + Math.random() * 900);
+            return;
+        }
         const reason = String(event.reason || '').replace(/^\w*Error:\s*/, '');
         if (runtime.cc && [4000, 4004, 4005, 4009].includes(event.code)) {
             stopCC(reason || '共享授权已失效，请回到 CC 重新配对', atEnd());
@@ -470,7 +484,7 @@ function connect() {
         const waiting = event.code === 4000 || event.code === 4005;
         state.retry = waiting ? 6 : Math.min(state.retry + 1, 6);
         setStatus(`${reason || '与 Hydro 的连接已断开'}，${state.retry * 5} 秒后重试…`, waiting ? 'bad' : 'warn');
-        state.reconnect = setTimeout(connect, state.retry * 5000);
+        state.reconnect = setTimeout(connect, state.retry * 5000 + Math.random() * 1000);
     };
 }
 

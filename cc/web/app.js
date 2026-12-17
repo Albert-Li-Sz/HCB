@@ -88,6 +88,8 @@ function statuses() {
     const result = results[n.dataset.arg] || '未提交'
     if (n.dataset.status === result) continue
     n.title = n.dataset.arg + ' 题 · ' + result
+    n.setAttribute('aria-pressed', String(n.dataset.arg === s.label()))
+    if (!n.dataset.status && n.dataset.arg === s.label()) n.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     n.dataset.status = result
     n.dataset.state =
       /通过|Accepted|^AC$/.test(result) && !/未通过|不通过/.test(result)
@@ -622,12 +624,16 @@ function work() {
   return (
     '<div class="pane" style="height:100%">' +
     head(
-      choices(
+      '<div class="cc-problems" role="group" aria-label="切换题目">' +
+      '<button type="button" data-do="move" data-arg="-1" title="上一题 · Ctrl / ⌘ + PageUp" aria-label="上一题" ' +
+      (labels().indexOf(s.label()) <= 0 ? 'disabled' : '') + '>‹</button>' +
+      '<div class="cc-tabs">' + choices(
         'question',
         labels().map((l) => [l, (s.marked().includes(l) ? '★ ' : '') + l]),
         s.label(),
-      ),
-      '<span class="tag" id="verdict">' + x(s.verdicts()[q.label]) + '</span>',
+      ) + '</div><button type="button" data-do="move" data-arg="1" title="下一题 · Ctrl / ⌘ + PageDown" aria-label="下一题" ' +
+      (labels().indexOf(s.label()) >= labels().length - 1 ? 'disabled' : '') + '>›</button></div>',
+      '<span class="tag" role="status" id="verdict">' + x(s.verdicts()[q.label]) + '</span>',
       enabled
         ? '<span class="push"></span>' +
             button('settings', '设置') +
@@ -1084,7 +1090,8 @@ async function go(a, b = '') {
       if (!reply.name) return
       s.previewPrint(reply.text, reply.name)
     } else if (a === 'move' && running() && s.page() === 'work' && route === 'question') {
-      await s.moveProblem(b)
+      if (Math.abs(Number(b)) !== 1 || s.busy()) return
+      await s.moveProblem(Number(b))
     } else if (a === 'found') {
       if ($('matches'))
         $('matches').textContent = !$('search')?.value
@@ -1245,7 +1252,7 @@ document.addEventListener('keydown', (e) => {
     s.page() === 'work'
   ) {
     e.preventDefault()
-    void s.moveProblem(e.key === 'PageUp' ? -1 : 1)?.then(render)
+    if (!e.repeat) void go('move', e.key === 'PageUp' ? -1 : 1)
   }
 })
 window.addEventListener('cc-nav', (e) => {
@@ -1351,7 +1358,6 @@ setInterval(async () => {
     const html = messages()
     if ($('messages').innerHTML !== html) $('messages').innerHTML = html
   }
-  if ($('verdict')) $('verdict').textContent = s.verdicts()[s.label()] || ''
   if (before === 'waiting' && running()) {
     route = 'problems'
     diagnostic.clear()

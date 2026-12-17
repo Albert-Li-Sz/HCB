@@ -241,3 +241,23 @@
     .hcb-relay .relay-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hcb-relay .relay-metrics dd { font-size: 1.05rem; }
 }
+
+/* These headers only occur in HCB-owned Hydro sections. */
+.xcpcio-manage .hcb-fold-heading { display:flex; align-items:center; gap:.75rem; justify-content:space-between; }
+.xcpcio-manage .hcb-fold-heading.is-folded { padding-bottom:1rem; }
+.xcpcio-manage .hcb-fold-toggle { flex:none; display:inline-flex; gap:.55rem; align-items:center; color:inherit; border:0; background:transparent; padding:.38rem .2rem; font:inherit; font-size:.86rem; cursor:pointer; }
+.xcpcio-manage .hcb-fold-toggle::after { content:''; width:.42rem; height:.42rem; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(225deg); margin-top:4px; }
+.xcpcio-manage .hcb-fold-toggle[aria-expanded=false]::after { transform:rotate(45deg); margin-top:-4px; }
+.xcpcio-manage .hcb-fold-toggle:hover, .xcpcio-manage .hcb-fold-toggle:focus-visible { color:#3586c9; }
+.xcpcio-manage .hcb-fold-heading ~ [hidden] { display:none !important; }
+.xcpcio-manage .manage-toolbar .manage-segments { margin:0; }
+.hcb-relay .relay-node { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; border-bottom:1px solid var(--manage-line); padding:1rem 0; margin-bottom:.6rem; }
+.hcb-relay .relay-node>div { flex:1 1 12rem; min-width:0; overflow-wrap:anywhere; }
+.hcb-relay .relay-node p,.hcb-relay .relay-node .button { margin:0; }
+.hcb-relay .relay-node summary { cursor:pointer; }
+.hcb-relay .relay-node details[open] { flex-basis:100%; order:1; }
+@media (max-width:640px) {
+    .hcb-relay .relay-node>div { flex-basis:100%; }
+    .xcpcio-manage .manage-toolbar .manage-spacer { display:none; }
+    .xcpcio-manage .control-links>.button { flex:1 1 auto; margin:0; }
+}

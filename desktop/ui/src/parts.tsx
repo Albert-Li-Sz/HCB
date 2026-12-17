@@ -212,15 +212,13 @@ export function Table(p: {
 }) {
   const q = signal(''),
     at = signal(1)
+  const index = computed(() => p.items.map((item) =>
+    String(item.search ?? JSON.stringify(item)).toLowerCase()))
   const filtered = computed(() => {
     const needle = q().trim().toLowerCase()
-    return needle
-      ? p.items.filter((v) =>
-          String(v.search ?? JSON.stringify(v))
-            .toLowerCase()
-            .includes(needle),
-        )
-      : p.items
+    if (!needle) return p.items
+    const keys = index()
+    return p.items.filter((_, i) => keys[i].includes(needle))
   })
   const n = () => Math.min(at(), Math.max(1, Math.ceil(filtered().length / 20)))
   const visible = computed(() => filtered().slice((n() - 1) * 20, n() * 20))
@@ -237,7 +235,10 @@ export function Table(p: {
               at.set(1)
             }}
           />
-          <Small>{filtered().length + ' 项'}</Small>
+          <If when={!!q()}>
+            <Btn ghost label="清空" press={() => { q.set(''); at.set(1) }} />
+          </If>
+          <Small>{(q() ? filtered().length + ' / ' : '') + p.items.length + ' 项'}</Small>
         </View>
       </If>
       <If when={!visible().length}>

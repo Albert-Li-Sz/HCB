@@ -2,7 +2,6 @@
 import argparse
 import difflib
 import ipaddress
-import json
 import os
 import re
 import secrets
@@ -62,8 +61,8 @@ def origin(text):
 
 
 def proxy_rules(same, upstream, scope="both"):
-    media = "/ /relay-status.js /healthz /v1/upload /v1/media"
-    control = "/v1/pair /v1/status /v1/control /v1/seal /v1/delete /v1/probe"
+    media = "/ /relay-status.js /healthz /admin/* /v1/upload /v1/media"
+    control = "/v1/pair /v1/status /v1/control /v1/seal /v1/delete /v1/probe /v1/authorize"
     routes = media if same or scope == "media" else control if scope == "control" else media + " " + control
     block = ("@hcbRelay path " + routes + "\nhandle @hcbRelay {\n\treverse_proxy " + upstream + "\n}")
     if same:
@@ -126,8 +125,6 @@ def install(args):
     if args.token:
         if not env_file.is_file() or not (root / ".hcb-relay").is_file():
             raise ValueError("找不到安装目录，请指定 --dir")
-        if "HCB_MODE=separate" not in env_file.read_text().splitlines():
-            raise ValueError("同机安装自动接入 Hydro，无需 Token")
         run(*create_token)
         return
     old = {}
@@ -267,19 +264,13 @@ def install(args):
             modified = True
             run("systemctl", "reload", "caddy")
         verify(url, same)
-        if same:
-            check = Request(backend + "/v1/status", data=b"{}", headers={"Authorization": "Bearer " + key})
-            with urlopen(check, timeout=5) as response:
-                if not isinstance(json.load(response).get("free"), int):
-                    raise ValueError("中转服务状态不可用")
-        if same:
-            file = profile / "hcb-relay.json"
-            if file.exists():
-                atomic(root / ("relay." + str(time.time_ns()) + ".bak"), file.read_text())
-            atomic(file, json.dumps(dict(key=key, url=url, backend=backend)), profile.stat())
-            print("已写入 Hydro 连接配置，请在系统管理 → HCB 视频中转核对在线状态。")
-        elif args.yes:
-            print("Relay 已启动。使用 install-relay.sh --token --dir", root, "生成配对 Token。")
+        # Never overwrite the site registry when another node is installed.
+        if args.yes:
+            token = run(*create_token, capture=True).strip()
+            if not token.startswith("hcb1."):
+                raise ValueError("未获得配对 Token")
+            atomic(root / "pairing.token", token + "\n")
+            print("请在 10 分钟内将", root / "pairing.token", "的内容填入 Hydro 系统管理 → HCB 视频中转。")
         else:
             print("请在 10 分钟内粘贴到 Hydro 系统管理 → HCB 视频中转。仅可使用一次。", flush=True)
             run(*create_token)

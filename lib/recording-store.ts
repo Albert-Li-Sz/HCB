@@ -87,9 +87,9 @@ const currentOwner: Promise<Owner | null> = process.platform === 'linux' ? Promi
     readFile('/proc/sys/kernel/random/boot_id', 'utf8'), readlink('/proc/self/ns/pid'), processStart(process.pid),
 ]).then(([boot, namespace, started]) => started ? { scope: `${boot.trim()}/${namespace}`, pid: process.pid, started } : null).catch(() => null) : Promise.resolve(null);
 
-export async function recordingFreeBytes(_ctx: Context): Promise<number | null> {
+export async function recordingFreeBytes(_ctx: Context, node?: string): Promise<number | null> {
     if (!relayEnabled()) return null;
-    const status = await relayRequest<{ free: number; reserve: number }>('status', {}, 2000).catch(() => null);
+    const status = await relayRequest<{ free: number; reserve: number }>('status', {}, 2000, node).catch(() => null);
     return status ? Math.max(0, status.free - status.reserve) : null;
 }
 
@@ -115,7 +115,7 @@ export class RecordingStore {
     async ensureIndexes() {
         await Promise.all([
             this.segments.createIndex({ contestKey: 1, teamUid: 1, kind: 1, startAt: 1 }), this.segments.createIndex({ contestKey: 1, kind: 1, createdAt: -1 }),
-            this.segments.createIndex({ testId: 1 }), this.segments.createIndex({ path: 1 }),
+            this.segments.createIndex({ testId: 1 }), this.segments.createIndex({ path: 1 }), this.segments.createIndex({ contestKey: 1, _id: 1 }),
             this.clips.createIndex({ refreshToken: 1 }, { sparse: true }), this.clips.createIndex({ contestKey: 1, state: 1, priority: 1 }), this.clips.createIndex({ contestKey: 1, teamUid: 1, windowEnd: 1 }),
             this.clips.createIndex({ state: 1, windowEnd: 1 }), this.clips.createIndex({ contestKey: 1, pid: 1, firstSolve: 1 }),
             this.gaps.createIndex({ contestKey: 1, teamUid: 1, from: 1 }), this.tests.createIndex({ contestKey: 1, startedAt: -1 }),
@@ -124,7 +124,7 @@ export class RecordingStore {
             this.allocations.createIndex({ held: 1 }, { partialFilterExpression: { held: { $gt: 0 } } }),
         ]);
     }
-    freeBytes() { return recordingFreeBytes(this.ctx); }
+    freeBytes(node?: string) { return recordingFreeBytes(this.ctx, node); }
     // Read the revision before measuring capacity. A concurrent reservation or release invalidates
     // the measurement. A released writer has already registered its segment in Mongo.
     private async reserve(key: string, bytes: number, available: () => Promise<number>, full: RecordingError) {

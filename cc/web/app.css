@@ -154,3 +154,9 @@ main[data-local] button.primary:hover,dialog.cc-updates button.primary:hover{bac
 .night #network.err,.night #cc-consent button.danger{color:#ffada1}
 .night iframe:not(#submission){filter:invert(.91) hue-rotate(180deg)}
 .night .cc-pages img,.night #book>img{filter:invert(.89) hue-rotate(180deg)}
+.cc-problems,.cc-tabs{display:flex;align-items:center;gap:5px;min-width:0}
+.cc-problems{flex:0 1 auto;max-width:min(100%,calc(100% - 375px))}
+.cc-tabs{overflow-x:auto;scrollbar-width:thin;padding:4px;margin:-4px 0;scroll-padding:4px}
+.cc-tabs button{flex:none;min-width:33px;white-space:nowrap}
+.cc-problems>button{flex:none;width:27px;padding:0;font-size:20px;line-height:1}
+@media(max-width:840px){.cc-problems{max-width:100%;flex:1 1 100%}}

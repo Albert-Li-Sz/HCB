@@ -1,4 +1,5 @@
 """Live loopback protocol checks. No external buckets, shares or user config."""
+import json
 import os
 from pathlib import Path
 import secrets
@@ -59,8 +60,19 @@ def run(kind):
                         if check.returncode == 0:
                             break
                         time.sleep(0.25)
-                subprocess.run(["go", "test", "-count=1", "-v", "-run", "^TestRemote$"], env=env, check=True,
-                               cwd=Path(__file__).resolve().parents[1] / "video-relay", timeout=120)
+                env.pop("HCB_TEST_MANAGED", None)
+                def verify():
+                    subprocess.run(["go", "test", "-count=1", "-v", "-run", "^TestRemote$"], env=env, check=True,
+                                   cwd=Path(__file__).resolve().parents[1] / "video-relay", timeout=120)
+
+                verify()
+                # The S3 fixture is HTTP-only. The management form deliberately requires HTTPS.
+                if kind in ("ftp", "smb"):
+                    print("Testing managed", kind, flush=True)
+                    subprocess.run([tool, "mkdir", env["HCB_TEST_REMOTE"]], env=env, check=True, timeout=20)
+                    env["HCB_TEST_MANAGED"] = json.dumps({"kind": kind, "host": "127.0.0.1", "port": address,
+                                                         "root": "bucket/archive", "user": "tester", "password": secret})
+                    verify()
                 if kind == "smb":
                     files = subprocess.check_output(["docker", "exec", container, "find", "/store", "-type", "f"])
                     assert not files.strip(), "SMB retained a recording"

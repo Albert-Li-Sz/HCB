@@ -30,3 +30,29 @@ func BenchmarkRouter(b *testing.B) {
 		}
 	})
 }
+
+// Measure only byte accounting for one received and one forwarded packet.
+// Run with -cpu=1,8 to compare a single publisher to contending publishers.
+func BenchmarkPacketCounters(b *testing.B) {
+	for _, shared := range []bool{true, false} {
+		name := "PerPublisher"
+		if shared {
+			name = "Shared"
+		}
+		b.Run(name, func(b *testing.B) {
+			var r router
+			b.ReportAllocs()
+			b.RunParallel(func(pb *testing.PB) {
+				var p peer
+				rx, tx := &p.rx, &p.tx
+				if shared {
+					rx, tx = &r.rx, &r.tx
+				}
+				for pb.Next() {
+					rx.Add(1200)
+					tx.Add(1200)
+				}
+			})
+		})
+	}
+}

@@ -32,7 +32,10 @@ func pairFile(code string) string {
 func newPairing(now time.Time) (string, error) {
 	base := strings.TrimRight(value("URL", ""), "/")
 	info := pairing{base, strings.TrimRight(value("INTERNAL_URL", base), "/"), strings.TrimRight(value("ORIGIN", ""), "/"), "", now.Add(10 * time.Minute).Unix()}
-	for _, raw := range []string{info.URL, info.Backend, info.Origin} {
+	for i, raw := range []string{info.URL, info.Backend, info.Origin} {
+		if i == 1 && raw == "http://127.0.0.1:8189" && info.URL == info.Origin+"/relay" {
+			continue
+		}
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return "", errors.New("check the HTTPS URLs and Hydro origin in Relay settings")

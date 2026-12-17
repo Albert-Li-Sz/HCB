@@ -1,4 +1,4 @@
-import { assertRecordingRelay, relayRequest } from './live/video-relay';
+import { assertRecordingRelay, contestRelay, relayRequest } from './live/video-relay';
 import { randomUUID } from 'node:crypto';
 import type { Context } from 'hydrooj';
 import { gradeTest, qualityPreset, reportedVideoCodec, RecordingError, type Measured, type RecordingSettings, type SourceName } from './recording';
@@ -20,14 +20,15 @@ function testedPeak(settings: RecordingSettings, measured: Measured) {
     return sources.reduce((sum, key, i) => sum + (q[i] ? measured[key] || q[i]!.kbps : 0), 0) / 1000;
 }
 export async function probeRecordingStorage(_ctx: Context, _contestKey: string) {
-    await assertRecordingRelay();
-    return relayRequest<{ bytes: number; writeMBps: number; readMBps: number; at: number }>('probe', {}, 60000);
+    const node = await contestRelay(_ctx, _contestKey);
+    await assertRecordingRelay(node);
+    return relayRequest<{ bytes: number; writeMBps: number; readMBps: number; at: number }>('probe', {}, 60000, node);
 }
 
 export function recordingTests(ctx: Context, store: RecordingStore, send: (device: string, message: Record<string, unknown>) => void) {
     const tests = store.tests;
     async function start(contestKey: string, raw: Record<string, any>, settings: RecordingSettings, onlineIds: string[], initiator?: string) {
-        await assertRecordingRelay();
+        await assertRecordingRelay(await contestRelay(ctx, contestKey));
         const kind = raw.kind;
         if (kind !== 'venue' && kind !== 'device') throw new RecordingError('测试类型无效');
         if (kind === 'venue' && !(settings.clips.enabled || settings.archive.enabled)) throw new RecordingError('请至少启用一路录制再进行全场压力测试');

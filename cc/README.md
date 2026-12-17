@@ -2,7 +2,7 @@
 
 HCB CC 是给选手使用的比赛客户端。主办方在 Hydro 里按场选择「Web + Agent」或「HCB CC」。选 CC 的场次只需安装一个选手端，工作人员继续用 HCB Desktop。
 
-**当前为 V0.6.0-rc.4 预览版。** 先在独立的 ACM 单文件题测试赛上体验。请搭配 HCB Plugin 2.5.0-rc.4 和 CC 0.6.0-rc.4，第一队正式确认入场后，全场参赛入口锁定。
+**V0.6.0 正式版** 配套 HCB Plugin 2.5.0。请先在独立测试赛上核对账号、机位、评测和采集。第一队正式确认入场后，全场参赛入口锁定。
 
 [选手速查](../docs/site/pages/cc.md) · [安装插件](../docs/site/pages/install.md) · [开发与测试](#开发与测试)
 
@@ -26,7 +26,7 @@ HCB CC 是给选手使用的比赛客户端。主办方在 Hydro 里按场选择
 
 ## 查题和赛后核对
 
-按 Ctrl 或 Command 加 F 在题面内查找，文字版 PDF 可从匹配结果跳页。扫描件、加密文件或提取失败时没有全文搜索。解析成功的扫描件仍能翻页，阅读位置只在当前会话内保留。刷新原生题面可以对照文字变动。切题后再回来会恢复本题的编辑位置。
+按 Ctrl 或 Command 加 F 在题面内查找，文字版 PDF 可从匹配结果跳页。扫描件、加密文件或提取失败时没有全文搜索。解析成功的扫描件仍能翻页，阅读位置只在当前会话内保留。刷新原生题面可以对照文字变动。点题号两边的箭头或按 Ctrl / ⌘ 加 PageUp、PageDown 可以切换相邻题目，回来时会恢复本题的编辑位置。
 
 倒计时到零会停止本机共享并核对 Hydro 时间。服务器已收到的提交保留编号，仍在处理的提交继续查询，截止后不能重发。到点没有回执时先看结束页的状态和最后一条记录。离场前可按权限查看本人的正式提交、评测结果和榜单。ACM 隐藏的测试点和分数遵循 Hydro 的公布时间。离场不会补交草稿。
 
@@ -112,7 +112,7 @@ bash install-lab.sh --install "$package" "$sha256" "$contest"
 
 发现新版时，按提示下载和安装，或请管理员分发已核验的安装包。Linux 沿用当前的包格式。无法确认版本时暂停入场，仍可查看本机环境。已入场的选手不会收到强制升级提示，重新入场须再次核验。
 
-打包时 macOS 默认只做本地签名。正式发行需指定 `HCB_CC_SIGN_IDENTITY` 和已配置的 `HCB_CC_NOTARY_PROFILE`，使用 Apple 公证和装订票据。汇总各平台包后，设置 `HCB_CC_OUTPUT_DIR`、`HCB_RELEASE_NOTES` 和仓库外的发行密钥路径 `HCB_UPDATE_KEY`，运行 `node cc/release.mjs` 生成签名清单。用 `node cc/release.mjs --verify` 只验证。脚本不会上传任何文件。安装包的发布标签须为 `v` 加 CC 版本号，清单和签名分别放在对应通道的 `.github/cc-updates/` 子目录。
+打包时 macOS 默认只做本地签名。如需 Apple 开发者签名和公证，请指定 `HCB_CC_SIGN_IDENTITY` 和已配置的 `HCB_CC_NOTARY_PROFILE`，使用 Apple 公证和装订票据。汇总各平台包后，设置 `HCB_CC_OUTPUT_DIR`、`HCB_RELEASE_NOTES` 和仓库外的发行密钥路径 `HCB_UPDATE_KEY`，运行 `node cc/release.mjs` 生成签名清单。用 `node cc/release.mjs --verify` 只验证。脚本不会上传任何文件。安装包的发布标签须为 `v` 加 CC 版本号，清单和签名分别放在对应通道的 `.github/cc-updates/` 子目录。
 
 ## 开发与测试
 

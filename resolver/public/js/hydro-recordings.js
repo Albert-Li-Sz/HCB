@@ -147,8 +147,8 @@ function showRecordings(panel, state, data, query, reload) {
         group('留档时间轴', toolbar(el('span', { class: 'record-key' }, '有录像'), el('span', { class: 'record-key record-key--gap' }, '缺段'), helpTip('留档回看', '选择时间段可检查片段覆盖，回放请使用 HCB Desktop。')), timeline),
         group('存储用量', el('p', { text: '已用 ' + bytes(usage.reduce((s, r) => s + r.bytes, 0)) + (Number.isFinite(data.freeBytes) ? ' · 磁盘可用 ' + bytes(data.freeBytes) : '') }),
             table(['队伍', '类型', '文件数', '用量'], usage.map((r) => [teamName(state, r.teamUid), kinds[r.kind] || r.kind, String(r.count), bytes(r.bytes)]), '尚无录像文件')),
-        group('清理录像', detailTable([fieldCells('类型', cleanKind), fieldCells('队伍', cleanTeam), fieldCells('起始时间', from), fieldCells('结束时间', to)], '清理范围'),
-            toolbar(button('预览删除范围', () => clean(false)), button('删除本场全部录像', () => clean(true), 'manage-danger')), message));
+        ...(data.canClean ? [group('清理录像', detailTable([fieldCells('类型', cleanKind), fieldCells('队伍', cleanTeam), fieldCells('起始时间', from), fieldCells('结束时间', to)], '清理范围'),
+            toolbar(button('预览删除范围', () => clean(false)), button('删除本场全部录像', () => clean(true), 'manage-danger')), message)] : []));
 }
 
 export async function mountRecordingSettings(panel, captureBase) {
@@ -432,7 +432,7 @@ export function installRecordingTabs(state, loadCapture) {
         tabs[next].click();
     });
     const fromHash = () => { const key = location.hash.slice(1); open(buttons.has(key) ? key : 'capture');
-        if (key === 'network') { const details = $('capture-network'); details.open = true; details.scrollIntoView({ block: 'start' }); } };
+        if (key === 'network') { const details = $('capture-network'); details.dispatchEvent(new Event('hcb:expand', { bubbles: true })); details.open = true; details.scrollIntoView({ block: 'start' }); } };
     window.addEventListener('hashchange', fromHash);
     fromHash();
 }

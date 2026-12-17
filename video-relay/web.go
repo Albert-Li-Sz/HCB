@@ -43,6 +43,9 @@ func (s *server) statusWeb(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method == http.MethodGet {
-		_ = statusTemplate.Execute(w, adminLink(s.origin))
+		_ = statusTemplate.Execute(w, struct {
+			Hydro string
+			Panel bool
+		}{adminLink(s.origin), s.panel.enabled.Load()})
 	}
 }

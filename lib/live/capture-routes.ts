@@ -22,12 +22,13 @@ import {
     type CaptureStream, captureStreams, defaultCaptureSettings, isCaptureOnline, newCaptureSecret, normalizeCaptureSettings, normalizeDeviceInput,
     participantDeviceId, readCaptureSettings, streamAllowed, boardSealed,
 } from './capture';
-import { assertRecordingRelay, onRelayChanged, relayEnabled, relayStatus, relayTransport } from './video-relay';
+import { assertRecordingRelay, onRelayChanged, primaryRelay, relayAvailable, relayEnabled, relayNodes, relayStatus, relayTransport } from './video-relay';
 import { startStunServer } from './stun';
 import type { MediaType } from './types';
 
 interface CaptureConfigDoc {
     relayRequired?: boolean;
+    relayId?: string;
     _id: string;
     settings: CaptureSettings;
     updatedAt: Date;
@@ -77,10 +78,10 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     const broadcast = (envelope: CaptureEnvelope) => ctx.broadcast('xcpcio/live-capture', envelope);
     const relay = new CaptureRelay(broadcast);
     ctx.effect(() => {
-        const unsubscribe = onRelayChanged(() => {
+        const unsubscribe = onRelayChanged((changed) => {
             mediaCache.clear();
             promptCache.clear();
-            relay.refreshConnection();
+            relay.refreshConnection(changed);
         });
         return () => { unsubscribe(); relay.dispose(); };
     });
@@ -108,11 +109,11 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     const rawSettings = async (contestKey: string) => savedSettings(await configs.findOne({ _id: contestKey }));
     async function loadSettings(contestKey: string, contest?: Tdoc): Promise<CaptureSettings & { relayMissing?: boolean }> {
         const doc: CaptureConfigDoc | null = await configs.findOne({ _id: contestKey });
-        const settings = savedSettings(doc);
+        const settings = { ...savedSettings(doc), ...(doc?.relayId ? { relayId: doc.relayId } : {}) };
         // Store transport outside editable settings and presets. Existing enabled
         // contests are pinned before the first relay connection or recording.
         const route = relayTransport(doc?.relayRequired);
-        if (route === 'missing') return { ...settings, enabled: false, relayMissing: true };
+        if (route === 'missing' || (doc?.relayId && !relayAvailable(doc.relayId))) return { ...settings, enabled: false, relayMissing: true };
         if (route === 'relay' && settings.enabled && doc && !doc.relayRequired) {
             const result = await configs.updateOne({ _id: contestKey }, { $set: { relayRequired: true } });
             if (!result.matchedCount) return defaultCaptureSettings();
@@ -185,7 +186,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         for (let attempt = 0; attempt < 6; attempt++) {
             const doc: CaptureConfigDoc | null = await configs.findOne({ _id: contestKey });
             const previous = savedSettings(doc);
-            if (relayTransport(doc?.relayRequired) === 'missing' && (input as Partial<CaptureSettings>)?.enabled === true)
+            if ((relayTransport(doc?.relayRequired) === 'missing' || (doc?.relayId && !relayAvailable(doc.relayId))) && (input as Partial<CaptureSettings>)?.enabled === true)
                 throw new CaptureError('本场必须经过视频中转，请先恢复中转配置', 503);
             const edited = input && typeof input === 'object' ? Object.keys(input) : [];
             checkRevision(Object.fromEntries(Object.entries(previous).filter(([key]) => edited.includes(key))), base);
@@ -193,13 +194,13 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const newRecording = (settings.recording.archive.enabled && !previous.recording.archive.enabled)
                 || (settings.recording.clips.enabled && !previous.recording.clips.enabled);
             if (newRecording || (settings.enabled && (settings.recording.archive.enabled || settings.recording.clips.enabled))) {
-                try { await assertRecordingRelay(); }
+                try { await assertRecordingRelay(doc?.relayId); }
                 catch (e) { throw new CaptureError((e as Error).message, 503); }
             }
             const fields = { settings, updatedAt: new Date(), updatedBy: uid,
                 ...(relayEnabled() && settings.enabled ? { relayRequired: true } : {}) };
             if (doc) {
-                const result = await configs.updateOne({ _id: contestKey, settings: doc.settings ?? null }, { $set: fields });
+                const result = await configs.updateOne({ _id: contestKey, settings: doc.settings ?? null, relayId: doc.relayId ?? null }, { $set: fields });
                 if (result.matchedCount) return { previous, settings };
             } else {
                 try {
@@ -380,6 +381,37 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         }
 
         @param('payload', Types.String)
+        async postRelay(_domainId: string, input: string) {
+            if (isDesk(this, this.tdoc)) throw new CaptureError('请使用比赛管理员账号切换节点', 403);
+            const { id, previous } = this.payload(input);
+            const key = helpers.key(this.tdoc);
+            const doc: CaptureConfigDoc | null = await configs.findOne({ _id: key });
+            const before = doc?.relayId || primaryRelay;
+            if (previous !== before) throw new CaptureError('节点已变更，请刷新后再试', 409);
+            if (!relayNodes().some(n => n.id === id && !n.disabled)) throw new CaptureError('请选择可用节点');
+            if (!(await relayStatus(id)).online) throw new CaptureError('节点离线，保留原线路', 503);
+            if (+this.tdoc.endAt <= Date.now()) throw new CaptureError('比赛已结束');
+            const fields = { relayRequired: true, relayId: id, updatedAt: new Date(), updatedBy: this.user._id };
+            if (doc) {
+                const update = await configs.updateOne({ _id: key, relayId: doc.relayId ?? null }, { $set: fields });
+                if (!update.matchedCount) throw new CaptureError('其他管理员已切换节点，请刷新', 409);
+            } else {
+                try { await configs.insertOne({ _id: key, settings: defaultCaptureSettings(), ...fields }); }
+                catch (error) {
+                    if ((error as { code?: number }).code !== 11000) throw error;
+                    throw new CaptureError('采集配置已更新，请刷新', 409);
+                }
+            }
+            if (before !== id) {
+                mediaCache.delete(key);
+                promptCache.clear();
+                relay.reroute(key, before);
+                await history.write(this.tdoc, this.user._id, '直播与录制', '切换中转节点', { relayId: before }, { relayId: id });
+            }
+            this.response.body = { relayId: id };
+        }
+
+        @param('payload', Types.String)
         async postSettings(_domainId: string, input: string) {
             const payload = this.payload(input);
             const settings = await saveSettings(this.tdoc, payload.settings, this.user._id, payload.versions, editReason(payload.reason, '采集与录制设置'));
@@ -396,7 +428,13 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const view = isDesk(this, this.tdoc) ? this.request.query?.view : undefined;
             const watch = view === 'watch' && isDesk(this, this.tdoc, 'watch');
             const config = loadSettings(contestKey, this.tdoc);
-            const status = async () => (await config).relayMissing ? { enabled: true, online: false, missing: true } : relayStatus();
+            const status = async () => {
+                const { relayId: selected = primaryRelay, relayMissing } = await config;
+                const info = relayMissing ? { enabled: true, online: false, missing: true } : await relayStatus(selected);
+                if (isDesk(this, this.tdoc)) return { ...info, nodeName: relayNodes().find(n => n.id === selected)?.name };
+                return { ...info, selected, ended: now >= +this.tdoc.endAt,
+                    nodes: relayNodes().filter(n => !n.disabled).map(({ id, name }) => ({ id, name })) };
+            };
             if (view === 'relay') {
                 this.response.body = { relay: await status() };
                 return;
@@ -481,7 +519,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             // The capture page shows the reason (the socket closes with it) and tries again later.
             if (settings.relayMissing) throw new CaptureError('本场必须经过视频中转，请联系管理员恢复配置', 503);
             if (settings.recording.archive.enabled || settings.recording.clips.enabled) {
-                try { await assertRecordingRelay(); }
+                try { await assertRecordingRelay(settings.relayId); }
                 catch (e) { throw new CaptureError((e as Error).message, 503); }
             }
             if (!settings.enabled) throw new CaptureError('本场比赛尚未启用画面采集，启用后会自动连接', 403);
@@ -499,12 +537,19 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             });
             if (!claimed.matchedCount) throw new CaptureError('采集设备已改绑，请刷新后重试', 403);
             this.endpoint = {
-                contestKey, connection,
+                contestKey, connection, relayId: settings.relayId,
+                sourceInfo: { title: tdoc.title, label: [...new Set([doc.seat, doc.name].filter(Boolean))].join(' · ') },
                 send: (message) => this.send(message),
                 close: (code, reason) => this.close(code, reason),
             };
             if (this.closed) { await this.cleanup(); return; }
             relay.attachDevice(doc._id, this.endpoint);
+            // A switch can race the asynchronous seat check and socket claim.
+            if ((settings.relayId ?? primaryRelay) !== ((await configs.findOne({ _id: contestKey }, { projection: { relayId: 1 } }))?.relayId ?? primaryRelay)) {
+                this.close(4012, '本场比赛已切换中转节点');
+                await this.cleanup();
+                return;
+            }
             relay.devicesChanged(contestKey);
             this.send({ type: 'config', name: doc.name, seat: doc.seat, ...captureProfile(settings),
                 viaRelay: relayEnabled(), stunPort, serverTime: Date.now(), beginAt: +tdoc.beginAt, endAt: +tdoc.endAt, deviceId: doc._id, teamUid: this.recordingTeam });

@@ -56,7 +56,7 @@ aside strong{font-weight:500}
 <body>
 <header><nav>
   <strong><svg aria-hidden="true" width="25" height="25" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="13" cy="13" r="2.2" fill="currentColor"/><path d="M8.4 8a7 7 0 0 0 0 10M17.6 8a7 7 0 0 1 0 10M5 5a11.4 11.4 0 0 0 0 16M21 5a11.4 11.4 0 0 1 0 16"/></svg>HCB Relay</strong>
-  {{if .}}<a href="{{.}}">前往 Hydro 管理</a>{{end}}
+  {{if .Panel}}<a href="./admin/login">管理本机</a>{{end}}
 </nav></header>
 <main>
   <section>
@@ -77,12 +77,11 @@ aside strong{font-weight:500}
     <section>
       <h2>管理中转服务</h2>
       <p>站点管理员可在 Hydro 查看推流、观看、磁盘空间和远端复制状态。</p>
-      {{if .}}<a class="primary" href="{{.}}">查看运行详情</a>{{else}}<p>登录 Hydro 后进入「系统管理」中的「HCB 视频中转」。</p>{{end}}
+      {{if .Hydro}}<a class="primary" href="{{.Hydro}}">查看运行详情</a>{{else}}<p>登录 Hydro 后进入「系统管理」中的「HCB 视频中转」。</p>{{end}}
     </section>
     <section>
       <h2>首次接入</h2>
-      <p><strong>同机部署</strong><br>安装脚本会自动接入。在 Hydro 中确认连接状态即可。</p>
-      <p><strong>分机部署</strong><br>在中转服务器生成一次性 Token，10 分钟内前往 Hydro 管理页完成配对。</p>
+      <p>安装后由系统管理员在 Hydro 输入一次性 Token。Token 在 10 分钟内有效，每台中转需单独配对。</p>
     </section>
   </aside>
 </main>

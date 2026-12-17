@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultCaptureSettings, normalizeCaptureSettings, readCaptureSettings, streamAllowed } from '../lib/live/capture';
-import { mediaLink, recordingTransfer, relayEnabled, relayStatus, relayTransport, sealRecording, uploadGrant, VideoBridge } from '../lib/live/video-relay';
+import { addNode, editNode } from '../lib/live/relay-pairing';
+import { deleteRelayFiles, onRelayChanged, relayId, relayNodes, setRelayConnection, mediaLink, recordingTransfer, relayEnabled, relayStatus, relayTransport, sealRecording, uploadGrant, VideoBridge } from '../lib/live/video-relay';
 
 afterEach(() => {
+    setRelayConnection();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -33,6 +35,33 @@ describe('视频中转凭证', () => {
         expect(() => recordingTransfer(identity, 100, 'text/html')).toThrow();
         vi.advanceTimersByTime(600000);
         expect(() => recordingTransfer(identity, 20, mime, t.ticket)).toThrow(/失效/);
+    });
+    it('多节点按比赛路由，改名不打断连接，切换后旧上传、回放与删除仍在原节点', async () => {
+        const a = { url: 'https://a.example', backend: 'https://internal-a.example', key: 'a'.repeat(64) };
+        const b = { url: 'https://b.example', backend: 'https://internal-b.example', key: 'b'.repeat(64) };
+        const id = relayId(b.url);
+        setRelayConnection(a);
+        const changes: string[][] = [];
+        const off = onRelayChanged(nodes => changes.push([...nodes]));
+        const registry = addNode(a, b);
+        setRelayConnection(registry);
+        setRelayConnection(editNode(registry, id, '二号机', false));
+        off();
+        expect(changes).toEqual([[id], []]);
+        expect(JSON.stringify(relayNodes())).not.toContain('internal');
+        const transfer = recordingTransfer(identity, 20, mime, undefined, id);
+        expect(uploadGrant(transfer).url).toBe(b.url + '/v1/upload');
+        expect(recordingTransfer(identity, 20, mime, transfer.ticket, 'default')).toEqual(transfer);
+        const mock = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ sha256: 'e'.repeat(64) }));
+        vi.stubGlobal('fetch', mock);
+        const path = await sealRecording(transfer);
+        expect(path).toBe('relay/' + id + '/' + transfer.id + '/' + 'e'.repeat(64));
+        expect(mediaLink({ path, mime, bytes: 20 })).toMatch(/^https:\/\/b\.example\//);
+        await deleteRelayFiles([path, 'relay/' + '1'.repeat(32)]);
+        expect(mock.mock.calls.map(([url]) => url)).toEqual([b.backend + '/v1/seal', b.backend + '/v1/delete', a.backend + '/v1/delete']);
+        expect(mock.mock.calls.map(([, init]) => (init.headers as any).Authorization)).toEqual([b, b, a].map(v => 'Bearer ' + v.key));
+        setRelayConnection(a);
+        expect(() => mediaLink({ path, mime, bytes: 20 })).toThrow();
     });
     it('仅通过内部地址确认落盘，播放凭证携带可用于恢复的散列', async () => {
         const hash = 'e'.repeat(64);
@@ -95,10 +124,14 @@ it('多人查看同一轨道只创建一个发布者，最后一人离开才释�
     const call = vi.fn(async (m: Record<string, unknown>) => ({ sdp: 'mock', missing: missing ? m.ids : [] }));
     const bridge = new VideoBridge(device, viewer, call);
     try {
-        for (const session of ['a', 'b']) bridge.handle('one', { type: 'offer', session, stream: 'screen', viewer: session });
+        for (const session of ['a', 'b']) bridge.handle('one', { type: 'offer', session, stream: 'screen', viewer: session },
+            'system/test', { title: '训练赛', label: 'A17' });
         await vi.waitFor(() => expect(viewer).toHaveBeenCalledTimes(2));
         expect(device).toHaveBeenCalledTimes(1);
         expect(call.mock.calls.filter(([m]) => m.op === 'publish')).toHaveLength(1);
+        expect(call).toHaveBeenCalledWith(expect.objectContaining({
+            op: 'publish', device: 'one', contest: 'system/test', title: '训练赛', label: 'A17', stream: 'screen',
+        }));
         bridge.handle('one', { type: 'stop', session: 'a' });
         expect(device).toHaveBeenCalledTimes(1);
         missing = true;

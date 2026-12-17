@@ -19,10 +19,45 @@ export function el(tag, attrs = {}, ...children) {
     return node;
 }
 
+let nextGroup = 0;
+// Only the fold state lives for this tab. Keep controls mounted so edits, focus and validation survive.
+export function foldable(section, title) {
+    const header = section.firstElementChild;
+    const children = [...section.children].slice(1);
+    if (!children.length || !header) return section;
+    const key = ['hcb:fold', location.pathname, location.hash, title].join('/');
+    for (const child of children) if (!child.id) child.id = 'hcb-group-' + ++nextGroup;
+    const toggle = el('button', { type: 'button', class: 'hcb-fold-toggle',
+        'aria-controls': children.map(c => c.id).join(' ') });
+    header.classList.add('hcb-fold-heading');
+    header.append(toggle);
+    function update(open, remember = true) {
+        const action = open ? '收起' : '展开';
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.setAttribute('aria-label', action + '「' + title + '」');
+        toggle.textContent = action;
+        for (const child of children) child.hidden = !open;
+        header.classList.toggle('is-folded', !open);
+        if (remember) {
+            try {
+                if (open) sessionStorage.removeItem(key);
+                else sessionStorage.setItem(key, '1');
+            } catch { /* restricted storage */ }
+        }
+    }
+    toggle.addEventListener('click', () => update(toggle.getAttribute('aria-expanded') !== 'true'));
+    section.addEventListener('invalid', () => update(true), true);
+    section.addEventListener('hcb:expand', () => update(true));
+    let closed = false;
+    try { closed = sessionStorage.getItem(key) === '1'; } catch { /* use open state */ }
+    update(!closed, false);
+    return section;
+}
+
 export function section(title, ...content) {
-    return el('section', { class: 'section visible' },
+    return foldable(el('section', { class: 'section visible' },
         el('div', { class: 'section__header' }, el('h2', { class: 'section__title', text: title })),
-        el('div', { class: 'section__body' }, ...content));
+        el('div', { class: 'section__body' }, ...content)), title);
 }
 
 async function parse(response) {

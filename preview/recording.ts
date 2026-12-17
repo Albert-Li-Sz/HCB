@@ -157,7 +157,7 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
             if (req.method === 'GET' && url === endpoint + '/data') {
                 const usage = new Map<string, any>();
                 for (const s of rows) { const k = s.kind + s.teamUid, g = usage.get(k) || { kind: s.kind, teamUid: s.teamUid, count: 0, bytes: 0 }; g.count++; g.bytes += s.bytes; usage.set(k, g); }
-                return json({ ...plan(), presets, clips: [...clips.values()].reverse(), segments: rows.map(({ file, ...r }) => ({ ...r, url: endpoint + '/media/' + r.id })), gaps, usage: [...usage.values()], freeBytes: null });
+                return json({ ...plan(), presets, canClean: true, clips: [...clips.values()].reverse(), segments: rows.map(({ file, ...r }) => ({ ...r, url: endpoint + '/media/' + r.id })), gaps, usage: [...usage.values()], freeBytes: null });
             }
             const body = await readBody(req), payload = JSON.parse(body.payload || '{}');
             if (url === endpoint && body.operation === 'estimate') return json(plan(normalizeRecording(payload.recording, config().recording, config())));

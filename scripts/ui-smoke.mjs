@@ -703,7 +703,12 @@ async function configuration(context, base) {
     await control.getByRole('radiogroup', { name: '赛制', exact: true }).getByRole('radio', { name: 'CCPC', exact: true }).click();
     await control.getByRole('button', { name: '改用', exact: true }).click();
     await control.getByRole('status').filter({ hasText: '已改用 CCPC 赛制' }).waitFor();
-    check(where, await control.getByLabel('同分规则').inputValue() === 'ccpc', 'the 赛制 did not change the ranking rule');
+    const rule = control.getByRole('combobox', { name: '同分规则', exact: true });
+    const fold = control.getByRole('button', { name: '收起「赛制与同分规则」', exact: true });
+    await fold.click();
+    check(where, !await rule.isVisible(), 'collapsed rule group is still visible');
+    await control.getByRole('button', { name: '展开「赛制与同分规则」', exact: true }).press('Enter');
+    check(where, await rule.isVisible() && await rule.inputValue() === 'ccpc', 'the rule was lost when the group was reopened');
     check(where, await control.getByLabel('封榜前隐藏题号').isChecked(), 'the CCPC board is off');
     await control.getByLabel('过题达到').fill('5');
     await control.getByLabel('过题达到').press('Tab');
@@ -1114,6 +1119,7 @@ async function runClientPages() {
         headless: true,
         args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen'],
     });
+    if (!mode || mode === 'relay-panel') await (await import('./check-relay-panel.mjs')).checkRelayPanel(browser);
     if (!mode || mode === 'cc') {
         await (await import('./check-cc.mjs')).verifyCC(browser, base);
         await (await import('./check-cc-capture.mjs')).verifyCCCapture(browser, base);

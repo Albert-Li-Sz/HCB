@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { Context, Handler, PRIV, requireSudo } from 'hydrooj';
 import { resolverCodeBase } from '../resolver-data';
 import pkg from '../../package.json';
-import { redeem, saveConnection, watchConnection } from './relay-pairing';
-import { relayStatus, setRelayConnection } from './video-relay';
+import { installRelaySessions } from './relay-session';
+import { addNode, changeRegistry, editNode, redeem, watchConnection } from './relay-pairing';
+import { primaryRelay, relayId, relayNodes, relayRequest, relayStatus } from './video-relay';
 
 function relayMetrics(status: Record<string, unknown>) {
     const size = (n: number) => {
@@ -29,34 +31,62 @@ function relayMetrics(status: Record<string, unknown>) {
 
 export function applyRelayAdmin(ctx: Context) {
     ctx.effect(() => watchConnection());
+    const sessions = installRelaySessions(ctx);
     class HcbRelayAdminHandler extends Handler {
         async prepare() {
             this.checkPriv(PRIV.PRIV_EDIT_SYSTEM);
             this.response.addHeader('Cache-Control', 'no-store');
         }
         @requireSudo
-        async get() { await this.renderStatus(); }
+        async get() {
+            const { authorize, state } = this.request.query || {};
+            if (!authorize) return this.renderStatus();
+            const target = relayNodes().find(node => relayId(node.url) === authorize && !node.disabled);
+            if (!target || typeof state !== 'string' || !/^[a-f0-9]{64}$/.test(state)) {
+                this.response.status = 400;
+                return this.renderStatus('无效的中转授权，请从已配对节点重新登录');
+            }
+            const grant = randomBytes(32).toString('hex');
+            try {
+                const { code } = await relayRequest('authorize', { state, grant }, 5000, target.id);
+                if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) throw Error();
+                await sessions.issue(grant, target.id, this.user._id, this.domain._id);
+                this.response.addHeader('Referrer-Policy', 'no-referrer');
+                this.response.redirect = target.url + '/admin/callback?code=' + code;
+            } catch {
+                this.response.status = 409;
+                await this.renderStatus('节点未响应或登录已过期，请从节点管理页重新登录');
+            }
+        }
         async renderStatus(error = '') {
+            const nodes = relayNodes();
             const status = await relayStatus();
+            const list = await Promise.all(nodes.map(async node => ({
+                ...node, primary: node.id === primaryRelay,
+                online: node.id === primaryRelay ? status.online : (await relayStatus(node.id)).online,
+            })));
             this.response.template = 'xcpcio_manage_relay.html';
             this.response.body = {
                 codeBase: resolverCodeBase(pkg.version), enabled: status.enabled, online: !!status.online, error,
-                metrics: status.online ? relayMetrics(status) : null,
+                nodes: list, metrics: status.online ? relayMetrics(status) : null,
             };
         }
         @requireSudo
         async post() {
             const token = String(this.request.body.token || '').trim();
-            let next;
+            const name = String(this.request.body.name || '').trim().slice(0, 80);
             try {
-                next = await redeem(token, 'https://' + this.request.host);
+                if (this.request.body.intent === 'rename') {
+                    changeRegistry(current => editNode(current, String(this.request.body.id), name, false));
+                } else {
+                    const next = await redeem(token, 'https://' + this.request.host);
+                    changeRegistry(current => addNode(current, { ...next, name }));
+                }
             } catch (err) {
                 this.response.status = 400;
                 await this.renderStatus((err as Error).message);
                 return;
             }
-            saveConnection(next);
-            setRelayConnection(next);
             this.response.redirect = this.url('manage_hcb_relay');
         }
     }

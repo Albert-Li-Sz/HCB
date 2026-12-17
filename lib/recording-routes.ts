@@ -2,7 +2,7 @@ import { SubmitError } from './submit';
 import { currentMachine } from './venue-routes';
 import { isDesk } from './workstations';
 import { createHash } from 'node:crypto';
-import { Context, ContestModel, Handler, ObjectId, param, RecordModel, Tdoc, Types } from 'hydrooj';
+import { Context, ContestModel, Handler, ObjectId, param, PRIV, RecordModel, Tdoc, Types } from 'hydrooj';
 import { recordingTransfer, relayEnabled, uploadGrant } from './live/video-relay';
 import { captureSecretMatches, deviceRecording, isCaptureOnline, type CaptureDevice, type CaptureSettings } from './live/capture';
 import type { CaptureHelpers } from './live/capture-routes';
@@ -190,7 +190,7 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             if (!['begin', 'commit'].includes(a.relayStage)) throw new RecordingError('请刷新采集页，改由视频中转保存录像', 409);
             const transfer = recordingTransfer(
                 [contestKey, device._id, teamUid, kind, s, startAt, endAt, clip?.rid || '', extra.testId || '', extra.sourceKind || ''],
-                Number(a.bytes), String(a.mime), a.relayStage === 'commit' ? a.ticket ?? '' : undefined,
+                Number(a.bytes), String(a.mime), a.relayStage === 'commit' ? a.ticket ?? '' : undefined, settings.relayId,
             );
             if (a.relayStage === 'begin') { this.response.body = uploadGrant(transfer); return; }
             const { bytes, mime } = transfer;
@@ -306,7 +306,7 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         async get() {
             const key = hooks.key(this.tdoc), base = hooks.contestBase(this.tdoc);
             const capture = await hooks.loadSettings(key);
-            const [p, freeBytes] = await Promise.all([plan(this.tdoc, capture), store.freeBytes()]);
+            const [p, freeBytes] = await Promise.all([plan(this.tdoc, capture), store.freeBytes(capture.relayId)]);
             if (this.args.view === 'settings') { this.response.body = { ...p, freeBytes, presets }; return; }
             const [used, clipTeams, gapTeams, disconnectedRows] = await Promise.all([
                 usage(key), store.clips.distinct('teamUid', { contestKey: key }), store.gaps.distinct('teamUid', { contestKey: key }),
@@ -343,7 +343,7 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
                 const candidates = runs.get(g.teamUid + '/' + g.stream) || [];
                 return missingIntervals(g.from, g.to, candidates).map((r) => ({ ...g, ...r }));
             });
-            this.response.body = { ...p, presets, teamPage, teamLimit, teamPages, teamUids, clips, gaps: uncovered, freeBytes, usage: used, segments: segments.map((s: Segment) => ({ ...exclude(s, '_id'), id: s._id, url: isDesk(this, this.tdoc, 'replay') ? `${base}/live/capture/recordings/media/${s._id}` : undefined })) };
+            this.response.body = { ...p, canClean: !isDesk(this, this.tdoc) && this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) && Date.now() >= +this.tdoc.endAt, presets, teamPage, teamLimit, teamPages, teamUids, clips, gaps: uncovered, freeBytes, usage: used, segments: segments.map((s: Segment) => ({ ...exclude(s, '_id'), id: s._id, url: isDesk(this, this.tdoc, 'replay') ? `${base}/live/capture/recordings/media/${s._id}` : undefined })) };
         }
     }
     class Media extends Admin {
@@ -382,8 +382,13 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const capture = await hooks.loadSettings(hooks.key(this.tdoc));
             this.response.body = await plan(this.tdoc, capture, this.input().recording);
         }
-        async postPreviewDelete() { this.response.body = (await selection(hooks.key(this.tdoc), this.input())).result; }
+        checkCleanup() {
+            if (isDesk(this, this.tdoc) || !this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM)) throw new RecordingError('仅系统管理员可清理录像', 403);
+            if (!(+this.tdoc.endAt <= Date.now())) throw new RecordingError('比赛结束后才能清理录像', 409);
+        }
+        async postPreviewDelete() { this.checkCleanup(); this.response.body = (await selection(hooks.key(this.tdoc), this.input())).result; }
         async postDelete() {
+            this.checkCleanup();
             const key = hooks.key(this.tdoc), data = this.input();
             if (data.all && data.title !== this.tdoc.title) throw new RecordingError('比赛名称不匹配');
             const { result, segments, products } = await selection(key, data);

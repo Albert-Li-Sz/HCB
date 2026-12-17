@@ -30,12 +30,12 @@ $('manage-root').replaceChildren(
         text: '当前地址不是 HTTPS，选手机无法采集。请用 HTTPS 打开比赛后再分发链接。' })],
     mediaSection('采集开关', [switchBox]),
     mediaSection('设备列表', [
+        el('div', { class: 'manage-toolbar' },
+            el('button', { class: 'button primary', type: 'button', text: '按座位添加', onclick: () => createFromSeats() }),
+            el('button', { class: 'button', type: 'button', text: '添加', onclick: () => deviceDialog(null) }),
+            el('span', { class: 'manage-spacer' }), exportButton, deleteButton),
         el('div', { class: 'manage-toolbar' }, filters, seat, zones), status,
         el('div', { class: 'manage-scroll' }, table),
-    ], [
-        el('button', { class: 'button primary', type: 'button', text: '按座位添加', onclick: () => createFromSeats() }),
-        el('button', { class: 'button', type: 'button', text: '添加', onclick: () => deviceDialog(null) }),
-        exportButton, deleteButton,
     ]),
     mediaSection('实时监考', [el('p', { text: '请在已授权的 HCB Desktop 中使用摄像头、屏幕监看和自动轮巡。' }),
     ]),
@@ -112,8 +112,26 @@ function renderSwitch() {
     const details = [['采集状态', enabled ? '已启用 ' : '未启用 ', toggle],
         ['使用范围', state.settings.monitorOnly ? '仅监考 · 禁止录像和公开画面' : state.settings.allowBroadcast === false ? '禁止公开画面' : '按本场直播与录像授权'],
         ['视频链路', !link?.enabled ? 'WebRTC 直连 · 录制需接入 HCB Relay' : link.missing ? tag('缺少中转配置 · 本场禁止直连', 'bad') : link.online ? '视频中转在线' : tag('中转离线 · 等待重连', 'bad')]];
+    if (link?.nodes?.length) {
+        const current = link.nodes.find(n => n.id === link.selected);
+        const change = el('button', { type: 'button', class: 'button', text: '切换节点' });
+        change.addEventListener('click', () => {
+            const select = el('select', { class: 'select', 'aria-label': '目标节点' });
+            for (const node of link.nodes) if (node.id !== link.selected) select.add(new Option(node.name, node.id));
+            openDialog({
+                title: '选择本场比赛的中转节点', confirm: '切换节点',
+                body: [select, el('p', { text: '仅本场采集和观看会短暂重连。已录制的视频保留在原节点。目标离线时保留当前线路。' })],
+                submit: async () => {
+                    await post('relay', { previous: link.selected, id: select.value });
+                    await load();
+                    notify(status, '已切换本场比赛的中转节点');
+                },
+            });
+        });
+        details.push(['本场节点', (current?.name || '原节点不可用') + ' ', !link.ended && link.nodes.some(n => n.id !== link.selected) ? change : '']);
+    }
     if (link?.online) {
-        details.push(['中转节点', `上行 ${link.publishers} 路 · 观看 ${link.viewers} 路 · 可用 ${(Math.max(0, link.free - link.reserve) / 2 ** 30).toFixed(1)} GiB`]);
+        details.push(['节点负载', `上行 ${link.publishers} 路 · 观看 ${link.viewers} 路 · 可用 ${(Math.max(0, link.free - link.reserve) / 2 ** 30).toFixed(1)} GiB`]);
         details.push(['录像备份', link.remote ? `已校验 ${link.replicated} 份 · 待处理 ${link.pending} 份 · 失败待重试 ${link.failed} 份` : '中转本地保存']);
     }
     switchBox.replaceChildren(detailTable(details, '采集开关'));
@@ -234,9 +252,13 @@ function renderTable() {
     renderActions();
 }
 
+let requestNumber = 0, loading = false;
 async function load() {
+    const current = ++requestNumber;
+    loading = true;
     try {
         const data = await get();
+        if (current !== requestNumber) return;
         state.allowRecordings = data.allowRecordings !== false;
         for (const k of ['recordings', 'tests', 'settings']) {
             const item = $('record-tab-' + k);
@@ -252,7 +274,12 @@ async function load() {
         renderSwitch();
         if (fresh) renderSettings();
         renderTable();
-    } catch (error) { notify(status, error.message, true); state.loadFailed = true; }
+    } catch (error) {
+        if (current !== requestNumber) return;
+        notify(status, error.message, true);
+        status.dispatchEvent(new Event('hcb:expand', { bubbles: true }));
+        state.loadFailed = true;
+    } finally { if (current === requestNumber) loading = false; }
 }
 
 async function copyLink(device) {
@@ -329,7 +356,11 @@ function removeSelected() {
     });
 }
 
-const refresh = () => { if (!document.hidden && !document.querySelector('dialog[open]')) load(); };
+const refresh = () => {
+    if (loading || document.hidden || document.querySelector('dialog[open]') ||
+        table.contains(document.activeElement) || switchBox.contains(document.activeElement)) return;
+    load();
+};
 // A tab coming back reloads at once instead of waiting for the next poll.
 document.addEventListener('visibilitychange', refresh);
 installRecordingTabs(state, load);

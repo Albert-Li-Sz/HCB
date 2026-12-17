@@ -4,6 +4,12 @@
 !go.sum
 !main.go
 !web.go
+!admin.go
+!metrics.go
+!destination.go
+!admin.html
+!admin.css
+!admin.js
 !status.html
 !relay-status.js
 !pair.go

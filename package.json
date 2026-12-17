@@ -1,6 +1,6 @@
 {
   "name": "hydro-scoreboard-xcpcio-plus",
-  "version": "2.5.0-rc.4",
+  "version": "2.5.0",
   "resolverAssetSuffix": "-r2",
   "description": "Hydro XCPCIO 榜单增强、赛后滚榜、场馆大屏、ICPC Live 直播与 CCS Contest API 2026-01",
   "repository": {
@@ -43,6 +43,13 @@
     "submit-client/go.mod",
     "video-relay/main.go",
     "video-relay/web.go",
+    "video-relay/admin.go",
+    "video-relay/admin_test.go",
+    "video-relay/destination.go",
+    "video-relay/metrics.go",
+    "video-relay/admin.html",
+    "video-relay/admin.css",
+    "video-relay/admin.js",
     "video-relay/web_test.go",
     "video-relay/status.html",
     "video-relay/relay-status.js",

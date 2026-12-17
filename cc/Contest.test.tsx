@@ -14,9 +14,9 @@ test('every CC launch asks the native verifier and never treats a failed check a
     expect(JSON.parse(arg).address).toBe(address)
     attempts++
     if (attempts === 1) return JSON.stringify({ error: 'offline' })
-    return JSON.stringify({ current: true, channel: 'preview', latest: '0.6.0-rc.4', source: 'contest' })
+    return JSON.stringify({ current: true, channel: 'stable', latest: '0.6.0', source: 'contest' })
   })
-  u.setInstalledVersion('0.6.0-rc.4')
+  u.setInstalledVersion('0.6.0')
   const blocked = await u.run('startup', undefined, address)
   expect(!!blocked.error).toBe(true)
   const retry = await u.run('check', undefined, address)

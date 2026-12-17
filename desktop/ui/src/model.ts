@@ -203,9 +203,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.6.0-rc.4'
+      return shellInfo().version || '0.6.0'
     } catch {
-      return '0.6.0-rc.4'
+      return '0.6.0'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))

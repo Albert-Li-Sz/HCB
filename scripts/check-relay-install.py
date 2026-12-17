@@ -126,11 +126,13 @@ def smoke(tmp):
         same = cmd + options + ["--hydro", url, "--mode", "same", "--profile", str(tmp)]
         subprocess.run(same, env=env, check=True)
         connection = tmp / "hcb-relay.json"
-        config = json.loads(connection.read_text())
-        assert config["key"] == secret and config["url"] == url + "/relay"
-        assert connection.stat().st_mode & 0o777 == 0o600
+        assert not connection.exists()
+        pairing = directory / "pairing.token"
+        assert pairing.read_text().startswith("hcb1.")
+        assert pairing.stat().st_mode & 0o777 == 0o600
+        assert "HCB_RELAY_KEY=" + secret in (directory / ".env").read_text()
         assert (directory / ".env").stat().st_mode & 0o777 == 0o600
-        print("Caddy, Compose, TLS, single-use pairing, same-host registration and key persistence passed.")
+        print("Caddy, Compose, TLS, single-use pairing, same-host token and key persistence passed.")
     finally:
         server.shutdown()
         server.server_close()

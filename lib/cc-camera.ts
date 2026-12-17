@@ -91,7 +91,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         // Keep old clients compatible. New clients bind consent to the exact notice displayed.
         const consent = signature(rules);
         if (policyId !== undefined && policyId !== consent) return deny('共享要求已更新，请刷新后重新确认');
-        if (rules.recording) await assertRecordingRelay();
+        if (rules.recording) await assertRecordingRelay(settings.relayId);
         const ticket = desktopSecret(), expires = new Date(Math.min(Date.now() + 120000, +t.endAt));
         const _id = grant + '/' + slot;
         const old = await cameras.findOneAndReplace({ _id }, {

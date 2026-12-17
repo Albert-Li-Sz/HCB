@@ -43,7 +43,7 @@ vi.mock('hydrooj', async () => {
         Types: {},
         SystemModel: { get: () => 'https://oj.example.org' },
         ValidationError: class extends Error {},
-        PRIV: {},
+        PRIV: { PRIV_EDIT_SYSTEM: 32 },
         PERM: {},
         ContestModel: {
             get: async () => ({ title: 'sample' }),
@@ -51,7 +51,7 @@ vi.mock('hydrooj', async () => {
         },
         DocumentModel: { TYPE_CONTEST: 30 },
         RecordModel: {},
-        UserModel: { getList: async () => ({ 1: { _id: 1, uname: 'a' }, 2: { _id: 2, uname: 'b' } }) },
+        UserModel: { getById: async () => ({ hasPriv: (priv: number) => priv === 32 }), getList: async () => ({ 1: { _id: 1, uname: 'a' }, 2: { _id: 2, uname: 'b' } }) },
     };
 });
 const hostRequire = createRequire(import.meta.url);
@@ -497,7 +497,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         expect((await video(earlier.submission_id))?.firstSolve).toBe(true);
         expect((await video(later.submission_id))?.firstSolve).toBe(false);
     });
-    it.skipIf(!process.env.HCB_RELAY_TEST_BIN)('pins a relay, rechecks grants, stores each segment once, and cannot fall back after config loss', async () => {
+    it.skipIf(!process.env.HCB_RELAY_TEST_BIN)('switches a live contest between two relays, pins existing recordings and never falls back to direct', async () => {
         const { ctx, routes } = context();
         ctx.effect = vi.fn();
         const root = await mkdtemp(join(tmpdir(), 'hcb-relay-mongo-'));
@@ -516,9 +516,14 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         vi.stubEnv('HCB_RELAY_KEY', '');
         vi.stubEnv('HCB_RELAY_URL', '');
         vi.stubEnv('HCB_RELAY_REQUIRED', '');
-        let service;
+        const { configuredRegistry, setRelayConnection, relayId } = await import('../lib/live/video-relay');
+        let service, spare;
         try {
             service = await testRelay(process.env.HCB_RELAY_TEST_BIN, 'http://localhost:9999', root, freePort);
+            const primary = configuredRegistry()!;
+            spare = await testRelay(process.env.HCB_RELAY_TEST_BIN, 'http://localhost:9999', join(root, 'spare'), freePort);
+            const node = relayId(spare.url);
+            setRelayConnection({ ...primary, nodes: { [node]: configuredRegistry()! } });
             const config = db.collection('xcpcio.live.capture.config');
             const settings = defaultCaptureSettings();
             settings.enabled = settings.recording.archive.enabled = true;
@@ -537,6 +542,14 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             const { ticket, url } = h.response.body;
             const response = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + ticket }, body: blob });
             expect(response.status).toBe(200);
+            expect(new URL(url).origin).toBe(service.url);
+            // A switch can arrive between the direct upload and Hydro's commit.
+            const admin = new routes.contest_xcpcio_live_capture();
+            admin.tdoc = { ...tdoc, endAt: new Date(Date.now() + 60000) };
+            const switchToSpare = () => admin.postRelay('demo', JSON.stringify({ previous: 'default', id: node }));
+            await switchToSpare();
+            await expect(switchToSpare()).rejects.toMatchObject({ status: 409 });
+            expect(await config.findOne({ _id: key })).toMatchObject({ relayId: node });
             Object.assign(h.args, { relayStage: 'commit', ticket });
             await config.updateOne({ _id: key }, { $set: { 'settings.monitorOnly': true } });
             await expect(upload()).rejects.toMatchObject({ status: 403 });
@@ -560,15 +573,56 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             const frames=[];
             for await(const bytes of play.response.body) frames.push(bytes);
             expect(Buffer.concat(frames).toString()).toBe('ftyp');
-            await new RecordingStore(ctx).removeSegments({ contestKey: key });
+
+            Object.assign(h.args, { startMs: 8000, endMs: 15000, relayStage: 'begin' });
+            await upload();
+            const next = h.response.body;
+            expect(new URL(next.url).origin).toBe(spare.url);
+            const second = await fetch(next.url, { method: 'POST', headers: { Authorization: 'Bearer ' + next.ticket }, body: blob });
+            expect(second.status).toBe(200);
+            Object.assign(h.args, { relayStage: 'commit', ticket: next.ticket });
+            await upload();
+            const store = new RecordingStore(ctx);
+            const { installRelaySessions, nodePath } = await import('../lib/live/relay-session');
+            expect(await segments.countDocuments({ path: nodePath(node) })).toBe(1);
+            expect(await segments.countDocuments({ path: nodePath('default') })).toBe(1);
+            // The panel's cleanup must consume one current preview, scoped to the logged-in node.
+            const sessions = installRelaySessions(ctx);
+            const grant = 'e'.repeat(64);
+            await sessions.issue(grant, node, 99, 'demo');
+            const call = async (action: string, confirmation?: string) => {
+                const handler = new routes.hcb_relay_session();
+                handler.request = { headers: { 'x-hcb-relay-grant': grant }, body: { action, key, confirmation } };
+                handler.response.addHeader = vi.fn();
+                await handler.post();
+                return handler.response;
+            };
+            const { ContestModel } = await import('hydrooj');
+            const match = vi.spyOn(ContestModel, 'get').mockResolvedValue(tdoc);
+            try {
+                const preview = await call('preview');
+                expect(preview.body).toMatchObject({ count: 1, bytes: blob.length, ended: true });
+                await db.collection('hcb.relay.sessions').updateOne({ node }, { $set: { 'preview.until': 0 } });
+                expect((await call('cleanup', preview.body.confirmation)).status).toBe(409);
+                expect(await segments.countDocuments({})).toBe(2);
+                const current = (await call('preview')).body.confirmation;
+                expect((await call('cleanup', current)).body).toMatchObject({ deleted: 1, failed: 0, changed: false });
+                expect((await call('cleanup', current)).status).toBe(409);
+                await call('logout');
+                expect((await call('verify')).status).toBe(403);
+            } finally { match.mockRestore(); }
+            expect(await segments.countDocuments({})).toBe(1);
+            await store.removeSegments({ contestKey: key });
             await expect(play.get('demo',doc._id)).rejects.toMatchObject({status:404});
             expect(ctx.storage.del).not.toHaveBeenCalled();
             delete process.env.HCB_RELAY_URL;
             delete process.env.HCB_RELAY_KEY;
+            setRelayConnection();
             await expect(upload()).rejects.toMatchObject({ status: 403 });
             await expect(app.settings.save(tdoc, { enabled: true }, 1)).rejects.toMatchObject({ status: 503 });
         } finally {
-            await service?.stop();
+            setRelayConnection();
+            await Promise.all([service?.stop(), spare?.stop()]);
             vi.unstubAllEnvs();
             await rm(root, { recursive: true, force: true });
         }
@@ -582,9 +636,18 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         const initial = { _id: 's1', contestKey: key, kind: 'archive', path: 'old', bytes: 100 };
         await segments.insertOne(initial);
         h.args = { payload: JSON.stringify({ kind: 'archive' }) };
+        h.user.hasPriv = () => false;
+        await expect(h.postPreviewDelete()).rejects.toMatchObject({ status: 403 });
+        h.user.hasPriv = (priv: number) => priv === 32;
+        h.tdoc = { ...tdoc, endAt: new Date(Date.now() + 60000) };
+        await expect(h.postPreviewDelete()).rejects.toMatchObject({ status: 409 });
+        h.tdoc = tdoc;
         await h.postPreviewDelete();
         const confirmation = h.response.body.confirmation;
         h.args.payload = JSON.stringify({ kind: 'archive', confirmation });
+        h.user.hasPriv = () => false;
+        await expect(h.postDelete()).rejects.toMatchObject({ status: 403 });
+        h.user.hasPriv = (priv: number) => priv === 32;
         const original = RecordingStore.prototype.removeSegments;
         const hook = vi.spyOn(RecordingStore.prototype, 'removeSegments').mockImplementationOnce(async function (
             this: RecordingStore,

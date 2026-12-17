@@ -22,6 +22,7 @@ import (
 )
 
 type server struct {
+	panel panel
 	*router
 	*storage
 	key    []byte
@@ -70,7 +71,15 @@ func bad(w http.ResponseWriter, status int, msg string) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(r.URL.Path, "/admin/") {
+		s.servePanel(w, r)
+		return
+	}
 	if (r.URL.Path == "/" || r.URL.Path == "/relay-status.js") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if s.panel.base != "" && !s.panel.enabled.Load() {
+			http.NotFound(w, r)
+			return
+		}
 		s.statusWeb(w, r)
 		return
 	}
@@ -126,6 +135,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
 	switch r.URL.Path {
+	case "/v1/authorize":
+		s.panel.authorize(w, decoder)
 	case "/v1/control":
 		var c command
 		if decoder.Decode(&c) != nil || len(c.SDP) > 65536 {
@@ -179,14 +190,18 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(w, 200, true)
 	case "/v1/status":
-		pub, sub := s.count()
+		if s.activate() != nil {
+			bad(w, 503, "pairing unavailable")
+			return
+		}
+		pub, sub, rx, tx := s.totals()
 		free, err := s.free()
 		if err != nil {
 			bad(w, 503, "disk")
 			return
 		}
-		respond(w, 200, map[string]any{"publishers": pub, "viewers": sub, "ingress": s.rx.Load(), "forwarded": s.tx.Load(),
-			"free": free, "reserve": s.reserve, "pending": s.pending.Load(), "failed": s.failed.Load(), "uploaded": s.written.Load(), "replicated": s.copied.Load(), "remote": s.remote != "", "restored": s.restored.Load()})
+		respond(w, 200, map[string]any{"publishers": pub, "viewers": sub, "ingress": rx, "forwarded": tx,
+			"free": free, "reserve": s.reserve, "pending": s.pending.Load(), "failed": s.failed.Load(), "uploaded": s.written.Load(), "replicated": s.copied.Load(), "remote": s.target() != "", "restored": s.restored.Load()})
 	case "/v1/probe":
 		data, err := s.probe()
 		if err != nil {
@@ -232,6 +247,9 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	s := &server{router: rt, storage: store, key: []byte(key), origin: origin}
+	if err := s.initPanel(value("URL", "")); err != nil {
+		return err
+	}
 	srv := &http.Server{Addr: value("ADDR", "127.0.0.1:8189"), Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 6 * time.Minute, WriteTimeout: 7 * time.Minute, IdleTimeout: 65 * time.Second, MaxHeaderBytes: 16384}
 	go store.worker(ctx)
 	stopped := make(chan struct{})

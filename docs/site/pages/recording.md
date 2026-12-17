@@ -16,7 +16,9 @@
 
 ## 设置异地副本
 
-Relay 先写入本地并保留副本，再异步复制到一个 rclone 目标。将独立配置放在安装目录的 `config/rclone.conf`，允许容器用户 UID 10001 读取。在 `.env` 中设置与配置名称一致的 `HCB_RELAY_REMOTE`。
+Relay 先写入本地并保留副本，再异步复制到一个 rclone 目标。V0.6.0 支持在单台节点的 **存储设置** 填写位置和凭据，点 **测试读取** 后再 **验证并保存**。已绑定的目标只能更新凭据。请给每个节点单独的目录。
+
+已有环境变量配置的节点继续用文件维护。将独立配置放在安装目录的 `config/rclone.conf`，允许容器用户 UID 10001 读取。在 `.env` 中设置与配置名称一致的 `HCB_RELAY_REMOTE`。
 
 | 存储 | 示例值 |
 | --- | --- |
@@ -24,7 +26,11 @@ Relay 先写入本地并保留副本，再异步复制到一个 rclone 目标。
 | FTP 或 FTPS | `ftpcontest:archive/season` |
 | SMB | `smbcontest:share/season` |
 
-在安装目录运行 `docker compose up -d`。检查复制队列、失败次数和远端读回校验。不要在有待复制任务时直接切换目标。详见[存储与恢复指南](https://github.com/Albert-Li-Sz/HCB/blob/v0.5.0/docs/relay.md#选择远端存储)。
+在安装目录运行 `docker compose up -d`。检查复制队列、失败次数和远端读回校验。不要在有待复制任务时直接切换目标。详见[存储与恢复指南](https://github.com/Albert-Li-Sz/HCB/blob/v0.6.0/docs/relay.md#选择远端存储)。
+
+## 清理已结束比赛的录像
+
+系统管理员进入对应节点的 **录像管理**，先 **预览清理**，核对比赛、分片数和用量。两分钟内确认后，本地分片会被删除，远端副本由后台排队删除。请检查失败重试情况。若赛中换过节点，分别核对每台。清理无法撤销。
 
 ## 合成 Reaction
 

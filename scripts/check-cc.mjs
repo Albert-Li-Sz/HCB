@@ -559,6 +559,14 @@ export async function verifyCC(browser, base) {
         assert.equal(await original.evaluate(el => el.isConnected), true);
         await value('int draft;');
         await sidebar.locator('[name=lang]').selectOption('py');
+        assert.equal(await page.getByRole('button', { name: '上一题', exact: true }).isDisabled(), true);
+        await click('下一题');
+        await sidebar.locator('textarea[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
+        assert.equal(await page.getByRole('button', { name: '下一题', exact: true }).isDisabled(), true);
+        assert.equal(await page.getByRole('button', { name: 'B', exact: true }).getAttribute('aria-pressed'), 'true');
+        await click('上一题');
+        await sidebar.locator('textarea[aria-label*="A 题在线编程"]').waitFor({ state: 'attached' });
+        await value('int draft;');
         await click('B');
         await sidebar.locator('textarea[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
         await sidebar.locator('[data-global-hotkey="alt+p"]').click();

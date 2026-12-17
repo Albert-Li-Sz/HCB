@@ -82,7 +82,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const control = (p, mode, revision = 0, auth = browser, status = 200) => request(p + '/control', auth,
         { operation: 'participation', payload: JSON.stringify({ mode, editor: 'both', revision }) }, status);
     async function pair(p, user) {
-        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0-rc.4', protocol: 2, build: '6.000000000abc' });
+        const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0', protocol: 2, build: '7.000000000abc' });
         assert.equal(protocol, 2);
         const auth = { 'X-HCB-CC': proof };
         assert.equal((await request(p + '/cc/status', auth, {})).stage, 'pending');
@@ -98,10 +98,10 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await control(path, 'cc', 0, first, 403);
     await control(path, 'cc');
     await request(path + '/cc/connect', {}, { client: '0.2.0' }, 403);
-    await request(path + '/cc/connect', {}, { client: '0.6.0-rc.4', protocol: 1, build: '6.000000000abc' }, 403);
-    await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '6.000000000abc' }, 403);
-    for (const client of ['0.5.0', '0.6.0-rc.1', '0.6.0-rc.2', '0.6.0-rc.3', '1.0.0-rc.2']) {
-        const compatible = await request(path + '/cc/connect', {}, { client, protocol: 2, build: '6.000000000abc', manual: true });
+    await request(path + '/cc/connect', {}, { client: '0.6.0', protocol: 1, build: '7.000000000abc' }, 403);
+    await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '7.000000000abc' }, 403);
+    for (const client of ['0.5.0', '0.6.0-rc.1', '0.6.0-rc.2', '0.6.0-rc.3', '0.6.0-rc.4', '1.0.0-rc.2']) {
+        const compatible = await request(path + '/cc/connect', {}, { client, protocol: 2, build: '7.000000000abc', manual: true });
         assert.equal(compatible.protocol, 2);
         await request(path + '/cc/exit', { 'X-HCB-CC': compatible.proof }, {});
     }
@@ -342,8 +342,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const reviewPath = future + '/presence/data';
     const report = (await request(reviewPath, staff)).reports.find(r => r.uid===801);
     assert.equal(report.check.replies, 3);
-    assert.equal(report.client, '0.6.0-rc.4');
-    assert.equal(report.build, '6.000000000abc');
+    assert.equal(report.client, '0.6.0');
+    assert.equal(report.build, '7.000000000abc');
     await probe('urgent', {}, 403);
     assert.match(report.status, /自测评测 · 通过/);
     assert.equal(report._id, undefined);

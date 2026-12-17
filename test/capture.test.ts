@@ -145,6 +145,19 @@ function endpoint(contestKey = 'system/1') {
 }
 
 describe('画面采集的连接转交', () => {
+    it('切换仅重连本场原节点，不关闭新连接、其他比赛或采集授权', () => {
+        const [a, b] = cluster();
+        const previous = endpoint(), next = endpoint(), viewer = endpoint(), other = endpoint('system/2');
+        a.attachDevice('one', { ...previous, connection: 'a/1' });
+        b.attachDevice('two', { ...next, connection: 'b/1', relayId: 'other' });
+        b.attachDevice('three', { ...other, connection: 'b/2' });
+        b.attachViewer({ ...viewer, kind: 'staff', token: '', allow: async () => true });
+        a.reroute('system/1', 'default');
+        expect(previous.closed[0]?.[0]).toBe(4012);
+        expect(viewer.closed[0]?.[0]).toBe(4012);
+        expect(other.closed).toEqual([]);
+        expect(next.closed).toEqual([]);
+    });
     it('观看端与设备在不同进程时，经总线转交 offer、answer 和 ICE，观看端只看到自己的会话名', async () => {
         const [a, b] = cluster();
         const device = endpoint();

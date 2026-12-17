@@ -556,6 +556,14 @@ function Fleet(props: Props) {
   function save() {
     const item = editing()
     if (!item) return
+    const original = hosts().find(h => h.id === item.id)
+    if (original && original.prefixes.join(', ') === item.prefixes) {
+      if (item.name.trim() === original.name) return editing.set(null)
+      void change(item, 'configure', { name: item.name.trim(), prefixes: item.prefixes }, '已更新工作站名称').then(ok => {
+        if (ok) editing.set(null)
+      })
+      return
+    }
     d.question(
       '保存主机设置',
       item.name + ' · ' + (item.prefixes.trim() || '仅接收未划分的座位') + '。已领取的任务不变。',

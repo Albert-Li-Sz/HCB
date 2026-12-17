@@ -18,6 +18,7 @@ export function Ranking(props: Props) {
     void d.refresh()
   }
   function save(format: string, name: string) {
+    if (format === 'standings' || format === 'awards') return void d.exportFile(format, mode())
     d.question(
       '导出' + name,
       (format === 'cdp' ? 'CDP 包可能含封榜后的真实判定。' : format === 'code' ? '包含选手源代码。' : '') +
@@ -89,6 +90,7 @@ export function Ranking(props: Props) {
         </Table>
       </If>
       <If when={s.area() === 'exports'}>
+        <Note text="保存到下载目录的 HCB 文件夹。导出前请核对成绩版本和所选榜单。" />
         <Panel>
           <Each
             of={[
@@ -178,11 +180,9 @@ export function Rolling(props: Props) {
       freezeMode: freeze ? 'custom' : 'contest',
       freezeAtSeconds: freeze ? config().durationSeconds - Number(minutes()) * 60 : null,
     })
-    d.question(
-      rehearsal() ? '创建彩排' : '创建正式滚榜',
-      '按所选成绩版本、分榜和封榜点生成固定会话。观众屏需要单独绑定。',
-      () => void d.perform(() => d.launch(text), '滚榜会话已创建'),
-    )
+    const launch = () => void d.perform(() => d.launch(text), rehearsal() ? '彩排已就绪' : '滚榜会话已创建')
+    if (rehearsal()) launch()
+    else d.question('创建正式滚榜', '按所选成绩版本、分榜和封榜点生成固定会话。观众屏需要单独绑定。', launch)
   }
   return (
     <View style={{ gap: 15 }}>

@@ -27,16 +27,13 @@ function Delivery(props: Props) {
   })
   const act = (b: RecordData, reprint = false) => {
     const text = reprint ? '补打小票' : b.delivered ? '撤销送达' : '确认送达'
-    d.question(
-      text,
-      b.title + (reprint ? '，将提交一张新的配送小票。' : ''),
-      () =>
-        void d.act(
-          'balloons',
-          payload(reprint ? 'reprint' : 'deliver', { ids: [b.id], undo: !!b.delivered }),
-          text + '已提交',
-        ),
+    const submit = () => void d.act(
+      'balloons',
+      payload(reprint ? 'reprint' : 'deliver', { ids: [b.id], undo: !!b.delivered }),
+      reprint ? '补打已提交' : b.title + (b.delivered ? ' · 已撤销送达' : ' · 已送达，可在「已送达」中撤销'),
     )
+    if (reprint) d.question(text, b.title + '，将提交一张新的配送小票。', submit)
+    else submit()
   }
   return (
     <View style={{ gap: 14 }}>
@@ -566,7 +563,7 @@ export function Service(props: Props) {
   return (
     <View style={{ gap: 15 }}>
       <If when={s.area() === 'relay'}>
-        <Head title="Relay 状态" hint="统计覆盖整个中转节点。">
+        <Head title="Relay 状态" hint={r().nodeName ? '本场节点 · ' + r().nodeName + '　统计覆盖该节点的所有比赛。' : '统计覆盖整个中转节点。'}>
           <Chip
             label={!r().enabled ? '本站未接入中转' : r().online ? '已连接' : r().missing ? '缺少配置' : '离线'}
             ok={r().online}
@@ -688,13 +685,18 @@ export function Service(props: Props) {
         <If when={probe()}>
           <Note text={probe()} />
         </If>
+        <If when={!v().canClean}>
+          <Note text="比赛结束后，系统管理员可在 Relay 管理页预览并清理录像。" />
+        </If>
         <Table items={usage()} empty="没有录像文件">
           {(x) => (
             <Line
               title={'队伍 ' + x().teamUid + ' · ' + label(x().kind)}
               hint={x().count + ' 个文件 · ' + size(x().bytes)}
             >
-              <Btn label="预览清理" danger disabled={loading()} press={() => void remove(x())} />
+              <If when={v().canClean}>
+                <Btn label="预览清理" danger disabled={loading()} press={() => void remove(x())} />
+              </If>
             </Line>
           )}
         </Table>

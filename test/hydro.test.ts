@@ -88,7 +88,7 @@ function setup(saved = new Map<string, any>(), config: Record<string, unknown> =
     };
     const ctx: any = {
         db: { collection: (name: string) => (name === 'status' ? { find: () => ({ toArray: async () => state.judges }) }
-            : name === 'hcb.qualification' || name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
+            : name === 'hcb.qualification' || name === 'hcb.relay.sessions' || name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
             || name.startsWith('xcpcio.reactions.') || name.startsWith('xcpcio.results.') || name.startsWith('xcpcio.balloon.')
             || name === 'xcpcio.control.history' || name === 'xcpcio.presence' || name === 'iplogin' || name === 'user' || name === 'vuser' ? resolverDb.db.collection(name as any) : collection) },
         Route: (name: string, _path: string, handler: any) => { routes.set(name, handler); },
@@ -365,6 +365,101 @@ describe('Hydro 数据与权限', () => {
         await removeRetiredCertificates(db);
         for (const name of retired) expect(tables.get(name)?.size, name).toBe(0);
         for (const name of retained) expect([...tables.get(name)!.values()], name).toEqual(records);
+    });
+
+    it('比赛管理员赛前选节点，赛中可换线，离线、并发覆盖和赛后修改均拒绝', async () => {
+        const db = previewDatabase();
+        const app = setup(new Map(), {}, db);
+        await app.init();
+        const { relayId, setRelayConnection } = await import('../lib/live/video-relay');
+        const url = 'https://two.example.org', id = relayId(url);
+        const first = 'https://one.example.org';
+        setRelayConnection({ url: first, backend: first, key: 'a'.repeat(64), nodes: {
+            [id]: { url, backend: url, key: 'b'.repeat(64) },
+        } });
+        const spy = vi.spyOn(global, 'fetch').mockImplementation(async () => Response.json({ free: 1000 }));
+        try {
+            const t = state.contest;
+            t.endAt = new Date(Date.now() + 360000);
+            t.beginAt = new Date(Date.now() + 60000);
+            const manager = app.live('_capture');
+            await expect(manager.prepare('system', t.docId)).rejects.toThrow('Forbidden');
+            manager.user.own = () => true;
+            await manager.prepare('system', t.docId);
+            const pick = (id: string, previous: string) => manager.postRelay('system', JSON.stringify({ id, previous }));
+            await pick(id, 'default');
+            const current = () => app.resolverTables.get('xcpcio.live.capture.config')!.get('system/' + t.docId);
+            expect(current()).toMatchObject({ relayRequired: true, relayId: id });
+            await expect(pick('default', 'default')).rejects.toMatchObject({ status: 409 });
+            spy.mockRejectedValueOnce(Error('offline'));
+            await expect(pick('default', id)).rejects.toMatchObject({ status: 503 });
+            expect(current()?.relayId).toEqual(id);
+            manager.tdoc.beginAt = new Date(Date.now() - 10000);
+            await pick('default', id);
+            expect(current()?.relayId).toBe('default');
+            manager.tdoc.endAt = new Date(Date.now() - 1);
+            await expect(pick(id, 'default')).rejects.toThrow('已结束');
+        } finally { spy.mockRestore(); setRelayConnection(); }
+    });
+
+    it('分批预览只计算本场本节点，分片变化和比赛延期都会阻止对应清理', async () => {
+        const { relayCleanup } = await import('../lib/live/relay-session');
+        const db = previewDatabase();
+        const segments = db.db.collection('xcpcio.recording.segments' as never);
+        const key = 'system/' + state.contest.docId, id = 'd'.repeat(24);
+        const make = (i: number, node = '', contestKey = key) => ({
+            _id: i.toString(16).padStart(32, '0'), contestKey, bytes: 500,
+            path: 'relay/' + node + i.toString(16).padStart(32, '0') + '/' + 'a'.repeat(64),
+        });
+        const docs = db.tables.get('xcpcio.recording.segments')!;
+        for (let i = 0; i < 251; i++) docs.set(make(i)._id, make(i));
+        for (const row of [make(251, id + '/'), make(252, '', 'another/contest')]) docs.set(row._id, row);
+        const removeSegments = vi.fn(async (scope: { $or: any[] }) => ({ deleted: scope.$or.length }));
+        const store = { segments, removeSegments } as unknown as Parameters<typeof relayCleanup>[0];
+        expect(await relayCleanup(store, key, id)).toMatchObject({ bytes: 500, count: 1 });
+        const preview = await relayCleanup(store, key, 'default');
+        expect(preview).toMatchObject({ bytes: 125500, count: 251, changed: false });
+        expect(preview.hashes).toHaveLength(2);
+        state.contest.endAt = new Date(Date.now() + 60000);
+        expect((await relayCleanup(store, key, 'default', preview.hashes)).changed).toBe(true);
+        state.contest.endAt = new Date(Date.now() - 1);
+        docs.get(make(1)._id)!.bytes++;
+        expect((await relayCleanup(store, key, 'default', preview.hashes)).changed).toBe(true);
+        expect(removeSegments).not.toHaveBeenCalled();
+        docs.get(make(1)._id)!.bytes--;
+        expect(await relayCleanup(store, key, 'default', preview.hashes)).toMatchObject({ deleted: 251, failed: 0, changed: false });
+        expect(removeSegments.mock.calls.map(([scope]) => scope.$or.length)).toEqual([250, 1]);
+    });
+
+    it('节点管理只接受已登记的回调地址，权限收回后不能继续清理', async () => {
+        const app = setup(); await app.init();
+        const { relayId, setRelayConnection } = await import('../lib/live/video-relay');
+        const url = 'https://relay.example.org', key = 'x'.repeat(64);
+        setRelayConnection({ url, backend: url, key });
+        const spy = vi.spyOn(global, 'fetch').mockImplementation(async () => Response.json({ code: 'c'.repeat(64) }));
+        try {
+            const admin = app.route('manage_hcb_relay');
+            admin.request.query = { authorize: 'https://other.invalid', state: 'f'.repeat(64) };
+            await admin.get();
+            expect(admin.response.redirect).toBeUndefined();
+            admin.request.query.authorize = relayId(url);
+            await admin.get();
+            expect(admin.response.redirect).toBe(url + '/admin/callback?code=' + 'c'.repeat(64));
+            const grant = JSON.parse(spy.mock.calls.at(-1)![1]!.body as string).grant;
+            expect(admin.response.redirect).not.toContain(grant);
+            const api = app.route('hcb_relay_session');
+            api.request.body = { action: 'verify' };
+            api.request.headers['x-hcb-relay-grant'] = grant;
+            const user = (await import('hydrooj')).UserModel;
+            const actor = vi.mocked(user.getById);
+            actor.mockResolvedValueOnce({ hasPriv: () => true } as never);
+            await api.post();
+            expect(api.response.body).toEqual({ ok: true });
+            actor.mockResolvedValueOnce({ hasPriv: () => false } as never);
+            api.request.body = { action: 'preview', key: 'system/' + state.contest.docId };
+            await api.post();
+            expect(api.response.status).toEqual(403);
+        } finally { spy.mockRestore(); setRelayConnection(); }
     });
 
     it('Relay 仅站点管理员可操作，失败的配对不回显 Token', async () => {

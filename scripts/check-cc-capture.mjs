@@ -239,6 +239,15 @@ export async function verifyCCCapture(browser, base) {
         assert.deepEqual(await page.evaluate(() => window.captureTest.calls), ['screen', 'webcam']);
         await page.locator('#cc-screen').click();
         await page.waitForFunction(() => document.querySelector('#screen-video').videoWidth > 0);
+        // Moving this contest to another Relay reuses both consented tracks.
+        await page.evaluate(() => {
+            const socket = window.captureTest.sockets.at(-1);
+            socket.close();
+            socket.onclose({ code: 4012, reason: '中转节点已更新' });
+        });
+        await page.waitForFunction(() => window.captureTest.sockets.length === 3);
+        assert.deepEqual(await page.evaluate(() => window.captureTest.calls), ['screen', 'webcam', 'screen']);
+        assert.equal(await page.evaluate(() => window.captureTest.tracks.filter(t => t.readyState === 'live').length), 2);
         const stopped = page.waitForResponse(
             (response) =>
                 response.url() === url &&

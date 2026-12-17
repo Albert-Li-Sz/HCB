@@ -6,7 +6,7 @@ import { listTable } from './hydro-workspace-table.js';
 import { helpTip } from './hydro-ui.js';
 import { setupSidebar } from './hydro-sidebar.js';
 import { mountRecordingSettings } from './hydro-recordings.js';
-import { $, el, formatTime, get, notify, openDialog, post, runtime } from './hydro-manage-common.js';
+import { $, el, foldable, formatTime, get, notify, openDialog, post, runtime } from './hydro-manage-common.js';
 
 const status = $('control-status');
 const focusLabel = node => node?.getAttribute('aria-label') || node?.closest('label')?.textContent;
@@ -120,9 +120,9 @@ function group(title, ...children) {
     const footer = children.at(-1)?.tagName === 'FOOTER' ? children.pop() : null;
     const fields = children.filter(Boolean);
     if (!fields.length && !footer) return null;
-    return el('section', { class: 'section visible' },
+    return foldable(el('section', { class: 'section visible' },
         el('div', { class: 'section__header' }, el('h2', { class: 'section__title', text: title })),
-        fields.length ? el('div', { class: 'section__body' }, ...fields) : null, footer);
+        fields.length ? el('div', { class: 'section__body' }, ...fields) : null, footer), title);
 }
 const row = (...children) => el('div', { class: 'control-row' }, ...children);
 
@@ -462,7 +462,7 @@ function media({ capture, reactions, links }) {
                 });
             }),
                 check('摄像头', capture.webcam, (webcam) => save('capture', { webcam }), { disabled: !capture.enabled })),
-            related(link('采集设备与网络', links.capture && links.capture + '#network'), link('试录与压力测试', recording && links.capture && links.capture + '#tests'))) : null,
+            related(link('选择 Relay 与管理设备', links.capture && links.capture + '#capture'), link('采集设备与网络', links.capture && links.capture + '#network'), link('试录与压力测试', recording && links.capture && links.capture + '#tests'))) : null,
         reactions ? group('反应视频', related(link('视频版式', links.reactions && links.reactions + '#layouts'), link('渲染队列', links.reactions && links.reactions + '#queue'))) : null,
         (links.live || recording) && group('直播与录像', related(link('直播设置与 OBS', links.live), link('录像状态', recording && links.capture && links.capture + '#recordings'),
             link('录制与存储', recording && '#recording'))),

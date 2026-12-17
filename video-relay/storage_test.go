@@ -98,6 +98,30 @@ func TestGrantAndMedia(t *testing.T) {
 		t.Fatal("delete")
 	}
 }
+func TestQueueCountsSurviveRestart(t *testing.T) {
+	dir := t.TempDir()
+	s, err := newStorage(dir, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 257; i++ {
+		id := fmt.Sprintf("%032x", i)
+		if err := s.enqueue(id, "copy"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.enqueue(id, "delete"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.pending.Load() != 257 {
+		t.Fatal("superseded copies should not count twice")
+	}
+	s, err = newStorage(dir, "", 1)
+	if err != nil || s.pending.Load() != 257 {
+		t.Fatal("lost durable queue size across restart", err)
+	}
+}
+
 func TestRemote(t *testing.T) {
 	remote := os.Getenv("HCB_TEST_REMOTE")
 	if remote == "" {
@@ -106,8 +130,24 @@ func TestRemote(t *testing.T) {
 	s := fixture(t)
 	d, g := sample()
 	g.ID = fmt.Sprintf("%032x", time.Now().UnixNano())
+	// Repeat the same round trip with the panel's settings when the fixture supplies them.
+	profile := os.Getenv("HCB_TEST_MANAGED")
+	configure := func() {
+		if profile == "" {
+			s.remote = remote
+			return
+		}
+		var target destination
+		if err := json.Unmarshal([]byte(profile), &target); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.configure(t.Context(), target, true); err != nil {
+			t.Fatal(err)
+		}
+		remote = ""
+	}
+	configure()
 	// Simulate remote downtime during commit, then restart against the same disk.
-	s.remote = remote
 	s.tool = filepath.Join(s.dir, "no-process")
 	if s.send("/v1/upload", d, s.token(g)).Code != 200 || s.seal(g) != nil {
 		t.Fatal("write")
@@ -123,7 +163,7 @@ func TestRemote(t *testing.T) {
 	}
 	s.storage = recovered
 	s.drain(context.Background())
-	if s.copied.Load() != 1 || s.failed.Load() != 0 || exists(s.job(g.ID)) {
+	if s.copied.Load() != 1 || s.failed.Load() != 0 || s.pending.Load() != 0 || exists(s.job(g.ID)) {
 		t.Fatal("remote copy not verified")
 	}
 	// Simulate loss of the whole media disk. Only Hydro metadata and the backup survive.
@@ -132,6 +172,7 @@ func TestRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.storage = standby
+	configure()
 	g.Hash = strings.Repeat("0", 64)
 	if s.get(g, "").Code == 200 || exists(s.file(g.ID)+".sha") || exists(s.file(g.ID)) {
 		t.Fatal("unverified remote data or digest was published")
@@ -169,8 +210,8 @@ func TestRemote(t *testing.T) {
 	}
 	s.drain(context.Background())
 	var result bytes.Buffer
-	err = s.run(context.Background(), &result, "lsf", s.remote, "--recursive", "--files-only")
-	if exists(s.job(g.ID)) || s.get(g, "").Code != 404 || strings.Contains(result.String(), g.ID) {
+	err = s.run(context.Background(), &result, "lsf", s.target(), "--recursive", "--files-only")
+	if s.pending.Load() != 0 || exists(s.job(g.ID)) || s.get(g, "").Code != 404 || strings.Contains(result.String(), g.ID) {
 		t.Fatalf("remote delete, job pending=%t listing=%s err=%v", exists(s.job(g.ID)), result.String(), err)
 	}
 }

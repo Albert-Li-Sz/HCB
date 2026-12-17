@@ -122,7 +122,7 @@ jobs:
           pkg="$RUNNER_TEMP/pack/package"
           node --input-type=module -e "import { checkPackage } from './scripts/manage-addon.mjs'; checkPackage(process.argv[1])" "$pkg"
           node scripts/check-print-client.mjs "$pkg/public/hydro-print-client"
-          for file in video-relay/*.go video-relay/status.html video-relay/relay-status.js video-relay/Dockerfile video-relay/.dockerignore; do
+          for file in video-relay/*.go video-relay/*.html video-relay/*.css video-relay/*.js video-relay/Dockerfile video-relay/.dockerignore; do
             cmp "$file" "$pkg/$file"
           done
           for client in print-client submit-client; do

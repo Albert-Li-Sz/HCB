@@ -14,8 +14,23 @@
       <a class="button rounded" href="{{ url('manage_hcb_relay') }}">刷新状态</a>
     </div>
     <div class="section__body">
+      {% if nodes.length %}
+        {% for node in nodes %}
+        <form method="post" class="relay-node" autocomplete="off">
+          <input type="hidden" name="intent" value="rename">
+          <input type="hidden" name="id" value="{{ node.id }}">
+          <div><strong>{{ node.name|escape }}</strong> {% if node.primary %}默认节点 · {% endif %}{% if node.online %}在线{% else %}离线{% endif %}
+            <p class="supplementary">{{ node.url|escape }}</p>
+          </div>
+          <details><summary>重命名</summary><label>节点名称<input name="name" class="textbox" value="{{ node.name|escape }}" required maxlength="80"></label>
+            <button type="submit" class="button rounded">保存</button></details>
+          <a class="button primary rounded" href="{{ node.url|escape }}/admin/login" rel="noreferrer">管理节点</a>
+        </form>
+        {% endfor %}
+        <p class="supplementary">在比赛的画面采集页选择节点。未指定时使用默认节点。以下为默认节点的实时状态。</p>
+      {% endif %}
       {% if online %}
-        <p class="relay-state relay-ok"><strong>已连接</strong>全站实时视频经过 Relay。每场比赛需要单独授权录像。</p>
+        <p class="relay-state relay-ok"><strong>已连接</strong>每场比赛需要单独授权录像。</p>
         {{ stats(metrics.streams) }}
         <p class="supplementary">连接数按当前会话统计。累计流量从本次中转服务启动时算起。</p>
       {% elif enabled %}
@@ -41,16 +56,17 @@
   </section>
   {% endif %}
   <section class="section visible">
-    <div class="section__header"><h2 class="section__title">{% if enabled %}重新配对{% else %}连接 Relay{% endif %}</h2></div>
+    <div class="section__header"><h2 class="section__title">添加或重新配对节点</h2></div>
     <form method="post" autocomplete="off">
       <div class="section__body">
         {% if error %}<p role="alert" class="relay-state relay-error">{{ error|escape }}</p>{% endif %}
+        <label>节点名称<input class="textbox" name="name" maxlength="80" placeholder="例如 主会场，留空使用原名称或地址"></label>
         <label>配对 Token
           <input class="textbox" name="token" type="password" required maxlength="6005" autocomplete="new-password" aria-describedby="relay-token-help" placeholder="粘贴中转服务器生成的 hcb1.…">
         </label>
-        <p class="supplementary" id="relay-token-help">只使用自己服务器生成的 Token。有效期 10 分钟，只能用一次。配对会更新全站视频线路。</p>
+        <p class="supplementary" id="relay-token-help">只使用自己服务器生成的 Token。有效期 10 分钟，只能用一次。相同地址会更新该节点的配对，其他节点保持原样。</p>
       </div>
-      <footer class="section__footer"><button type="submit" class="primary rounded button">{% if enabled %}重新连接{% else %}连接{% endif %}</button></footer>
+      <footer class="section__footer"><button type="submit" class="primary rounded button">配对节点</button></footer>
     </form>
   </section>
 </div>

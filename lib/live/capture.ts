@@ -7,7 +7,7 @@
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { defaultRecordingSettings, normalizeRecording, qualityPreset, type RecordingSettings } from '../recording';
-import { relayEnabled, VideoBridge } from './video-relay';
+import { primaryRelay, relayEnabled, relayRequest, VideoBridge } from './video-relay';
 import type { MediaType } from './types';
 
 export class CaptureError extends Error {
@@ -27,6 +27,7 @@ export interface IceServer {
 }
 
 export interface CaptureSettings {
+    relayId?: string;
     /** Off until a contest manager turns it on: capture pages wait, and the overlay gets no team video. */
     enabled: boolean;
     monitorOnly?: boolean;
@@ -276,6 +277,8 @@ export interface ViewerEndpoint extends Endpoint {
 }
 
 export interface DeviceEndpoint extends Endpoint {
+    relayId?: string;
+    sourceInfo?: { title: string; label: string };
     contestKey: string;
     connection: string;
 }
@@ -301,25 +304,45 @@ export class CaptureRelay {
     private viewerSessions = new Map<string, { viewer: string; device: string; stream: CaptureStream }>();
     private deviceSessions = new Map<string, { viewer: string; device: string }>();
 
-    private bridge?: VideoBridge;
+    private bridges = new Map<string, VideoBridge>();
     constructor(private bus: (envelope: CaptureEnvelope) => void) {
-        this.refreshConnection();
     }
-    refreshConnection() {
-        this.bridge?.dispose();
+    refreshConnection(changed?: Set<string>) {
+        if (changed) {
+            for (const [id, endpoint] of this.devices) {
+                if (!changed.has(endpoint.relayId ?? primaryRelay)) continue;
+                endpoint.close(4012, '视频中转配置已更新，请重新连接');
+                this.detachDevice(id, endpoint);
+            }
+            for (const node of changed) {
+                this.bridges.get(node)?.dispose();
+                this.bridges.delete(node);
+            }
+            return;
+        }
+        this.dispose();
         for (const device of this.devices.values()) device.close(4005, '视频中转配置已更新，请重新连接');
         for (const viewer of this.viewers.values()) viewer.close(4005, '视频中转配置已更新，请重新连接');
         this.devices.clear();
         this.viewers.clear();
         this.deviceSessions.clear();
         this.viewerSessions.clear();
-        this.bridge = undefined;
-        if (relayEnabled()) this.bridge = new VideoBridge(
+    }
+    private bridge(device: string) {
+        const endpoint = this.devices.get(device);
+        if (!endpoint || (!endpoint.relayId && !relayEnabled())) return;
+        const node = endpoint.relayId || primaryRelay;
+        if (!this.bridges.has(node)) this.bridges.set(node, new VideoBridge(
             (device, message) => this.devices.get(device)?.send(message),
             (viewer, message) => { if (message.type === 'ended') this.deviceSessions.delete(String(message.session)); this.toViewer(viewer, message); },
-        );
+            (command) => relayRequest('control', command, 5500, node),
+        ));
+        return this.bridges.get(node);
     }
-    dispose() { this.bridge?.dispose(); }
+    dispose() {
+        for (const bridge of this.bridges.values()) bridge.dispose();
+        this.bridges.clear();
+    }
 
     /** A new connection of a device replaces the one it had (in any process). */
     attachDevice(id: string, endpoint: DeviceEndpoint) {
@@ -334,7 +357,7 @@ export class CaptureRelay {
 
     detachDevice(id: string, endpoint: DeviceEndpoint) {
         if (this.devices.get(id) !== endpoint) return;
-        this.bridge?.detach(id);
+        this.bridges.get(endpoint.relayId || primaryRelay)?.detach(id);
         this.devices.delete(id);
         for (const [session, entry] of this.deviceSessions) {
             if (entry.device !== id) continue;
@@ -427,8 +450,9 @@ export class CaptureRelay {
     fromDevice(device: string, input: unknown) {
         if (!this.devices.has(device) || !input || typeof input !== 'object') return;
         const message = input as Record<string, unknown>;
-        if (this.bridge) {
-            this.bridge.reply(device, message.type === 'ice' ? { ...message, candidate: candidateOf(message.candidate) } : message);
+        const bridge = this.bridge(device);
+        if (bridge) {
+            bridge.reply(device, message.type === 'ice' ? { ...message, candidate: candidateOf(message.candidate) } : message);
             return;
         }
         const session = text(message.session, 200);
@@ -474,8 +498,22 @@ export class CaptureRelay {
         this.bus({ origin: this.instance, to: 'contest', id: contestKey, message });
     }
 
+    reroute(contestKey: string, previous: string) {
+        const message = { type: 'reroute', previous };
+        this.deliverToContest(contestKey, message);
+        this.bus({ origin: this.instance, to: 'contest', id: contestKey, message });
+    }
+
     private deliverToContest(contestKey: string, message: Record<string, unknown>) {
-        if (message.type === 'config') {
+        if (message.type === 'reroute') {
+            const reason = '本场比赛已切换中转节点，正在重新连接';
+            this.closeViewers(contestKey, 4012, reason);
+            for (const [id, endpoint] of this.devices) {
+                if (endpoint.contestKey !== contestKey || (endpoint.relayId || primaryRelay) !== message.previous) continue;
+                endpoint.close(4012, reason);
+                this.detachDevice(id, endpoint);
+            }
+        } else if (message.type === 'config') {
             for (const endpoint of this.devices.values()) if (endpoint.contestKey === contestKey) endpoint.send(message);
         } else if (message.type === 'devices') {
             for (const endpoint of this.viewers.values()) if (endpoint.contestKey === contestKey && endpoint.kind === 'staff') endpoint.send(message);
@@ -529,7 +567,8 @@ export class CaptureRelay {
         if (message.type === 'offer') this.deviceSessions.set(session, { viewer: String(message.viewer), device });
         else if (!this.deviceSessions.has(session)) return true;
         if (message.type === 'stop') this.deviceSessions.delete(session);
-        if (this.bridge) { this.bridge.handle(device, message); return true; }
+        const bridge = this.bridge(device);
+        if (bridge) { bridge.handle(device, message, endpoint.contestKey, endpoint.sourceInfo); return true; }
         const { viewer: _viewer, ...forward } = message;
         endpoint.send(forward);
         return true;

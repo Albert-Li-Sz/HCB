@@ -1,5 +1,6 @@
 import { ContestModel, type Context, type Tdoc } from 'hydrooj';
 import { isCaptureOnline, type CaptureDevice } from './live/capture';
+import { contestRelay } from './live/video-relay';
 import { recordingFreeBytes } from './recording-store';
 import { estimateRecording, STORAGE_RESERVE_BYTES } from './recording';
 import type { CaptureSettings } from './live/capture';
@@ -66,7 +67,7 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
             return { total: saved.length, afterEnd: saved.filter(row => row.createdAt.getTime() >= tdoc.endAt.getTime()).length };
         }),
         probe(async () => deps.capture ? await deps.capture.get(tdoc) : null),
-        probe(() => recordingFreeBytes(ctx)),
+        probe(async () => recordingFreeBytes(ctx, await contestRelay(ctx, contestKey))),
     ]);
     const planned = config?.enabled && roster && (config.recording.archive.enabled || config.recording.clips.enabled)
         ? estimateRecording(config.recording, { teams: roster.count, seconds: (tdoc.endAt.getTime() - tdoc.beginAt.getTime()) / 1000,

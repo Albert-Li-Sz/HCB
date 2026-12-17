@@ -29,23 +29,26 @@ type router struct {
 	rx, tx  atomic.Uint64
 }
 type peer struct {
-	pc           *webrtc.PeerConnection
-	parent       *peer
-	deadline     time.Time
-	answerReady  bool
-	pending      []webrtc.ICECandidateInit
-	video, audio *webrtc.TrackLocalStaticRTP
-	ssrc         atomic.Uint32
-	lastPLI      atomic.Int64
-	subscribers  map[string]*peer // guarded by router.mu, allocated only when watched
-	listeners    atomic.Int64     // read on the RTP path without the router lock
+	contest, device, stream, title, label string
+	rx, tx                                atomic.Uint64
+	pc                                    *webrtc.PeerConnection
+	parent                                *peer
+	deadline                              time.Time
+	answerReady                           bool
+	pending                               []webrtc.ICECandidateInit
+	video, audio                          *webrtc.TrackLocalStaticRTP
+	ssrc                                  atomic.Uint32
+	lastPLI                               atomic.Int64
+	subscribers                           map[string]*peer // guarded by router.mu, allocated only when watched
+	listeners                             atomic.Int64     // read on the RTP path without the router lock
 }
 
 type command struct {
-	Op, ID, Source, SDP string
-	Audio               bool
-	Candidate           *webrtc.ICECandidateInit
-	IDs                 []string
+	Op, ID, Source, SDP                   string
+	Contest, Device, Stream, Title, Label string
+	Audio                                 bool
+	Candidate                             *webrtc.ICECandidateInit
+	IDs                                   []string
 }
 
 const receiveMTU = 1500
@@ -135,6 +138,8 @@ func (r *router) detachLocked(id string, p *peer, dead []*peer) []*peer {
 		r.viewers--
 		return dead
 	}
+	r.rx.Add(p.rx.Load())
+	r.tx.Add(p.tx.Load())
 	for key, sub := range p.subscribers {
 		delete(r.peers, key)
 		dead = append(dead, sub)
@@ -245,7 +250,7 @@ func (r *router) open(ctx context.Context, c command) (reply any, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &peer{pc: pc, deadline: time.Now().Add(35 * time.Second)}
+	p := &peer{pc: pc, contest: c.Contest, device: c.Device, stream: c.Stream, title: c.Title, label: c.Label, deadline: time.Now().Add(35 * time.Second)}
 	if c.Op == "publish" {
 		p.video, _ = webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}, "video", c.ID)
 		if c.Audio {
@@ -309,7 +314,7 @@ func (r *router) open(ctx context.Context, c command) (reply any, err error) {
 				if e != nil {
 					return
 				}
-				r.rx.Add(uint64(n))
+				p.rx.Add(uint64(n))
 				listeners := p.listeners.Load()
 				if listeners == 0 {
 					continue
@@ -321,7 +326,7 @@ func (r *router) open(ctx context.Context, c command) (reply any, err error) {
 				packet.Extension = false
 				packet.Extensions = nil
 				if e = out.WriteRTP(&packet); e == nil {
-					r.tx.Add(uint64(packet.MarshalSize()) * uint64(listeners))
+					p.tx.Add(uint64(packet.MarshalSize()) * uint64(listeners))
 				}
 			}
 		})
