@@ -23,11 +23,13 @@
 
 [![HCB Desktop 赛事总览，显示队伍、提交、评测和设备状态。点击打开桌面端手册。](docs/images/hcb-desktop.png)](desktop/README.md)
 
-**[V0.6.0](docs/releases/v0.6.0.md)** 新增 [HCB CC 选手端](cc/README.md)，支持 Hydro 原版题面、在线编程和样例自测。[HCB Relay](docs/relay.md) 支持多节点和独立管理页。**先升级 HCB Plugin 到 2.5.0，再更新客户端。**
+**[稳定版 V0.6.0](docs/releases/v0.6.0.md)** 新增 [HCB CC 选手端](cc/README.md)，支持 Hydro 原版题面、在线编程和样例自测。[HCB Relay](docs/relay.md) 支持多节点和独立管理页。配套 HCB Plugin 2.5.0。
+
+**[预览版 V0.7.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.1)** 可在 Desktop 配置比赛、估算录像容量、试录和切换 Relay。打印设备概览仅显示在线主机当前上报的设备。试用前请先[升级插件到 2.6.0-rc.1](docs/site/pages/install.md#试用预览版)，再更新 Desktop。[查看权限变化](docs/releases/v0.7.0-rc.1.md) · [构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/50147435973)
 
 主办方按场选择「网页 + Agent」或「HCB CC」。选手可在 CC 内阅读 Hydro 题面或 PDF、在线编程、查提交和榜单、问裁判、申请打印。使用 CC 的场次无需另装 Agent。
 
-[选手速查](docs/site/pages/cc.md) · [下载与机房部署](docs/site/pages/cc-setup.md) · [现场处置](docs/site/pages/cc-incident.md) · [独立媒体工作站方案](docs/next-generation/HCB-独立媒体工作站.md) · [RC.4 构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/50057541645) · [RC.1 验收记录](docs/next-generation/HCB-CC-V0.6.0-rc.1-验收.md)
+[选手速查](docs/site/pages/cc.md) · [下载与机房部署](docs/site/pages/cc-setup.md) · [现场处置](docs/site/pages/cc-incident.md) · [独立媒体工作站方案](docs/next-generation/HCB-独立媒体工作站.md) · [V0.6.0-rc.1 验收记录](docs/next-generation/HCB-CC-V0.6.0-rc.1-验收.md)
 
 ## 我需要装什么
 

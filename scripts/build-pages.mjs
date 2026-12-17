@@ -114,9 +114,10 @@ function content(page, base) {
             if (node.type === 'link_open') {
                 const url = node.attrGet('href');
                 if (url.startsWith('https://')) continue;
-                const destPage = pageById.get(url.replace(/\.md$/, ''));
+                const [file, fragment] = url.split('#');
+                const destPage = pageById.get(file.replace(/\.md$/, ''));
                 assert(destPage, 'Broken link in ' + page.id + ': ' + url);
-                node.attrSet('href', base + destPage.path);
+                node.attrSet('href', base + destPage.path + (fragment ? '#' + fragment : ''));
             }
             if (node.type === 'image') {
                 const file = node.attrGet('src').replace(/^\.\.\/\.\.\/images\//,'');
@@ -166,8 +167,13 @@ for (const page of pages) {
     const path=dest+'/'+page.path, doc=readFileSync(path+'index.html','utf8');
     for (const [,url] of doc.matchAll(/(?:href|src)="([^"]+)"/g)) {
         if (url.startsWith('https://')) continue;
-        if (url.startsWith('#')) assert(doc.includes('id="'+url.slice(1)+'"'), 'Invalid anchor: '+url);
-        else assert(existsSync(resolve(path,url.endsWith('/')?url+'index.html':url)), 'Missing: '+url);
+        const [file, fragment] = url.split('#');
+        const target = resolve(path, file.endsWith('/') ? file+'index.html' : file);
+        if (file) assert(existsSync(target), 'Missing: '+url);
+        if (fragment) {
+            const html = file ? readFileSync(target, 'utf8') : doc;
+            assert(html.includes('id="'+decodeURIComponent(fragment)+'"'), 'Invalid anchor: '+url);
+        }
     }
 }
 console.log('HCB Pages · ' + pages.length + ' documents, ' + search.length + ' search entries, ' + figures.size + ' images. Static links OK.');

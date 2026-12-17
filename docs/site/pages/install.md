@@ -65,6 +65,18 @@ bash hcb.sh install --version v0.6.0
 
 默认安装到 `~/.hydro/addons/hydro-scoreboard-xcpcio-plus`。使用 `HYDRO_PROFILE` 时，目录在相应的 `~/.hydro/profiles/<名称>/` 下。
 
+## 试用预览版
+
+[V0.7.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.1) 配套 HCB Plugin **2.6.0-rc.1**。默认安装仍使用稳定版。请在测试站点或维护时段试用，执行命令会重启 Hydro。
+
+已有插件的站点使用上面下载的脚本升级。首次安装时将 `upgrade` 换为 `install`。
+
+```bash
+bash hcb.sh upgrade --version v0.7.0-rc.1
+```
+
+用 `bash hcb.sh status` 确认插件版本和服务状态，再更新 [Desktop](desktop.md)。本场比赛管理员和域 root 可以在 Desktop 修改功能开关，仅有「现场控制」岗位的账号需请管理员代为设置。
+
 ## 离线安装
 
 从同一发行页下载 [插件包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/hydro-scoreboard-xcpcio-plus-2.5.0.tgz) 和 [SHA-256 校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/hydro-scoreboard-xcpcio-plus-2.5.0.tgz.sha256)，放到服务器的同一目录。核验通过后解压到空目录，并运行包内脚本。
