@@ -8,14 +8,14 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = resolve(root, 'docs/site');
 const dest = resolve(root, 'dist/pages');
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
-const version = '0.5.0';
+const version = '0.6.0';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
 const groups = [
     ['开始使用', ['intro', 'first-contest']],
     ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'relay', 'maintenance']],
-    ['HCB CC 预览版', ['cc', 'cc-setup', 'cc-incident']],
+    ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
     ['比赛管理', ['seats', 'ranking', 'judging']],
     ['现场服务', ['printing', 'screens', 'broadcast', 'recording']],
     ['赛后与对接', ['ceremony', 'exports', 'ccs']],
@@ -54,7 +54,7 @@ const figures = new Set(['hcb.png']);
 const search = [];
 const keywords = {
     cc: 'Contest Center 选手端 客户端 答题 提交 回执 PDF',
-    'cc-setup': '机房部署 下载 安装 预览版 ARM64 Windows macOS Linux 退回',
+    'cc-setup': '机房部署 下载 安装 正式版 预览版 ARM64 Windows macOS Linux 退回',
     'cc-incident': '现场处置 换机 缺片 异常 设备 断线',
     install: '安装插件 插件安装 怎么安装 如何安装 安装教程 一键部署 安装包',
     desktop: '桌面端 客户端 工作站 下载 安装桌面端',

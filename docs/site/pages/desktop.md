@@ -4,17 +4,17 @@
 
 ## 选择安装包
 
-下表列出 [V0.5.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.5.0)。请先在服务器装好[配套插件](install.md)。
+下表列出 [V0.6.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0)。请先在服务器装好[配套插件](install.md)。
 
-演练 CC 或需要 HTTP 登录、打印配对时，从 [V0.6.0-rc.4 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0-rc.4)下载文件名以 `HCB-Desktop-` 开头的安装包。[机房部署指南](cc-setup.md)列出了配套版本。
+工作人员请选择文件名以 `HCB-Desktop-` 开头的安装包。选手电脑请按[机房部署指南](cc-setup.md)安装 HCB CC。
 
 | 电脑 | 安装方式 |
 | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.5.0/HCB-Desktop-0.5.0-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.5.0/HCB-Desktop-0.5.0-windows-x86_64.zip) |
-| Apple 芯片 Mac，macOS 14 及以上 | [DMG 安装包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.5.0/HCB-Desktop-0.5.0-macos-aarch64.dmg) |
+| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-Desktop-0.6.0-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-Desktop-0.6.0-windows-x86_64.zip) |
+| Apple 芯片 Mac，macOS 14 及以上 | [DMG 安装包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-Desktop-0.6.0-macos-aarch64.dmg) |
 | Linux 图形桌面，x86_64 或 ARM64 | [选择 DEB、RPM、AppImage 或 tar.gz](linux.md) · 测试版 |
 
-**Windows**　打开 Setup，按向导完成当前用户安装。V0.5.0 默认使用 `%LOCALAPPDATA%\Programs\HCB Desktop`。要自行选择目录，可下载便携 ZIP 并完整解压到可写位置，保留同目录的打印服务和渲染器。
+**Windows**　打开 Setup，在向导中选择安装目录。默认使用 `%LOCALAPPDATA%\Programs\HCB Desktop`，升级时沿用原位置。使用便携 ZIP 时请完整解压，保留同目录的打印服务和渲染器。
 
 **macOS**　打开 DMG，把 HCB Desktop 拖入「应用程序」，推出磁盘映像后从应用程序启动。发行页的 macOS `.tar.gz` 供应用内更新使用。
 
@@ -25,7 +25,7 @@
 3. 输入这台电脑显示的八位授权码，三分钟内点击 **确认授权这台电脑**。只确认自己发起的连接。
 4. 回到 Desktop，选择比赛，在 **服务管理 → Hydro 连接** 核对账号和比赛。看不到比赛时先检查[岗位授权](seats.md)。
 
-推荐使用 HTTPS。从 RC.2 开始，Desktop 也支持显式输入 `http://`，授权凭证和比赛信息会明文传输，仅在可信内网使用。旧版仍要求远程站点使用 HTTPS。反向代理需要透传 `X-HCB-Desktop`、`X-Resolver-Control` 以及 WebSocket 升级请求。现场 IP 自动登录账号和代登状态不能确认桌面授权。
+推荐使用 HTTPS。Desktop 也支持显式输入 `http://`，授权凭证和比赛信息会明文传输，仅在可信内网使用。反向代理需要透传 `X-HCB-Desktop`、`X-Resolver-Control` 以及 WebSocket 升级请求。现场 IP 自动登录账号和代登状态不能确认桌面授权。
 
 ![已连接比赛的 HCB Desktop 主界面](../../images/hcb-desktop.png)
 

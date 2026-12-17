@@ -42,7 +42,7 @@ hydrooj addon list
 pm2 list
 ```
 
-1. 找到 `hydro-scoreboard-xcpcio-plus`。这是 HCB Plugin 在 Hydro 中的注册名。HCB V0.5.0 对应插件 2.4.0。
+1. 找到 `hydro-scoreboard-xcpcio-plus`。这是 HCB Plugin 在 Hydro 中的注册名。HCB V0.6.0 对应插件 2.5.0。
 2. 确认所有相关 PM2 实例均为 `online`，刷新 Hydro 首页。
 3. 用比赛管理员账号进入一场 ACM 比赛，打开 **比赛配置与工作台**。检查榜单和功能设置，再用普通账号核对公开范围。
 
@@ -53,12 +53,12 @@ pm2 list
 需要固定到本手册对应的版本时，可用下面的命令代替交互安装。已安装的站点改用 `upgrade`。
 
 ```bash
-bash hcb.sh install --version v0.5.0
+bash hcb.sh install --version v0.6.0
 ```
 
 | 参数 | 用途 |
 | --- | --- |
-| `--version v0.5.0` | 指定 HCB 发行标签，插件包版本由脚本匹配 |
+| `--version v0.6.0` | 指定 HCB 发行标签，插件包版本由脚本匹配 |
 | `--dir /绝对路径` | 指定插件目录，后续维护沿用相同参数 |
 | `--service 名称` | 设置实际 PM2 进程名，默认 `hydrooj` |
 | `--latest` | 获取最新稳定版 |
@@ -67,10 +67,10 @@ bash hcb.sh install --version v0.5.0
 
 ## 离线安装
 
-从同一发行页下载 [插件包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.5.0/hydro-scoreboard-xcpcio-plus-2.4.0.tgz) 和 [SHA-256 校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.5.0/hydro-scoreboard-xcpcio-plus-2.4.0.tgz.sha256)，放到服务器的同一目录。核验通过后解压到空目录，并运行包内脚本。
+从同一发行页下载 [插件包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/hydro-scoreboard-xcpcio-plus-2.5.0.tgz) 和 [SHA-256 校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/hydro-scoreboard-xcpcio-plus-2.5.0.tgz.sha256)，放到服务器的同一目录。核验通过后解压到空目录，并运行包内脚本。
 
 ```bash
-pkg=hydro-scoreboard-xcpcio-plus-2.4.0.tgz
+pkg=hydro-scoreboard-xcpcio-plus-2.5.0.tgz
 sha256sum -c "$pkg.sha256" &&
   work=$(mktemp -d) &&
   tar -xzf "$pkg" -C "$work" &&

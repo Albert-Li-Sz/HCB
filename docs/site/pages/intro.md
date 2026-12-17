@@ -14,7 +14,7 @@ HCB 把榜单、赛务和现场设备接入 Hydro。选手仍用原来的账号�
 | --- | --- | --- |
 | 管理比赛、榜单、滚榜和成绩 | [Plugin](install.md) | Hydro 服务器 |
 | 接打印机、小票机，控制本机多屏 | Plugin ＋ [Desktop](desktop.md) | 工作人员电脑 |
-| 使用 CC 选手端参赛（预览版） | 配套 Plugin ＋ [HCB CC](cc.md) | [选手电脑](cc-setup.md) |
+| 使用 CC 选手端参赛 | 配套 Plugin ＋ [HCB CC](cc.md) | [选手电脑](cc-setup.md) |
 | 命令行交题、查询和申请打印 | Plugin ＋ [Agent](agent.md) | 选手电脑 |
 | 直播导播、OBS、实时监考 | Plugin ＋ Desktop | 导播机、监考机 |
 | 留存录像、制作 Reaction | Plugin ＋ [Relay](relay.md) ＋ Desktop | 中转服务器和渲染工作站 |

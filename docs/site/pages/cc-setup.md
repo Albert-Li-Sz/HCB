@@ -1,49 +1,49 @@
 # CC 机房部署与演练
 
-V0.6.0-rc.4 用于独立测试赛。稳定版 V0.5.0 继续服务已有比赛。选手可以直接阅读[一页速查](cc.md)，裁判和机房人员请保留[现场处置表](cc-incident.md)。
+V0.6.0 支持按比赛选择 HCB CC 或网页参赛。选手可阅读[一页速查](cc.md)，裁判和机房人员请保留[现场处置表](cc-incident.md)。
 
 ## 准备服务器
 
-| 位置 | 本轮搭配 | 用途 |
+| 位置 | 配套版本 | 用途 |
 | --- | --- | --- |
-| Hydro 测试站 | HCB Plugin 2.5.0-rc.4 | 开启 CC 场次、身份核对、题面、提交和回执 |
-| 选手电脑 | HCB CC 0.6.0-rc.4 | 使用本场 Hydro 竞赛页，CC 场次无需 Agent |
-| 工作人员电脑 | HCB Desktop 0.6.0-rc.4 | 打印、机位监控、录像核查和导播 |
-| 录像服务器 | HCB Relay v0.6.0-rc.4 | 只看实时画面可省略。试录、留档、提交片段和 Reaction 素材均需要 |
+| Hydro 服务器 | HCB Plugin 2.5.0 | 开启 CC 场次、身份核对、题面、提交和回执 |
+| 选手电脑 | HCB CC 0.6.0 | 使用本场 Hydro 竞赛页，CC 场次无需 Agent |
+| 工作人员电脑 | HCB Desktop 0.6.0 | 打印、机位监控、录像核查和导播 |
+| 录像服务器 | HCB Relay v0.6.0 | 只看实时画面可省略。试录、留档、提交片段和 Reaction 素材均需要 |
 
-**升级时先更新 HCB Plugin，再更新 CC。** 从 RC.4 开始，F9 通过 Hydro 评测机运行代码。旧插件缺少赛中自测接口，断网时也无法自测。
+**升级时先更新 HCB Plugin，再更新 CC。** F9 通过 Hydro 评测机运行代码。旧插件缺少赛中自测接口，断网时也无法自测。
 
-按[安装插件](install.md)准备原生 Hydro。先建独立测试域，服务器推荐用 HTTPS。首次试装时明确指定预览版。脚本会重启 Hydro，请使用测试服务器。
+按[安装插件](install.md)准备原生 Hydro。推荐使用 HTTPS。安装脚本会重启 Hydro，请在赛前预留维护时间。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.6.0-rc.4/install.sh -o hcb.sh
-bash hcb.sh install --version v0.6.0-rc.4
+curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.6.0/install.sh -o hcb.sh
+bash hcb.sh install --version v0.6.0
 ```
 
-已安装的测试站把 install 换成 upgrade，保留备份和当前版本号。不指定版本时仍安装稳定版。需要录像时，按[部署 Relay](relay.md)准备 Docker Compose，给安装命令增加 `--image ghcr.io/albert-li-sz/hcb-relay:v0.6.0-rc.4`。仅连接本次演练站点。先完成配对和试录，再允许测试队入场。
+已安装插件的站点把 `install` 换成 `upgrade`，保留备份和当前版本号。需要录像时，按[部署 Relay](relay.md)准备 Docker Compose，给安装命令增加 `--image ghcr.io/albert-li-sz/hcb-relay:v0.6.0`。先完成配对和试录，再让选手入场。
 
 ## 选对安装包
 
-新版 CC 和配套批量安装脚本支持明确填写 `http://`，例如 `http://192.168.1.5:8888/d/school/contest/0123456789abcdef01234567`。仅在可信内网使用。登录、授权和代码会明文传输，打开监考采集时请使用 HTTPS。RC.1 仍限制远程 HTTP，且不会自动获得 RC.2 的入场核验逻辑。
+新版 CC 和配套批量安装脚本支持明确填写 `http://`，例如 `http://192.168.1.5:8888/d/school/contest/0123456789abcdef01234567`。仅在可信内网使用。登录、授权和代码会明文传输，打开监考采集时请使用 HTTPS。
 
-RC.3 上线后，使用 RC.2 的选手再次入场前需要更新。已入场的选手可以继续答题。请在赛前一并更新测试站插件和机房内的 CC，确认题目行可点击、赛时共享要求变更后能收到提示。
+从 RC 迁移时，请在赛前安装正式版并核对版本号。预览版和稳定版各自检查更新。已入场的选手可以继续答题。升级后请在测试赛验证切题、自测和采集确认。
 
 最新版本由新版 CC 自行核验。比赛服务器只核对客户端使用的通信协议和信息格式，不设置最低发行版本。服务器只向客户端提供已验证的版本清单，安装包由选手自行下载或管理员分发。
 
-在 [V0.6.0-rc.4 预览发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0-rc.4)核对文件名。选手使用 HCB-CC 开头的文件，工作人员使用 HCB-Desktop。Windows 在「设置 → 系统 → 系统信息」查看系统类型，Mac 在「关于本机」查看芯片，Linux 运行 `uname -m`。
+在 [V0.6.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0)核对文件名。选手使用 HCB-CC 开头的文件，工作人员使用 HCB-Desktop。Windows 在「设置 → 系统 → 系统信息」查看系统类型，Mac 在「关于本机」查看芯片，Linux 运行 `uname -m`。
 
 | 电脑 | 选手端安装包 |
 | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-windows-x86_64-Setup.exe) |
-| Windows ARM64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-windows-aarch64-Setup.exe) |
-| Mac 苹果芯片 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-macos-aarch64.dmg) |
-| Mac Intel | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-macos-x86_64.dmg) |
-| Linux x86_64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-x86_64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-x86_64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-x86_64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-x86_64.tar.gz) |
-| Linux ARM64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-aarch64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-aarch64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-aarch64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0-rc.4/HCB-CC-0.6.0-rc.4-linux-aarch64.tar.gz) |
+| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-windows-x86_64-Setup.exe) |
+| Windows ARM64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-windows-aarch64-Setup.exe) |
+| Mac 苹果芯片 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-macos-aarch64.dmg) |
+| Mac Intel | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-macos-x86_64.dmg) |
+| Linux x86_64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-x86_64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-x86_64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-x86_64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-x86_64.tar.gz) |
+| Linux ARM64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-aarch64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-aarch64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-aarch64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.6.0/HCB-CC-0.6.0-linux-aarch64.tar.gz) |
 
 Windows 运行安装程序并选择目录。Mac 打开 DMG，将应用拖到「应用程序」。Linux 优先用系统包管理器打开 DEB 或 RPM。便携格式仍需 GTK 4.14、WebKitGTK 6.0 和 glibc 2.39 以上的图形环境。使用 Hydro 自测无需在选手电脑上安装编译器。
 
-预览版的更新清单签名用于验证版本和下载文件。macOS 包采用本地签名，未通过 Apple 公证。Windows 包未附带 Authenticode 发行签名。若机房要求厂商签名或系统拦截安装，请暂停分发，交由管理员核对。
+更新清单签名用于验证版本和下载文件。macOS 包采用本地签名，未通过 Apple 公证。Windows 包未附带 Authenticode 发行签名。若机房要求厂商签名或系统拦截安装，请暂停分发，交由管理员核对。
 
 ### Ubuntu 机房
 
@@ -71,7 +71,7 @@ bash install-lab.sh --install "$package" "$sha256" "$contest"
 
 ## 入场前检查更新
 
-启用新版核验的 CC 在启动、连接比赛和确认入场时都检查更新。已入场的选手可以继续答题。稳定版和预览版按各自的最新版本核验，切换下载通道不会改变已安装版本。
+CC 在启动、连接比赛和确认入场时都检查更新。已入场的选手可以继续答题。稳定版和预览版按各自的最新版本核验，切换下载通道不会改变已安装版本。
 
 1. 先看连接页的核验提示。连不上官方更新源时，填写完整比赛链接重试。配套的 HCB 插件会返回近期验证过的官方清单，CC 会再次检查签名。
 2. 如果提示有新版，返回「版本与更新」安装，或让管理员统一分发最新版。清单可用时仍可能无法下载安装包，建议提前备好对应系统和架构的包。

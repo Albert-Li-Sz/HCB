@@ -25,4 +25,4 @@ curl -N -u service "$contest/event-feed"
 
 正常重连时保留最近收到的完整 token，用 `since_token` 续传。取消或恢复比赛资格后需要丢弃旧 token 和旧数据，重新同步本场。DQ 队伍及相关提交、评测不会进入滚榜事件流。
 
-完整端点、角色与写入能力见 [CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.5.0/docs/usage.md#ccs-api2026-01)。
+完整端点、角色与写入能力见 [CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.6.0/docs/usage.md#ccs-api2026-01)。
