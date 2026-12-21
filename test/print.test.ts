@@ -65,11 +65,11 @@ describe('代码高亮与排版数据', () => {
 
 describe('打印服务器', () => {
     it('自动配对保留登录的 HTTPS 入口和当前域，忽略代理内网地址和其他站点', () => {
-        const ref = 'https://www.dmucpc.club/d/system/hcb-desktop';
-        for (const configured of ['/', '', 'http://localhost:8888', 'http://www.dmucpc.club/', 'https://other.example/']) {
-            expect(desktopPrintBase('system', 'www.dmucpc.club', ref, configured)).toBe('https://www.dmucpc.club/d/system');
+        const ref = 'https://oj.example.test/d/system/hcb-desktop';
+        for (const configured of ['/', '', 'http://localhost:8888', 'http://oj.example.test/', 'https://other.example/']) {
+            expect(desktopPrintBase('system', 'oj.example.test', ref, configured)).toBe('https://oj.example.test/d/system');
         }
-        expect(desktopPrintBase('system', 'www.dmucpc.club:443', ref, '/')).toBe('https://www.dmucpc.club/d/system');
+        expect(desktopPrintBase('system', 'oj.example.test:443', ref, '/')).toBe('https://oj.example.test/d/system');
         expect(desktopPrintBase('trial', '[::1]:8888', 'http://[::1]:8888/d/other/hcb-desktop', '/')).toBe('http://[::1]:8888/d/trial');
         expect(desktopPrintBase('trial', 'oj.test', undefined, 'https://oj.test/')).toBe('https://oj.test/d/trial');
         for (const bad of ['https://other.test', 'https://x@oj.test', 'https://oj.test?secret=abc', 'file:///d/system', '/', null]) {

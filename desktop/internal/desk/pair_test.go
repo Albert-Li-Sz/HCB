@@ -23,7 +23,7 @@ func pluginCode(address, id, token string) string {
 }
 
 func TestStationEnrollmentUsesAuthorizedBase(t *testing.T) {
-	for _, address := range []string{"", "http://localhost:8888", "https://other.invalid/d/foo", "https://www.dmucpc.club/d/system"} {
+	for _, address := range []string{"", "http://localhost:8888", "https://other.invalid/d/foo", "https://oj.example.test/d/system"} {
 		old := pluginCode(address, testID, testToken)
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/d/system"+contest+"station" || r.Header.Get("X-HCB-Desktop") != "proof" {

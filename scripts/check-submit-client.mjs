@@ -63,6 +63,8 @@ func main(){z,e:=zip.OpenReader(os.Args[1]);if e!=nil{panic(e)};defer z.Close();
     const options = { cwd: temp, env };
     await execute(path.join(temp, binary.replace('submit','hcb-agent')), ['install'], options);
     const cli = async (...args) => (await execute(path.join(bin, binary), args, options)).stdout;
+    const expected = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
+    assert.equal((await cli('--version')).trim(), expected, 'Agent 与插件版本不一致，请运行 pnpm build:submit-client 和 pnpm build');
     assert.match(await cli('info'), /team01.*101/);
     await writeFile(path.join(temp, 'B.cpp'), 'int main() { return 0; }');
     const submit = await cli('B.cpp', '-l', 'cpp');

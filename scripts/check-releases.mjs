@@ -22,8 +22,16 @@ function validate(body, file) {
   })
 }
 assert.ok(notes.size)
-const desktopVersion = JSON.parse(read('desktop/ui/nsh.json')).version
-assert.ok(notes.has('v' + desktopVersion), 'Missing release notes for Desktop ' + desktopVersion)
+for (const dir of ['desktop/ui', 'cc']) {
+  const { name, version } = JSON.parse(read(dir + '/nsh.json'))
+  assert.ok(notes.has('v' + version), 'Missing release notes for ' + name + ' ' + version)
+  const crate = read(dir + '/Cargo.toml').split(/^\[package\]$/m)[1]?.split(/^\[/m)[0]
+  assert.equal(crate?.match(/^version\s*=\s*"([^"]+)"/m)?.[1], version, name + ' has inconsistent NSH and Cargo versions')
+  if (dir === 'desktop/ui') {
+    const worker = read('desktop/internal/station/hydro.go').match(/^const Version = "HCB Desktop\/([^"]+)"/m)
+    assert.equal(worker?.[1], version, 'The print worker and Desktop have different versions')
+  }
+}
 function check(release) {
   assert.equal(release.name, release.tag_name.replace(/^v/, 'V'))
   assert.match(release.tag_name, /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/)

@@ -1,8 +1,8 @@
 {
   "name": "HCB Desktop",
   "id": "org.hcb.desktop",
-  "version": "0.7.0-rc.3",
-  "build": 16,
+  "version": "0.7.0",
+  "build": 17,
   "rust": ".",
   "singleInstance": true,
   "capabilities": {

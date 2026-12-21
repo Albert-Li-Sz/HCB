@@ -2,7 +2,7 @@
 
 [在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 
-[V0.6.0 发行说明](releases/v0.6.0.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
+[V0.7.0 发行说明](releases/v0.7.0.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
 
 第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[配置比赛](contest.md)和[连接桌面端](../desktop/README.md#第一次连接比赛)。选手和志愿者可以直接使用 Hydro 网页。看榜、打印、现场颁奖和只看实时视频的比赛都可以省去 Relay。需要保存新录像时先[接入 Relay](relay.md)。
 

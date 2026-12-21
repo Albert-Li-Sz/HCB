@@ -1,6 +1,6 @@
 # HCB 版本路线图
 
-[V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 为预览版。[V0.6.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0) 仍是稳定版。V0.7.0-rc.3 在本地开发，详见[本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。勾选表示完成所列工作，现场验收单独记录。
+[V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 为预览版。[V0.6.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0) 仍是稳定版。RC3 已合入本地 main，V0.7.0 正在做发行准备，详见[本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。勾选表示完成所列工作，现场验收单独记录。
 
 ## V0.7.0-rc.2　Daybreak 安全修复
 
@@ -35,6 +35,8 @@
 - [ ] 专用环境完成 500 队双路、20 路同看、连续 5 小时联合压力测试，补充 1,000 队、36 路和 24 小时专项。单列模拟、实机、网络故障与恢复测试。核对共用出口下的限额和真实吞吐。
 
 ## V0.7.0　稳定发行
+
+- [x] 合入 RC3。修正通过 HTTPS 登录后打印主机自动接入失败的问题，保留旧插件兼容性。准备 HCB Plugin 2.6.0、Desktop 和 CC 0.7.0 及[发行说明](../releases/v0.7.0.md)。
 
 - [ ] 修复候选版本的阻塞问题，回归旧版本升级、失败回退及权限。检查 Windows、macOS 和 Linux 全部目标架构，验证安装包、签名、更新通道和说明。
 - [ ] 在发行前核对专项及联合测试结果。候选版保持预览通道，稳定版通过验收后单独发布。

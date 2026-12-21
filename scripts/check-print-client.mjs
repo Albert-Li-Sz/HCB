@@ -63,6 +63,11 @@ try {
     child.on('exit', code => reject(new Error('Print client exited early: ' + code)));
     timer = setTimeout(() => reject(new Error('Missing print reports')), 15000);
     await promise;
+    // Explicitly pinned releases verify all six archived binaries by checksum instead.
+    if (!process.env.HCB_PRINT_CLIENT_SUMS) {
+        const expected = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
+        assert.equal(version, expected, '打印客户端与插件版本不一致，请运行 pnpm build:print-client 和 pnpm build');
+    }
     const pdfs = (await readdir(folder)).filter(name => name.endsWith('.pdf'));
     assert.equal(pdfs.length, jobs.length);
     for (const pdf of pdfs) assert.equal((await readFile(path.join(folder, pdf))).subarray(0, 5).toString(), '%PDF-');
