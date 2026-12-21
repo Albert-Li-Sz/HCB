@@ -940,7 +940,7 @@ test('contest configuration stays manager-only without granting monitoring or re
 })
 
 for (const width of [820, 1200]) {
-  test('configuration, recording, planning and trial on ' + width, async () => {
+  async function openSettingsDesk() {
     const app = await open('./EventHarness.tsx', { width, height: width === 820 ? 620 : 790 })
     const click = async (id: string) => {
       await app.waitFor('id:' + id)
@@ -948,6 +948,10 @@ for (const width of [820, 1200]) {
     }
     await click('event-' + 'a'.repeat(24))
     await app.waitFor('id:alerts')
+    return { app, click }
+  }
+  test('contest configuration and leaving with unsaved changes on ' + width, async () => {
+    const { app, click } = await openSettingsDesk()
     await click('nav-events')
     await click('page-configuration')
     await click('config-board')
@@ -978,6 +982,11 @@ for (const width of [820, 1200]) {
     await app.waitFor('id:set-encourageCount')
     await click('nav-watch')
     await click('do-action')
+    await app.waitFor('id:page-recording')
+  })
+  test('recording, planning, trial and publication on ' + width, async () => {
+    const { app, click } = await openSettingsDesk()
+    await click('nav-watch')
     await click('page-recording')
     await click('rec-archive')
     await click('set-recording.archive.enabled')

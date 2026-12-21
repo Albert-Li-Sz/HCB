@@ -1,4 +1,4 @@
-import {streamFixture, command} from './desktop-surface-check.mjs';
+import { command, streamFixture, surface } from './desktop-surface-check.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
@@ -242,23 +242,14 @@ export async function verifyUplink(browser, base, relay) {
         }
         assert.ok(active, 'webcam not active');
         const staff = await ctx.newPage();
-        await staff.goto(api);
-        await staff.evaluate(async ({ id, count, base }) => {
-            const url = performance.getEntriesByType('resource').find(r => r.name.includes('/hydro-capture-viewer.js'))?.name;
-            if (!url) throw Error('viewer module not loaded');
-            const { CaptureViewer } = await import(url);
-            const v = new CaptureViewer(base.replace(/^http/, 'ws') + '/live/ws/capture');
-            for (let n = 0; n < count; n++) {
-                const video = document.createElement('video');
-                video.muted = true;
-                video.autoplay = true;
-                video.className = 'bench-feed';
-                video.width = 130;
-                document.body.prepend(video);
-                v.watch(id, 'webcam', video);
-            }
-        }, { id: active.id, count, base });
-        await staff.waitForFunction(n => [...document.querySelectorAll('.bench-feed')].filter(v => v.videoWidth && v.currentTime > 2).length === n, count);
+        // The Hydro settings page no longer plays video. Request twelve
+        // subscriptions to one camera through the same surface as Desktop.
+        await surface(staff, base);
+        await command(staff, {
+            feeds: Array.from({ length: count }, () => ({ id: active.id, name: active.name, stream: 'webcam' })),
+        });
+        await staff.waitForFunction(n => [...document.querySelectorAll('figure video')]
+            .filter(v => v.videoWidth && v.currentTime > 2).length === n, count);
         const read = () => device.evaluate(async () => {
             const peers = window.senderConnections.filter(pc => pc.connectionState === 'connected');
             let bytes = 0, frames = 0;
@@ -272,7 +263,7 @@ export async function verifyUplink(browser, base, relay) {
         const end = await read();
         assert.equal(start.peers, relay ? 1 : count);
         assert.equal(end.peers, start.peers);
-        const outputs = await staff.locator('.bench-feed').evaluateAll(vs => vs.map(v => [v.videoWidth, v.videoHeight, v.currentTime]));
+        const outputs = await staff.locator('figure video').evaluateAll(vs => vs.map(v => [v.videoWidth, v.videoHeight, v.currentTime]));
         assert.ok(outputs.length === count && outputs.every(([w, h, t]) => w && h && t >= 10));
         if (relay) assert.equal((await relay.status()).viewers, count);
         console.log('Uplink', JSON.stringify({ relay: !!relay, viewers: count, publishers: start.peers, bytes: end.bytes - start.bytes,
@@ -325,7 +316,11 @@ export async function verifyMonitorGrid(browser, base, relay) {
             assert.equal(response.status(), 200, await response.text());
         };
         await post('settings', { settings: { enabled: true, monitorOnly: true, webcamHeight: 360, webcamFps: 5, screenHeight: 720, screenFps: 5 }, versions: (await get()).versions });
-        for (let i = 1; i <= 20; i++) await post('create', { name: 'A-' + String(i).padStart(2, '0'), seat: 'A-' + String(i).padStart(2, '0') });
+        for (let i = 1; i <= 20; i++) {
+            const seat = 'A-' + String(i).padStart(2, '0');
+            const name = i === 20 ? seat + ' · 东校区计算机实验教学中心程序设计竞赛联合训练队第二小组' : seat;
+            await post('create', { name, seat });
+        }
         const list = (await get()).devices;
         assert.equal(list.length, 20);
         for (let i = 0; i < 20; i += 4) {
@@ -351,6 +346,11 @@ export async function verifyMonitorGrid(browser, base, relay) {
             return [new Set(all.map(r => r.x)).size, new Set(all.map(r => r.y)).size, all.every(r => r.right <= innerWidth && r.bottom <= innerHeight)];
         });
         assert.deepEqual(layout, [5, 4, true]);
+        const captions = await page.locator('figure figcaption').evaluateAll(nodes =>
+            nodes.map(node => ({ name: node.textContent, title: node.title, height: node.offsetHeight })));
+        assert.deepEqual(captions.map(c => c.name).sort(), list.map(device => device.name).sort());
+        assert.ok(captions.every(c => c.title === c.name && c.height === captions[0].height),
+            JSON.stringify(captions));
         const counters = await relay.status();
         assert.equal(counters.publishers, 20);
         assert.equal(counters.viewers, 20);

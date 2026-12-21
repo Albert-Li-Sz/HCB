@@ -115,10 +115,11 @@ export function updateDialog(s, { x, button, line }) {
       return exec('startup', true)
     },
     status: () => status,
+    applying: () => pending === 'download' || pending === 'install',
     open() {
       if (home()) {
         paint(labels[pending] || status)
-        dialog.showModal()
+        if (!dialog.open) dialog.showModal()
         if (!pending && !value.channel) void exec('status')
       }
     },

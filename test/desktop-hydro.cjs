@@ -178,6 +178,12 @@ module.exports = async function desktopTrial(ctx) {
         await request(stagedApi + 'heartbeat', stagedAuth, report, 401);
         assert.equal((await inventory()).servers.length, 0);
         console.log('OK training station setup, wildcard, queues gated until activation, revoked credentials denied');
+
+        // Inventory is read-only even for the system administrator.
+        await request('/manage/xcpcio-printers', browser, {
+            operation: 'create', payload: JSON.stringify({ name: '旧版添加入口', origin: host }),
+        }, 403);
+        assert.equal((await inventory()).servers.length, 0);
         assert.ok(cfg.jobs.includes('render') && cfg.jobs.includes('watch'));
         const setup = await request(path + 'control/data?view=settings');
         assert.equal(setup.manager, true);
