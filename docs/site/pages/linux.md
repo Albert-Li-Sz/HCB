@@ -47,6 +47,12 @@ chmod +x HCB-Desktop-0.6.0-linux-"$(uname -m)".AppImage
 
 解压 tar.gz 时保留完整目录，打开解压目录顶层的 `hcb-desktop`。便携版依赖 glibc 2.39、GTK 4.14 和 WebKitGTK 6.0。缺少桌面依赖时优先使用系统安装包。
 
+## 预览版的系统授权
+
+从 [V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 起，Desktop 和 CC 安装 DEB、RPM 在线更新时会请求系统授权。首次从旧版升级，建议管理员从发行页下载对应架构的安装包，核对 SHA-256 后用系统包管理器安装。
+
+后续在线更新前，运行 `command -v pkexec` 并确认图形会话能显示管理员授权窗口。授权后程序会再次核验更新清单和安装包。取消授权时保留当前版本。若没有授权窗口，请由管理员按上面的方式手动安装。AppImage 和 tar.gz 仍由使用者手动替换。
+
 ## 验证图形界面
 
 从应用菜单或便携目录启动，进入演练后检查设备列表和模拟试打。接着[连接 Hydro](desktop.md)。正式使用前，在比赛电脑上验证多屏、打印、摄像头和渲染。详见 [Linux 兼容性和升级限制](https://github.com/Albert-Li-Sz/HCB/blob/v0.6.0/desktop/README.md#linux-图形版开发测试)。

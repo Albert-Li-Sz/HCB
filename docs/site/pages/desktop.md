@@ -41,7 +41,7 @@
 
 ## 试用比赛配置与录像设置
 
-试用 [V0.7.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.1) 前，先将服务器上的 [HCB Plugin 升到 2.6.0-rc.1](install.md#试用预览版)，再从预览通道更新 Desktop。使用 V0.6.0 的管理员可继续在 Hydro 网页配置比赛。
+试用 [V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 前，先将服务器上的 [HCB Plugin 升到 2.6.0-rc.2](install.md#试用预览版)，再从预览通道更新 Desktop。[Linux 系统包首次升级](linux.md#预览版的系统授权)建议由管理员手动安装。使用 V0.6.0 的管理员可继续在 Hydro 网页配置比赛。
 
 1. 用本场比赛管理员或域 root 账号登录并核对比赛名称。仅有「现场控制」岗位的账号无法修改功能开关。
 2. 在 **赛事管理 → 比赛配置** 选择比赛类型和预设，核对参赛方式、赛制、主榜奖项、打印和气球配送，再保存。

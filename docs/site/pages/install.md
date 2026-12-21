@@ -67,15 +67,24 @@ bash hcb.sh install --version v0.6.0
 
 ## 试用预览版
 
-[V0.7.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.1) 配套 HCB Plugin **2.6.0-rc.1**。默认安装仍使用稳定版。请在测试站点或维护时段试用，执行命令会重启 Hydro。
+[V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 配套 HCB Plugin **2.6.0-rc.2**。默认安装仍使用稳定版。请在测试站点或维护时段试用，执行命令会重启 Hydro。
 
 已有插件的站点使用上面下载的脚本升级。首次安装时将 `upgrade` 换为 `install`。
 
 ```bash
-bash hcb.sh upgrade --version v0.7.0-rc.1
+bash hcb.sh upgrade --version v0.7.0-rc.2
 ```
 
-用 `bash hcb.sh status` 确认插件版本和服务状态，再更新 [Desktop](desktop.md)。本场比赛管理员和域 root 可以在 Desktop 修改功能开关，仅有「现场控制」岗位的账号需请管理员代为设置。
+运行 `bash hcb.sh status`，确认插件显示 **2.6.0-rc.2** 且 Hydro 正常运行。再按本站使用的组件完成升级。
+
+| 使用场景 | 还需更新或检查 |
+| --- | --- |
+| 直播或录像经过中转 | 逐台更新 [Relay](relay.md#试用预览版)，在测试赛试录并回放 |
+| 工作人员使用桌面端 | 更新 [Desktop](desktop.md#试用比赛配置与录像设置)，核查设备和[导出空间](exports.md#桌面端导出限制) |
+| 选手使用答题客户端 | 更新 [CC 和机房脚本](cc-setup.md#批量铺机与回退)，先用一台电脑验证入场 |
+| 接入外部榜单或滚榜工具 | 确认[公开事件流](ccs.md#断线与资格变更)断开后能从最后收到的事件续传 |
+
+Linux 机房从旧版升级时，建议直接下载同一发行页的新版安装包和脚本，核对校验值后由管理员安装。[查看 Linux 更新说明](linux.md#预览版的系统授权)。
 
 ## 离线安装
 

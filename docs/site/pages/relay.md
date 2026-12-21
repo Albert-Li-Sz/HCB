@@ -29,6 +29,16 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay
 
 向导会检查环境，展示部署位置和代理改动。确认 Hydro 站点、媒体域名、IP、数据目录和 HTTPS 配置都正确后再继续。从源码试用新版时，在仓库根目录执行 `docker build -t hcb-relay:local video-relay` 和 `bash install-relay.sh --image hcb-relay:local`。
 
+## 试用预览版
+
+默认安装使用稳定版镜像。试用 [V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 时，先[更新插件](install.md#试用预览版)，再用下载好的安装脚本指定镜像。已有节点请避开录制时段，保留原数据目录和配对信息。
+
+```bash
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.7.0-rc.2
+```
+
+同一录像分片同时只允许一次上传。遇到 409 先检查上次上传是否成功，遇到 429 请错开重试。经反向代理或多人共用公网出口时，赛前请用实际网络试录并核对[上传限额和代理配置](https://github.com/Albert-Li-Sz/HCB/blob/v0.7.0-rc.2/docs/relay.md)。
+
 ## 与 Hydro 同机
 
 1. 选择同机。填写 Hydro 对外地址和选手网络可达的 IPv4 地址，复用站点的 `/relay/` 路径。

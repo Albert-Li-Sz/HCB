@@ -27,6 +27,6 @@ curl -N -u service "$contest/event-feed"
 
 每个连接最多扫描 10,000 条事件。5 分钟无可见事件或连接满 30 分钟时会关闭，空行仅用于保活。遇到断开或读取结束，若尚未收到 `end_of_updates`，请用最后一条完整事件的 `token` 作为 `since_token` 继续读取。
 
-正常重连时保留最近收到的完整 token，用 `since_token` 续传。取消或恢复比赛资格后需要丢弃旧 token 和旧数据，重新同步本场。DQ 队伍及相关提交、评测不会进入滚榜事件流。
+**取消或恢复比赛资格后**，丢弃旧 token 和旧数据，重新同步本场。DQ 队伍及相关提交、评测不会进入滚榜事件流。
 
 完整端点、角色与写入能力见 [CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.6.0/docs/usage.md#ccs-api2026-01)。
