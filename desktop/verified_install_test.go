@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 )
 
@@ -97,10 +99,14 @@ func TestVerifiedSystemHandoff(t *testing.T) {
 				run := func(c context.Context, r io.Reader) error { return stageSystemInstall(c, cfg, format, dir, r, consume) }
 				write(data)
 				err = handoffUpdate(ctx, cache, offer, func(c context.Context, r io.Reader) error {
-					if e := os.Rename(cache, cache+".old"); e != nil {
+					// Unix permits replacing the path while the original file is open.
+					// Windows normally prevents that rename with ERROR_SHARING_VIOLATION.
+					const sharingViolation = syscall.Errno(32)
+					if e := os.Rename(cache, cache+".old"); e == nil {
+						write([]byte("replacement"))
+					} else if runtime.GOOS != "windows" || !errors.Is(e, sharingViolation) {
 						t.Fatal(e)
 					}
-					write([]byte("replacement"))
 					return run(c, r)
 				})
 				if err != nil || installs != 1 {
