@@ -351,8 +351,49 @@ async function media(page, base) {
     assert.equal(await field.inputValue(), '37');
     await page.getByRole('button', { name: '保存录制设置' }).click();
     await page.getByText('录制设置已保存', { exact: true }).waitFor();
+    const capture = base + '/live/capture';
+    const loads = [];
+    const collect = req => { if (req.url() === capture + '/data') loads.push(req); };
+    page.on('request', collect);
     await page.reload();
     assert.equal(await field.inputValue(), '37');
+    page.off('request', collect);
+    assert.equal(loads.length, 1, 'a deep link must share the initial capture request');
+
+    // A second operator saves first. Keep the rejected edit until explicitly
+    // discarded, then keep the new draft (not the discarded form) across tabs.
+    await field.fill('38');
+    const { versions } = await (await page.request.get(capture + '/data')).json();
+    const settings = { recording: { clips: { beforeSeconds: 39 } } };
+    await page.request.post(capture, {
+        data: { operation: 'settings', payload: JSON.stringify({ settings, versions }) }, failOnStatusCode: true,
+    });
+    await page.getByRole('button', { name: '保存录制设置' }).click();
+    await page.getByText(/其他管理员已修改/).waitFor();
+    assert.equal(await field.inputValue(), '38');
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: '重新加载', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="提交前 / 秒"]')?.value === '39');
+    await field.fill('40');
+    await page.locator('#record-tab-recordings').click();
+    await field.waitFor({ state: 'hidden' });
+    await page.locator('#record-tab-settings').click();
+    assert.equal(await field.inputValue(), '40');
+    await page.getByRole('button', { name: '保存录制设置' }).click();
+    await page.getByText('录制设置已保存', { exact: true }).waitFor();
+    await page.locator('#record-tab-recordings').click();
+    await field.waitFor({ state: 'hidden' });
+    await page.locator('#record-tab-settings').click();
+    await field.fill('41');
+    await page.getByRole('button', { name: '保存录制设置' }).click();
+    await page.getByText('录制设置已保存', { exact: true }).waitFor();
+    assert.equal((await (await page.request.get(capture + '/data')).json()).settings.recording.clips.beforeSeconds, 41);
+
+    await page.route(capture + '/data', route => route.fulfill({ status: 503, json: { error: '暂时无法读取采集设置' } }), { times: 1 });
+    await page.reload();
+    const panel = page.locator('#record-panel');
+    await panel.getByRole('button', { name: '重试' }).click();
+    assert.equal(await field.inputValue(), '41');
     await page.goto(base + '/reactions/manage#public');
     const publish = page.getByLabel('开启公开页');
     const previous = await publish.isChecked();

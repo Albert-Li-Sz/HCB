@@ -161,7 +161,7 @@ export async function mountRecordingSettings(panel, captureBase) {
     }
 }
 
-function showSettings(panel, state, data, captureBase = runtime.base, settingsGroup = group) {
+function showSettings(panel, state, data, captureBase = runtime.base, settingsGroup = group, reload = () => mountRecordingSettings(panel, captureBase)) {
     const recording = structuredClone(state.settings.recording);
     let savedRecording = structuredClone(recording);
     let versions = state.versions;
@@ -263,7 +263,9 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
         el('button', { type: 'button', class: 'button', text: '重新加载', 'data-recording-reload': '', hidden: true, onclick: () => {
             if (!confirm('重新加载会放弃未保存的录制设置，确认继续？')) return;
             window.removeEventListener('beforeunload', warnOnLeave);
-            mountRecordingSettings(panel, captureBase);
+            form.removeAttribute('data-dirty');
+            clearTimeout(pending);
+            reload();
         } })));
     displayPlan(data.estimate);
     form.onsubmit = async (event) => {
@@ -282,7 +284,7 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
         try {
             if (Object.keys(patch).length) {
                 const result = await post('settings', { settings: { recording: patch }, versions }, captureBase);
-                versions = result.versions;
+                state.versions = versions = result.versions;
                 form.dispatchEvent(new CustomEvent('xcpcio-recording-saved', { bubbles: true, detail: versions?.recording }));
                 state.settings = result.settings;
             }
@@ -373,10 +375,10 @@ export function installRecordingTabs(state, loadCapture) {
     const root = $('manage-root');
     const extra = $('record-panel');
     const nav = $('record-tabs');
-    let generation = 0, timer, settingsForm;
+    let generation = 0, timer, settingsForm, captureRequest;
     const buttons = new Map();
     const query = { teamPage: 1, teamLimit: 12, teamUid: '' };
-    async function open(key) {
+    async function open(key, reload = false) {
         const current = ++generation;
         clearInterval(timer);
         for (const [id, item] of buttons) {
@@ -389,29 +391,36 @@ export function installRecordingTabs(state, loadCapture) {
         root.hidden = key !== 'capture';
         extra.hidden = key === 'capture';
         extra.setAttribute('aria-labelledby', 'record-tab-' + key);
-        if (extra.hidden) return;
-        if (key === 'settings' && settingsForm?.hasAttribute('data-dirty')) {
-            extra.replaceChildren(settingsForm);
-            return;
-        }
-        extra.replaceChildren(el('p', { class: 'resolver-muted', text: '加载中…' }));
+        const draft = key === 'settings' && settingsForm?.hasAttribute('data-dirty');
+        if (!extra.hidden && !draft) extra.replaceChildren(el('p', { class: 'resolver-muted', text: '加载中…' }));
         try {
-            if (!state.settings) await loadCapture();
+            // A deep link and subsequent tab changes must wait for the same
+            // device snapshot. A second startup load invalidates the first.
+            if (!state.settings || reload || captureRequest) {
+                captureRequest ??= loadCapture().finally(() => { captureRequest = null; });
+                await captureRequest;
+            }
+            if (generation !== current || extra.hidden) return;
+            if (!state.settings || state.loadFailed) throw Error('未能读取采集设置，请重试。');
             if (state.allowRecordings === false) { location.hash = 'capture'; return; }
-            if (state.settings?.monitorOnly && key !== 'recordings') {
+            if (state.settings.monitorOnly && key !== 'recordings') {
                 extra.replaceChildren(el('p', { text: '仅监考模式已禁止录制。需要录像时请先在采集设置中解除，再单独授权。' })); return;
+            }
+            if (draft) {
+                extra.replaceChildren(settingsForm);
+                return;
             }
             const params = key === 'settings' ? { view: 'settings' } : key === 'recordings' ? query : {};
             const values = await get(params, key === 'tests' ? tests : recordings + '/data');
             if (generation !== current) return;
             if (key === 'recordings') showRecordings(extra, state, values, query, (filters) => { Object.assign(query, filters); return open(key); });
-            else if (key === 'settings') settingsForm = showSettings(extra, state, values);
+            else if (key === 'settings') settingsForm = showSettings(extra, state, values, runtime.base, group, () => open(key, true));
             else {
                 const refresh = showTests(extra, state, values);
                 timer = setInterval(() => { if (!document.hidden && !document.querySelector('dialog[open]')) refresh(); }, 5000);
             }
         } catch (error) {
-            if (generation === current) extra.replaceChildren(el('p', { class: 'manage-error', role: 'alert', text: error.message }), button('重试', () => open(key)));
+            if (generation === current) extra.replaceChildren(el('p', { class: 'manage-error', role: 'alert', text: error.message }), button('重试', () => open(key, true)));
         }
     }
     for (const [key, name] of options({ capture: '采集设备', recordings: '录像', tests: '测试', settings: '录制设置' })) {

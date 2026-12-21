@@ -364,5 +364,4 @@ const refresh = () => {
 // A tab coming back reloads at once instead of waiting for the next poll.
 document.addEventListener('visibilitychange', refresh);
 installRecordingTabs(state, load);
-load();
 setInterval(refresh, 20000);
