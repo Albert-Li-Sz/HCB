@@ -551,7 +551,10 @@ test('command palette filtering and pairing help', async () => {
 })
 
 import { defaultKeys, nav, rebindKeys, validKeys, permittedPage, landing } from './src/navigation'
-import { groupFeeds, outputURL } from './src/workspace'
+import { outputURL, type RecordData } from './src/workspace'
+import { feedPage, matchingFeeds } from './src/feeds'
+const groupFeeds = (devices: RecordData[], stream: string, prefix: string, group: number, limit: number) =>
+  feedPage(matchingFeeds(devices, stream, prefix), stream, group, limit)
 
 test('40 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
   const pages = nav.flatMap((g) => g.tabs.map((t) => t.id))

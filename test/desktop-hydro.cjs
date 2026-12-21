@@ -193,6 +193,13 @@ module.exports = async function desktopTrial(ctx) {
         const raw = await captureSettings();
         assert.ok(raw.presets?.archiveScreen?.standard);
         assert.ok(!raw.settings.iceServers && !raw.devices && !raw.teams);
+        const archive = await request(capturePath + '/recordings/data?view=archive', browser);
+        assert.ok(Array.isArray(archive.usage) && Array.isArray(archive.integrity));
+        assert.ok(!archive.estimate && !archive.presets);
+        const integrityReport = await request(capturePath + '/recordings/data?view=integrity', browser);
+        assert.equal(integrityReport.ended, true);
+        assert.equal(integrityReport.next, null);
+        assert.ok(!integrityReport.segments && !integrityReport.clips);
         const save = (operation, value) => ({ operation, payload: JSON.stringify(value) });
         const patch = save('settings', { settings: { screenFps: 10 }, versions: raw.versions });
         await request(capturePath, app, patch);
@@ -772,7 +779,19 @@ module.exports = async function desktopTrial(ctx) {
         const actor = { ...app, 'X-Resolver-Control': JSON.parse((await request(session)).runtimeJson).controlToken };
         await request(session + '/playback', app, undefined, 403);
         const { actions, playback } = await request(session + '/playback?desktop=1', actor);
+        await request(session + '/playback', { ...app, 'X-HCB-Watch': '1' }, undefined, 403);
+        const notices = await fetch(host + '/d/trial' + session + '/playback', {
+            headers: { ...actor, 'X-HCB-Watch': '1', Referer: host + confirm },
+            signal: AbortSignal.timeout(6000),
+        });
+        assert.equal(notices.status, 200);
+        assert.match(notices.headers.get('content-type'), /application\/octet-stream/);
+        const updates = notices.body.getReader();
+        const readPulse = async () => assert.equal(new TextDecoder().decode((await updates.read()).value), '!');
+        await readPulse();
         const next = await request(session + '/playback', actor, { index: actions[1], revision: playback.revision });
+        await readPulse();
+        await updates.cancel();
         assert.equal(next.playback.currentAction, 2);
         await request(session + '/script', actor);
         await request(venues, browser, {

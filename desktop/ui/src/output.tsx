@@ -7,7 +7,8 @@ import { linux } from './linux'
 import { displays, Window } from 'nsh/desktop'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Pager, Pick, Stats, Table, type Props } from './parts'
-import { clock, groupFeeds, outputURL, payload, rows, type Desk, type RecordData } from './workspace'
+import { feedPage, matchingFeeds } from './feeds'
+import { clock, outputURL, payload, rows, type Desk, type RecordData } from './workspace'
 
 function end(d: Desk, id: string) {
   d.projection.set(d.projection().filter((x) => x.display !== id))
@@ -786,7 +787,8 @@ function Watch(props: Props) {
     seconds = signal(30),
     playing = signal(false),
     cycling = signal(false)
-  const batch = computed(() => groupFeeds(rows(d.data().devices), stream(), prefix(), group(), limit()))
+  const matches = computed(() => matchingFeeds(rows(d.data().devices), stream(), prefix()))
+  const batch = computed(() => feedPage(matches(), stream(), group(), limit()))
   const content = computed(() => JSON.stringify({ feeds: batch().feeds }))
   const move = (delta: number) => group.set((group() + batch().count + delta) % batch().count)
   effect(() => {
@@ -966,6 +968,25 @@ function Replay(props: Props) {
           void d.refresh()
         }}
       />
+      <If when={!reaction() && rows(v().integrity).length > 0}>
+        <Panel>
+          <H2>录像完整性</H2>
+          <Small>{v().ended ? '赛后可在 Hydro 录像页导出全场报告。' : '核对至 ' + clock(v().checkedUntil) + '，预留 90 秒上传时间。'}</Small>
+          <Table items={rows(v().integrity)} hint="按队伍编号查找留档" empty="没有匹配的留档">
+            {(r) => (
+              <Line
+                title={'队伍 ' + r().teamUid + ' · ' + (r().stream === 'screen' ? '屏幕' : '摄像头') + ' · 已收 ' + r().count + ' 段'}
+                warn={r().missingCount > 0}
+                hint={[
+                  r().missingCount ? r().missingCount + ' 处缺段，共 ' + Math.ceil(r().missingMs / 1000) + ' 秒' : r().count ? '未发现缺段' : '等待回执',
+                  r().restoredMs ? '已补齐 ' + Math.ceil(r().restoredMs / 1000) + ' 秒' : '',
+                  r().lastReceipt ? '最后回执 ' + clock(r().lastReceipt) : '',
+                ].filter(Boolean).join(' · ')}
+              />
+            )}
+          </Table>
+        </Panel>
+      </If>
       <If when={!reaction() && rows(v().gaps).length > 0}>
         <Panel>
           <H2>录像缺口</H2>

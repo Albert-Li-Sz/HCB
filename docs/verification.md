@@ -2,6 +2,10 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## V0.7.0-rc.3 本地回归
+
+[验收数据、复测命令与专用环境清单](next-generation/HCB-V0.7.0-rc.3-本地验收.md)包含滚榜和大屏响应、回放查询、Relay 重启、500 队与 1,000 队短测。连续 5 小时与 24 小时测试留给专用环境。
+
 ## 多节点 Relay 与工作站联测（2026 年 12 月 17 日）
 
 范围为本地开发版，操作说明见[选择和切换节点](relay.md#选择和切换节点)。使用隔离的 MongoDB 8.0、两个 Relay 进程和合成视频，测试期间没有接入正式比赛。
@@ -225,7 +229,7 @@ UI_SMOKE=relay-grid pnpm test:ui
 UI_SMOKE=recording pnpm test:ui
 ```
 
-负载测试可用 `HCB_RELAY_TEAMS`、`HCB_RELAY_PUBLISHERS`、`HCB_RELAY_CONCURRENCY`、`HCB_RELAY_SECONDS` 和 `HCB_LOAD_FILE` 调整。测试文件必须为 MP4 且小于等于 20 MiB。脚本先测信令，再在同一台机器的两个隔离进程里同时测实时媒体和 HTTP 分片，使用同一份录制样本、不同分片 ID。默认通过条件如下。
+负载测试可用 `HCB_RELAY_TEAMS`、`HCB_RELAY_PUBLISHERS`、`HCB_RELAY_CONCURRENCY`、`HCB_RELAY_SECONDS` 和 `HCB_LOAD_FILE` 调整。测试文件必须为 MP4 且小于等于 20 MiB。脚本保持机位信令连接，同时在隔离进程中测试实时媒体转发与 HTTP 录像上传。每轮使用同一份录制样本和不同分片 ID。默认并发上传数为 24。默认通过条件如下。
 
 - 全部设备在线，连接 P95 不超过 3 秒，管理页数据请求 P95 不超过 1.5 秒。
 - 20 路均建立，媒体包总送达率至少 99%，单路至少 95%，到期清理所有会话。

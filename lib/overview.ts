@@ -63,6 +63,7 @@ const maskedVerdictGroups: [string, string, string[]][] = [
     ['pending', '评测中', ['PENDING', 'FROZEN']],
 ];
 const TOP_TEAMS = 10;
+const names = new Intl.Collator('zh-CN');
 const TOP_SCHOOLS = 8;
 const RECENT = 8;
 const RECENT_WINDOW = 10 * 60_000;
@@ -76,12 +77,23 @@ export function contestOverview(input: OverviewInput) {
     const teamById = new Map(data.teams.map((team) => [team.team_id, team]));
     const unofficial = (teamId: string) => !!teamById.get(teamId)?.group.includes('unofficial');
     // Keep the last judgement for each submission, even when it is now out of bounds.
-    const latest = new Map<string, BoardData['submissions'][number]>();
-    for (const record of data.submissions) latest.set(record.submission_id, record);
-    const submissions = [...latest.values()]
-        .filter((record) => teamById.has(record.team_id) && record.timestamp >= 0 && record.timestamp < duration
-            && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problemCount)
-        .sort(compareSubmissions);
+    type Run = BoardData['submissions'][number];
+    const valid = (record: Run) => teamById.has(record.team_id)
+        && record.timestamp >= 0 && record.timestamp < duration
+        && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problemCount;
+    // Most snapshots arrive ordered with one judgement per submission. Reuse
+    // that array read-only. On a rejudge keep the original ID insertion order.
+    const seen = new Set<string>();
+    let submissions = data.submissions;
+    for (let i = 0; i < submissions.length; i++) {
+        const record = submissions[i];
+        seen.add(record.submission_id);
+        if (seen.size === i + 1 && valid(record) && (!i || compareSubmissions(submissions[i - 1], record) <= 0)) continue;
+        const latest = new Map<string, Run>();
+        for (const run of data.submissions) latest.set(run.submission_id, run);
+        submissions = Array.from(latest.values()).filter(valid).sort(compareSubmissions);
+        break;
+    }
     const official = data.teams.filter((team) => !team.group.includes('unofficial'));
     const schoolOf = (teamId: string) => (teamById.get(teamId)?.organization || '').trim();
     const status = now < input.beginAt ? 'before' : now >= input.endAt ? 'ended'
@@ -150,7 +162,7 @@ export function contestOverview(input: OverviewInput) {
         || (icpc ? a.last - b.last : 0);
     // Official standings: teams the rule cannot separate share a rank, ties listed by name.
     const ranked = official.map((team) => ({ team, ...scores.get(team.team_id)! }))
-        .sort((a, b) => order(a, b) || a.team.name.localeCompare(b.team.name, 'zh-CN'));
+        .sort((a, b) => order(a, b) || names.compare(a.team.name, b.team.name));
     const rankOf = new Map<string, number>();
     ranked.forEach((row, index) => {
         const previous = ranked[index - 1];
@@ -190,7 +202,7 @@ export function contestOverview(input: OverviewInput) {
         if (rank !== undefined && score.solved && (row.bestRank === null || rank < row.bestRank)) row.bestRank = rank;
     }
     const schoolList = [...schoolRows.values()].sort((a, b) => (a.bestRank ?? Infinity) - (b.bestRank ?? Infinity)
-        || b.solved - a.solved || b.teams - a.teams || a.name.localeCompare(b.name, 'zh-CN'));
+        || b.solved - a.solved || b.teams - a.teams || names.compare(a.name, b.name));
 
     // How many teams solved 0, 1, … problems.
     const histogram = Array.from({ length: problemCount + 1 }, (_, solved) => ({ solved, teams: 0 }));

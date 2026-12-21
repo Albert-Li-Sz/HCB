@@ -165,8 +165,8 @@ export async function deleteRelayFiles(paths: string[]) {
         for (let n = 0; n < ids.length; n += 250) await relayRequest('delete', { ids: ids.slice(n, n + 250) }, 20000, node);
     }
 }
-type Source = { id: string; device: string; stream: string; viewers: Set<string>; ready: Promise<void> };
-type Watch = { id: string; viewer: string; source: Source };
+type Source = { id: string; device: string; stream: string; viewers: Set<string>; registered?: boolean; ready: Promise<void> };
+type Watch = { id: string; viewer: string; source: Source; registered?: boolean };
 type Send = (id: string, data: Message) => void;
 
 // Lives only on the worker holding the capture socket. All staff and OBS offers
@@ -177,16 +177,17 @@ export class VideoBridge {
     private watches = new Map<string, Watch>();
     private timer?: NodeJS.Timeout;
     private checking = false;
+    private nextRenewal = 0;
     constructor(private device: Send, private viewer: Send, private call = (c: Message) => relayRequest('control', c)) {}
     private close(id: string) { void this.call({ op: 'close', id }).catch(() => {}); }
-    private remove(session: string, reason?: string) {
+    private remove(session: string, reason?: string, reconnect = false) {
         const watch = this.watches.get(session);
         if (!watch) return;
         this.watches.delete(session);
         this.close(watch.id);
         const p = watch.source;
         p.viewers.delete(session);
-        if (reason) this.viewer(watch.viewer, { type: 'ended', session, reason });
+        if (reason) this.viewer(watch.viewer, { type: 'ended', session, reason, reconnect });
         if (!p.viewers.size) {
             this.publishes.delete(p.id);
             this.sources.delete(p.device + '/' + p.stream);
@@ -195,29 +196,43 @@ export class VideoBridge {
         }
         if (!this.watches.size) { clearInterval(this.timer); this.timer = undefined; }
     }
-    private end(p: Source, reason = '中转连接中断，正在重连') {
-        for (const session of [...p.viewers]) this.remove(session, reason);
+    private end(p: Source, reason = '中转连接中断，正在重连', reconnect = false) {
+        for (const session of [...p.viewers]) this.remove(session, reason, reconnect);
     }
     detach(device: string) {
         for (const p of this.sources.values()) if (p.device === device) this.end(p, '采集页已断开');
     }
     dispose() { for (const p of this.sources.values()) this.end(p); }
-    async heartbeat() {
-        if (this.checking) return;
+    async heartbeat(probe = false) {
+        if (this.checking || !this.publishes.size) return;
         this.checking = true;
-        const all = new Map([...this.watches].map(([session, w]) => [w.id, session]));
-        const active = [...this.publishes.values()];
         try {
-            const ids = [...active.map(p => p.id), ...all.keys()];
+            // Probe one established publisher between renewals. Only a confirmed
+            // loss triggers a full sweep. A transient control outage can leave RTP intact.
+            if (probe && Date.now() < this.nextRenewal) {
+                const first = this.publishes.values().next().value;
+                if (!first?.registered) return;
+                const { missing } = await this.call({ op: 'lease', ids: [first.id] });
+                if (!(missing as string[]).includes(first.id)) return;
+            }
+            const all = new Map<string, string>();
+            const ids: string[] = [];
+            for (const p of this.publishes.values()) if (p.registered) ids.push(p.id);
+            for (const [session, w] of this.watches) if (w.registered) {
+                all.set(w.id, session);
+                ids.push(w.id);
+            }
             for (let i = 0; i < ids.length; i += 2048) {
                 const { missing } = await this.call({ op: 'lease', ids: ids.slice(i, i + 2048) });
                 for (const key of missing as string[]) {
                     const p = this.publishes.get(key);
-                    if (p) this.end(p);
-                    else if (all.has(key)) this.remove(all.get(key)!, '中转画面已断开，正在重连');
+                    const session = all.get(key);
+                    if (p) this.end(p, undefined, true);
+                    else if (session && this.watches.get(session)?.id === key) this.remove(session, '中转画面已断开，正在重连', true);
                 }
             }
-        } catch { for (const p of active) this.end(p); }
+            this.nextRenewal = Date.now() + 9500;
+        } catch { /* Retry on the next tick. Never tear down healthy streams on a timeout. */ }
         finally { this.checking = false; }
     }
     handle(device: string, m: Message, contest = '', sourceInfo?: { title: string; label: string }) {
@@ -237,6 +252,7 @@ export class VideoBridge {
             this.publishes.set(source.id, source);
             source.ready = this.call({ op: 'publish', id: source.id, audio: stream === 'webcam', ...(contest ? { contest, device, stream, title: sourceInfo?.title, label: sourceInfo?.label } : {}) }).then(({ sdp }) => {
                 if (!this.publishes.has(source.id)) return this.close(source.id);
+                source.registered = true;
                 this.device(device, { type: 'offer', sdp, session: source.id, stream });
             });
             p = source;
@@ -244,11 +260,12 @@ export class VideoBridge {
         const w: Watch = { id: id(), viewer: String(m.viewer), source: p };
         p.viewers.add(session);
         this.watches.set(session, w);
-        this.timer ||= setInterval(() => { void this.heartbeat(); }, 10000).unref();
+        this.timer ||= setInterval(() => { void this.heartbeat(true); }, 1250).unref();
         void p.ready.then(async () => {
             if (this.watches.get(session) !== w) return;
             const { sdp } = await this.call({ op: 'watch', source: w.source.id, id: w.id, sdp: m.sdp });
             if (this.watches.get(session) !== w) return this.close(w.id);
+            w.registered = true;
             this.viewer(w.viewer, { type: 'answer', session, sdp });
         }).catch(() => { if (this.watches.get(session) === w) this.remove(session, '视频中转不可用，正在重试'); });
     }

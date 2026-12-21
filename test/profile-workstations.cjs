@@ -21,6 +21,7 @@ module.exports = async function profile({ ctx, tid, request, app, browser, watch
     const endpoint = path + 'live/capture/data';
     const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
     const feeds = ({ devices }) => devices.filter(x => x.online).map(x => [x.id, x.seat, x.team?.name || x.name, x.streams]);
+    const segments = ctx.db.collection('xcpcio.recording.segments');
     const agents = ctx.db.collection('hcb.agents');
     const machines = ctx.db.collection('hcb.machines');
     const grants = seats.map(({ uid, host }) => {
@@ -75,6 +76,35 @@ module.exports = async function profile({ ctx, tid, request, app, browser, watch
             console.log('Profile HTTP capture', JSON.stringify({ view, n: t.length, devices: 500, bytes: sizes[i],
                 p50Ms: +t[14].toFixed(3), p95Ms: +t[28].toFixed(3), feedDigest: expected }));
         }
+        // Profile the compatibility endpoint and the slimmer replay path on
+        // the same pages of real indexed receipts. Never create media files.
+        const startAt = start.getTime() - 1800000;
+        const receipts = seats.flatMap(({ uid }) => Array.from({ length: 12 }, (_, n) => {
+            const from = startAt + Math.floor(n / 2) * 60000;
+            return { _id: 'sample-' + uid + '-' + n, contestKey: key, kind: 'archive', teamUid: uid,
+                stream: n % 2 ? 'webcam' : 'screen', startAt: from, endAt: from + 60000, bytes: 8192, createdAt: from + 62000 };
+        }));
+        await segments.insertMany(receipts);
+        const replay = { full: [], replay: [] }, sizesByView = {};
+        for (let i = 0; i < 35; i++) {
+            const url = path + 'live/capture/recordings/data?teamPage=' + (1 + i % 30);
+            let baseline;
+            for (const view of i % 2 ? ['full', 'replay'] : ['replay', 'full']) {
+                const began = performance.now();
+                const page = await request(url + (view === 'full' ? '' : '&view=replay'), app);
+                if (i >= 5) replay[view].push(performance.now() - began);
+                sizesByView[view] = Buffer.byteLength(JSON.stringify(page));
+                assert.equal(page.segments.length, 12 * 12);
+                const result = digest([page.teamUids, page.segments, page.integrity, page.gaps]);
+                baseline ??= result;
+                assert.equal(result, baseline);
+            }
+        }
+        for (const [view, series] of Object.entries(replay)) {
+            series.sort((a, b) => a - b);
+            console.log('Profile HTTP recordings', JSON.stringify({ view, n: series.length, bytes: sizesByView[view],
+                receipts: receipts.length, p50Ms: +series[14].toFixed(3), p95Ms: +series[28].toFixed(3) }));
+        }
         await machines.insertMany(grants.map(({ row }) => ({
             _id: key + '/' + row.team, key, revision: 1, team: row.team, uid: row.uid, device: row.device, ip: row.ip,
         })));
@@ -110,6 +140,7 @@ module.exports = async function profile({ ctx, tid, request, app, browser, watch
         await beat(grants[1]);
         console.log('OK heartbeat limit enforced independently per verified Agent');
     } finally {
+        await segments.deleteMany({ contestKey: key, _id: /^sample-/ });
         await agents.deleteMany({ _id: { $in: grants.map(x => x.row._id) } });
         await machines.deleteMany({ _id: { $in: grants.map(x => key + '/' + x.row.team) } });
         const ids = seats.map(x => x.uid);

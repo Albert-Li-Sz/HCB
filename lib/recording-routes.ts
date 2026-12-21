@@ -1,3 +1,4 @@
+import { recordingIntegrity } from './recording-integrity';
 import { SubmitError } from './submit';
 import { currentMachine } from './venue-routes';
 import { isDesk } from './workstations';
@@ -7,7 +8,7 @@ import { recordingTransfer, relayEnabled, uploadGrant } from './live/video-relay
 import { CAPTURE_ONLINE_MS, captureSecretMatches, deviceRecording, isCaptureOnline, normalizeCaptureSettings, type CaptureDevice, type CaptureSettings } from './live/capture';
 import type { CaptureHelpers } from './live/capture-routes';
 import {
-    clipPriority, clipWindow, estimateRecording, missingIntervals, inScope, normalizeRecording, presets, uploadedRecordingQuality, RecordingError,
+    clipPriority, clipWindow, estimateRecording, inScope, normalizeRecording, presets, uploadedRecordingQuality, RecordingError,
     teamStorageLimit, type Measured, type SourceName, type StreamName,
 } from './recording';
 import { RecordingStore, serveRecordingMedia, type Clip, type Segment } from './recording-store';
@@ -306,26 +307,51 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         async get() {
             const key = hooks.key(this.tdoc), base = hooks.contestBase(this.tdoc);
             const capture = await hooks.loadSettings(key);
-            const [p, freeBytes] = await Promise.all([plan(this.tdoc, capture), store.freeBytes(capture.relayId)]);
-            if (this.args.view === 'settings') { this.response.body = { ...p, freeBytes, presets }; return; }
-            const [used, clipTeams, gapTeams, disconnectedRows] = await Promise.all([
-                usage(key), store.clips.distinct('teamUid', { contestKey: key }), store.gaps.distinct('teamUid', { contestKey: key }),
+            const report = this.args.view === 'integrity';
+            const now = Date.now(), archive = capture.recording.archive;
+            if (report && now < +this.tdoc.endAt) throw new RecordingError('赛后才能导出完整性报告', 409);
+            // Existing clients and the capacity view still use the full response.
+            // Paging a recording never needs contest-wide submission counts or trial runs.
+            const replay = this.args.view === 'replay';
+            const forecast = !report && !replay && this.args.view !== 'archive';
+            const planning = Promise.all([
+                forecast ? plan(this.tdoc, capture) : null,
+                report || replay ? null : store.freeBytes(capture.relayId),
+            ]);
+            if (this.args.view === 'settings') {
+                const [p, freeBytes] = await planning;
+                this.response.body = { ...p, freeBytes, presets };
+                return;
+            }
+            const [used, extraTeams, gapTeams, roster, estimates, disconnectedRows, replayTeams] = await Promise.all([
+                report || replay ? [] : usage(key),
+                report ? store.segments.distinct('teamUid', { contestKey: key, kind: 'archive' }) : store.clips.distinct('teamUid', { contestKey: key }),
+                store.gaps.distinct('teamUid', { contestKey: key }),
+                archive.enabled ? ContestModel.getMultiStatus(this.tdoc.domainId, { docId: this.tdoc.docId, attend: { $gt: 0 } })
+                    .project<{ uid: number }>({ uid: 1 }).toArray() : [],
+                planning,
                 hooks.devices.find({ contestKey: key, $or: [
                     { offlineAt: { $type: 'number' }, offlineTeam: { $type: 'number' } },
                     { connection: { $ne: null }, lastSeen: { $lt: new Date(Date.now() - 45000) }, recordingTeam: { $type: 'number' } },
                 ] }).project({ offlineAt: 1, offlineTeam: 1, offlineReason: 1, lastSeen: 1, recordingTeam: 1 }).toArray(),
+                replay ? store.segments.distinct('teamUid', { contestKey: key, kind: { $ne: 'test' } }) : [],
             ]);
             const offlineDocs = disconnectedRows.map((d: any) => ({ offlineAt: d.offlineAt || +new Date(d.lastSeen), offlineTeam: d.offlineTeam ?? d.recordingTeam, offlineReason: d.offlineReason || 'offline' }));
-            const teamIds: number[] = [...new Set<number>([...used.map((v: { teamUid: number }) => v.teamUid), ...clipTeams, ...gapTeams, ...offlineDocs.map((v: any) => v.offlineTeam)])].sort((a,b) => a-b);
-            const teamLimit = Math.min(40, Math.max(1, Math.trunc(Number(this.args.teamLimit) || 12)));
+            const teamIds: number[] = [...new Set<number>([...used.map((v: { teamUid: number }) => v.teamUid), ...extraTeams, ...replayTeams, ...gapTeams, ...roster.map(r => r.uid), ...offlineDocs.map((v: any) => v.offlineTeam)])].sort((a,b) => a-b);
+            const teamLimit = report ? 40 : Math.min(40, Math.max(1, Math.trunc(Number(this.args.teamLimit) || 12)));
             const teamPages = Math.max(1, Math.ceil(teamIds.length / teamLimit));
             const teamPage = Math.min(teamPages, Math.max(1, Math.trunc(Number(this.args.teamPage) || 1)));
-            const teamUids = this.args.teamUid !== undefined && this.args.teamUid !== '' ? [Number(this.args.teamUid)] : teamIds.slice((teamPage - 1) * teamLimit, teamPage * teamLimit);
+            const after = Number(this.args.after || 0);
+            if (report && !Number.isSafeInteger(after)) throw new RecordingError('无效的报告起点');
+            const remaining = report ? teamIds.filter(uid => this.args.after === undefined || uid > after) : [];
+            const teamUids = report ? remaining.slice(0, teamLimit) : this.args.teamUid !== undefined && this.args.teamUid !== '' ? [Number(this.args.teamUid)] : teamIds.slice((teamPage - 1) * teamLimit, teamPage * teamLimit);
             if (teamUids.some((id) => !Number.isSafeInteger(id) || id === 0)) throw new RecordingError('队伍编号无效');
             const filter = { contestKey: key, teamUid: { $in: teamUids } };
             const [clips, segments, gaps] = await Promise.all([
-                store.clips.find(filter, { projection: { _id: 0, contestKey: 0 } }).sort({ submittedAt: -1 }).toArray(),
-                store.segments.find({ ...filter, kind: { $ne: 'test' } }, { projection: { kind: 1, teamUid: 1, startAt: 1, endAt: 1, bytes: 1, stream: 1, quality: 1 } }).sort({ startAt: 1 }).toArray(),
+                report ? [] : store.clips.find(filter, { projection: { _id: 0, contestKey: 0 } }).sort({ submittedAt: -1 }).toArray(),
+                store.segments.find({ ...filter, kind: report ? 'archive' : { $ne: 'test' } }, { projection: {
+                    kind: 1, teamUid: 1, startAt: 1, endAt: 1, bytes: 1, stream: 1, createdAt: 1, ...(report ? { _id: 0 } : { quality: 1 }),
+                } }).toArray(),
                 store.gaps.find(filter, { projection: { _id: 0, contestKey: 0 } }).toArray(),
             ]);
             const disconnected = offlineDocs.filter((d: any) => teamUids.includes(d.offlineTeam));
@@ -333,17 +359,17 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
                 const from = Math.max(doc.offlineAt, +this.tdoc.beginAt), to = Math.min(Date.now(), +this.tdoc.endAt);
                 if (to > from) for (const s of ['screen', ...(capture.webcam && capture.recording.archive.webcam ? ['webcam'] : [])]) gaps.push({ teamUid: doc.offlineTeam, stream: s, from, to, reason: doc.offlineReason || 'offline' });
             }
-            // Recovered offline uploads fill all or part of a previously inferred gap.
-            const runs = new Map<string, { startAt: number; endAt: number }[]>();
-            for (const s of segments) if (s.kind === 'archive') {
-                const k = s.teamUid + '/' + s.stream, entries = runs.get(k) || [];
-                entries.push(s); runs.set(k, entries);
-            }
-            const uncovered = gaps.flatMap((g: any) => {
-                const candidates = runs.get(g.teamUid + '/' + g.stream) || [];
-                return missingIntervals(g.from, g.to, candidates).map((r) => ({ ...g, ...r }));
+            const summary = recordingIntegrity(teamUids, segments, gaps, {
+                from: +this.tdoc.beginAt, to: +this.tdoc.endAt, now, segmentSeconds: archive.segmentSeconds,
+                expected: !archive.enabled ? [] : capture.webcam && archive.webcam ? ['screen', 'webcam'] : ['screen'],
             });
-            this.response.body = { ...p, canClean: !isDesk(this, this.tdoc) && this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) && Date.now() >= +this.tdoc.endAt, presets, teamPage, teamLimit, teamPages, teamUids, clips, gaps: uncovered, freeBytes, usage: used, segments: segments.map((s: Segment) => ({ ...exclude(s, '_id'), id: s._id, url: isDesk(this, this.tdoc, 'replay') ? `${base}/live/capture/recordings/media/${s._id}` : undefined })) };
+            if (report) {
+                this.response.body = { ...summary, next: remaining.length > teamLimit ? teamUids.at(-1) : null };
+                return;
+            }
+            const [p, freeBytes] = estimates;
+            segments.sort((a: Segment, b: Segment) => a.startAt - b.startAt);
+            this.response.body = { ...p, canClean: !isDesk(this, this.tdoc) && this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) && Date.now() >= +this.tdoc.endAt, ...(forecast ? { presets } : {}), teamPage, teamLimit, teamPages, teamUids, clips, ...summary, freeBytes, usage: used, segments: segments.map((s: Segment) => ({ ...exclude(s, '_id'), id: s._id, url: isDesk(this, this.tdoc, 'replay') ? `${base}/live/capture/recordings/media/${s._id}` : undefined })) };
         }
     }
     class Media extends Admin {

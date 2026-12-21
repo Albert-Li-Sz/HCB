@@ -1,3 +1,5 @@
+import { playbackTopic } from '../lib/display-sync';
+import { displays, watchDisplay } from './display';
 import { ResolverOpenings } from '../lib/resolver-opening';
 import { imageBytes } from '../lib/screens-data';
 import type { ContestLinks } from '../lib/links';
@@ -124,14 +126,19 @@ export function createResolverPreview(env: Environment, logoNames: Record<string
                     }));
                 } else if (operation === 'delete' && request.method === 'POST') {
                     await sessions.remove(session);
+                    displays.publish(playbackTopic('system/demo', session._id));
                     json({ deleted: true });
                 } else {
                     sessions.checkToken(session, request.headers['x-resolver-control']);
                     if (operation === 'data' && request.method === 'GET') {
                         json({ ...(await sessions.read(session)).game, playback: sessions.playback(session), overview: session.overview });
-                    } else if (operation === 'playback' && request.method === 'GET') json({ playback: sessions.playback(session) });
+                    } else if (operation === 'playback' && request.method === 'GET') {
+                        if (request.headers['x-hcb-watch'] === '1') return watchDisplay(response, [playbackTopic('system/demo', session._id)]);
+                        json({ playback: sessions.playback(session) });
+                    }
                     else if (operation === 'playback' && request.method === 'POST') {
                         const result = await sessions.move(session, body.index, body.revision);
+                        if (result.status === 200) displays.publish(playbackTopic('system/demo', session._id));
                         json(result, result.status);
                     } else throw new ResolverError('Method not allowed', 405);
                 }

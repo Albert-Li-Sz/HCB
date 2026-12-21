@@ -1,3 +1,4 @@
+import { displaySync, playbackTopic } from './display-sync';
 import { isDesk } from './workstations';
 import { enabled, profileOf } from './contest-features';
 import { ResolverOpenings } from './resolver-opening';
@@ -38,6 +39,7 @@ export function applyResolver(ctx: Context, dependencies: {
     const removeImages = (scope: string | RegExp) => Promise.all([photos.remove(scope), openings.remove(scope)]);
     ctx.on('contest/del', (domain, tid) => { void removeImages(`${domain}/${tid}`).catch(() => null); });
     ctx.on('domain/delete', (domain) => { void removeImages(new RegExp(`^${domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)).catch(() => null); });
+    const displays = displaySync(ctx);
     const sessions = new ResolverSessions(ctx.db, dependencies.qualification);
     const versions = new ResultsStore(ctx.db);
     const logos = schoolLogos(ctx.db);
@@ -276,13 +278,19 @@ export function applyResolver(ctx: Context, dependencies: {
     class ResolverPlaybackHandler extends ResolverHandler {
         async get() {
             const session = this.controlledSession();
+            if (this.request.headers['x-hcb-watch'] === '1') {
+                const id = this.scope.domainId + '/' + this.scope.contestId;
+                return displays.watch(this, id, [playbackTopic(id, session._id)]);
+            }
             this.response.body = { playback: sessions.playback(session), ...(this.args?.desktop === '1' ? { actions: session.actions } : {}) };
         }
 
         @param('index', Types.Int)
         @param('revision', Types.Int)
         async post(_domainId: string, index: number, revision: number) {
-            const result = await sessions.move(this.controlledSession(), index, revision);
+            const session = this.controlledSession();
+            const result = await sessions.move(session, index, revision);
+            if (result.status === 200) displays.publish(playbackTopic(this.scope.domainId + '/' + this.scope.contestId, session._id));
             this.response.status = result.status;
             this.response.body = result;
         }
@@ -314,6 +322,7 @@ export function applyResolver(ctx: Context, dependencies: {
             const revision = this.request.body?.revision;
             if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) throw new ResolverError('会话版本无效');
             await sessions.remove(this.resolverSession!, revision);
+            displays.publish(playbackTopic(this.scope.domainId + '/' + this.scope.contestId, this.resolverSession!._id));
             this.response.body = { deleted: true };
         }
     }

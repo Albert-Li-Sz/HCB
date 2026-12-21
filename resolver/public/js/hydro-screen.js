@@ -1,3 +1,4 @@
+import { watchDisplay } from './display-sync.js';
 // Hydro big-screen page. Draws one program item with the ICPC Tools presentation ports from
 // Resolver-Web v1.4.0 (PresentationView) or, for the resolver item, follows a resolver session
 // read-only like Resolver-Web's watch.js. Data comes from the plugin's tokenised data endpoint.
@@ -270,7 +271,15 @@ async function sendThumb() {
         if (response.ok) { thumbAt = Date.now(); thumbType = type; }
     } catch { /* the next poll tries again */ } finally { thumbBusy = false; }
 }
+let polling = false, queued = false, pollTimer;
+const displayWatch = watchDisplay(runtime.dataUrl, {}, wake);
+function wake() {
+    if (polling) { queued = true; return; }
+    clearTimeout(pollTimer);
+    void poll();
+}
 async function poll() {
+    polling = true;
     let delay = type === 'resolver' ? 1000 : 3000;
     try {
         if (pairing && !await requestPair()) return;
@@ -288,6 +297,7 @@ async function poll() {
         }
         const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
         if (response.status === 404) {
+            displayWatch.stop();
             releaseResolver();
             state = { item: noticeItem('大屏链接已作废，请向管理员获取新链接'), data: null, locale: state?.locale };
             status('大屏链接已作废，请向管理员获取新链接');
@@ -298,10 +308,11 @@ async function poll() {
         const data = await response.json();
         if (runtime.device) {
             acks = acks.filter(ack => !sent.includes(ack));
-            if (!data.paired) { pairing = true; await requestPair(); return; }
+            if (!data.paired) { displayWatch.stop(); pairing = true; await requestPair(); return; }
             switchDevice(data);
             delay = type === 'resolver' ? 1000 : 3000;
         }
+        displayWatch.start(type + '/' + (data.session || ''));
         offset = data.serverTime - Date.now();
         if (type === 'resolver') {
             try { await applyResolver(data); }
@@ -326,17 +337,30 @@ async function poll() {
         if (pairing) status(error.message);
         // Keep the last picture; only mention the problem when it persists.
         if (++failures >= 3 && !pairing) status('连接中断，保留当前画面并持续重试');
-        delay = Math.min(15000, 1000 * 2 ** Math.min(failures, 4));
+        delay = Math.min(5000, 1000 * 2 ** Math.min(failures, 4));
     } finally {
-        setTimeout(poll, delay);
+        polling = false;
+        pollTimer = setTimeout(poll, queued ? 0 : delay);
+        queued = false;
+        requestFrame();
     }
 }
 
+let raf, idleFrame;
+const still = new Set(['message', 'standby', 'calibration']);
+function requestFrame() {
+    clearTimeout(idleFrame);
+    raf ||= requestAnimationFrame(frame);
+}
 function frame(now) {
+    raf = 0;
     const dt = Math.min(64, Math.max(0, now - lastFrame));
     lastFrame = now;
-    requestAnimationFrame(frame);
     if (pairing) return;
+    // Repaint still slides occasionally for late images. Polling, reconfiguration
+    // and display changes all request an immediate paint, including while paused.
+    if (loaded && state && still.has(state.item?.type)) idleFrame = setTimeout(requestFrame, 1000);
+    else requestFrame();
     size();
     if (resolver && !state) {
         if (!resolver.view) return;
@@ -345,9 +369,11 @@ function frame(now) {
         try {
             resolver.view.update(dt);
             resolver.view.render(now);
-            canvas.dataset.session = resolver.session;
-            canvas.dataset.revision = String(resolver.playback.revision);
-            canvas.dataset.index = String(resolver.playback.index);
+            if (canvas.dataset.session !== resolver.session || canvas.dataset.revision !== String(resolver.playback.revision)) {
+                canvas.dataset.session = resolver.session;
+                canvas.dataset.revision = String(resolver.playback.revision);
+                canvas.dataset.index = String(resolver.playback.index);
+            }
         } catch {
             releaseResolver();
             status('画面绘制失败，正在重新同步');
@@ -418,5 +444,9 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('pointermove', activity, { passive: true });
 document.addEventListener('fullscreenchange', fullscreenChanged);
 fullscreenChanged();
+window.addEventListener('online', () => { displayWatch.stop(); wake(); });
+window.addEventListener('resize', requestFrame);
+document.addEventListener('fullscreenchange', requestFrame);
+document.fonts?.addEventListener('loadingdone', requestFrame);
 poll();
-requestAnimationFrame(frame);
+requestFrame();

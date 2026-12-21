@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
+import { access, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 export async function testRelay(bin, origin, dir, freePort) {
@@ -105,7 +106,8 @@ export async function verifyFanout(relay, context, base, manage) {
             if (v.dataset.recoveryTime === undefined) v.dataset.recoveryTime = String(v.currentTime);
             return v.currentTime > Number(v.dataset.recoveryTime) + 0.2;
         })));
-        assert.ok(Date.now() - began < 30000, 'relay did not recover in 30 s');
+        const target = Number(process.env.HCB_RECOVERY_MS || 5000);
+        assert.ok(Date.now() - began < target, 'relay recovery exceeded ' + target + ' ms');
         console.log('SFU: one publisher and two decoded players restored after SIGKILL in', Date.now() - began, 'ms');
     } finally { await extra.close(); }
 }
@@ -201,7 +203,13 @@ export async function verifyScale(base) {
             })));
         }
         const setup = Math.round(performance.now() - started);
-        for (let n = 0; n < 20; n++) {
+        const barrier = process.env.HCB_LOAD_BARRIER;
+        if (barrier) await writeFile(resolve(barrier, 'ready'), 'ready');
+        const until = performance.now() + (Number(process.env.HCB_RELAY_SECONDS || 60) + 180) * 1000;
+        for (let n = 0; ; n++) {
+            if (!barrier && n >= 20) break;
+            if (barrier && n && await access(resolve(barrier, 'done')).then(() => true, () => false)) break;
+            if (performance.now() > until) throw Error('timed out waiting for the media workload');
             await delay(850);
             const t = performance.now(), result = await stats();
             durations.push(performance.now() - t);

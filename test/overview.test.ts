@@ -26,6 +26,16 @@ describe('contest overview', () => {
         expect(result.problemStats[0]).toMatchObject({ attemptedTeams: 1, solvedTeams: 1, firstSolve: { minute: 3 } });
         expect(result.topTeams[0]).toMatchObject({ solved: 1, penaltyMinutes: 23 });
     });
+    it('handles unordered updates and discarded runs without modifying the shared board', () => {
+        const data = demoData();
+        const run = { team_id: '1', problem_id: 0, timestamp: 120000, submission_id: 'a', status: 'CORRECT' };
+        const penalty = { ...run, timestamp: 60000, status: 'WRONG_ANSWER', submission_id: 'p' };
+        data.submissions = [{ ...run, submission_id: 'x' }, run, { ...run, problem_id: -1, submission_id: 'x' }, penalty];
+        const original = structuredClone(data.submissions);
+        expect(overview(at(20), data)).toEqual(overview(at(20), { ...data, submissions: [penalty, run] }));
+        expect(data.submissions).toEqual(original);
+    });
+
     it('follows the contest clock: before, running, frozen, ended', () => {
         expect(overview(at(-5)).status).toBe('before');
         expect(overview(at(100)).status).toBe('running');

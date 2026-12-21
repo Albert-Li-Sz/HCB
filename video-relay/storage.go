@@ -484,6 +484,17 @@ func (s *storage) process(ctx context.Context, id string) error {
 	s.pending.Add(-1)
 	return nil
 }
+
+// TLS and some reverse proxy wrappers do not expose a native ReaderFrom.
+// Reuse a bounded buffer in that case, retaining the standard Range/HEAD logic.
+type bufferedPlayback struct{ http.ResponseWriter }
+
+func (w bufferedPlayback) ReadFrom(src io.Reader) (int64, error) {
+	buf := borrowBuffer()
+	defer recycleBuffer(buf)
+	return io.CopyBuffer(w.ResponseWriter, src, buf[:])
+}
+
 func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	if g.Size < 12 || g.Size > 20<<20 {
 		bad(w, 400, "分片大小不符")
@@ -545,6 +556,9 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	w.Header().Set("Content-Type", g.Mime)
 	if r.URL.Query().Get("download") == "1" {
 		w.Header().Set("Content-Disposition", "attachment")
+	}
+	if _, native := w.(io.ReaderFrom); !native {
+		w = bufferedPlayback{w}
 	}
 	http.ServeContent(w, r, "", file.info.ModTime(), file)
 }

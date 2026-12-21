@@ -1,3 +1,5 @@
+import { deviceTopic, screenTopics } from '../lib/display-sync';
+import { displays, watchDisplay } from './display';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import type { Environment } from 'nunjucks';
@@ -47,7 +49,9 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
             if (url.pathname === base + '/screens/devices') {
                 if (request.method === 'POST') {
                     let text = ''; for await (const chunk of request) { text += chunk; if (text.length > 8000) throw new ScreenError('设备请求过大'); }
-                    json(await devices.action(contestKey, JSON.parse(JSON.parse(text).payload), boards.map(b => b.id)));
+                    const input = JSON.parse(JSON.parse(text).payload);
+                    json(await devices.action(contestKey, input, boards.map(b => b.id)));
+                    if (input.id) displays.publish(deviceTopic(contestKey, String(input.id)));
                 } else if (url.searchParams.get('thumb')) json({ thumb: await devices.thumb(contestKey, url.searchParams.get('thumb')!) });
                 else { await devices.watch(contestKey); json({ devices: await devices.list(contestKey) }); }
                 return true;
@@ -107,6 +111,7 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
                         config = saveScreenConfig(JSON.parse(body.config), config);
                         json({ config });
                     }
+                    if (body.operation !== 'resolver_sessions') displays.publish(contestKey);
                     return true;
                 }
                 const own = await sessions.list({ domainId: 'system', contestId: 'demo', ownerId: 1 });
@@ -134,6 +139,9 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
             if (match) match[2] = currentScreenType(match[2]);
             if (match && (!screenTypes.includes(match[2] as ScreenType) || !matchesScreenToken(linkKey, match[2] as ScreenType, match[1]))) throw new ScreenError('大屏链接无效或已作废', 404);
             const type = device?.type || match![2] as ScreenType;
+            if (url.pathname.endsWith('/data') && request.headers['x-hcb-watch'] === '1') {
+                return watchDisplay(response, screenTopics(contestKey, type === 'resolver' ? config.items.resolver.sessionId : '', device?._id));
+            }
             const mediaBase = device ? site : screenLink(base, linkKey, type);
             const item = deviceItem(type, config.items[type], device?.boardId);
             const image = match?.[4] || (device && /^\/xcpcio-screen\/images\/([a-f0-9]{24})$/.exec(url.pathname)?.[1]);

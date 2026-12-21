@@ -68,6 +68,7 @@ export class CaptureViewer {
         let current = null;
         let stopped = false;
         let retry = null;
+        let reconnects = 0;
         const start = async () => {
             if (stopped) return;
             await viewer.ready;
@@ -93,10 +94,10 @@ export class CaptureViewer {
                         if (answered) await pc.addIceCandidate(message.candidate).catch(() => {});
                         else if (inbound.length < 64) inbound.push(message.candidate);
                     } else if (message.type === 'error' || message.type === 'ended') {
-                        session.fail(message.message || message.reason || '画面已停止', false);
+                        session.fail(message.message || message.reason || '画面已停止', false, message.reconnect === true);
                     }
                 },
-                fail: (reason, notifyServer = true) => {
+                fail: (reason, notifyServer = true, reconnect = false) => {
                     if (current !== session) return;
                     current = null;
                     clearTimeout(timer);
@@ -106,7 +107,10 @@ export class CaptureViewer {
                     pc.close();
                     video.srcObject = null;
                     onState(reason);
-                    if (!stopped) retry = setTimeout(start, RETRY_MS);
+                    if (!stopped) {
+                        const wait = reconnect && reconnects++ < 2 ? 250 + Math.random() * 400 : RETRY_MS;
+                        retry = setTimeout(start, wait);
+                    }
                 },
                 close: () => {
                     clearTimeout(timer);
@@ -134,7 +138,7 @@ export class CaptureViewer {
             };
             pc.onconnectionstatechange = () => {
                 clearTimeout(disconnectTimer);
-                if (pc.connectionState === 'connected') onState('playing');
+                if (pc.connectionState === 'connected') { reconnects = 0; onState('playing'); }
                 else if (pc.connectionState === 'failed') session.fail('无法建立视频连接，请检查网络或中转服务');
                 else if (pc.connectionState === 'disconnected') disconnectTimer = setTimeout(() => { if (pc.connectionState === 'disconnected') session.fail('画面连接中断'); }, 5000);
             };

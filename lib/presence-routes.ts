@@ -52,14 +52,19 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
         const now = Date.now();
         const cached = teams.get(name);
         if (cached && cached.expires > now) return cached.value;
-        if (teams.size > 5000) for (const [key, entry] of teams) if (entry.expires <= now) teams.delete(key);
+        if (cached) teams.delete(name);
+        // Expiry order follows insertion order. Bound the map even for many concurrent contests.
+        if (teams.size >= 5000) for (const [key, entry] of teams) {
+            if (entry.expires > now && teams.size < 5000) break;
+            teams.delete(key);
+        }
         const value = (async () => {
             const entries = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, $or: [{ uid }, { members: uid }] })
                 .project<TeamEntry & { attend?: number }>({ uid: 1, members: 1, attend: 1 }).toArray();
             return entries.find((entry) => !!entry.attend && (entry.uid === uid || !!entry.members?.includes(uid)))?.uid ?? null;
         })();
         teams.set(name, { expires: now + 60_000, value });
-        value.catch(() => teams.delete(name));
+        value.catch(() => { if (teams.get(name)?.value === value) teams.delete(name); });
         return value;
     }
 

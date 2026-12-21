@@ -139,7 +139,11 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y fonts-noto-cjk ffmpeg
           pnpm build:print-client && pnpm build
-          CHROME_PATH="$(command -v google-chrome)" pnpm test:ui
+          export CHROME_PATH="$(command -v google-chrome)"
+          pnpm test:ui
+          UI_SMOKE=sync pnpm test:ui
+          UI_SMOKE=report pnpm test:ui
+          pnpm exec tsx scripts/check-rc3-performance.ts
 
   desktop:
     name: HCB apps on ${{ matrix.os }}

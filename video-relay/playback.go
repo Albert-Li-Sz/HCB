@@ -163,7 +163,9 @@ func (s *storage) openPlayback(g grant, partial bool) *playback {
 	if g.Hash != "" {
 		h := sha256.New()
 		// SectionReader leaves the verified descriptor positioned at byte zero.
-		n, e := io.Copy(h, io.NewSectionReader(file, 0, g.Size))
+		buf := borrowBuffer()
+		n, e := io.CopyBuffer(h, io.NewSectionReader(file, 0, g.Size), buf[:])
+		recycleBuffer(buf)
 		if e != nil || n != g.Size || hex.EncodeToString(h.Sum(nil)) != g.Hash {
 			file.Close()
 			return nil

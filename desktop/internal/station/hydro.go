@@ -20,7 +20,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const Version = "HCB Desktop/0.7.0-rc.2"
+const Version = "HCB Desktop/0.7.0-rc.3"
 
 var revoked = errors.New("打印授权已失效，请在 Desktop 的打印机管理中重新接入")
 var offline = errors.New("暂时无法连接 Hydro，后台将自动重试")

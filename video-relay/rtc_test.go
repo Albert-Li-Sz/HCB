@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
+	"net"
 	"os"
 	"runtime"
 	"sync"
@@ -23,12 +25,12 @@ func TestSFU(t *testing.T) {
 		fanout = number("FANOUT", 1)
 		seconds = number("SECONDS", 10)
 	}
-	r, e := newRouter(":0", 4096)
+	r, e := newRouter("127.0.0.1:0", 4096)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer r.mux.Close()
-	defer r.sweep(time.Now().Add(time.Hour))
+	defer func() { r.sweep(time.Now().Add(time.Hour)) }()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds+15)*time.Second)
 	defer cancel()
 	started := time.Now()
@@ -37,7 +39,7 @@ func TestSFU(t *testing.T) {
 	defer func() { pcs.Range(func(pc, v any) bool { _ = pc.(*webrtc.PeerConnection).Close(); return true }) }()
 	type upload struct {
 		track *webrtc.TrackLocalStaticRTP
-		seq   uint16
+		seq   uint32
 	}
 	streams := make([]upload, publishers)
 	counters := make([]atomic.Int64, publishers*fanout)
@@ -46,6 +48,7 @@ func TestSFU(t *testing.T) {
 		settings := webrtc.SettingEngine{}
 		settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 		settings.SetIncludeLoopbackCandidate(true)
+		settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
 		api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 		publisher := fmt.Sprintf("%032x", id+1)
 		reply, err := r.control(ctx, command{Op: "publish", ID: publisher})
@@ -79,7 +82,8 @@ func TestSFU(t *testing.T) {
 		if _, err = r.control(ctx, command{Op: "answer", ID: publisher, SDP: pc.LocalDescription().SDP}); err != nil {
 			return err
 		}
-		streams[id] = upload{track, 1}
+		// Cross the 16-bit RTP sequence boundary even in the short regression.
+		streams[id] = upload{track, 65500}
 		for n := range fanout {
 			idx := id*fanout + n
 			player, err := api.NewPeerConnection(webrtc.Configuration{})
@@ -92,7 +96,9 @@ func TestSFU(t *testing.T) {
 			}
 			player.OnTrack(func(in *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 				first := true
-				seen := make(map[uint16]bool)
+				// RTP sequence numbers wrap after ~9 minutes. Carry a wider
+				// sample index and bound the duplicate window across long runs.
+				var seen [2048]uint32
 				for {
 					packet, _, e := in.ReadRTP()
 					if e != nil {
@@ -106,8 +112,9 @@ func TestSFU(t *testing.T) {
 						ready.Add(1)
 						first = false
 					}
-					if packet.Payload[2] == 1 && !seen[packet.SequenceNumber] {
-						seen[packet.SequenceNumber] = true
+					index := binary.BigEndian.Uint32(packet.Payload[3:])
+					if packet.Payload[2] == 1 && seen[index%2048] < index {
+						seen[index%2048] = index
 						counters[idx].Add(1)
 						received.Add(1)
 					}
@@ -152,8 +159,9 @@ func TestSFU(t *testing.T) {
 			payload[1] = byte(i)
 			if measure {
 				payload[2] = 1
+				binary.BigEndian.PutUint32(payload[3:], v.seq)
 			}
-			err := v.track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 96, SequenceNumber: v.seq, Timestamp: uint32(v.seq) * 750, SSRC: uint32(i + 1), Marker: true}, Payload: payload})
+			err := v.track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 96, SequenceNumber: uint16(v.seq), Timestamp: v.seq * 750, SSRC: uint32(i + 1), Marker: true}, Payload: payload})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,8 +188,27 @@ func TestSFU(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	start := time.Now()
-	for range seconds * 120 {
+	ids := make([]string, 0, publishers+len(counters))
+	for i := range publishers {
+		ids = append(ids, fmt.Sprintf("%032x", i+1))
+	}
+	for i := range counters {
+		ids = append(ids, fmt.Sprintf("%032x", 10000+i))
+	}
+	for i := range seconds * 120 {
 		<-tick.C
+		// A ticker drops ticks on a loaded host. Count these as missed packets
+		// against the original rate instead of extending a 24h run indefinitely.
+		if seconds >= 60 && time.Since(start) > time.Duration(seconds)*time.Second {
+			break
+		}
+		if i%1200 == 0 {
+			r.sweep(time.Now())
+			reply, err := r.control(ctx, command{Op: "lease", IDs: ids})
+			if err != nil || len(reply.(map[string]any)["missing"].([]string)) > 0 {
+				t.Fatal("lease lost", reply, err)
+			}
+		}
 		send(true)
 	}
 	elapsed := time.Since(start)

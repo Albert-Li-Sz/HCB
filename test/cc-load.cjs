@@ -10,7 +10,7 @@ module.exports = async function load({ ctx, domain, request, account, pair, pid,
     await SystemModel.set('limit.by_user', true, false);
     assert.equal(SystemModel.get('limit.by_user'), true);
     const count = Number(process.env.HCB_CC_LOAD);
-    assert.ok(Number.isInteger(count) && count > 0 && count <= 500);
+    assert.ok(Number.isInteger(count) && count > 0 && count <= 1000);
     const concurrency = Math.min(24, count);
     const teams = Array.from({ length: count }, (_, i) => ({
         uid: 5000 + i, nonce: randomBytes(16).toString('hex'),
