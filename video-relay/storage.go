@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,8 @@ import (
 )
 
 type storage struct {
+	uploads                                    uploads
+	proxies                                    []netip.Prefix
 	seeks                                      seekCache
 	dir, remote, tool                          string
 	managed                                    atomic.Pointer[destination]
@@ -192,6 +195,25 @@ func writeSegment(dst io.Writer, head []byte, src io.Reader, size int64) error {
 func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
 	if g.Size < 12 || g.Size > 20<<20 || r.ContentLength != g.Size {
 		bad(w, 413, "分片大小不符")
+		return
+	}
+	if !validID(g.ID) || (g.Device != "" && !hexSecret.MatchString(g.Device)) {
+		bad(w, 401, "无效上传凭证")
+		return
+	}
+	release, code := s.uploads.claim(g, sourceAddress(r, s.proxies))
+	if code != 0 {
+		bad(w, code, "分片正在上传或已达到并发上限")
+		return
+	}
+	defer release()
+	// Serialize this check with seal/remove, but never hold an object lock
+	// across an untrusted request body. Retain the check before publishing.
+	unlock := s.lock(g.ID)
+	used := exists(s.stage(g.ID)) || exists(s.file(g.ID)) || exists(s.job(g.ID))
+	unlock()
+	if used {
+		bad(w, 409, "已使用的分片凭证")
 		return
 	}
 	if !s.admit(g.Size) {

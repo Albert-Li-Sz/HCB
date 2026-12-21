@@ -132,6 +132,22 @@ afterEach(async () => { for (const stop of dispose) await stop(); dispose = []; 
 const submission = () => ({ language_id: 'cc.cc17o2', problem_id: '100', files: [{ data: writeZip([{ name: 'main.cpp', data: Buffer.from('int main(){}') }]).toString('base64') }] });
 
 describe('CCS HTTP routes', () => {
+    it('shares public feed slots across workers and returns them on disconnect', async () => {
+        const first = setup();
+        const second = setup(undefined, first.memory);
+        const feeds = await Promise.all(Array.from({ length: 4 }, () => first.request('/event-feed')));
+        try {
+            expect(feeds.map(x => x.status)).toEqual([200, 200, 200, 200]);
+            const excess = await second.request('/event-feed');
+            excess.body.destroy?.();
+            expect(excess.status).toBe(429);
+            feeds[0].body.destroy();
+            await new Promise(resolve => setImmediate(resolve));
+            const resumed = await second.request('/event-feed');
+            resumed.body.destroy?.();
+            expect(resumed.status).toBe(200);
+        } finally { feeds.forEach(x => x.body.destroy?.()); }
+    });
     it('is opt-in, uses Basic auth, rejects invalid credentials and avoids a 2FA bypass', async () => {
         const app = setup();
         expect((await app.request('', { root: true })).body.version).toBe('2026-01');

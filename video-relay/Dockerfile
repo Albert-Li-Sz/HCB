@@ -2,7 +2,7 @@ FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY main.go web.go admin.go metrics.go destination.go admin.html admin.css admin.js status.html relay-status.js pair.go rtc.go storage.go playback.go ./
+COPY main.go web.go admin.go admission.go metrics.go destination.go admin.html admin.css admin.js status.html relay-status.js pair.go rtc.go storage.go playback.go ./
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/hydro-video-relay .
 

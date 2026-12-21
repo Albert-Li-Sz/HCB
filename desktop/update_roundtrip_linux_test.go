@@ -83,7 +83,7 @@ func TestLinuxSignedUpgrade(t *testing.T) {
 	for _, env := range []string{"DISPLAY", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "DBUS_SESSION_BUS_ADDRESS"} {
 		t.Setenv(env, "")
 	}
-	// In a session with no display, xdg-open sends the verified filename to BROWSER.
+	// In a session with no display, xdg-open sends the portable package's directory to BROWSER.
 	receiver := filepath.Join(home, "receive")
 	receipt := filepath.Join(home, "receipt")
 	if err = os.WriteFile(receiver, []byte("#!/bin/sh\nprintf %s \"$1\" > \"$HOME/receipt\"\n"), 0700); err != nil {
@@ -123,7 +123,17 @@ func TestLinuxSignedUpgrade(t *testing.T) {
 	responses, output := io.Pipe()
 	defer responses.Close()
 	defer send.Close()
-	go func() { defer input.Close(); _ = output.CloseWithError(updates(ctx, input, output)) }()
+	go func() {
+		defer input.Close()
+		_ = output.CloseWithError(updatePipe(ctx, input, output, func(ctx context.Context, stream io.Reader) error {
+			return stageSystemInstall(ctx, cfg, format, home, stream, func(path string) error {
+				if filepath.Dir(path) == filepath.Dir(source) || checkFile(path, asset) != nil {
+					return invalid
+				}
+				return os.WriteFile(receipt, []byte("verified"), 0600)
+			})
+		}))
+	}()
 	enc, dec := json.NewEncoder(send), json.NewDecoder(responses)
 	call := func(cmd, arg string, want bool) bool {
 		if err := enc.Encode(map[string]string{"action": "deb." + cmd, "argument": arg}); err != nil {
@@ -173,14 +183,14 @@ func TestLinuxSignedUpgrade(t *testing.T) {
 	download()
 	call("install", info.Version, true)
 	body, err := os.ReadFile(receipt)
-	expected := cached
+	expected := "verified"
 	if format == "AppImage" || format == "tar.gz" {
 		expected = filepath.Dir(cached)
 	}
 	if err != nil || string(body) != expected || hits.Load() != 2 || checkFile(cached, asset) != nil {
 		t.Fatalf("expected verified retry and handoff to %q, got %q (%v)", expected, body, err)
 	}
-	t.Logf("signed preview %s -> %s %s %s, %d bytes via loopback TLS, tampered manifest and truncated package rejected, retry and xdg-open OK", cfg.Version, info.Version, runtime.GOARCH, format, asset.Size)
+	t.Logf("signed preview %s -> %s %s %s, %d bytes via loopback TLS, tampered manifest and truncated package rejected, retry and verified handoff OK", cfg.Version, info.Version, runtime.GOARCH, format, asset.Size)
 	// Export only on request to a new file for a separate disposable OS install.
 	if dest := os.Getenv("HCB_TEST_DEB_OUTPUT"); dest != "" {
 		if format != "deb" || !filepath.IsAbs(dest) || filepath.Ext(dest) != ".deb" {

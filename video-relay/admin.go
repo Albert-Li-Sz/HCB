@@ -36,14 +36,16 @@ type authorization struct {
 	until        time.Time
 }
 type panel struct {
-	mu                         sync.Mutex
-	pending, returns, sessions map[string]authorization
-	enabled                    atomic.Bool
-	speed                      atomic.Bool
-	base                       string
-	path                       string
-	origin                     string
-	metrics                    sampler
+	mu                          sync.Mutex
+	consumed, returns, sessions map[string]authorization
+	challengeKey                []byte
+	logins                      loginWindow
+	enabled                     atomic.Bool
+	speed                       atomic.Bool
+	base                        string
+	path                        string
+	origin                      string
+	metrics                     sampler
 }
 
 var hexSecret = regexp.MustCompile("^[a-f0-9]{64}$")
@@ -68,7 +70,8 @@ func (s *server) initPanel(base string) error {
 	a.base = base
 	a.path = u.Path + "/admin/"
 	a.origin = u.Scheme + "://" + u.Host
-	a.pending = map[string]authorization{}
+	a.consumed = map[string]authorization{}
+	a.challengeKey = []byte(secret())
 	a.returns = map[string]authorization{}
 	a.sessions = map[string]authorization{}
 	b, _ := os.ReadFile(filepath.Join(s.dir, ".paired"))
@@ -98,7 +101,7 @@ func (s *server) activate() error {
 }
 func (a *panel) prune() {
 	now := time.Now()
-	for _, m := range []map[string]authorization{a.pending, a.returns, a.sessions} {
+	for _, m := range []map[string]authorization{a.consumed, a.returns, a.sessions} {
 		for k, v := range m {
 			if !now.Before(v.until) {
 				delete(m, k)
@@ -119,13 +122,18 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	a := &s.panel
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.prune()
-	if len(a.pending)+len(a.returns) >= 512 {
+	now := time.Now()
+	if !a.logins.admit(sourceAddress(r, s.proxies), now) {
+		if session, ok := a.sessions[cookieValue(r, "hcb_admin")]; ok && session.until.After(now) {
+			http.Redirect(w, r, a.base+"/admin/", 303)
+			return
+		}
+		w.Header().Set("Retry-After", "60")
 		bad(w, 429, "请稍后登录")
 		return
 	}
-	state, proof := secret(), secret()
-	a.pending[state] = authorization{proof: proof, until: time.Now().Add(5 * time.Minute)}
+	a.prune()
+	state, proof := a.challenge(now)
 	a.cookie(w, "hcb_challenge", proof, 300)
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(a.base)))[:24]
 	http.Redirect(w, r, adminLink(s.origin)+"?authorize="+id+"&state="+state, 303)
@@ -139,14 +147,19 @@ func (a *panel) authorize(w http.ResponseWriter, d *json.Decoder) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.prune()
-	challenge, ok := a.pending[v.State]
-	if !ok {
+	now := time.Now()
+	until, ok := a.validState(v.State, now)
+	if _, used := a.consumed[v.State]; !ok || used {
 		bad(w, 403, "expired authorization")
 		return
 	}
-	delete(a.pending, v.State)
+	if len(a.consumed) >= 1024 || len(a.returns) >= 512 {
+		bad(w, 429, "请稍后登录")
+		return
+	}
+	a.consumed[v.State] = authorization{until: until}
 	code := secret()
-	a.returns[code] = authorization{challenge.proof, v.Grant, time.Now().Add(time.Minute)}
+	a.returns[code] = authorization{a.loginMAC("browser", v.State), v.Grant, now.Add(time.Minute)}
 	respond(w, 200, map[string]string{"code": code})
 }
 func (a *panel) callback(w http.ResponseWriter, r *http.Request) {

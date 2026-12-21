@@ -7,6 +7,7 @@ import { eventLine, feedToken, parseFeedToken, tokenPrefix } from './events';
 
 export async function openFeed(options: {
     store: CcsStore; key: string; view: View; access: AccessContext; since?: unknown;
+    replayLimit?: number; ageMs?: number; idleMs?: number;
     contestKey?: string; current?: () => Promise<boolean>;
     authorized: () => Promise<boolean>; pollMs?: number; keepaliveMs?: number; recheckMs?: number;
 }) {
@@ -17,7 +18,19 @@ export async function openFeed(options: {
     const stream = new PassThrough();
     let stopped = false;
     let wake: (() => void) | undefined;
-    stream.once('close', () => { stopped = true; wake?.(); });
+    const isPublic = view === 'public';
+    let remaining = isPublic ? (options.replayLimit ?? 10_000) : Infinity;
+    const stop = () => { stopped = true; wake?.(); stream.destroy(); };
+    const age = isPublic ? setTimeout(stop, options.ageMs ?? 30 * 60_000) : undefined;
+    const idle = isPublic ? setTimeout(stop, options.idleMs ?? 5 * 60_000) : undefined;
+    age?.unref();
+    idle?.unref();
+    stream.once('close', () => {
+        clearTimeout(age);
+        clearTimeout(idle);
+        stopped = true;
+        wake?.();
+    });
     const write = async (text: string) => {
         if (stopped) return false;
         if (stream.write(text)) return true;
@@ -39,7 +52,9 @@ export async function openFeed(options: {
                 if (view.startsWith('team-')) await store.registerTeamView(options.contestKey ?? key, view.slice(5)).catch(() => null);
                 checkedAt = Date.now();
             }
-            const events = await store.eventsAfter(key, view, cursor);
+            if (stopped) break;
+            const events = await store.eventsAfter(key, view, cursor, Math.min(500, remaining));
+            if (stopped) break;
             if (options.current && !await options.current()) break;
             for (const event of events) {
                 if (stopped) break;
@@ -50,19 +65,24 @@ export async function openFeed(options: {
                     stopped = true;
                     break;
                 }
+                idle?.refresh();
                 lastWrite = Date.now();
                 if (event.type === 'state' && (event.data as any)?.end_of_updates) { stopped = true; break; }
             }
-            if (stopped) break;
+            // Bound scanned rows too, including rows hidden by role or identity rules.
+            remaining -= events.length;
+            if (stopped || remaining <= 0) break;
             if (events.length === 500) continue;
             const [domainId, ...rest] = key.split('/');
             const tid = rest.join('/');
             const doc = await store.contest(domainId, tid);
+            if (stopped) break;
             if (doc.ended?.[view] && cursor >= await store.lastSeq(key, view) && cursor > 0) break;
             if (Date.now() - lastWrite >= (options.keepaliveMs ?? 60_000)) {
                 if (!await write('\n')) break;
                 lastWrite = Date.now();
             }
+            if (stopped) break;
             await new Promise<void>(resolve => {
                 const timer = setTimeout(done, options.pollMs ?? 1000);
                 timer.unref?.();

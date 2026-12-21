@@ -63,6 +63,10 @@
 >
 > V0.3.0 的更新地址固定提供 V0.4.0。可先升级至 V0.4.0，再重新检查更新，或直接下载[最新安装包](https://github.com/Albert-Li-Sz/HCB/releases/latest)。
 
+### 导出空间
+
+从 V0.7.0-rc.2 起，Desktop 每次只保存一份导出。成绩与获奖名单的 CSV 每份最多 32 MiB，CDP 最多 512 MiB，代码归档最多 2 GiB。当前系统用户的 `Downloads/HCB` 目录中已有文件与本次下载合计最多 4 GiB。开始下载时还会为系统预留 256 MiB。空间不足时请先移走已保存的文件，程序不会替你删除历史导出。
+
 ### Linux 图形版开发测试
 
 [V0.6.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0) 提供 Linux 图形版测试包。四种格式都包含原生工作台、打印后台、Reaction 渲染器和授权文件。选手机采集和提交请使用 HCB Agent。
@@ -114,7 +118,7 @@ tar -xzf HCB-Desktop-*-linux-"$(uname -m)".tar.gz
 - 首次打开后，用系统浏览器确认 Hydro 授权。打印岗位请先在系统里配置 CUPS 打印队列，运行 `lpstat -p` 检查，确认桌面密钥环可用。未配打印机也可以管理赛事。
 - 关窗时可以选择隐藏或停止后台。隐藏后重新点击应用图标可唤回工作台。交班时请显式断开账号。卸载前先核对打印任务，选择「停止后台并退出」，再运行 `sudo apt remove hcb-desktop` 或 `sudo dnf remove hcb-desktop`。便携版完全退出后删除原文件或原目录即可。不要删除工作站记录。
 - 本机投屏和颁奖先显示编号，确认目标屏后才展示比赛内容。接错屏时按 Esc 退出。插拔显示器或更改布局后需要重新投放。
-- 稳定版和预览版使用独立的签名清单。只有所选通道发布了相同架构和格式的包才会提示。DEB 和 RPM 校验后由用户确认打开系统安装器。未关联安装器时，可从 `${XDG_CACHE_HOME:-$HOME/.cache}/org.hcb.desktop/updates/` 取出已验证的包，用 APT 或 DNF 安装。完成或取消后请从应用菜单重启。
+- 稳定版和预览版使用独立的签名清单。只有所选通道发布了相同架构和格式的包才会提示。从 V0.7.0-rc.2 起，DEB 和 RPM 在线安装由 pkexec 请求系统授权，已安装的更新程序在管理员私有目录复核签名、平台、包大小和校验值。成功后请从应用菜单启动新版。若缺少 pkexec、桌面授权服务或系统依赖，请联系管理员核验并安装发行包。
 - AppImage 和 tar.gz 校验后可点「打开下载目录」。这一步保留正在运行的后台。完成打印、停止投放并选择「停止后台并退出」后，再替换 AppImage 文件或将 tar.gz 解压到新目录，避免混用新旧版文件。
 
 虚拟桌面回归覆盖 X11 和 Wayland。正式发布前仍需在各架构实体工作站验证多屏热插拔、实际出纸、摄像头经 Relay 到 OBS、视频监看及硬件编码。请保留驱动版本、实物输出和异常恢复记录。
@@ -217,7 +221,7 @@ Linux 打包依赖见 [CI 的 Ubuntu 构建步骤](../.github/workflows/ci.yml)�
 - `bash desktop/scripts/linux-smoke.sh` 在独立的 Xvfb、Openbox、xdotool 和 D-Bus 会话中检查启动器、单实例、隐藏与唤回和后台通信。设置 `HCB_LINUX_TEST_APP=/usr/bin/hcb-desktop` 后运行 `pnpm test:desktop:native`，会依次测试原生组件、应用入口和安装后的完整应用。
 - Linux 原生测试和开发模式会在 `desktop/.tooling` 中准备校验过的 NSH 0.8.1 开发依赖，让被系统信号中断的连接读取自动重试。优先使用本地 Cargo 缓存，缺少时下载并校验 SHA-256。补丁只用于开发进程，打包时使用原版依赖。
 - `bash desktop/scripts/linux-wayland-smoke.sh` 使用 Sway、grim、jq、Python 3 和 D-Bus 检查原生 Wayland 窗口。脚本把窗口移到不同缩放的副屏，移除该虚拟输出，再创建新输出并移回窗口。每一步都检查实际帧、分辨率和后台响应，最后通过界面停止并退出。可将 `HCB_WAYLAND_EVIDENCE` 设为已有目录的绝对路径来保存截图。
-- 有独立签署的预览版时，将 `latest.json`、`latest.json.sig` 和对应架构的 DEB 放在同一个目录。运行 `HCB_TEST_SIGNED_PREVIEW=/absolute/path go test -C desktop -count=1 -v -run '^TestLinuxSignedUpgrade$' .`。测试通过本机 HTTPS 下载，验证内置公钥、架构选择、损坏拒绝、重试和系统打开请求。脚本不需要私钥，不会自行安装。要在隔离机上接着验证 APT 升级，可把 `HCB_TEST_DEB_OUTPUT` 设为尚不存在的绝对文件路径，扩展名用 `.deb`。
+- 有独立签署的预览版时，将 `latest.json`、`latest.json.sig` 和对应架构的 DEB 放在同一个目录。运行 `HCB_TEST_SIGNED_PREVIEW=/absolute/path go test -C desktop -count=1 -v -run '^TestLinuxSignedUpgrade$' .`。测试通过本机 HTTPS 下载，验证内置公钥、架构选择、损坏拒绝、重试和受保护的安装交接。脚本不需要私钥，不会自行安装。要在隔离机上接着验证 APT 升级，可把 `HCB_TEST_DEB_OUTPUT` 设为尚不存在的绝对文件路径，扩展名用 `.deb`。
 
 在 HCB 根目录运行以下命令。
 

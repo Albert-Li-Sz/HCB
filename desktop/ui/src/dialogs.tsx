@@ -219,7 +219,7 @@ function Explain(props: { s: Store }) {
       case 'disconnect':
         return '将暂停接单并清除本机保存的凭据。再次使用时请重新接入工作站。请先完成任务核对。'
       case 'install':
-        if (linux) return '已验证安装包。确认后停止本机后台并打开系统安装器。安装或取消后，请从应用菜单重新启动 HCB Desktop。'
+        if (linux) return '确认后停止本机后台并请求系统授权。系统会再次验证安装包，完成后请从应用菜单启动 HCB Desktop。'
         return (
           '即将停止本机服务，安装 v' + s.update()?.version + ' 并重启。更新后请检查工作站状态，再恢复接单。'
         )

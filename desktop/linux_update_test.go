@@ -185,11 +185,11 @@ func TestLinuxPackageSelection(t *testing.T) {
 				local := filepath.Join(dir, filename)
 				write(local, string(contents))
 				target, err := handoffPath(local, got)
-				want := local
-				if ext == "AppImage" || ext == "tar.gz" {
-					want = dir
-				}
-				if err != nil || target != want {
+				if ext == "deb" || ext == "rpm" {
+					if err == nil || target != "" {
+						t.Fatal("system packages must not be opened by path")
+					}
+				} else if err != nil || target != dir {
 					t.Fatal(target, err)
 				}
 				if runtime.GOOS != "windows" {

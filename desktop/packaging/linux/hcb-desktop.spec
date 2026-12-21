@@ -11,6 +11,7 @@ Release: 1
 Summary: HCB Desktop competition workstation
 License: MIT
 URL: https://github.com/%{hcb_repo}
+Recommends: /usr/bin/pkexec
 Requires: glibc >= 2.39, gtk4 >= 4.14, webkitgtk6.0
 Requires: cups-client, xdg-utils, dbus-daemon, gnome-keyring, ca-certificates
 Requires: gstreamer1-plugins-good, gstreamer1-plugins-bad-free, /usr/bin/ffmpeg

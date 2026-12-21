@@ -1,3 +1,4 @@
+import { Admission, admissionSource, type Release } from '../admission';
 import { ForbiddenError } from 'hydrooj';
 import { isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
@@ -105,6 +106,7 @@ export function applyLive(ctx: Context, dependencies: {
         for (const connection of overlays.get(contestKey) || []) if (connection.token !== token) connection.close();
     };
     // The OBS overlays open right now, for the list on the live settings page and its commands.
+    const admission = new Admission(ctx.db);
     const overlayClients = new OverlayClients(ctx.db, (delivery) => announce(delivery.contestKey, 'overlay', delivery));
     ctx.on('app/started', () => { void overlayClients.ensureIndexes().catch(() => null); });
     ctx.on('xcpcio/live-sync', async (contestKey, kind, origin, payload) => {
@@ -587,6 +589,7 @@ export function applyLive(ctx: Context, dependencies: {
         statusTimer?: NodeJS.Timeout;
         registration?: { token: string; close: () => void };
         endpoint?: OverlayEndpoint;
+        release?: Release;
         contestKey = '';
         closed = false;
 
@@ -597,7 +600,18 @@ export function applyLive(ctx: Context, dependencies: {
             if (this.closed) return;
             const channel = overlayChannel(/\/ws\/overlay\/(.+)$/.exec(this.request.path)?.[1] || '', true);
             if (!channel) throw new NotFoundError('channel');
-            const hub = channel === overlayControlChannel ? null : await hubFor(tdoc);
+            const contest = key(tdoc);
+            const control = channel === overlayControlChannel;
+            const kind = control ? 'control' : 'data';
+            const release = await admission.hold([
+                ['overlay-sockets', control ? 64 : 256, contest, token, kind],
+                ['overlay-source', control ? 32 : 160, admissionSource(this.request.ip), kind],
+                ['overlay-contest', control ? 96 : 320, contest, kind],
+            ], () => this.close(4013, '画面连接已过期'));
+            if (!release) { this.close(4013, '画面连接过多，请稍后重试'); return; }
+            if (this.closed) { await release(); return; }
+            this.release = release;
+            const hub = control ? null : await hubFor(tdoc).catch(async error => { await release(); throw error; });
             if (this.closed) return;
             this.contestKey = key(tdoc);
             this.registration = { token, close: () => this.close(4004, '直播链接已作废') };
@@ -631,7 +645,7 @@ export function applyLive(ctx: Context, dependencies: {
                 else if (message.type === 'status') await overlayClients.status(endpoint, message);
                 else if (message.type === 'ack') await overlayClients.acknowledge(endpoint, message);
             } catch (error) {
-                if (error instanceof OverlayError) this.close(error.status === 404 ? 4004 : 4000, error.message);
+                if (error instanceof OverlayError) this.close(error.status === 404 ? 4004 : error.status === 429 ? 4013 : 4000, error.message);
                 else throw error;
             }
         }
@@ -640,6 +654,7 @@ export function applyLive(ctx: Context, dependencies: {
             this.closed = true;
             if (this.recheck) clearInterval(this.recheck);
             if (this.statusTimer) clearInterval(this.statusTimer);
+            void this.release?.();
             if (this.endpoint) {
                 const endpoint = this.endpoint;
                 this.endpoint = undefined;

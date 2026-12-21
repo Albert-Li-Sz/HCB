@@ -222,7 +222,7 @@ function linux() {
       'Section: education',
       'Priority: optional',
       'Depends: libc6 (>= 2.39), libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4, xdg-utils, fonts-noto-cjk, ca-certificates',
-      'Recommends: g++, python3, apparmor',
+      'Recommends: g++, python3, apparmor, pkexec',
       'Description: HCB Contest Center for Hydro participants',
     ].join('\n'),
   )

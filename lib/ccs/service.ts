@@ -21,6 +21,7 @@ import {
 } from './types';
 import { feedKey } from '../qualification';
 import { applyWriter } from './writer';
+import { Admission, admissionSource, type Release } from '../admission';
 import { openFeed } from './feed';
 import { identityAward, identityAwardIds } from './events';
 import { type HostLookup, validateWebhookUrl, type WebhookPost } from './ssrf';
@@ -49,6 +50,8 @@ export function applyCcsApi(host: HydroApi, ctx: Context, dependencies: SourceDe
 const objectIdAt = (ms: number) => new ObjectId(Math.floor(ms / 1000).toString(16).padStart(8, '0') + new ObjectId().toHexString().slice(8));
 
     const store = ccsStore(ctx);
+    const admission = new Admission(ctx.db);
+    ctx.on('app/started', () => admission.ensureIndexes().catch(() => null));
     const sources = new Map<string, { expires: number; value: Promise<CcsSource> }>();
     const writer = applyWriter(host, ctx, store, dependencies, loadCcsSource, { lookup: dependencies.webhookLookup, post: dependencies.webhookPost }, (key) => {
         sources.delete(key);
@@ -768,28 +771,57 @@ const objectIdAt = (ms: number) => new ObjectId(Math.floor(ms / 1000).toString(1
             if (this.request.query.since_id !== undefined) throw new CcsError(400, '请使用 since_token');
             const key = contestKey(tdoc.domainId, String(tdoc.docId));
             const view: View = access.role === 'judge' || access.role === 'admin' ? 'full' : team ? `team-${team}` : 'public';
-            if (team) await store.registerTeamView(key, team);
-            touch(key);
-            const revision = (await dependencies.qualification?.(tdoc))?.revision ?? 0;
-            const stream = await openFeed({ store, key: feedKey(key, revision), view, access, since: this.request.query.since_token,
-                contestKey: key, current: dependencies.qualification ? async () => (await dependencies.qualification!(tdoc)).revision === revision : undefined,
-                authorized: async () => {
-                    const current = await ContestModel.get(tdoc.domainId, tdoc.docId);
-                    if (!current) return false;
-                    const settings = await dependencies.loadSettings(current);
-                    if (!settings.ccsApi) return false;
-                    try {
-                        if (this.caller.basic) this.caller = await this.identify();
-                        else if (this.caller.user) this.caller.user = await UserModel.getById(tdoc.domainId, this.caller.user._id);
-                        const allowed = await this.roleIn(current, settings.publicAccess);
-                        return allowed.role === access.role && allowed.team === team
-                            && (allowed.role === 'judge' || allowed.role === 'admin' || settings.showIdentity === access.identity);
-                    } catch { return false; }
-                },
-            });
+            const res = (this.context as any).res;
+            let closed = false;
+            let stream: Awaited<ReturnType<typeof openFeed>> | undefined;
+            let release: Release | null = null;
+            const close = () => {
+                closed = true;
+                stream?.destroy();
+                void release?.();
+                res?.off?.('close', close);
+                // A destroyed Readable does not necessarily end a piped HTTP response.
+                if (stream && !stream.readableEnded && !res?.writableEnded && !res?.destroyed) res?.destroy?.();
+            };
+            res?.once?.('close', close);
+            try {
+                if (view === 'public') {
+                    const source = admissionSource(this.request.ip);
+                    if (await admission.take(['feed-start', 24, source], 60_000)) {
+                        release = await admission.hold([['feed-peer', 4, source], ['feed-contest', 32, key], ['feed-global', 128]], close);
+                    }
+                    if (!release) {
+                        this.header('Retry-After', '15');
+                        throw new CcsError(429, '公开事件流连接过多，请稍后用 since_token 续接');
+                    }
+                }
+                if (closed || res?.destroyed) { close(); return; }
+                if (team) await store.registerTeamView(key, team);
+                touch(key);
+                const revision = (await dependencies.qualification?.(tdoc))?.revision ?? 0;
+                stream = await openFeed({ store, key: feedKey(key, revision), view, access, since: this.request.query.since_token,
+                    contestKey: key, current: dependencies.qualification ? async () => (await dependencies.qualification!(tdoc)).revision === revision : undefined,
+                    authorized: async () => {
+                        const current = await ContestModel.get(tdoc.domainId, tdoc.docId);
+                        if (!current) return false;
+                        const settings = await dependencies.loadSettings(current);
+                        if (!settings.ccsApi) return false;
+                        try {
+                            if (this.caller.basic) this.caller = await this.identify();
+                            else if (this.caller.user) this.caller.user = await UserModel.getById(tdoc.domainId, this.caller.user._id);
+                            const allowed = await this.roleIn(current, settings.publicAccess);
+                            return allowed.role === access.role && allowed.team === team
+                                && (allowed.role === 'judge' || allowed.role === 'admin' || settings.showIdentity === access.identity);
+                        } catch { return false; }
+                    },
+                });
+                if (closed || res?.destroyed) { close(); return; }
+                stream.once('close', close);
+            } catch (error) {
+                close();
+                throw error;
+            }
             (this.context as any).compress = false;
-            (this.context as any).req?.socket?.setTimeout?.(0);
-            (this.context as any).res?.once?.('close', () => stream.destroy());
             this.header('X-Accel-Buffering', 'no');
             this.response.type = 'application/x-ndjson';
             this.response.body = stream;

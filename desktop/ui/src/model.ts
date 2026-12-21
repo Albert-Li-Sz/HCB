@@ -203,9 +203,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.7.0-rc.1'
+      return shellInfo().version || '0.7.0-rc.2'
     } catch {
-      return '0.7.0-rc.1'
+      return '0.7.0-rc.2'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -548,7 +548,7 @@ export function createStore(
     } catch {
       await send('restart')
       stage.set('failed')
-      updateMessage.set(linux ? '系统安装器未能打开。已尝试恢复后台，可从用户缓存 org.hcb.desktop/updates 手动安装。'
+      updateMessage.set(linux ? '安装未完成，已尝试恢复后台。请检查系统授权和 pkexec，重新检查更新。'
         : '安装未完成，已尝试恢复当前版本的后台。请重新检查更新。')
     }
   }

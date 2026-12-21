@@ -1,3 +1,5 @@
+import { Admission } from '../lib/admission';
+import { previewDatabase } from '../preview/resolver-memory-db';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
@@ -134,7 +136,8 @@ describe('画面采集设置与设备', () => {
 function cluster() {
     const relays: CaptureRelay[] = [];
     const bus = (envelope: CaptureEnvelope) => { for (const relay of relays) relay.receive(structuredClone(envelope)); };
-    relays.push(new CaptureRelay(bus), new CaptureRelay(bus));
+    const { db } = previewDatabase();
+    relays.push(new CaptureRelay(bus, new Admission(db)), new CaptureRelay(bus, new Admission(db)));
     return relays;
 }
 
@@ -145,6 +148,46 @@ function endpoint(contestKey = 'system/1') {
 }
 
 describe('画面采集的连接转交', () => {
+    it('does not forward a pending watch after stop, disconnect or token revocation', async () => {
+        const [a, b] = cluster();
+        const device = endpoint();
+        b.attachDevice('one', { ...device, connection: 'test' });
+        for (const action of ['stop', 'disconnect', 'revoke']) {
+            let allow!: (value: boolean) => void;
+            const gate = new Promise<boolean>(resolve => { allow = resolve; });
+            const id = a.attachViewer({ ...endpoint(), kind: 'overlay', token: 'one', allow: () => gate });
+            const request = a.fromViewer(id, { type: 'watch', session: 'test', device: 'one', stream: 'webcam', sdp: 'x' });
+            if (action === 'stop') await a.fromViewer(id, { type: 'stop', session: 'test' });
+            if (action === 'disconnect') a.detachViewer(id);
+            if (action === 'revoke') a.closeViewers('system/1', 4004, 'revoked');
+            allow(true);
+            await request;
+            expect(device.sent).toHaveLength(0);
+        }
+        a.dispose(); b.dispose();
+    });
+
+    it('shares token and device watch slots between workers and frees them on disconnect', async () => {
+        const [a, b] = cluster();
+        const device = endpoint();
+        a.attachDevice('one', { ...device, connection: '1' });
+        const watch = async (relay: CaptureRelay, token: string, count: number) => {
+            const out = endpoint();
+            const id = relay.attachViewer({ ...out, kind: token ? 'overlay' : 'staff', token, allow: async () => true });
+            for (let i = 0; i < count; i++) await relay.fromViewer(id, { type: 'watch', session: String(i), device: 'one', stream: 'webcam', sdp: 'x' });
+            return { id, out };
+        };
+        const first = await watch(a, 'one', 12);
+        await watch(b, 'one', 8);
+        expect(device.sent).toHaveLength(20);
+        expect((await watch(b, 'one', 1)).out.sent[0]?.type).toBe('error');
+        await watch(a, '', 20);
+        expect(device.sent).toHaveLength(40);
+        expect((await watch(b, '', 1)).out.sent[0]?.type).toBe('error');
+        a.detachViewer(first.id);
+        expect((await watch(b, 'one', 1)).out.sent).toHaveLength(0);
+        a.dispose(); b.dispose();
+    });
     it('切换仅重连本场原节点，不关闭新连接、其他比赛或采集授权', () => {
         const [a, b] = cluster();
         const previous = endpoint(), next = endpoint(), viewer = endpoint(), other = endpoint('system/2');

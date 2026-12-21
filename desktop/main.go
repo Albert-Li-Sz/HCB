@@ -24,6 +24,11 @@ func run() error {
 		fmt.Println(station.Version)
 		return nil
 	}
+	if os.Args[1] == "--install-verified" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return installVerified(ctx)
+	}
 	dir, err := agent.Profile()
 	if err != nil {
 		return err

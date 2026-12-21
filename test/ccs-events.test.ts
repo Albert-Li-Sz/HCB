@@ -25,6 +25,39 @@ async function readLines(stream: NodeJS.ReadableStream, count: number): Promise<
 }
 
 describe('CCS persistent events', () => {
+    it('closes idle feeds despite keepalives and bounds even a blocked reader', async () => {
+        const { store } = setup();
+        let polls = 0;
+        const options = { store, key, view: 'public' as const, access: { role: 'public' as const, identity: true, teamContest: false },
+            authorized: async () => true, current: async () => { polls++; return true; }, pollMs: 2, keepaliveMs: 3 };
+        const idle = await openFeed({ ...options, idleMs: 50 });
+        idle.resume();
+        await once(idle, 'close');
+        expect(polls).toBeGreaterThan(0);
+        await store.append(key, 'public', [{ type: 'teams', id: '1', data: { id: '1', name: 'n'.repeat(100_000) } }]);
+        const blocked = await openFeed({ ...options, ageMs: 50 });
+        await once(blocked, 'close');
+        const total = polls;
+        await new Promise(resolve => setTimeout(resolve, 25));
+        expect(polls).toBe(total);
+    });
+
+    it('bounds public replay and resumes from the last emitted token', async () => {
+        const { store } = setup();
+        await store.append(key, 'public', ['a', 'b', 'c'].map(id => ({ type: 'teams' as const, id, data: { id } })));
+        const options = { store, key, view: 'public' as const, access: { role: 'public' as const, identity: true, teamContest: false },
+            authorized: async () => true, replayLimit: 2, pollMs: 1 };
+        const stream = await openFeed(options);
+        const lines: any[] = [];
+        for await (const chunk of stream) {
+            lines.push(...String(chunk).trim().split('\n').map(line => JSON.parse(line)));
+            if (lines.length > 2) break;
+        }
+        expect(lines.map(line => line.id)).toEqual(['a', 'b']);
+        const resumed = await openFeed({ ...options, since: lines[1].token });
+        expect((await readLines(resumed, 1))[0].id).toBe('c');
+        resumed.destroy();
+    });
     it('streams a complete snapshot, resumes exactly and rejects foreign/malformed tokens', async () => {
         const { store } = setup();
         const initial = diffNotifications(notificationsOf(buildObjects(ccsFixture(), 'public')), new Map());

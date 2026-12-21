@@ -5,6 +5,7 @@
  * management page). The device worker negotiates a shared publisher when a relay is configured. It is
  * tested without Hydro; lib/live/capture-routes.ts connects it to Hydro.
  */
+import type { Admission, Release, Rule } from '../admission';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { defaultRecordingSettings, normalizeRecording, qualityPreset, type RecordingSettings } from '../recording';
 import { primaryRelay, relayEnabled, relayRequest, VideoBridge } from './video-relay';
@@ -283,6 +284,8 @@ export interface DeviceEndpoint extends Endpoint {
     connection: string;
 }
 
+interface Watch { viewer: string; device: string; stream: CaptureStream; release?: Release }
+
 const SDP_MAX = 64 * 1024;
 /** Streams one viewer connection may watch at once: each costs the contestant computer upload bandwidth. */
 export const MAX_VIEWER_SESSIONS = 20;
@@ -301,11 +304,11 @@ export class CaptureRelay {
     private devices = new Map<string, DeviceEndpoint>();
     private viewers = new Map<string, ViewerEndpoint>();
     /** session -> its viewer and device, in the processes the session's messages pass through. */
-    private viewerSessions = new Map<string, { viewer: string; device: string; stream: CaptureStream }>();
+    private viewerSessions = new Map<string, Watch>();
     private deviceSessions = new Map<string, { viewer: string; device: string }>();
 
     private bridges = new Map<string, VideoBridge>();
-    constructor(private bus: (envelope: CaptureEnvelope) => void) {
+    constructor(private bus: (envelope: CaptureEnvelope) => void, private admission: Admission) {
     }
     refreshConnection(changed?: Set<string>) {
         if (changed) {
@@ -326,7 +329,6 @@ export class CaptureRelay {
         this.devices.clear();
         this.viewers.clear();
         this.deviceSessions.clear();
-        this.viewerSessions.clear();
     }
     private bridge(device: string) {
         const endpoint = this.devices.get(device);
@@ -340,6 +342,7 @@ export class CaptureRelay {
         return this.bridges.get(node);
     }
     dispose() {
+        for (const session of this.viewerSessions.keys()) this.dropWatch(session);
         for (const bridge of this.bridges.values()) bridge.dispose();
         this.bridges.clear();
     }
@@ -386,12 +389,18 @@ export class CaptureRelay {
         return id;
     }
 
+    private dropWatch(session: string) {
+        const entry = this.viewerSessions.get(session);
+        this.viewerSessions.delete(session);
+        void entry?.release?.();
+    }
+
     detachViewer(id: string) {
         this.viewers.delete(id);
         for (const [session, entry] of this.viewerSessions) {
             if (entry.viewer !== id) continue;
-            this.viewerSessions.delete(session);
-            this.toDevice(entry.device, { type: 'stop', session });
+            this.dropWatch(session);
+            if (entry.release) this.toDevice(entry.device, { type: 'stop', session });
         }
     }
 
@@ -418,32 +427,42 @@ export class CaptureRelay {
             let open = 0;
             for (const entry of this.viewerSessions.values()) if (entry.viewer === viewer) open++;
             if (open >= MAX_VIEWER_SESSIONS) { endpoint.send({ type: 'error', session: local, message: `同时观看的画面不能超过 ${MAX_VIEWER_SESSIONS} 个` }); return; }
+            // A pending watch counts towards the socket cap. Stop, revocation or
+            // disconnect may invalidate it while permissions or capacity are checked.
+            const entry: Watch = { viewer, device, stream };
+            this.viewerSessions.set(session, entry);
+            const current = () => this.viewers.get(viewer) === endpoint && this.viewerSessions.get(session) === entry;
             const allowed = await endpoint.allow(device, stream).catch(() => false);
+            if (!current()) return;
             if (allowed !== true) {
+                this.dropWatch(session);
                 endpoint.send({ type: 'error', session: local, message: typeof allowed === 'string' ? allowed : '没有观看该画面的权限' });
                 return;
             }
-            // Re-check viewer presence, duplicate session ID, and session caps after awaiting DB checks.
-            if (!this.viewers.has(viewer)) return;
-            if (this.viewerSessions.has(session)) { endpoint.send({ type: 'error', session: local, message: '会话名重复' }); return; }
-            let openAfter = 0;
-            let deviceOpen = 0;
-            for (const entry of this.viewerSessions.values()) {
-                if (entry.viewer === viewer) openAfter++;
-                if (entry.device === device) deviceOpen++;
+            const rules: Rule[] = [['watch-device', MAX_VIEWER_SESSIONS * 2, endpoint.contestKey, device]];
+            if (endpoint.kind === 'overlay') rules.unshift(['watch-overlay', MAX_VIEWER_SESSIONS, endpoint.contestKey, endpoint.token]);
+            const release = await this.admission.hold(rules, () => {
+                if (!current()) return;
+                this.dropWatch(session);
+                this.toDevice(device, { type: 'stop', session });
+                endpoint.send({ type: 'ended', session: local, reason: '观看连接已过期，请重连' });
+            }).catch(() => null);
+            if (!current()) { await release?.(); return; }
+            if (!release) {
+                this.dropWatch(session);
+                endpoint.send({ type: 'error', session: local, message: '直播链接或设备的并发观看数已达上限，请稍后重试' });
+                return;
             }
-            if (openAfter >= MAX_VIEWER_SESSIONS) { endpoint.send({ type: 'error', session: local, message: `同时观看的画面不能超过 ${MAX_VIEWER_SESSIONS} 个` }); return; }
-            if (deviceOpen >= MAX_VIEWER_SESSIONS * 2) { endpoint.send({ type: 'error', session: local, message: '该设备的并发观看数已达上限' }); return; }
-            this.viewerSessions.set(session, { viewer, device, stream });
+            entry.release = release;
             this.toDevice(device, { type: 'offer', session, viewer, stream, sdp });
             return;
         }
         const entry = this.viewerSessions.get(session);
         if (!entry || entry.viewer !== viewer) return;
-        if (message.type === 'ice') this.toDevice(entry.device, { type: 'ice', session, candidate: candidateOf(message.candidate) });
+        if (message.type === 'ice' && entry.release) this.toDevice(entry.device, { type: 'ice', session, candidate: candidateOf(message.candidate) });
         else if (message.type === 'stop') {
-            this.viewerSessions.delete(session);
-            this.toDevice(entry.device, { type: 'stop', session });
+            this.dropWatch(session);
+            if (entry.release) this.toDevice(entry.device, { type: 'stop', session });
         }
     }
 
@@ -522,8 +541,7 @@ export class CaptureRelay {
                 const endpoint = this.viewers.get(entry.viewer);
                 if (!endpoint || endpoint.contestKey !== contestKey || endpoint.kind !== 'overlay' || (message.type !== 'end-overlay' && entry.stream !== 'screen')) continue;
                 this.deliverToViewer(entry.viewer, { type: 'ended', session, reason: message.type === 'end-overlay' ? '当前只允许监考' : '比赛结束前不提供屏幕画面' });
-                this.viewerSessions.delete(session);
-                this.toDevice(entry.device, { type: 'stop', session });
+                if (entry.release) this.toDevice(entry.device, { type: 'stop', session });
             }
         }
     }
@@ -580,7 +598,7 @@ export class CaptureRelay {
         const session = String(message.session);
         const entry = this.viewerSessions.get(session);
         if (!entry || entry.viewer !== viewer) return true;
-        if (message.type === 'ended') this.viewerSessions.delete(session);
+        if (message.type === 'ended') this.dropWatch(session);
         // The viewer knows its session by the name it chose.
         endpoint.send({ ...message, session: session.slice(viewer.length + 1) });
         return true;

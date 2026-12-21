@@ -90,6 +90,7 @@ Maintainer: HCB <Albert-Li-Sz@users.noreply.github.com>
 Section: utils
 Priority: optional
 Homepage: https://github.com/${config.updater.github}
+Recommends: pkexec
 Depends: libc6 (>= 2.39), libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4, cups-client, xdg-utils, dbus-user-session | dbus-x11, gnome-keyring | ksecretd, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, fonts-noto-cjk, ca-certificates, ffmpeg
 Description: HCB Desktop competition workstation
  Native competition operations, multi-display output and video, with

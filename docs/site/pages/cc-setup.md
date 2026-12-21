@@ -66,6 +66,10 @@ Windows 运行安装程序并选择目录。Mac 打开 DMG，将应用拖到「�
 
 ```bash
 bash install-lab.sh --check "$package" "$sha256"
+# Linux，在管理员控制的目录中使用已核验的脚本和校验值
+sudo bash install-lab.sh --install "$package" "$sha256"
+
+# macOS，在选手自己的账号中运行
 bash install-lab.sh --install "$package" "$sha256" "$contest"
 ```
 

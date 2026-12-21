@@ -34,6 +34,7 @@ type grant struct {
 	Expires int64  `json:"exp"`
 	Size    int64  `json:"size"`
 	Mime    string `json:"mime"`
+	Device  string `json:"device,omitempty"`
 	Hash    string `json:"hash,omitempty"`
 }
 
@@ -246,6 +247,10 @@ func run() error {
 	defer rt.mux.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	store.proxies, err = trustedProxies(os.Getenv("HCB_RELAY_TRUSTED_PROXIES"))
+	if err != nil {
+		return err
+	}
 	s := &server{router: rt, storage: store, key: []byte(key), origin: origin}
 	if err := s.initPanel(value("URL", "")); err != nil {
 		return err

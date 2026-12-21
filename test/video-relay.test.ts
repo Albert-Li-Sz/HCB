@@ -22,6 +22,10 @@ describe('视频中转凭证', () => {
         vi.useFakeTimers();
         const t = recordingTransfer(identity, 20, mime);
         expect(recordingTransfer(identity, 20, mime, t.ticket)).toEqual(t);
+        const bucket = (key: typeof identity) => JSON.parse(Buffer.from(recordingTransfer(key, 20, mime).ticket.split('.')[0], 'base64url').toString()).device;
+        expect(bucket(identity)).toBeTruthy();
+        expect(bucket(identity)).toEqual(bucket([...identity.slice(0, 4), 'webcam', 2, 105, '', '', '']));
+        expect(bucket(identity)).not.toEqual(bucket([identity[0], 'other', ...identity.slice(2)]));
         identity.forEach((_, i) => {
             const changed = [...identity];
             changed[i] = 'different';

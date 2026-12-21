@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/gofrs/flock"
 )
 
 type client struct {
@@ -201,7 +203,33 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 	return response{Data: body}
 }
 
+// All desk workers for this OS account share the same download directory.
+// Serialize the accounting through rename (including after a worker restart).
+const exportBudget int64 = 4 << 30
+const exportReserve = 256 << 20
+
+func exportLimit(kind string) int64 {
+	switch kind {
+	case "standings", "awards":
+		return 32 << 20
+	case "cdp":
+		return 512 << 20
+	case "code":
+		return 2 << 30
+	}
+	return 0
+}
+
 func saveExport(r *http.Response, kind string) response {
+	return saveWithBudget(r, kind, exportBudget)
+}
+
+func saveWithBudget(r *http.Response, kind string, left int64) response {
+	limit := exportLimit(kind)
+	tooLarge := fail("导出超过单文件或本机下载限额，请清理 Downloads/HCB 或缩小范围", 413)
+	if limit == 0 || r.ContentLength > limit {
+		return tooLarge
+	}
 	ext := "csv"
 	if kind == "code" || kind == "cdp" {
 		ext = "zip"
@@ -218,13 +246,50 @@ func saveExport(r *http.Response, kind string) response {
 	if os.MkdirAll(dir, 0700) != nil {
 		return fail("无法创建下载目录", 0)
 	}
+	lock := flock.New(filepath.Join(filepath.Dir(dir), ".hcb-export.lock"))
+	held, err := lock.TryLock()
+	if err != nil || !held {
+		return fail("本机正在导出或无法锁定下载目录，请稍后重试", 409)
+	}
+	defer lock.Unlock()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fail("无法检查下载目录", 0)
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		info, e := entry.Info()
+		if e != nil {
+			return fail("无法核对已有导出大小", 0)
+		}
+		if info.Size() >= left {
+			return tooLarge
+		}
+		left -= info.Size()
+	}
+	free, err := availableBytes(dir)
+	if err != nil || free <= exportReserve {
+		return fail("下载盘可用空间不足或无法检查，需预留 256 MiB", 0)
+	}
+	limit = min(limit, left, int64(min(free-exportReserve, uint64(exportBudget))))
+	if r.ContentLength > limit {
+		return tooLarge
+	}
 	f, err := os.CreateTemp(dir, "HCB-"+kind+"-"+time.Now().Format("20060102-150405")+"-*.part")
 	if err != nil {
 		return fail("无法写入下载目录", 0)
 	}
 	defer os.Remove(f.Name())
-	n, err := io.Copy(f, r.Body)
+	n, err := io.Copy(f, io.LimitReader(r.Body, limit+1))
 	closed := f.Close()
+	if n > limit {
+		return tooLarge
+	}
+	if r.ContentLength >= 0 && n != r.ContentLength {
+		return fail("导出长度不符，请重试", 0)
+	}
 	name := strings.TrimSuffix(f.Name(), ".part") + "." + ext
 	if err != nil || closed != nil || n == 0 || os.Rename(f.Name(), name) != nil {
 		return fail("导出未完成，请检查网络和磁盘空间", 0)

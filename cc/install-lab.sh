@@ -19,11 +19,36 @@ if [[ -n "$address" ]]; then
         echo 'Warning: HTTP sends credentials and code in plaintext. Only use it on trusted networks.' >&2
     fi
 fi
+# Pin the bytes in a private directory on a trusted, sticky parent before
+# inspecting package metadata. Ignore TMPDIR inherited from the workstation.
+case "$(uname -s):$file" in
+    Linux:*.deb|Linux:*.rpm)
+        if [[ "$mode" != --check && $EUID != 0 ]]; then
+            echo 'Linux system packages require administrator privileges.' >&2
+            exit 1
+        fi
+        previous_mask=$(umask)
+        umask 077
+        stage=$(mktemp -d /var/tmp/hcb-cc.XXXXXXXXXX)
+        candidate="$stage/update.${file##*.}"
+        cleanup_package() {
+            unlink "$candidate" 2>/dev/null || true
+            rmdir "$stage" 2>/dev/null || true
+        }
+        trap cleanup_package EXIT
+        trap 'exit 1' HUP INT TERM
+        cat < "$file" > "$candidate"
+        umask "$previous_mask"
+        file=$candidate ;;
+esac
 verify_package(){
     if command -v sha256sum >/dev/null; then sha256sum < "$file"
     else shasum -a 256 < "$file"; fi
 }
-[[ "$(verify_package | awk '{print $1}')" == "$sha" ]] || { echo 'SHA-256 mismatch' >&2; exit 1; }
+require_digest() {
+    [[ "$(verify_package | awk '{print $1}')" == "$sha" ]] || { echo 'SHA-256 mismatch' >&2; exit 1; }
+}
+require_digest
 case "$(uname -s):$file" in
     Linux:*.deb)
         [[ "$(dpkg-deb -f "$file" Package)" == hcb-cc ]]
@@ -31,11 +56,13 @@ case "$(uname -s):$file" in
         if [[ "$mode" != --check ]]; then
             opts=()
             if [[ "$mode" == --install ]]; then opts+=(--refuse-downgrade); fi
+            require_digest
             dpkg -i "${opts[@]}" "$file"
         fi ;;
     Linux:*.rpm)
         [[ "$(rpm -qp --qf '%{NAME}' "$file")" == hcb-cc ]]
         [[ "$(rpm -qp --qf '%{ARCH}' "$file")" == "$(uname -m)" ]]
+        require_digest
         if [[ "$mode" == --install ]]; then rpm -U --replacepkgs "$file"
         elif [[ "$mode" == --rollback ]]; then rpm -U --replacepkgs --oldpackage "$file"; fi ;;
     Darwin:*.dmg)

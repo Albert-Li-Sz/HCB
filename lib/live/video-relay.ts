@@ -121,7 +121,9 @@ export function recordingTransfer(identity: (string | number | null)[], bytes: n
     const now = Math.floor(Date.now() / 1000);
     if (receipt === undefined) {
         const key = id();
-        return { id: key, bytes, mime, node, ticket: ticket({ op: 'upload', id: key, size: bytes, mime, exp: now + 600, scope, node }, node) };
+        // Both tracks and all clip/segment times share one opaque contest-device quota.
+        const device = sign(JSON.stringify(['recording-device', identity[0], identity[1]]), node);
+        return { id: key, bytes, mime, node, ticket: ticket({ op: 'upload', id: key, size: bytes, mime, exp: now + 600, scope, node, device }, node) };
     }
     if (typeof receipt === 'string' && /^[\w-]{1,2048}\.[\da-f]{64}$/.test(receipt)) {
         const [body, mac] = receipt.split('.');

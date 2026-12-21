@@ -11,6 +11,7 @@ Release: 1
 Summary: HCB Contest Center for Hydro participants
 License: MIT
 URL: https://github.com/%{hcb_repo}
+Recommends: /usr/bin/pkexec
 Requires: glibc >= 2.39, gtk4 >= 4.14, webkitgtk6.0
 Requires: xdg-utils, ca-certificates, google-noto-sans-cjk-vf-fonts
 

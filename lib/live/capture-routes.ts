@@ -1,3 +1,4 @@
+import { Admission, admissionSource, type Release, type Rule } from '../admission';
 import { currentMachine, ownsMachine, isAgentWindow } from '../venue-routes';
 import { isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
@@ -77,7 +78,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         void Promise.all([devices.deleteMany({ contestKey: pattern }), configs.deleteMany({ _id: pattern })]).catch(() => null);
     });
     const broadcast = (envelope: CaptureEnvelope) => ctx.broadcast('xcpcio/live-capture', envelope);
-    const relay = new CaptureRelay(broadcast);
+    const admission = new Admission(ctx.db);
+    const relay = new CaptureRelay(broadcast, admission);
     ctx.effect(() => {
         const unsubscribe = onRelayChanged((changed) => {
             mediaCache.clear();
@@ -854,11 +856,19 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
 
     abstract class ViewerConnectionHandler extends ConnectionHandler {
         viewerId = '';
+        viewerSlot?: Release;
         recheck?: NodeJS.Timeout;
         closed = false;
 
         async start(tdoc: Tdoc, viewer: 'staff' | 'overlay', token = '') {
-            const settings = await loadSettings(helpers.key(tdoc));
+            const contest = helpers.key(tdoc);
+            const rules: Rule[] = [['viewer-peer', 32, viewer, admissionSource(this.request.ip)], ['viewer-contest', 96, viewer, contest]];
+            if (viewer === 'overlay') rules.unshift(['viewer-overlay', 24, contest, token]);
+            const release = await admission.hold(rules, () => this.close(4013, '观看连接已过期'));
+            if (!release) { this.closed = true; this.close(4013, '观看连接过多，请稍后重试'); return; }
+            if (this.closed) { await release(); return; }
+            this.viewerSlot = release;
+            const settings = await loadSettings(contest).catch(async error => { await release(); throw error; });
             if (this.closed) return;
             this.viewerId = relay.attachViewer({
                 contestKey: helpers.key(tdoc), allow: allowFor(tdoc, viewer), kind: viewer, token,
@@ -876,6 +886,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             this.closed = true;
             if (this.recheck) { clearInterval(this.recheck); this.recheck = undefined; }
             if (this.viewerId) { relay.detachViewer(this.viewerId); this.viewerId = ''; }
+            await this.viewerSlot?.();
         }
     }
 

@@ -64,7 +64,7 @@ jobs:
           CHROME_PATH="$(command -v google-chrome)"
           export CHROME_PATH
           export HCB_UI_CAPTURE_DIR="$RUNNER_TEMP/workstation-ui" HCB_PROFILE_SAMPLE=1
-          HCB_RELAY_TEST_BIN="$RUNNER_TEMP/hcb-relay" pnpm exec vitest run test/contest-mongo.test.ts --reporter=verbose
+          HCB_RELAY_TEST_BIN="$RUNNER_TEMP/hcb-relay" pnpm exec vitest run test/contest-mongo.test.ts test/admission.test.ts --reporter=verbose
       - name: Save workstation layout checks
         if: always()
         uses: actions/upload-artifact@v4
@@ -259,6 +259,9 @@ jobs:
             }
           }
           if (Test-Path (Join-Path $dest 'CC-Web-Licenses.txt')) { throw 'CC installation remains' }
+      - name: Check Linux staging with mock package managers
+        if: runner.os == 'Linux'
+        run: sudo bash cc/linux/install-lab.test.sh
       - name: Validate CC offline install package
         if: runner.os != 'Windows'
         shell: bash

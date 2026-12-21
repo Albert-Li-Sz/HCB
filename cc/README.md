@@ -99,8 +99,14 @@ Windows x64 和 ARM64 安装程序支持选择文件夹。macOS 分别提供苹�
 
 ```bash
 bash install-lab.sh --check "$package" "$sha256"
+# Linux，在管理员控制的目录中使用已核验的脚本和校验值
+sudo bash install-lab.sh --install "$package" "$sha256"
+
+# macOS，在选手自己的账号中运行
 bash install-lab.sh --install "$package" "$sha256" "$contest"
 ```
+
+从 V0.7.0-rc.2 起，Linux 的 DEB 和 RPM 安装和回滚会在管理员私有目录里重新核验安装包。脚本和 SHA-256 校验值请从可信发行记录取得，避免从选手可写的目录运行管理员脚本。应用内在线安装需要 pkexec 和桌面授权服务。授权失败时由管理员核验并安装发行包。
 
 脚本把比赛地址写入当前用户的预填文件。Windows 为 `%LOCALAPPDATA%\HCB CC\contest.txt`，其他平台为 `~/.config/hcb-cc/contest.txt`。Linux 若由管理员装包，需在每个选手的用户环境下单独分发地址。也可设置优先级更高的 `HCB_CC_CONTEST`。只填比赛详情页链接，不填账号、授权码或密钥。启动后仍由本人确认。
 

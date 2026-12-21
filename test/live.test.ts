@@ -1247,6 +1247,27 @@ describe('live OBS overlay registrations', () => {
         return { db, docs, screen, staff, endpoint };
     }
 
+    it('bounds client ids, status writes and the historical staff list across workers', async () => {
+        const { db, staff, screen, endpoint } = await setup();
+        const all = Array.from({ length: 65 }, (_, i) => ({ worker: i % 2 ? staff : screen, target: endpoint('conn' + i) }));
+        for (const [i, { worker, target }] of all.entries()) {
+            worker.attach(target);
+            const register = worker.hello(target, { ...hello, clientId: 'overlay-test-' + i }, now + i * 100);
+            if (i < 64) await register;
+            else await expect(register).rejects.toMatchObject({ status: 429 });
+        }
+        for (const { worker, target } of all) await worker.status(target, { client: { width: 1234, height: 800 } }, now + 9000);
+        expect((await staff.list(contest, now + 9000)).filter(doc => doc.client.width === 1234)).toHaveLength(32);
+        const docs = db.collection('xcpcio.live.overlays');
+        const template = (await docs.findOne({ contestKey: contest }))!;
+        await docs.insertMany(Array.from({ length: 2000 }, (_, i) => ({ ...template, _id: 'old' + i, number: i + 1000, lastSeen: new Date(now - 10_000) })));
+        expect(await staff.list(contest, now + 9000)).toHaveLength(64);
+        const fresh = endpoint('replacement');
+        staff.attach(fresh);
+        await staff.hello(fresh, hello, now + 700_000);
+        expect(await staff.list(contest, now + 700_000)).toHaveLength(1);
+    });
+
     it('routes commands across processes and only accepts receipts from the current connection', async () => {
         const { screen, staff, endpoint } = await setup();
         const first = endpoint('screen/1');

@@ -1,3 +1,5 @@
+import { Admission } from '../lib/admission';
+import { previewDatabase } from './resolver-memory-db';
 import { relayEnabled, relayStatus } from '../lib/live/video-relay';
 import { recordingPreview } from './recording';
 import fs from 'node:fs/promises';
@@ -33,7 +35,7 @@ export function createCapturePreview(env: Environment, options: {
     const devices = new Map<string, CaptureDevice>();
     let settings: CaptureSettings = defaultCaptureSettings();
     // One process: the bus has nobody to reach.
-    const relay = new CaptureRelay(() => {});
+    const relay = new CaptureRelay(() => {}, new Admission(previewDatabase().db));
     // Hydro's own STUN server, on a port of its own here so it does not meet a local 3478.
     const stunPort = Number(process.env.XCPCIO_PREVIEW_STUN || 13478);
     if (stunPort) startStunServer(stunPort, (message) => console.warn(`preview STUN: ${message}`));

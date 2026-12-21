@@ -5,6 +5,7 @@
  * identify) with a receipt. Registrations live in MongoDB so that every Hydro process can list
  * them; a command goes to the process holding the overlay's socket.
  */
+import { Admission } from '../admission';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Context } from 'hydrooj';
 
@@ -57,6 +58,7 @@ export class OverlayError extends Error {
 export const OVERLAY_STATUS_MS = 15_000;
 export const OVERLAY_ONLINE_MS = 45_000;
 /** Disconnected overlays stay listed for a while, then their registration is dropped. */
+const MAX_CLIENTS = 64;
 export const OVERLAY_KEEP_MS = 10 * 60_000;
 export const isOverlayOnline = (doc: Pick<OverlayRegistration, 'connection' | 'lastSeen'>, now: number) => !!doc.connection
     && now - new Date(doc.lastSeen).getTime() < OVERLAY_ONLINE_MS;
@@ -84,7 +86,9 @@ export interface OverlayEndpoint {
     send: (message: unknown) => void;
     /** Set once the overlay said hello. */
     clientId?: string;
+    registered?: boolean;
     lastReport?: number;
+    lastAck?: number;
 }
 
 /** What one process sends another: a command for the overlay on `connection`. */
@@ -93,12 +97,14 @@ export interface OverlayDelivery { contestKey: string; connection: string; messa
 const registrationId = (contestKey: string, tokenHash: string, clientId: string) => `${contestKey}/${tokenHash}/${clientId}`;
 
 export class OverlayClients {
+    private admission: Admission;
     private docs;
     private live;
     /** Sockets held by this process, by connection. */
     private local = new Map<string, OverlayEndpoint>();
 
     constructor(db: Context['db'], private forward: (delivery: OverlayDelivery) => void) {
+        this.admission = new Admission(db);
         this.docs = db.collection('xcpcio.live.overlays');
         // The per-contest counter for overlay numbers is kept on the contest's live document.
         this.live = db.collection('xcpcio.live');
@@ -106,6 +112,8 @@ export class OverlayClients {
 
     async ensureIndexes() {
         await Promise.all([
+            this.admission.ensureIndexes(),
+            this.docs.createIndex({ contestKey: 1, tokenHash: 1, lastSeen: -1 }),
             this.docs.createIndex({ contestKey: 1, number: 1 }),
             this.docs.createIndex({ lastSeen: 1 }, { expireAfterSeconds: OVERLAY_KEEP_MS / 1000 }),
         ]);
@@ -120,6 +128,16 @@ export class OverlayClients {
         this.local.set(endpoint.connection, endpoint);
     }
 
+    // One shared write budget for hello, status and acknowledgements, including reconnects.
+    private async reserve(endpoint: OverlayEndpoint, now: number) {
+        const { contestKey, tokenHash, clientId } = endpoint;
+        if (!clientId || this.local.get(endpoint.connection) !== endpoint) return false;
+        return await this.admission.take(['overlay-writes', 32, contestKey, tokenHash], 1000, now)
+            && await this.admission.take(['overlay-contest-writes', 64, contestKey], 1000, now)
+            && await this.admission.take(['overlay-tabs', MAX_CLIENTS, contestKey, tokenHash], OVERLAY_KEEP_MS, now, clientId)
+            && await this.admission.take(['overlay-contest-tabs', MAX_CLIENTS * 2, contestKey], OVERLAY_KEEP_MS, now, tokenHash + '/' + clientId);
+    }
+
     /** The overlay says who it is (also after reconnecting). */
     async hello(endpoint: OverlayEndpoint, raw: unknown, now = Date.now()) {
         const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -131,6 +149,8 @@ export class OverlayClients {
         if (this.local.get(endpoint.connection) !== endpoint) return;
         endpoint.clientId = input.clientId;
         const { contestKey, connection, tokenHash, clientId } = endpoint;
+        if (!await this.reserve(endpoint, now)) throw new OverlayError('直播画面或请求过多，请稍后重试', 429);
+        if (this.local.get(connection) !== endpoint) return;
         const _id = registrationId(contestKey, tokenHash, clientId);
         const existing = await this.docs.findOne({ _id }, { projection: { number: 1 } });
         let number = existing?.number;
@@ -150,13 +170,15 @@ export class OverlayClients {
             await this.docs.deleteOne({ _id });
             throw new OverlayError('直播链接已作废', 404);
         }
+        endpoint.registered = true;
         if (this.local.get(connection) !== endpoint) await this.detach(endpoint);
     }
 
     /** Status replies and browser resize notifications share a per-connection write limit. */
     async status(endpoint: OverlayEndpoint, raw: unknown, now = Date.now()) {
-        if (!endpoint.clientId || now - (endpoint.lastReport ?? -Infinity) < 500) return;
+        if (!endpoint.registered || !endpoint.clientId || now - (endpoint.lastReport ?? -Infinity) < 500) return;
         endpoint.lastReport = now;
+        if (!await this.reserve(endpoint, now)) return;
         const client = overlayClientInfo((raw as { client?: unknown } | null)?.client);
         const _id = registrationId(endpoint.contestKey, endpoint.tokenHash, endpoint.clientId);
         await this.docs.updateOne({ _id, connection: endpoint.connection }, { $set: { lastSeen: new Date(now), client } });
@@ -164,7 +186,9 @@ export class OverlayClients {
 
     /** The overlay ran (or could not run) a command; the receipt replaces the last one on the row. */
     async acknowledge(endpoint: OverlayEndpoint, raw: unknown, now = Date.now()) {
-        if (!endpoint.clientId) return null;
+        if (!endpoint.registered || !endpoint.clientId || now - (endpoint.lastAck ?? -Infinity) < 100) return null;
+        endpoint.lastAck = now;
+        if (!await this.reserve(endpoint, now)) return null;
         const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
         const _id = registrationId(endpoint.contestKey, endpoint.tokenHash, endpoint.clientId);
         const doc = await this.docs.findOne({ _id, connection: endpoint.connection });
@@ -178,7 +202,8 @@ export class OverlayClients {
     /** The socket closed: the overlay is offline unless it already reconnected elsewhere. */
     async detach(endpoint: OverlayEndpoint) {
         if (this.local.get(endpoint.connection) === endpoint) this.local.delete(endpoint.connection);
-        if (!endpoint.clientId) return;
+        if (!endpoint.registered || !endpoint.clientId) return;
+        endpoint.registered = false;
         const _id = registrationId(endpoint.contestKey, endpoint.tokenHash, endpoint.clientId);
         await this.docs.updateOne({ _id, connection: endpoint.connection }, { $set: { connection: null } });
     }
@@ -214,8 +239,8 @@ export class OverlayClients {
     async list(contestKey: string, now = Date.now()) {
         const tokenHash = await this.currentHash(contestKey);
         if (!tokenHash) return [];
-        const docs = await this.docs.find({ contestKey, tokenHash, lastSeen: { $gte: new Date(now - OVERLAY_KEEP_MS) } }).sort({ number: 1 }).toArray();
-        return docs.map((doc) => ({
+        const docs = await this.docs.find({ contestKey, tokenHash, lastSeen: { $gte: new Date(now - OVERLAY_KEEP_MS) } }).sort({ lastSeen: -1 }).limit(MAX_CLIENTS).toArray();
+        return docs.sort((a, b) => a.number - b.number).map((doc) => ({
             id: doc.clientId, number: doc.number, online: isOverlayOnline(doc, now), lastSeen: doc.lastSeen, firstSeen: doc.firstSeen,
             client: doc.client, ip: doc.ip, ack: doc.ack ?? null, pending: (doc.commands || []).map(({ id, kind, at }) => ({ id, kind, at })),
         }));

@@ -88,7 +88,7 @@ function setup(saved = new Map<string, any>(), config: Record<string, unknown> =
     };
     const ctx: any = {
         db: { collection: (name: string) => (name === 'status' ? { find: () => ({ toArray: async () => state.judges }) }
-            : name === 'hcb.qualification' || name === 'hcb.relay.sessions' || name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
+            : name === 'xcpcio.admission' || name === 'hcb.qualification' || name === 'hcb.relay.sessions' || name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
             || name.startsWith('xcpcio.reactions.') || name.startsWith('xcpcio.results.') || name.startsWith('xcpcio.balloon.')
             || name === 'xcpcio.control.history' || name === 'xcpcio.presence' || name === 'iplogin' || name === 'user' || name === 'vuser' ? resolverDb.db.collection(name as any) : collection) },
         Route: (name: string, _path: string, handler: any) => { routes.set(name, handler); },
@@ -1144,6 +1144,34 @@ describe('Hydro Resolver routes', () => {
         await expect(app.live('_overlay').get('system', tid(), token)).rejects.toThrow('作废');
         await expect(app.live('_media').get('system', tid(), 'wrong', 'awards-gold.svg')).rejects.toThrow('media');
     });
+    it('bounds control sockets before registration and frees a slot on close', async () => {
+        const app = setup(); await app.init();
+        const admin = app.live(); admin.user.own = () => true;
+        await admin.prepare('system', tid()); await admin.get();
+        const token = JSON.parse(admin.response.body.runtimeJson).overlay.split('/').pop();
+        const open = async () => {
+            const socket = app.live('_overlay_ws');
+            socket.request.path = `/contest/${tid()}/live-overlay/${token}/ws/overlay/hydroControl`;
+            socket.request.ip = '192.0.2.15';
+            await socket.prepare('system', tid(), token);
+            return socket;
+        };
+        const active = [];
+        try {
+            for (let n = 0; n < 32; n++) active.push(await open());
+            expect(active.every(socket => !!socket.endpoint)).toBe(true);
+            const excess = await open();
+            expect(excess.close).toHaveBeenCalledWith(4013, expect.any(String));
+            expect(excess.endpoint).toBeUndefined();
+            expect(excess.statusTimer).toBeUndefined();
+            await excess.cleanup();
+            await active.pop().cleanup();
+            const retry = await open();
+            active.push(retry);
+            expect(retry.endpoint).toBeDefined();
+        } finally { await Promise.all(active.map(socket => socket.cleanup())); }
+    });
+
     it('keeps live overlays honest: revoked links disconnect, processes stay in sync, nothing before the start', async () => {
         const app = setup(); await app.init();
         const admin = app.live(); admin.user.own = () => true;
