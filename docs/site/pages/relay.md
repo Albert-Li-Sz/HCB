@@ -3,7 +3,7 @@
 Relay 负责转发视频和保存录像，每台都要与 Hydro 配对。一个站点可以接入多台，每场比赛选择一台。只需实时观看时可直连。**一旦要录制，包括试录、全程录像或 Reaction 片段，就要先接入 Relay。**
 
 > [!NOTE]
-> 多节点、独立管理页和两种部署的 Token 配对从 V0.6.0 起提供。升级时请配套更新插件、安装器、代理规则和镜像。发行版请核对对应版本的说明。
+> 升级时请配套更新插件、安装器、代理规则和镜像。使用多个节点时，逐台核对比赛分配、试录和回放。
 
 ## 安装前准备
 
@@ -29,15 +29,29 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay
 
 向导会检查环境，展示部署位置和代理改动。确认 Hydro 站点、媒体域名、IP、数据目录和 HTTPS 配置都正确后再继续。从源码试用新版时，在仓库根目录执行 `docker build -t hcb-relay:local video-relay` 和 `bash install-relay.sh --image hcb-relay:local`。
 
-## 试用预览版
+## 固定镜像版本
 
-默认安装使用稳定版镜像。试用 [V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 时，先[更新插件](install.md#试用预览版)，再用下载好的安装脚本指定镜像。已有节点请避开录制时段，保留原数据目录和配对信息。
+首次安装默认使用稳定版镜像。要固定使用 [V0.7.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)，先[更新插件](install.md#版本升级)，再用安装脚本指定镜像。已有节点请避开录制时段，保留原数据目录和配对信息。
 
 ```bash
-bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.7.0-rc.2
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.7.0
 ```
 
-同一录像分片同时只允许一次上传。遇到 409 先检查上次上传是否成功，遇到 429 请错开重试。经反向代理或多人共用公网出口时，赛前请用实际网络试录并核对[上传限额和代理配置](https://github.com/Albert-Li-Sz/HCB/blob/v0.7.0-rc.2/docs/relay.md)。
+同一录像分片同时只允许一次上传。遇到 409 先检查上次上传是否成功，遇到 429 请错开重试。经反向代理或多人共用公网出口时，赛前请用实际网络试录并核对[上传限额和代理配置](https://github.com/Albert-Li-Sz/HCB/blob/v0.7.0/docs/relay.md)。
+
+### 离线导入镜像
+
+从 [V0.7.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0) 下载源代码、[校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/SHA256SUMS)和对应服务器的镜像。运行 `uname -m`，输出 `x86_64` 选 [amd64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Relay-0.7.0-linux-amd64.docker.tar.gz)，输出 `aarch64` 选 [arm64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Relay-0.7.0-linux-arm64.docker.tar.gz)。
+
+把镜像和校验文件放到解压后的源码根目录，保留 `scripts/` 和 `docs/`。分机使用内置 HTTPS 时，还需提前导入 `caddy:2-alpine`。以下示例适用于 x86_64，ARM64 主机把首行改为 `arch=arm64`。
+
+```bash
+arch=amd64
+image="HCB-Relay-0.7.0-linux-${arch}.docker.tar.gz"
+awk -v file="$image" '$2 == file' SHA256SUMS | sha256sum -c - &&
+  docker load -i "$image" &&
+  bash install-relay.sh --image "hcb-relay:0.7.0-${arch}"
+```
 
 ## 与 Hydro 同机
 
@@ -84,4 +98,4 @@ docker compose logs --tail 50 relay
 **网络诊断** 可检查 Hydro 的响应、UDP 监听、磁盘和当前浏览器的双向传输速度。视频传输还要在比赛网络测试。用测试队授权共享，打开 Desktop 同时检查摄像头和屏幕，再按需[验证试录和回放](recording.md)。
 
 > [!NOTE]
-> 已接入的比赛在中转断线时等待恢复。不要通过删除配置尝试回退直连。详细反向代理、离线镜像和恢复步骤见 [Relay 运维手册](https://github.com/Albert-Li-Sz/HCB/blob/v0.6.0/docs/relay.md)。
+> 已接入的比赛在中转断线时等待恢复。不要通过删除配置尝试回退直连。详细反向代理、离线镜像和恢复步骤见 [Relay 运维手册](https://github.com/Albert-Li-Sz/HCB/blob/v0.7.0/docs/relay.md)。

@@ -1,6 +1,6 @@
 # HCB 版本路线图
 
-[V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2) 为预览版。[V0.6.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.6.0) 仍是稳定版。RC3 已合入本地 main，V0.7.0 正在做发行准备，详见[本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。勾选表示完成所列工作，现场验收单独记录。
+当前稳定版为 [V0.7.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)，配套 HCB Plugin 2.6.0。[升级指南](../site/pages/install.md#版本升级) · [本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。预览通道保留 [V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2)。长期压测和现场验收单独记录。
 
 ## V0.7.0-rc.2　Daybreak 安全修复
 
@@ -13,7 +13,7 @@
 
 ### RC2 复测与升级
 
-[本次构建与跨平台检查](https://github.com/Albert-Li-Sz/HCB/actions/runs/50786531710)覆盖 CC 六种系统与架构组合、Desktop 四种组合。试用请先[更新插件](../site/pages/install.md#试用预览版)，按需更新 Relay、Desktop 和 CC。
+[RC2 构建与跨平台检查](https://github.com/Albert-Li-Sz/HCB/actions/runs/50786531710)覆盖 CC 六种系统与架构组合、Desktop 四种组合。转到稳定版请先[更新插件](../site/pages/install.md#版本升级)，按需更新 Relay、Desktop 和 CC。
 
 | 范围 | 已验证的行为 |
 | --- | --- |
@@ -36,10 +36,11 @@
 
 ## V0.7.0　稳定发行
 
-- [x] 合入 RC3。修正通过 HTTPS 登录后打印主机自动接入失败的问题，保留旧插件兼容性。准备 HCB Plugin 2.6.0、Desktop 和 CC 0.7.0 及[发行说明](../releases/v0.7.0.md)。
+- [x] 合入 RC3，修正通过 HTTPS 登录后打印主机自动接入失败的问题，保留旧插件兼容性。详见[发行说明](../releases/v0.7.0.md)。
+- [x] [跨平台构建与回归](https://github.com/Albert-Li-Sz/HCB/actions/runs/50861965832)最终通过 15 项。核对 Desktop 四种、CC 六种系统与架构组合的程序版本和架构，验证 Relay 两种 Linux 架构的离线镜像。
+- [x] 发布 55 个文件并逐项核对大小及 SHA-256。单独签署 Desktop 和 CC 稳定通道更新清单，保留预览通道。macOS 安装包采用本地签名，未通过 Apple 公证。Windows 安装包没有 Authenticode 发行签名。
 
-- [ ] 修复候选版本的阻塞问题，回归旧版本升级、失败回退及权限。检查 Windows、macOS 和 Linux 全部目标架构，验证安装包、签名、更新通道和说明。
-- [ ] 在发行前核对专项及联合测试结果。候选版保持预览通道，稳定版通过验收后单独发布。
+**Relay 重启恢复**　1 路合成源、2 个观看页。云端[首轮](https://github.com/Albert-Li-Sz/HCB/actions/runs/50861965832/job/156985897451)超过 5 秒目标，同一提交[重跑](https://github.com/Albert-Li-Sz/HCB/actions/runs/50861965832/job/157016975834)为 4.814 秒。本机四轮分别为 2.965、3.132、2.998、2.967 秒。赛场网络下的恢复时间仍需实测。
 
 ## V0.8.0-rc.1　完整办赛工作台
 

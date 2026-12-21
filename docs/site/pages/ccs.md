@@ -23,10 +23,10 @@ curl -N -u service "$contest/event-feed"
 
 ## 断线与资格变更
 
-从 HCB Plugin 2.6.0-rc.2 起，公开事件流允许同一来源同时打开 4 路、单场 32 路、全站 128 路。同一来源每分钟最多尝试 24 次。收到 HTTP 429 时按 `Retry-After` 等待后重试。
+从 HCB Plugin 2.6.0 起，公开事件流允许同一来源同时打开 4 路、单场 32 路、全站 128 路。同一来源每分钟最多尝试 24 次。收到 HTTP 429 时按 `Retry-After` 等待后重试。
 
 每个连接最多扫描 10,000 条事件。5 分钟无可见事件或连接满 30 分钟时会关闭，空行仅用于保活。遇到断开或读取结束，若尚未收到 `end_of_updates`，请用最后一条完整事件的 `token` 作为 `since_token` 继续读取。
 
 **取消或恢复比赛资格后**，丢弃旧 token 和旧数据，重新同步本场。DQ 队伍及相关提交、评测不会进入滚榜事件流。
 
-完整端点、角色与写入能力见 [CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.6.0/docs/usage.md#ccs-api2026-01)。
+完整端点、角色与写入能力见 [CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.7.0/docs/usage.md#ccs-api2026-01)。

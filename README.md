@@ -25,7 +25,7 @@
 
 **[V0.7.0 发行说明](docs/releases/v0.7.0.md)**　可在 Desktop 配置比赛与录像、检查每支队伍的录像缺段。滚榜和大屏同步更新。修复了部分 HTTPS 站点登录后无法接入本机打印的问题。
 
-本版配套 HCB Plugin 2.6.0。[下载已发布的稳定版](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [升级步骤](docs/workstations.md#从旧版升级) · [本地验收与待验证项目](docs/verification.md)
+本版配套 HCB Plugin 2.6.0。[下载 V0.7.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0) · [升级步骤](docs/workstations.md#从旧版升级) · [本地验收与待验证项目](docs/verification.md)
 
 主办方按场选择「网页 + Agent」或「HCB CC」。选手可在 CC 内阅读 Hydro 题面或 PDF、在线编程、查提交和榜单、问裁判、申请打印。使用 CC 的场次无需另装 Agent。
 
@@ -83,7 +83,7 @@ Linux 图形版正在测试。x86_64 和 ARM64 均提供 DEB、RPM、AppImage �
 
 **HCB Agent**　选手从本场题目页下载 Windows、Linux 或 macOS 安装包，执行一次安装即可使用采集程序和 Submit。只通过网页参赛时无需安装。
 
-**[HCB Relay](docs/relay.md)**　在已有 Docker 和 Compose 的服务器执行下面的命令。V0.6.0 支持多台中转。每台安装完成后，系统管理员把一次性 Token 粘贴到 Hydro 的 **系统管理 → HCB 视频中转**，比赛管理员再为本场选择一台。使用发行版时请查阅对应版本的安装说明。
+**[HCB Relay](docs/relay.md)**　在已有 Docker 和 Compose 的服务器执行下面的命令。同一站点可接入多台中转。每台安装完成后，系统管理员把一次性 Token 粘贴到 Hydro 的 **系统管理 → HCB 视频中转**，比赛管理员再为本场选择一台。使用发行版时请查阅对应版本的安装说明。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay.sh -o install-relay.sh

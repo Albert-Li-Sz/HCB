@@ -8,7 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = resolve(root, 'docs/site');
 const dest = resolve(root, 'dist/pages');
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
-const version = '0.6.0';
+const version = '0.7.0';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
