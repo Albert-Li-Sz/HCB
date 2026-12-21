@@ -13,7 +13,7 @@
 
 ### RC2 复测与升级
 
-[本次构建与跨平台检查](https://github.com/Albert-Li-Sz/HCB/actions/runs/50781509209)覆盖 CC 六种系统与架构组合、Desktop 四种组合。试用请先[更新插件](../site/pages/install.md#试用预览版)，按需更新 Relay、Desktop 和 CC。
+[本次构建与跨平台检查](https://github.com/Albert-Li-Sz/HCB/actions/runs/50786531710)覆盖 CC 六种系统与架构组合、Desktop 四种组合。试用请先[更新插件](../site/pages/install.md#试用预览版)，按需更新 Relay、Desktop 和 CC。
 
 | 范围 | 已验证的行为 |
 | --- | --- |

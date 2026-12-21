@@ -25,7 +25,7 @@
 
 **[稳定版 V0.6.0](docs/releases/v0.6.0.md)** 新增 [HCB CC 选手端](cc/README.md)，支持 Hydro 原版题面、在线编程和样例自测。[HCB Relay](docs/relay.md) 支持多节点和独立管理页。配套 HCB Plugin 2.5.0。
 
-**[预览版 V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2)** 修复 Linux 安装与更新、录像上传、直播监看和数据导出中的安全问题。录制设置刷新后可正常打开，切换标签保留草稿。先[升级插件到 2.6.0-rc.2](docs/site/pages/install.md#试用预览版)，再更新所用组件。[版本说明](docs/releases/v0.7.0-rc.2.md) · [构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/50781509209)
+**[预览版 V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2)** 修复 Linux 安装与更新、录像上传、直播监看和数据导出中的安全问题。录制设置刷新后可正常打开，切换标签保留草稿。先[升级插件到 2.6.0-rc.2](docs/site/pages/install.md#试用预览版)，再更新所用组件。[版本说明](docs/releases/v0.7.0-rc.2.md) · [构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/50786531710)
 
 主办方按场选择「网页 + Agent」或「HCB CC」。选手可在 CC 内阅读 Hydro 题面或 PDF、在线编程、查提交和榜单、问裁判、申请打印。使用 CC 的场次无需另装 Agent。
 
