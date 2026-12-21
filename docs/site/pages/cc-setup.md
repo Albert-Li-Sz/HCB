@@ -64,13 +64,18 @@ Windows 运行安装程序并选择目录。Mac 打开 DMG，将应用拖到「�
 .\install-lab.ps1 -Mode Install -Package $Package -Sha256 $Sha256 -InstallDir 'D:\HCB CC' -Contest $Contest
 ```
 
-```bash
-bash install-lab.sh --check "$package" "$sha256"
-# Linux，在管理员控制的目录中使用已核验的脚本和校验值
-sudo bash install-lab.sh --install "$package" "$sha256"
+**Linux**　由管理员在受控目录中核验包和脚本，再安装系统包。
 
-# macOS，在选手自己的账号中运行
-bash install-lab.sh --install "$package" "$sha256" "$contest"
+```bash
+bash install-lab.sh --check "$package" "$sha256" &&
+  sudo bash install-lab.sh --install "$package" "$sha256"
+```
+
+**macOS**　在选手自己的账号中执行。
+
+```bash
+bash install-lab.sh --check "$package" "$sha256" &&
+  bash install-lab.sh --install "$package" "$sha256" "$contest"
 ```
 
 退回时使用上一次演练通过的安装包和对应校验值，将 Install 换成 Rollback，或将 --install 换成 --rollback。退回到带入场核验的版本时，仍要通过版本核验。比赛中不要切换版本。

@@ -24,7 +24,7 @@ const groups = [
 const pages = groups.flatMap(([group, ids]) => ids.map(id => {
     const raw = read('pages/' + id + '.md').trim();
     const [, title, body] = /^# (.+)\n\n([\s\S]+)$/.exec(raw) || [];
-    assert(title && !/^# /m.test(body), 'Expected a single title in ' + id);
+    assert(title, 'Expected a document title in ' + id);
     const lead = body.split('\n')[0].replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '');
     return { group, id, title, lead, body, path: id === 'intro' ? '' : id + '/' };
 }));
@@ -96,6 +96,7 @@ function content(page, base) {
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i];
         if (token.type === 'heading_open') {
+            assert.notEqual(token.tag, 'h1', 'Expected a single title in ' + page.id);
             const title = tokens[i+1].content;
             const id = title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
             assert(id && !toc.some(item => item.id === id), page.id + ': duplicate heading ' + id);
