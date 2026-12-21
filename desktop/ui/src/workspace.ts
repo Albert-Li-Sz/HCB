@@ -1,6 +1,6 @@
 import { copyText, type Writer } from './clipboard'
 import { batch, cleanup, computed, openUrl, signal, Storage } from 'nsh'
-import { configurationPage, groupFor, landing, needs, permittedPage, printPage, type Page } from './navigation'
+import { configurationPage, groupFor, inStation, landing, needs, stations, permittedPage, printPage, type Page } from './navigation'
 
 export type RecordData = Record<string, any>
 export interface Contest {
@@ -60,7 +60,7 @@ export const broadcastWidgets = [
 export function workspace(
   transport: Request,
   page: () => Page,
-  go: (p: Page) => void,
+  go: (p: Page, tab?: string) => void,
   notify: (text: string) => void,
   stopStation?: () => Promise<void>,
 ) {
@@ -103,7 +103,15 @@ export function workspace(
   const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
   const manager = () => profile().manager ?? !!contest()?.manager
   const unsaved = signal(false)
-  const allowed = (p: Page) => (p !== 'seats' || manager()) && permittedPage(p, roles(), manager())
+  const station = signal('')
+  const seatToEdit = signal<RecordData | null>(null)
+  const auditQuery = signal('')
+  const allowed = (p: Page) => (p !== 'staff' || !!profile().canGrant) &&
+    (p !== 'workbench' || !!owner()) && permittedPage(p, roles(), manager())
+  const visible = (p: Page) => allowed(p) && inStation(p, station())
+  const stationsForUser = computed(() => stations
+    .filter(item => item.id !== 'admin' || manager())
+    .map(item => ({...item, pages: item.pages.filter(allowed)})).filter(item => item.pages.length))
   const feature = (k: string) => profile().services?.current?.features?.[k] !== false
   const blocked = computed(() => {
     if (!allowed(page())) return true
@@ -124,6 +132,8 @@ export function workspace(
     data.set({})
     error.set('')
     updated.set(0)
+    auditQuery.set('')
+    if (page() !== 'seats') seatToEdit.set(null)
     decision.set(null)
     loading.set(false)
     file.set('')
@@ -134,6 +144,8 @@ export function workspace(
       if (render().active) void transport('desk.renderStop', '{}').catch(() => {})
       render.set({})
       drafts.set({})
+      station.set('')
+      seatToEdit.set(null)
       contest.set(null)
       profile.set({})
       health.set({})
@@ -255,7 +267,16 @@ export function workspace(
       polling = false
     }
   }
-  function select(item: Contest) {
+  async function openCopy(id: string) {
+    let target: Contest | undefined
+    const found = await perform(async () => {
+      const r = await rpc('api', { path: '/hcb-desktop/contests?tid=' + encodeURIComponent(id) })
+      target = r.contests?.find((item: Contest) => item.id === id && item.manager)
+      if (!target) throw Error('当前账号无法管理目标比赛，请刷新比赛列表后核对。')
+    }, '', false)
+    if (found && target) select(target, true)
+  }
+  function select(item: Contest, editSchedule = false) {
     if (busy()) return
     if (item.id === owner()) {
       go(landing(item.jobs))
@@ -264,7 +285,8 @@ export function workspace(
     const change = () => {
       reset()
       contest.set(item)
-      go(landing(item.jobs))
+      if (editSchedule) go('configuration','schedule')
+      else go(landing(item.jobs))
     }
     const effects = []
     if (projection().length || award()) effects.push('停止当前比赛的本机投屏和颁奖画面')
@@ -278,7 +300,7 @@ export function workspace(
     if (!busy()) decision.set({ title, detail, run, markdown })
   }
   const stage = () => (session() ? 'resolver/sessions/' + session() : '')
-  async function load(p: Page): Promise<RecordData> {
+  async function load(p: Page, background = false): Promise<RecordData> {
     if (p === 'events') {
       return rpc('api', { path: '/hcb-desktop/contests?page=' + index() })
     }
@@ -297,6 +319,28 @@ export function workspace(
         return get('live/capture/data?view=settings')
       case 'publication':
         return get('reactions/manage/data?view=settings')
+      case 'copy':
+        return get('control/copy')
+      case 'archive':
+        return get('results/bundle')
+      case 'audit':
+        return get('control/audit' + auditQuery())
+      case 'qualification':
+        return get('qualification?view=desktop')
+      case 'divisions':
+        return get('control/divisions')
+      case 'staff':
+        return get('workstations/staff')
+      case 'floor': {
+        const previous = data()
+        const version = background && previous.layout && Array.isArray(previous.positions) ? previous.layout : ''
+        const [map, presence] = await Promise.all([
+          get('workstations/map' + (version ? '?layout=' + encodeURIComponent(version) : '')),
+          feature('presence') ? get('presence/data').catch((e) => ({ error: (e as Error).message })) : null,
+        ])
+        if (map.unchanged && version && version === map.layout) return { ...previous, presence }
+        return { ...map, presence }
+      }
       case 'control':
         return get('control/history')
       case 'ranking':
@@ -389,6 +433,7 @@ export function workspace(
   }
   function applyProfile(state: RecordData) {
     profile.set(state)
+    if (station() && !stationsForUser().some(item => item.id === station())) station.set('')
     if (!feature('resolver') || (!allowed('resolver') && !allowed('ceremony'))) closeSession()
     else if (!allowed('ceremony')) award.set(null)
     if (!feature('screens') || !allowed('displays')) projection.set([])
@@ -436,9 +481,9 @@ export function workspace(
       if (
         owner() &&
         p !== 'events' &&
-        (!profile().contest || configurationPage(p) || inspect || blocked() || (!background && !updated()))
+        (!profile().contest || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
       ) {
-        const view = p === 'configuration' ? '?view=settings' : configurationPage(p) ? '?view=profile' : ''
+        const view = p === 'configuration' ? '?view=settings' : configurationPage(p) || ['workbench', 'floor', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
         const state = await get('control/data' + view)
         if (gen !== seq) return
         applyProfile(state)
@@ -451,12 +496,12 @@ export function workspace(
           board.set('all')
         }
         if (inspect) {
-          const stats = await get('control/checks')
+          const stats = await get(p === 'preflight' ? 'control/checks?view=full' : 'control/checks')
           if (gen !== seq) return
           health.set(stats)
         }
       }
-      const result = await load(p)
+      const result = await load(p, background)
       if (gen !== seq) return
       batch(() => {
         if (p === 'events') {
@@ -479,7 +524,7 @@ export function workspace(
         }
         // Clearing updated unmounts the editor and its unsaved input. Keep it
         // only after a successful read on this page, never after access is lost.
-        if (temporary && updated() && (configurationPage(p) || ['devices', 'receipts', 'seats', 'director', 'desk'].includes(p))) {
+        if (temporary && updated() && (configurationPage(p) || ['devices', 'receipts', 'seats', 'director', 'desk', 'floor', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
           error.set('同步中断，当前显示上次读取的数据，请刷新后核对。' + message)
           return
         }
@@ -539,14 +584,14 @@ export function workspace(
       on ? '本机已开始接收 Reaction 任务' : '本机已停止接收任务',
     )
   const act = (path: string, body: RecordData, text: string) => perform(() => post(path, body), text)
-  async function exportFile(format: string, mode: string) {
+  async function exportFile(format: string, mode: string, bundle?: string) {
     const path = route(
       'results/export/' +
         format +
         '?board=' +
-        encodeURIComponent(board()) +
+        encodeURIComponent(bundle ? 'all' : board()) +
         '&source=' +
-        encodeURIComponent(source()) +
+        encodeURIComponent(bundle || source()) +
         '&mode=' +
         mode,
     )
@@ -643,6 +688,7 @@ export function workspace(
         'desk',
         'balloons',
         'presence',
+        'floor',
         'obs',
         'watch',
         'patrol',
@@ -650,12 +696,14 @@ export function workspace(
         ? 2
         : [
               'home',
+              'workbench',
               'equipment',
               'alerts',
               'ranking',
               'screens',
               'switcher',
               'relay',
+              'recording',
               'broadcast',
               'reactions',
               'director',
@@ -689,6 +737,7 @@ export function workspace(
     more,
     owner,
     select,
+    openCopy,
     data,
     profile,
     health,
@@ -720,6 +769,11 @@ export function workspace(
     unsaved,
     roles,
     allowed,
+    visible,
+    station,
+    stationsForUser,
+    auditQuery,
+    seatToEdit,
     render,
     rendering,
     feature,

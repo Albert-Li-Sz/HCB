@@ -200,7 +200,7 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
             const device = active.get(entry.uid);
             const seat = assigned.get(device?.uid || entry.uid) || accounts.map(uid => assigned.get(uid)).find(Boolean);
             return [{
-                room: seat?.room, zone: seat?.zone, host: device?.host || seat?.host,
+                seatUid: seat?.uid, room: seat?.room, zone: seat?.zone, host: device?.host || seat?.host,
                 pendingConfirmation: device?.device === '',
                 agentOnline: !!device?.agentSeen && now - +device.agentSeen < 45000,
                 uid: entry.uid, name: team.name, seat: seat?.seat || seatOfTeam.get(entry.uid) || '', members: team.members || [],

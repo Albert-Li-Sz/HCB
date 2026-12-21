@@ -40,6 +40,8 @@ export interface Venue {
     revision: number;
     policy: LoginPolicy;
     seats: Seat[];
+    /** Physical positions are independent of login identities. Empty desks survive a copy. */
+    layout?: VenuePosition[];
     hasLoginOverrides?: boolean;
     staff: { uid: number; jobs: Job[] }[];
     updatedBy?: number;
@@ -85,7 +87,7 @@ export function importSeats(input: string): Seat[] {
             (ip && !validIp(ip))
         )
             throw Error('第 ' + (i + 1) + ' 行的 UID、机房、座位、IP 或登录方式无效');
-        for (const key of ['账号 ' + id, '机位 ' + seatKey({ uid, room, zone, seat, ip, host })]) {
+        for (const key of ['账号 ' + id, '机位 ' + seatKey({ room, zone, seat })]) {
             if (seen.has(key)) throw Error('第 ' + (i + 1) + ' 行重复' + key);
             seen.add(key);
         }
@@ -136,7 +138,9 @@ export function editSeats(doc: Venue, input: Record<string, unknown>) {
     return { seats, policy } as Pick<Venue, 'seats' | 'policy'>;
 }
 
-function seatKey(s: Seat) {
+export type Location = Pick<Seat, 'room' | 'zone' | 'seat'>;
+export interface VenuePosition extends Location { row: number; column: number }
+export function seatKey(s: Location) {
     return JSON.stringify([s.room, s.zone, s.seat]).toLowerCase();
 }
 

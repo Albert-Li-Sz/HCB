@@ -410,7 +410,7 @@ function showTests(panel, state, data) {
     const renderReports = ({ tests: rows }) => {
         const open = new Set([...reports.querySelectorAll('details[open]')].map((n) => n.dataset.report));
         reports.replaceChildren(...rows.map((t, i) => el('details', { class: 'manage-group', 'data-report': t._id, open: open.has(t._id) || i === 0 },
-            el('summary', { text: formatTime(t.startedAt) + ' · ' + (t.kind === 'venue' ? '全场压力测试' : t.kind === 'storage' ? '存储测试' : '设备自检') + ' · ' + (t.endedAt ? '已结束' : '进行中') }), reportView(state, t))));
+            el('summary', { text: formatTime(t.startedAt) + ' · ' + (t.kind === 'venue' ? '全场压力测试' : t.kind === 'storage' ? '存储测试' : '设备自检') + ' · ' + (t.endedAt ? '已结束' : '进行中') + (t.currentRoute === false ? ' · 历史线路' : '') }), reportView(state, t))));
         if (!rows.length) reports.append(el('p', { class: 'manage-empty', text: '尚无测试报告' }));
     };
     const refresh = async () => { try { renderReports(await get({}, tests)); } catch (error) { notify(message, error.message, true); } };

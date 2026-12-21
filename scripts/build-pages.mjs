@@ -16,7 +16,7 @@ const groups = [
     ['开始使用', ['intro', 'first-contest']],
     ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
-    ['比赛管理', ['seats', 'ranking', 'judging']],
+    ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
     ['现场服务', ['printing', 'screens', 'broadcast', 'recording']],
     ['赛后与对接', ['ceremony', 'exports', 'ccs']],
     ['帮助', ['faq']],

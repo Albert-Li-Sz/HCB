@@ -1,4 +1,4 @@
-import { assertRecordingRelay, contestRelay, relayRequest } from './live/video-relay';
+import { assertRecordingRelay, contestRelay, primaryRelay, relayRequest } from './live/video-relay';
 import { randomUUID } from 'node:crypto';
 import type { Context } from 'hydrooj';
 import { gradeTest, qualityPreset, reportedVideoCodec, RecordingError, type Measured, type RecordingSettings, type SourceName } from './recording';
@@ -19,8 +19,13 @@ function testedPeak(settings: RecordingSettings, measured: Measured) {
     const q = testQualities(settings);
     return sources.reduce((sum, key, i) => sum + (q[i] ? measured[key] || q[i]!.kbps : 0), 0) / 1000;
 }
-export async function probeRecordingStorage(_ctx: Context, _contestKey: string) {
-    const node = await contestRelay(_ctx, _contestKey);
+export async function testRoute(ctx: Context, key: string) {
+    const configs: any = ctx.db.collection('xcpcio.live.capture.config' as never);
+    const c = await configs.findOne({ _id: key }, { projection: { relayId: 1, relaySwitchedAt: 1 } });
+    return { relayId: c?.relayId || primaryRelay, since: +c?.relaySwitchedAt || 0 };
+}
+
+export async function probeRecordingStorage(node: string) {
     await assertRecordingRelay(node);
     return relayRequest<{ bytes: number; writeMBps: number; readMBps: number; at: number }>('probe', {}, 60000, node);
 }
@@ -28,7 +33,9 @@ export async function probeRecordingStorage(_ctx: Context, _contestKey: string) 
 export function recordingTests(ctx: Context, store: RecordingStore, send: (device: string, message: Record<string, unknown>) => void) {
     const tests = store.tests;
     async function start(contestKey: string, raw: Record<string, any>, settings: RecordingSettings, onlineIds: string[], initiator?: string) {
-        await assertRecordingRelay(await contestRelay(ctx, contestKey));
+        const relayId = await contestRelay(ctx, contestKey);
+        if (raw.relayId !== undefined && relayId !== raw.relayId) throw new RecordingError('中转节点已切换，请刷新后试录', 409);
+        await assertRecordingRelay(relayId);
         const kind = raw.kind;
         if (kind !== 'venue' && kind !== 'device') throw new RecordingError('测试类型无效');
         if (kind === 'venue' && !(settings.clips.enabled || settings.archive.enabled)) throw new RecordingError('请至少启用一路录制再进行全场压力测试');
@@ -44,13 +51,16 @@ export function recordingTests(ctx: Context, store: RecordingStore, send: (devic
         const _id = randomUUID();
         const payload = { testId: _id, kind, durationSeconds, intervalSeconds, mode, peakFactor: settings.planning.peakFactor, recording: settings };
         try {
-            await tests.insertOne({ _id, contestKey, settings, startedAt, deadline: startedAt + durationSeconds * 1000 + 45000, endedAt: null, targets, devices: {}, ...(initiator ? { initiator } : {}), ...payload });
+            await tests.insertOne({ _id, contestKey, relayId, settings, startedAt, deadline: startedAt + durationSeconds * 1000 + 45000, endedAt: null, targets, devices: {}, ...(initiator ? { initiator } : {}), ...payload });
         } catch (error) {
             if ((error as { code?: number }).code === 11000) throw new RecordingError('选中设备已有测试正在运行', 409);
             throw error;
         }
         for (const device of targets) send(device, { type: 'test-start', ...payload });
-        if (kind === 'venue') void probeRecordingStorage(ctx, contestKey).then((storage) => tests.updateOne({ _id }, { $set: { storage } })).catch((e) => tests.updateOne({ _id }, { $set: { storageError: String(e) } }));
+        if (kind === 'venue') void probeRecordingStorage(relayId).then(
+            storage => tests.updateOne({ _id }, { $set: { storage } }),
+            () => tests.updateOne({ _id }, { $set: { storageError: '本次中转存储读写未通过' } }),
+        ).catch(() => ctx.logger('hcb').warn('存储检查结果未能保存 %s', contestKey));
         return { testId: _id };
     }
     async function report(contestKey: string, device: string, raw: Record<string, unknown>) {
@@ -125,8 +135,14 @@ export function recordingTests(ctx: Context, store: RecordingStore, send: (devic
         for await (const t of tests.find({ cleanupPending: true })) await cleanup(t._id);
     }
     async function rows(contestKey: string) {
-        const ts = await tests.find({ contestKey }).sort({ startedAt: -1 }).limit(100).toArray();
-        for (const test of ts) if (!test.endedAt) test.series = await observations(test);
+        const [ts, route] = await Promise.all([
+            tests.find({ contestKey }).sort({ startedAt: -1 }).limit(100).toArray(),
+            testRoute(ctx, contestKey),
+        ]);
+        for (const test of ts) {
+            test.currentRoute = test.relayId === route.relayId && test.startedAt >= route.since;
+            if (!test.endedAt) test.series = await observations(test);
+        }
         return ts;
     }
     return { start, report, tick, rows };

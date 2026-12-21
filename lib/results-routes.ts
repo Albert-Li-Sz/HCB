@@ -1,4 +1,7 @@
-import { isDesk } from './workstations';
+import { deskGrant, isDesk } from './workstations';
+import { bundleItems, chooseAccess, contestBundle, sensitiveNames, type BundleAccess } from './contest-bundle';
+import { auditBundleScope } from './audit-routes';
+import { bundleMedia } from './bundle-media';
 import { enabled } from './contest-features';
 import { randomUUID } from 'node:crypto';
 import {
@@ -18,6 +21,24 @@ import { awardsCsv, boardOptions, resultBoard, settled, standingsCsv, type Resul
 import { loadCoaches } from './teams';
 import type { BoardSettings } from './settings';
 import pkg from '../package.json';
+
+interface BundlePreview {
+    _id: string;
+    domain: string;
+    tid: string;
+    uid: number;
+    station: string;
+    version: number;
+    access: BundleAccess;
+    snapshot: string;
+    at: number;
+    expires: Date;
+}
+declare module 'hydrooj' {
+    interface Collections {
+        'hcb.bundle.previews': BundlePreview;
+    }
+}
 
 function contestSources(tdoc: Tdoc): SourceLoader {
     return async ids => {
@@ -75,6 +96,7 @@ export function applyResults(ctx: Context, dependencies: {
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
 }) {
     const store = new ResultsStore(ctx.db);
+    const previews = ctx.db.collection('hcb.bundle.previews');
     const contests = ctx.db.collection('document');
 
     async function load(tdoc: Tdoc): Promise<ResultsData> {
@@ -135,6 +157,7 @@ export function applyResults(ctx: Context, dependencies: {
     ctx.on('app/started', async () => {
         await Promise.all([
             store.ensureIndexes(),
+            previews.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
             contests.createIndex({ docType: 1, rule: 1, endAt: 1 }, { partialFilterExpression: { docType: DocumentModel.TYPE_CONTEST } }),
         ]).catch(warning);
         ctx.interval(() => { void scanEnded().catch(warning); }, INTERVAL_MS);
@@ -190,6 +213,25 @@ export function applyResults(ctx: Context, dependencies: {
                 && ContestModel.canShowRecord.call(this, this.tdoc, true);
         }
 
+        protected rights(): BundleAccess {
+            const manager = this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            return {
+                code: this.canArchive(),
+                dq: manager,
+                recordings: isDesk(this, this.tdoc, 'replay') && enabled(this.tdoc, 'capture')
+                    && (enabled(this.tdoc, 'recording') || enabled(this.tdoc, 'reactions')),
+            };
+        }
+        protected recipient() {
+            return { domain: this.tdoc.domainId, tid: String(this.tdoc.docId), uid: this.user._id, station: deskGrant(this)?.grant || '' };
+        }
+        protected qualify(includeReasons = false) {
+            return ctx.db.collection('hcb.qualification').findOne(
+                { _id: this.tdoc.domainId + '/' + this.tdoc.docId },
+                { projection: { active: 1, revision: 1, ...(includeReasons && this.rights().dq ? { decisions: 1 } : {}) } },
+            );
+        }
+
         private readCurrent = () => (this.current ||= load(this.tdoc));
         private qualification = () => (this.ruling ||= dependencies.qualification(this.tdoc));
 
@@ -218,6 +260,7 @@ export function applyResults(ctx: Context, dependencies: {
             ]);
             this.response.template = 'xcpcio_results.html';
             this.response.body = resultsPage({
+                canSeeDecisions: this.rights().dq,
                 tdoc, canArchive: this.canArchive(), resolverEnabled: enabled(tdoc, 'resolver'), codeBase: resolverCodeBase(pkg.version), contestUrl: baseFor(tdoc), submissionsUrl: `/d/${encodeURIComponent(tdoc.domainId)}/record/`,
                 exportSource: after === 'current' ? await store.pin(scopeFor(tdoc), await this.readCurrent()) : after,
                 selectedBoard: board, beforeId: before, afterId: after, options, before: earlier, after: later, allRows: filter === 'all', saved: saved === '1',
@@ -236,6 +279,43 @@ export function applyResults(ctx: Context, dependencies: {
     }
 
     // The board and the export module can be switched on independently.
+    class BundleHandler extends ResultsHandler {
+        async get() {
+            this.response.body = { rights: this.rights(), labels: sensitiveNames, options: await sources(this.tdoc) };
+        }
+        async post() {
+            const { source, choice } = this.request.body;
+            if (this.request.body.action !== 'preview') throw new ValidationError('action', '请先核对归档范围');
+            if (typeof source !== 'string' || !source || source.length > 512) throw new ValidationError('source');
+            let access;
+            try {
+                access = chooseAccess(this.rights(), choice);
+            } catch (e) {
+                throw new ForbiddenError((e as Error).message);
+            }
+            await this.limitRate('hcb_bundle_preview', 60, 10);
+            const [data, state] = await Promise.all([this.readSource(source, true), this.qualify()]);
+            const version = state?.revision || 0;
+            const snapshot = source === 'current' ? await store.pin(scopeFor(this.tdoc), data) : source;
+            const filtered = scoreData(data.data, { excluded: new Set(state?.active || []), revision: version });
+            const at = Date.now();
+            const expires = new Date(at + 10 * 60_000);
+            const _id = randomUUID();
+            await previews.insertOne({ _id, ...this.recipient(), at, expires, snapshot, access, version });
+            this.response.body = {
+                id: _id,
+                snapshot,
+                expires,
+                at: data.at,
+                final: settled({ ...data, data: filtered }),
+                teams: filtered.teams.length,
+                boards: data.settings.manualBoards.length + 1,
+                included: bundleItems.filter((k) => access[k]).map((k) => sensitiveNames[k]),
+                omitted: bundleItems.filter((k) => !access[k]).map((k) => sensitiveNames[k]),
+            };
+        }
+    }
+
     class DesktopBoardHandler extends Handler {
         @param('tid', Types.ObjectId)
         @param('board', Types.String, true)
@@ -251,11 +331,46 @@ export function applyResults(ctx: Context, dependencies: {
     }
 
     class ResultsExportHandler extends ResultsHandler {
+        private async bundle(id: string) {
+            const entry = await previews.findOne({ _id: id, ...this.recipient(), expires: { $gt: new Date() } });
+            if (!entry) throw new ForbiddenError('请重新预览本场归档范围');
+            try {
+                chooseAccess(this.rights(), entry.access);
+            } catch {
+                throw new ForbiddenError('归档权限已变化，请重新预览');
+            }
+            await this.limitRate('hcb_bundle', 60, 4);
+            if (entry.access.code) await this.limitRate('contest_code', 60, 10);
+            const [source, state] = await Promise.all([this.readSource(entry.snapshot, true), this.qualify(entry.access.dq)]);
+            if (entry.version !== (state?.revision || 0)) {
+                this.response.status = 409;
+                this.response.body = { error: '参赛资格已变化，请重新生成归档预览' };
+                return;
+            }
+            const key = entry.domain + '/' + entry.tid;
+            auditBundleScope(this, entry.access);
+            this.binary(
+                contestBundle({
+                    id: entry.tid,
+                    snapshot: entry.snapshot,
+                    source,
+                    access: entry.access,
+                    excluded: new Set(state?.active || []),
+                    qualificationRevision: entry.version,
+                    decisions: entry.access.dq ? state?.decisions || {} : undefined,
+                    load: entry.access.code ? contestSources(this.tdoc) : undefined,
+                    media: entry.access.recordings ? () => bundleMedia(ctx, key, source, entry.at) : undefined,
+                }),
+            );
+            this.response.type = 'application/zip';
+            this.response.disposition = 'attachment; filename="HCB-' + entry.tid + '-archive.zip"';
+        }
         @param('format', Types.String)
         @param('board', Types.String, true)
         @param('source', Types.String, true)
         @param('mode', Types.String, true)
         async get(_domainId: string, format = '', board = 'all', source = 'current', mode = 'all') {
+            if (format === 'bundle') return this.bundle(source);
             if (format !== 'standings' && format !== 'awards' && format !== 'cdp' && format !== 'code') throw new NotFoundError('未知的成绩导出格式');
             if (format === 'code') {
                 if (!this.canArchive()) throw new ForbiddenError('没有本场比赛代码下载权限');
@@ -292,6 +407,7 @@ export function applyResults(ctx: Context, dependencies: {
 
     ctx.Route('contest_hcb_desktop_board', '/contest/:tid/desktop-board', DesktopBoardHandler);
     ctx.Route('contest_xcpcio_results', '/contest/:tid/results', ResultsHandler);
+    ctx.Route('hcb_bundle', '/contest/:tid/results/bundle', BundleHandler);
     ctx.Route('contest_xcpcio_results_export', '/contest/:tid/results/export/:format', ResultsExportHandler);
     ctx.i18n.load('zh', { contest_xcpcio_results: '成绩快照与导出' });
     /** Capture the current results before a jury decision. */

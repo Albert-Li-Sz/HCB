@@ -30,6 +30,7 @@ export function resultsPage(params: {
     afterId: string;
     exportSource?: string;
     canArchive?: boolean;
+    canSeeDecisions?: boolean;
     resolverEnabled?: boolean;
     before?: ResultsData;
     after: ResultsData;

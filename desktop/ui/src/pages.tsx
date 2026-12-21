@@ -33,6 +33,12 @@ import { mod } from './dialogs'
 import { clock, payload, rows, type Desk, type RecordData } from './workspace'
 import { Ranking, Rolling } from './ranking'
 import { ScreenDesk, Broadcast, Media } from './output'
+import { Divisions } from './divisions'
+import { Workbench, Preflight } from './workbench'
+import { Qualification } from './qualification'
+import { Staff, Audit } from './staff'
+import { CopyContest, Archive } from './transfer'
+import { Floor } from './floor'
 import { Seats } from './seats'
 import { Operations, Service } from './operations'
 
@@ -311,7 +317,9 @@ export function checks(d: Desk) {
     h.review ? !h.review.pending && !h.review.holds : undefined,
     (h.review?.pending ?? 0) + ' 次待评测，' + (h.review?.holds ?? 0) + ' 项暂缓',
   )
-  if (v.capture?.archive || v.capture?.clips) {
+  if (h.policy?.relay && h.policy.enabled)
+    add('主备中转', h.policy.online && !h.policy.warning, h.policy.warning || '当前线路在线')
+  if (h.policy?.recording ?? (v.capture?.archive || v.capture?.clips)) {
     add(
       '录像连续性',
       h.recording ? !h.recording.gaps && !h.recording.missing : undefined,
@@ -348,6 +356,7 @@ const targets: Record<string, Page> = {
   评测机: 'monitor',
   大屏: 'screens',
   采集设备: 'watch',
+  主备中转: 'recording',
   打印机: 'devices',
   评测与暂缓: 'jury',
   录像连续性: 'replay',
@@ -363,7 +372,7 @@ function Summary(props: Props) {
     h = d.health,
     all = computed(() => checks(d)),
     alerts = computed(() => all().filter((x) => x[2]))
-  const available = (page: Page) => !!page && d.allowed(page) && (!needs[page] || d.feature(needs[page]!))
+  const available = (page: Page) => !!page && d.visible(page) && (!needs[page] || d.feature(needs[page]!))
   const links = computed(() => shortcuts.filter(([page]) => available(page)))
   const view = computed(() => {
     if (s.area() === 'alerts') return alerts()
@@ -384,7 +393,8 @@ function Summary(props: Props) {
         <If when={s.area() === 'equipment' && d.allowed('devices') && s.view().connected}>
           <Toggle s={s} />
         </If>
-        <If when={d.allowed('alerts') && s.area() !== 'alerts'}>
+        <If when={d.visible('preflight')}><Btn id="run-checks" label="一键检查" press={() => s.go('preflight')} /></If>
+        <If when={d.visible('alerts') && s.area() !== 'alerts'}>
           <Btn id="alerts" icon={Bell} label={'需关注  ' + alerts().length} press={() => s.go('alerts')} />
         </If>
         <If when={d.allowed('control')}>
@@ -615,7 +625,7 @@ export function NativePage(props: Props) {
             ? 'blocked'
             : 'data'
   // Keep section navigation and save controls visible while the settings list scrolls.
-  const editing = () => configurationPage(p()) && mode() === 'data' && !!d.updated()
+  const editing = () => (configurationPage(p()) || p() === 'divisions') && mode() === 'data' && !!d.updated()
   return (
     <View style={fill}>
       <If when={editing()}>
@@ -623,6 +633,7 @@ export function NativePage(props: Props) {
           <If when={d.error()}>
             <Note warn text={d.error()} />
           </If>
+          <If when={p() === 'divisions'}><Divisions s={s} /></If>
           <If when={p() === 'configuration'}>
             <ContestSetup s={s} />
           </If>
@@ -670,7 +681,14 @@ function WorkspaceContent(props: Props & { mode: string }) {
           <Small>正在读取比赛数据…</Small>
         </If>
         <If when={mode() === 'data' && !!d.updated()}>
-          <If when={['home', 'equipment', 'alerts', 'preflight'].includes(p())}>
+          <If when={p() === 'preflight'}><Preflight s={s} /></If>
+          <If when={p() === 'workbench'}><Workbench s={s} /></If>
+          <If when={p() === 'qualification'}><Qualification s={s} /></If>
+          <If when={p() === 'staff'}><Staff s={s} /></If>
+          <If when={p() === 'audit'}><Audit s={s} /></If>
+          <If when={p() === 'copy'}><CopyContest s={s} /></If>
+          <If when={p() === 'archive'}><Archive s={s} /></If>
+          <If when={['home', 'equipment', 'alerts'].includes(p())}>
             <Summary s={s} />
           </If>
           <If when={p() === 'control'}>
@@ -691,6 +709,7 @@ function WorkspaceContent(props: Props & { mode: string }) {
           <If when={['watch', 'patrol', 'replay', 'reactions'].includes(p())}>
             <Media s={s} />
           </If>
+          <If when={p() === 'floor'}><Floor s={s} /></If>
           <If when={p() === 'seats'}>
             <Seats s={s} />
           </If>

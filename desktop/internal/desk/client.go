@@ -45,7 +45,7 @@ type response struct {
 
 var domainPattern = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$`)
 var apiPath = regexp.MustCompile(`^/(?:contest/[0-9a-f]{24}/[a-zA-Z0-9_/-]+|hcb-desktop/contests)$`)
-var exportPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/results/export/(standings|awards|cdp|code)$`)
+var exportPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/results/export/(standings|awards|cdp|code|bundle)$`)
 var stationPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/station$`)
 var stationID = regexp.MustCompile(`^[0-9a-f]{24}$`)
 var stationToken = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
@@ -250,7 +250,7 @@ func exportLimit(kind string) int64 {
 		return 32 << 20
 	case "cdp":
 		return 512 << 20
-	case "code":
+	case "code", "bundle":
 		return 2 << 30
 	}
 	return 0
@@ -267,7 +267,7 @@ func saveWithBudget(r *http.Response, kind string, left int64) response {
 		return tooLarge
 	}
 	ext := "csv"
-	if kind == "code" || kind == "cdp" {
+	if kind == "code" || kind == "cdp" || kind == "bundle" {
 		ext = "zip"
 	}
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
@@ -325,6 +325,11 @@ func saveWithBudget(r *http.Response, kind string, left int64) response {
 	}
 	if r.ContentLength >= 0 && n != r.ContentLength {
 		return fail("导出长度不符，请重试", 0)
+	}
+	// Streamed responses usually lack Content-Length. Don't rename a truncated
+	// archive as a completed delivery. Verify all entries before committing the download.
+	if kind == "bundle" && !completeBundle(f.Name()) {
+		return fail("归档未完整接收或校验失败，请重新下载", 0)
 	}
 	name := strings.TrimSuffix(f.Name(), ".part") + "." + ext
 	if err != nil || closed != nil || n == 0 || os.Rename(f.Name(), name) != nil {

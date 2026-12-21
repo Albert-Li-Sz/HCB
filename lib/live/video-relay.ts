@@ -46,6 +46,7 @@ export function setRelayConnection(next?: RelayRegistry) {
         const a = node === primaryRelay ? old : old?.nodes?.[node], b = node === primaryRelay ? next : next?.nodes?.[node];
         if (a?.key !== b?.key || a?.backend !== b?.backend || a?.url !== b?.url || !!a?.disabled !== !!b?.disabled) changed.add(node);
     }
+    for (const id of changed) checks.delete(id);
     for (const refresh of observers) refresh(changed);
 }
 export function relayEnabled() {
@@ -77,7 +78,7 @@ export async function relayRequest<T = Message>(action: string, payload: Message
     } catch { throw new RecordingError('视频中转暂时不可用，正在重试', 503); }
 }
 
-export async function relayStatus(node = primaryRelay) {
+async function readStatus(node: string) {
     if (!relayEnabled() && node === primaryRelay) return { enabled: false, online: false };
     try {
         const status = await relayRequest('status', {}, 1800, node);
@@ -85,13 +86,21 @@ export async function relayStatus(node = primaryRelay) {
     } catch { return { enabled: true, online: false }; }
 }
 
-const checks = new Map<string, Promise<Awaited<ReturnType<typeof relayStatus>>>>();
+// Share status only while the request is in flight. New addresses, keys and
+// restarts must not inherit a pending result from the old registry.
+const checks = new Map<string, ReturnType<typeof readStatus>>();
+export function relayStatus(node = primaryRelay) {
+    const current = checks.get(node);
+    if (current) return current;
+    const pending: ReturnType<typeof readStatus> = readStatus(node).then(status => checks.get(node) === pending ? status : {enabled:true,online:false})
+        .finally(() => { if (checks.get(node) === pending) checks.delete(node); });
+    checks.set(node, pending);
+    return pending;
+}
+
 export async function assertRecordingRelay(node = primaryRelay) {
     if (!relayEnabled()) throw new RecordingError('录像和试录需要 HCB Relay，请先在系统管理中连接视频中转', 409);
-    // Share one in-flight probe across a wave of CC logins, never cache a failure.
-    const pending = checks.get(node) ?? relayStatus(node).finally(() => checks.delete(node));
-    checks.set(node, pending);
-    if (!(await pending).online) throw new RecordingError('HCB Relay 离线，暂时无法开始录制', 503);
+    if (!(await relayStatus(node)).online) throw new RecordingError('HCB Relay 离线，暂时无法开始录制', 503);
 }
 
 function sign(text: string, node?: string) {

@@ -76,6 +76,18 @@
       </details>
       {% endif %}
       {% endif %}
+      {% if exportable %}
+      <div class="results-bundle">
+        <strong>一键归档全场</strong>
+        <p class="supplementary">按本页成绩版本打包主榜、各分榜、获奖名单、CDP 和校验清单。录像索引仅在获授权的 Desktop 提供。</p>
+        <div class="results-options">
+          {% if canArchive %}<label class="checkbox"><input type="checkbox" id="bundle-code" checked autocomplete="off"> 全部提交源代码（含 DQ 队伍）</label>{% endif %}
+          {% if canSeeDecisions %}<label class="checkbox"><input type="checkbox" id="bundle-dq" checked autocomplete="off"> 取消资格原因与处理人</label>{% endif %}
+          <button class="button primary" type="button" id="bundle-preview" data-base="{{ base }}" data-source="{{ exportSource or afterId }}">预览归档范围</button>
+        </div>
+        <div id="bundle-details" aria-live="polite" hidden></div>
+      </div>
+      {% endif %}
     </footer>
   </section>
   <section class="section visible" data-section-view="standings">

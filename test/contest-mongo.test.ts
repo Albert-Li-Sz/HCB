@@ -121,6 +121,10 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
         await hydroTrial(`await require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/desktop-hydro.cjs')(ctx);`);
     }, process.env.HCB_CC_LOAD ? 495000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 40000);
+    it('runs the RC1 management workspace through real Hydro handlers and a private desktop grant', async () => {
+        await hydroTrial(`const dir = global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/';
+            await require(dir + 'desktop-hydro.cjs')(ctx, require(dir + 'management-hydro.cjs'));`);
+    }, 40000);
     it('loads the addon in Hydro CLI, defaults only ACM to training and migrates old boards once on simultaneous reads', async () => {
         await hydroTrial(`
                 const now = new Date(), end = new Date(+now + 3600000);
@@ -497,9 +501,11 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         expect((await video(earlier.submission_id))?.firstSolve).toBe(true);
         expect((await video(later.submission_id))?.firstSolve).toBe(false);
     });
+    const normalSchedule = process.env.HCB_RELAY_TIMED_TEST === '1';
     it.skipIf(!process.env.HCB_RELAY_TEST_BIN)('switches a live contest between two relays, pins existing recordings and never falls back to direct', async () => {
         const { ctx, routes } = context();
-        ctx.effect = vi.fn();
+        const disposers: (() => void)[] = [];
+        ctx.effect = (factory: () => () => void) => disposers.push(factory());
         const root = await mkdtemp(join(tmpdir(), 'hcb-relay-mongo-'));
         const freePort = () => new Promise<number>((resolve, reject) => {
             const socket = createServer();
@@ -524,6 +530,11 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             spare = await testRelay(process.env.HCB_RELAY_TEST_BIN, 'http://localhost:9999', join(root, 'spare'), freePort);
             const node = relayId(spare.url);
             setRelayConnection({ ...primary, nodes: { [node]: configuredRegistry()! } });
+            const { probeRecordingStorage } = await import('../lib/recording-tests');
+            const probe = await probeRecordingStorage(node);
+            expect(probe.bytes).toBe(50 << 20);
+            expect(probe.writeMBps).toBeGreaterThan(0);
+            expect(probe.readMBps).toBeGreaterThan(0);
             const config = db.collection('xcpcio.live.capture.config');
             const settings = defaultCaptureSettings();
             settings.enabled = settings.recording.archive.enabled = true;
@@ -545,7 +556,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             expect(new URL(url).origin).toBe(service.url);
             // A switch can arrive between the direct upload and Hydro's commit.
             const admin = new routes.contest_xcpcio_live_capture();
-            admin.tdoc = { ...tdoc, endAt: new Date(Date.now() + 60000) };
+            admin.tdoc = { ...tdoc, endAt: new Date(Date.now() + 120000) };
             const switchToSpare = () => admin.postRelay('demo', JSON.stringify({ previous: 'default', id: node }));
             await switchToSpare();
             await expect(switchToSpare()).rejects.toMatchObject({ status: 409 });
@@ -574,6 +585,51 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             for await(const bytes of play.response.body) frames.push(bytes);
             expect(Buffer.concat(frames).toString()).toBe('ftyp');
 
+            // Go through the real status endpoint and fail the primary between segments.
+            // Accelerate due times in CI. HCB_RELAY_TIMED_TEST=1 exercises the controller's real timer.
+            const { ContestModel } = await import('hydrooj');
+            const ongoing = vi.spyOn(ContestModel, 'get').mockResolvedValue(admin.tdoc);
+            try {
+                await admin.postRelay('demo', JSON.stringify({ previous: node, id: 'default', revision: 1,
+                    plan: { primary:'default', standby:node, automatic:true } }));
+                ctx.broadcast.mockClear();
+                await service.stop('SIGKILL');
+                const outage = Date.now();
+                let last = 0;
+                const poll = async () => {
+                    if (!normalSchedule) {
+                        await config.updateOne({_id:key}, {$set:{relayCheckAt:new Date(0)}});
+                        await app.checkRelays();
+                    }
+                    const until = Date.now() + 18000;
+                    do {
+                        const current = await config.findOne({_id:key});
+                        const at = +current.relayProbe?.at;
+                        if (at > last || !normalSchedule) {
+                            if (normalSchedule) console.log('Relay probe after outage',at-outage,'ms',
+                                current.relayProbe.failures,'failures',current.relayId===node?'backup':'primary');
+                            last = at;
+                            return current;
+                        }
+                        await new Promise(resolve => setTimeout(resolve,200));
+                    } while (Date.now()<until);
+                    throw Error('No scheduled probe within 18s');
+                };
+                for (const failures of [1, 2]) expect(await poll()).toMatchObject({
+                    relayId: 'default', relayProbe:{primaryOnline:false,standbyOnline:true,failures},
+                });
+                expect(await poll()).toMatchObject({relayId: node, relayAutomatic:true, relayRequired:true});
+                await service.start();
+                expect(await poll()).toMatchObject({relayId: node,relayProbe:{primaryOnline:true,failures:0}});
+                const events = ctx.broadcast.mock.calls.filter(([name,envelope]: [string,any]) =>
+                    name === 'xcpcio/live-capture' && envelope.message?.type === 'reroute');
+                expect(events).toHaveLength(1);
+                expect(events[0][1]).toMatchObject({id:key,message:{previous:'default'}});
+                await play.get('demo', doc._id);
+                const old = [];
+                for await (const bytes of play.response.body) old.push(bytes);
+                expect(Buffer.concat(old).toString()).toBe('ftyp');
+            } finally { ongoing.mockRestore(); }
             Object.assign(h.args, { startMs: 8000, endMs: 15000, relayStage: 'begin' });
             await upload();
             const next = h.response.body;
@@ -597,7 +653,6 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 await handler.post();
                 return handler.response;
             };
-            const { ContestModel } = await import('hydrooj');
             const match = vi.spyOn(ContestModel, 'get').mockResolvedValue(tdoc);
             try {
                 const preview = await call('preview');
@@ -621,12 +676,13 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             await expect(upload()).rejects.toMatchObject({ status: 403 });
             await expect(app.settings.save(tdoc, { enabled: true }, 1)).rejects.toMatchObject({ status: 503 });
         } finally {
+            for (const dispose of disposers.reverse()) dispose?.();
             setRelayConnection();
             await Promise.all([service?.stop(), spare?.stop()]);
             vi.unstubAllEnvs();
             await rm(root, { recursive: true, force: true });
         }
-    }, 30000);
+    }, normalSchedule ? 90000 : 30000);
     it('pages the end-of-contest recording report without file paths, including teams with no receipts', async () => {
         const { ctx, routes } = context();
         const settings = defaultCaptureSettings();

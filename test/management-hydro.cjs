@@ -1,0 +1,457 @@
+// Run through the actual Hydro HTTP, user, domain, ACL and MongoDB layers.
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+
+async function readFiles(bytes) {
+    const { Uint8ArrayReader, Uint8ArrayWriter, ZipReader } = require('@zip.js/zip.js');
+    const zip = new ZipReader(new Uint8ArrayReader(bytes), { useWebWorkers: false });
+    const files = new Map();
+    try {
+        for (const entry of await zip.getEntries())
+            if (!entry.directory) {
+                files.set(entry.filename, Buffer.from(await entry.getData(new Uint8ArrayWriter(), { checkSignature: true })));
+            }
+    } finally {
+        await zip.close();
+    }
+    return files;
+}
+
+async function readBundle(bytes) {
+    const files = await readFiles(bytes);
+    const sums = files.get('SHA256SUMS').toString().trim().split('\n');
+    assert.equal(sums.length, files.size - 1);
+    for (const line of sums) {
+        const [hash, path] = line.split('  ');
+        assert.equal(createHash('sha256').update(files.get(path)).digest('hex'), hash);
+    }
+    return files;
+}
+
+module.exports = async function management({ ctx, tid, path, request, app, browser, first, second, uid, connect }) {
+    assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
+    assert.equal(ctx.db.db.databaseName, process.env.TRIAL_DB);
+    const { ContestModel, ProblemModel, DomainModel, ObjectId } = require('hydrooj');
+    await DomainModel.setUserRole('trial', 83, 'default', true);
+    const call = (route, body, credentials = app, status = 200) => request(path + route, credentials, body, status);
+    const add = (params = {}) =>
+        ContestModel.add(
+            'trial',
+            'Upcoming',
+            'description',
+            82,
+            'acm',
+            new Date(Date.now() + 86400000),
+            new Date(Date.now() + 104400000),
+            [],
+            false,
+            params,
+        );
+    for (const i of [1, 2]) await ProblemModel.add('trial', 'P' + i, 'Problem ' + i, 'Example', 82);
+    const staff = 'workstations/staff',
+        seats = 'workstations/seats',
+        map = 'workstations/map';
+    const profile = await call('control/data?view=profile');
+    assert.equal(profile.canGrant, true);
+    assert.equal(profile.manager, true);
+    const access = await call(staff);
+    assert.equal(access.jobs.presence, '机位监控');
+    const grant = async (jobs) => call(staff, { action: 'grant', uid, jobs, revision: (await call(staff)).revision });
+    await grant(['presence', 'overview', 'exports']);
+    assert.equal((await call(staff)).staff[0].uid, uid);
+    for (const route of [staff, 'qualification', 'control/audit', 'control/divisions', 'control/copy', seats])
+        await call(route, undefined, first, 403);
+    await call(staff, { action: 'grant', uid, jobs: ['watch'], revision: access.revision }, second, 403);
+    await call(map, { action: 'layout', mode: 'clear', room: 'Lab', zone: 'A', revision: 1 }, first, 403);
+    const current = await call(map);
+    const layout = {
+        action: 'layout',
+        mode: 'generate',
+        room: 'Lab',
+        zone: 'A',
+        prefix: 'A',
+        count: 12,
+        columns: 4,
+        revision: current.revision,
+    };
+    await call(map, layout);
+    await call(map, layout, app, 409);
+    const bulk = {
+        action: 'preview_seats',
+        seats: '83,Lab,A,A02,192.0.2.50,PC-02,manual',
+        policy: 'manual',
+        revision: (await call(seats)).revision,
+    };
+    const before = await call(seats);
+    const check = await call(seats, bulk);
+    assert.equal(check.added, 1);
+    assert.equal(check.preview, true);
+    assert.deepEqual(await call(seats), before);
+    await call(seats, { ...bulk, action: 'venue' });
+    const plan = await call(map);
+    const assigned = plan.positions;
+    const unchanged = await call(map + '?layout=' + plan.layout);
+    assert.deepEqual(unchanged, { unchanged: true, layout: plan.layout });
+    const restricted = await call(map + '?layout=' + plan.layout, undefined, first);
+    assert.notEqual(restricted.layout, plan.layout);
+    assert.ok(restricted.positions.every((p) => !p.assignment));
+    assert.equal((await call(map + '?layout=' + restricted.layout, undefined, first)).unchanged, true);
+    assert.equal(assigned.length, 12);
+    assert.equal(assigned[1].assignment.ip, '192.0.2.50');
+    assert.equal((await call(map, undefined, first)).positions[1].assignment, undefined);
+    assert.equal((await call('presence/data', undefined, second)).zones[0].teams[0].seatUid, 83);
+    const readiness = await call('control/checks?view=full', undefined, first);
+    assert.equal(readiness.report.items.find((i) => i.title === '题目可用性').state, 'ok');
+    assert.ok(readiness.report.items.some((i) => i.title === '赛后成绩快照'));
+    const divisions = () => call('control/divisions');
+    const save = (action, body, version, status = 200) =>
+        call('control', { operation: 'divisions', payload: JSON.stringify({ action, ...body, version }) }, app, status);
+    const original = await divisions();
+    assert.equal(original.teams[0].id, '83');
+    const board = { name: '新生组', teamIds: ['83'] };
+    await save('create', board, original.version);
+    await save('create', board, original.version, 409);
+    const created = await divisions();
+    const id = created.manualBoards[0].id;
+    assert.deepEqual(created.boardAwards['manual-' + id].medals, { gold: 0, silver: 0, bronze: 0 });
+    await save('awards', { id, rules: { firstSolve: true } }, created.version);
+    assert.equal((await divisions()).boardAwards['manual-' + id].firstSolve, true);
+    const award = { name: '新人奖', board: 'manual-' + id, kind: 'manual', teamIds: ['83'] };
+    await save('special', { award }, (await divisions()).version);
+    assert.equal((await divisions()).specialAwards[0].name, award.name);
+    await save('edit', { ...board, id, teamIds: [] }, (await divisions()).version, 400);
+    const copy = 'control/copy';
+    assert.ok((await call(copy)).canCreate);
+    await call(copy + '?after=invalid', undefined, app, 400);
+    // More than one page with an identical start time. A timestamp alone would lose the rest.
+    const start = new Date(Date.now() + 86400000);
+    const targets = Array.from({ length: 53 }, () => new ObjectId());
+    const { DocumentModel } = require('hydrooj');
+    const contests = ctx.db.collection('document');
+    await contests.insertMany(
+        targets.map((docId, i) => ({
+            _id: docId,
+            docId,
+            domainId: 'trial',
+            docType: DocumentModel.TYPE_CONTEST,
+            title: 'Parallel ' + i,
+            owner: 82,
+            rule: 'acm',
+            pids: [],
+            attend: 0,
+            beginAt: start,
+            endAt: new Date(+start + 3600000),
+        })),
+    );
+    const one = await call(copy);
+    assert.equal(one.targets.length, 50);
+    const two = await call(copy + '?after=' + one.next);
+    assert.equal(two.next, '');
+    const ids = [...one.targets, ...two.targets].map((t) => t.id);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const target of targets) assert.ok(ids.includes(String(target)));
+    await contests.deleteMany({ _id: { $in: targets } });
+    const template = {
+        mode: 'create',
+        title: 'Clone',
+        beginAt: new Date(Date.now() + 7200000).toISOString(),
+        endAt: new Date(Date.now() + 10800000).toISOString(),
+    };
+    const preview = (input, status = 200) => call(copy, { ...input, action: 'preview' }, app, status);
+    const apply = (input, p, status = 200) => call(copy, { ...input, action: 'apply', version: p.version }, app, status);
+    const drafts = [];
+    const reject = ctx.on('contest/before-edit', async (doc) => {
+        if (!doc.title.startsWith('Probe draft ')) return;
+        drafts.push(doc.docId);
+        if (doc.title.endsWith('changed'))
+            await ctx.db.collection('document').updateOne({ _id: doc._id }, { $set: { title: 'Keep this draft' } });
+        throw Object.assign(Error('Another plugin rejected the draft'), { status: 409 });
+    });
+    try {
+        for (const title of ['Probe draft rejected', 'Probe draft changed']) {
+            const input = { ...template, title };
+            await apply(input, await preview(input), 409);
+        }
+    } finally {
+        reject();
+    }
+    assert.equal(drafts.length, 2);
+    assert.equal(await ctx.db.collection('document').findOne({ docId: drafts[0] }), null);
+    const preserved = await ContestModel.get('trial', drafts[1]);
+    assert.equal(preserved.title, 'Keep this draft');
+    assert.equal(preserved.assign.length, 1);
+    const p = await preview(template);
+    assert.equal(p.preview.problems, 0);
+    assert.equal(p.preview.omitted, 1);
+    assert.equal(p.preview.seats, 12);
+    await apply({ ...template, problems: true }, p, 409);
+    const done = await apply(template, p);
+    assert.equal((await apply(template, p)).id, done.id);
+    const cloned = await ContestModel.get('trial', new ObjectId(done.id));
+    assert.equal(cloned.title, 'Clone');
+    assert.deepEqual(cloned.pids, []);
+    assert.equal(cloned.assign.length, 1);
+    assert.deepEqual((await request('/contest/' + done.id + '/workstations/staff')).staff, []);
+    const empty = (await request('/contest/' + done.id + '/workstations/map')).positions;
+    assert.equal(empty.length, 12);
+    assert.ok(empty.every((v) => !v.uid && !v.assignment));
+    const clonedRules = await request('/contest/' + done.id + '/control/divisions');
+    assert.equal(clonedRules.boardAwards['manual-' + id].firstSolve, true);
+    assert.deepEqual(clonedRules.manualBoards[0].teamIds, []);
+    assert.deepEqual(clonedRules.specialAwards, []);
+    const lookup = '/hcb-desktop/contests?tid=' + done.id;
+    assert.deepEqual(
+        (await request(lookup)).contests.map((c) => c.id),
+        [done.id],
+    );
+    assert.deepEqual((await request(lookup, first)).contests, []);
+    const copiedPath = '/contest/' + done.id + '/control';
+    const view = async () => (await request(copiedPath + '/data?view=settings')).schedule;
+    const schedule = await view();
+    assert.equal(schedule.staged, true);
+    assert.equal(schedule.locked, '');
+    const edit = (fields, status = 200, auth = app) =>
+        request(copiedPath, auth, { operation: 'schedule', payload: JSON.stringify({ ...schedule, ...fields }) }, status);
+    await edit({ open: true }, 400);
+    await edit({ pids: [1, 1] }, 400);
+    await edit({ pids: [1000000] }, 400);
+    await edit({ pids: [1], lockAt: schedule.beginAt }, 400);
+    await edit({ pids: [2, 1] }, 403, first);
+    await edit({ pids: [2, 1], title: 'Ready', open: true, lockAt: new Date(+cloned.endAt - 60_000).toISOString() });
+    await edit({ pids: [1] }, 409);
+    const open = await view();
+    assert.equal(open.staged, false);
+    assert.equal(open.restricted, false);
+    assert.deepEqual(open.pids, [2, 1]);
+    assert.equal(open.title, 'Ready');
+    assert.equal(+new Date(open.lockAt), +cloned.endAt - 60_000);
+    // Isolate a print rehearsal from both the source event and the newly copied venue.
+    const rehearsal = await add();
+    const { builtIn } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/contest-features.ts');
+    await ContestModel.edit('trial', rehearsal, { allowPrint: true, xcpcioProfile: { ...builtIn('onsite'), revision: 1 } });
+    const key = 'trial/' + rehearsal;
+    const checkPrinter = async (name) =>
+        (await request('/contest/' + rehearsal + '/control/checks?view=full')).report.items.find((i) => i.title === name);
+    const hosts = ctx.db.collection('xcpcio.print.servers');
+    const delivery = ctx.db.collection('xcpcio.balloon.settings');
+    assert.equal((await checkPrinter('气球小票')).state, 'off');
+    assert.equal(await delivery.findOne({ _id: key }), null, 'Checking an unused printer must not create an access key');
+    const printer = new ObjectId();
+    const spare = new ObjectId();
+    const host = {
+        lastSeen: new Date(),
+        enabled: true,
+        name: '热敏机',
+        contests: [key],
+        client: { capabilities: ['receipt'] },
+        jobs: ['receipts'],
+        printers: [
+            { name: 'A4', status: 'idle' },
+            { name: 'Thermal', status: 'idle' },
+        ],
+        preferences: { Thermal: { kind: 'receipt', enabled: true }, A4: { kind: 'document', enabled: true } },
+    };
+    await hosts.insertMany([
+        { ...host, _id: printer },
+        { ...host, _id: spare, contests: ['trial/' + tid] },
+    ]);
+    const rules = [{ name: 'A区', zones: ['A'], printers: [{ server: String(printer), printer: 'Thermal' }] }];
+    await delivery.insertOne({ _id: key, settings: { enabled: true, tickets: { enabled: true, rules } } });
+    assert.equal((await checkPrinter('文档打印')).state, 'blocked', 'Receipt-only workstation must not count as A4');
+    assert.equal((await checkPrinter('气球小票')).state, 'ok');
+    const changeHost = (id, changes) => hosts.updateOne({ _id: id }, { $set: changes });
+    await changeHost(printer, { paused: true });
+    assert.match((await checkPrinter('气球小票')).detail, /0 台小票机可用.*1 条分单规则/);
+    await changeHost(spare, { contests: [key] });
+    assert.equal((await checkPrinter('气球小票')).state, 'blocked', 'A different queue cannot cover an explicit rule');
+    await changeHost(printer, { paused: false, jobs: ['documents'] });
+    assert.equal((await checkPrinter('文档打印')).state, 'ok');
+    assert.match((await checkPrinter('气球小票')).detail, /1 台小票机可用.*1 条分单规则/);
+    await changeHost(printer, { jobs: ['receipts', 'documents'], printers: [] });
+    assert.equal((await checkPrinter('气球小票')).state, 'blocked');
+    await changeHost(printer, { printers: host.printers });
+    assert.equal((await checkPrinter('气球小票')).state, 'ok');
+    await hosts.deleteMany({ _id: { $in: [printer, spare] } });
+    await delivery.deleteOne({ _id: key });
+    const target = await add({ assign: ['private'] });
+    const old = await ContestModel.get('trial', target);
+    const reuse = { mode: 'existing', target: String(target), problems: true };
+    const existing = await preview(reuse);
+    assert.equal(existing.preview.problems, 2);
+    // A parallel edit after the preview must survive even if the template's subdocuments have been written.
+    const changed = ctx.on('contest/before-edit', async (doc) => {
+        if (String(doc.docId) !== String(target)) return;
+        await ctx.db.collection('document').updateOne({ _id: doc._id }, { $set: { title: 'Another organizer' } });
+    });
+    try {
+        await apply(reuse, existing, 409);
+    } finally {
+        changed();
+    }
+    assert.equal((await ContestModel.get('trial', target)).title, 'Another organizer');
+    for (const name of ['hcb.venues', 'xcpcio.enhanced.settings', 'xcpcio.balloon.settings'])
+        assert.equal(await ctx.db.collection(name).findOne({ _id: 'trial/' + target }), null);
+    await ContestModel.edit('trial', target, { title: old.title, hcbEntry: { mode: 'web', revision: 0, editor: 'both' } });
+    let after;
+    const saved = ctx.on('contest/edit', (doc) => {
+        if (String(doc.docId) === String(target)) after = doc;
+    });
+    assert.equal((await apply(reuse, await preview(reuse))).id, String(target));
+    saved();
+    assert.equal(after.hcbEntry.revision, 1);
+    assert.deepEqual(after.pids, [1, 2]);
+    const updated = await ContestModel.get('trial', target);
+    for (const key of ['title', 'beginAt', 'endAt', 'assign', 'owner', 'content']) assert.deepEqual(updated[key], old[key]);
+    assert.deepEqual(updated.pids, [1, 2]);
+    await preview(reuse, 409);
+    const existingPath = '/contest/' + target + '/control';
+    const existingSchedule = (await request(existingPath + '/data?view=settings')).schedule;
+    assert.equal(existingSchedule.staged, false);
+    await request(
+        existingPath,
+        app,
+        { operation: 'schedule', payload: JSON.stringify({ ...existingSchedule, open: true }) },
+        400,
+    );
+    assert.deepEqual((await ContestModel.get('trial', target)).assign, ['private']);
+    const custom = await add({ pids: [2] });
+    await ContestModel.edit('trial', custom, { pids: [2] });
+    await preview({ ...reuse, target: String(custom) }, 409);
+    const targetOptions = { ...reuse, target: String(custom), problems: false };
+    // A simple visit to the results page pins a temporary export. Only
+    // deliberately saved snapshots make an empty target ineligible.
+    const pinned = await request('/contest/' + custom + '/results/bundle', app, { action: 'preview', source: 'current' });
+    const snapshots = ctx.db.collection('xcpcio.results.snapshots');
+    const temporary = await snapshots.findOne({ _id: pinned.snapshot });
+    assert.ok(temporary.expiresAt instanceof Date);
+    await preview(targetOptions);
+    const permanent = await add();
+    await snapshots.insertOne({ _id: 'manual-' + permanent, domainId: 'trial', contestId: String(permanent), reason: 'manual' });
+    await preview({ ...targetOptions, target: String(permanent) }, 409);
+    const reserved = await preview(targetOptions);
+    await ContestModel.attend('trial', custom, 83);
+    await apply(targetOptions, reserved, 409);
+    const bundle = 'results/bundle';
+    const submitted = ObjectId.createFromTime(Math.floor(Date.now() / 1000) - 600);
+    const lost = ObjectId.createFromTime(Math.floor(Date.now() / 1000) - 590);
+    const privateSource = 'int main() { return 0; } // private test submission';
+    const journal = [submitted, lost].map((rid) => ({ rid, pid: 1, status: 1, score: 100, lang: 'cpp' }));
+    await ContestModel.setStatus('trial', tid, 83, { journal });
+    await ctx.db.collection('record').insertOne({
+        _id: submitted,
+        uid: 83,
+        domainId: 'trial',
+        contest: tid,
+        code: privateSource,
+        pid: 1,
+        lang: 'cpp',
+        status: 1,
+    });
+    const rights = await call(bundle, undefined, first);
+    assert.deepEqual(rights.rights, { code: false, dq: false, recordings: false });
+    const scope = { action: 'preview', source: 'current' };
+    await call(bundle, { ...scope, choice: { code: false, dq: true, recordings: false } }, first, 403);
+    const limited = await call(bundle, scope, first);
+    assert.deepEqual(limited.included, []);
+    const file = (id) => 'results/export/bundle?board=all&source=' + id + '&mode=all';
+    await call(file(limited.id), undefined, second, 403);
+    const publicFiles = await readBundle(await call(file(limited.id), undefined, first));
+    assert.ok(![...publicFiles.keys()].some((name) => name.startsWith('受限/')));
+    assert.ok(![...publicFiles.values()].some((value) => value.includes(privateSource)));
+    assert.ok(JSON.parse(publicFiles.get('成绩/快照.json')).submissions.some((s) => s.submission_id === String(submitted)));
+    const records = ctx.db.collection('xcpcio.recording.segments');
+    const end = Date.now() - 150000;
+    const contestKey = 'trial/' + tid;
+    const nodes = ['a'.repeat(24), 'b'.repeat(24)];
+    await records.insertMany(
+        [...nodes, nodes[1], nodes[0], nodes[1]].map((node, i) => ({
+            _id: 'archive-' + i,
+            contestKey,
+            teamUid: i === 2 ? 84 : 83,
+            stream: 'screen',
+            kind: 'archive',
+            device: 'private-device',
+            deleting: i === 4,
+            startAt: end + i * 10000,
+            endAt: end + (i + 1) * 10000,
+            createdAt: i === 3 ? Date.now() + 60000 : end,
+            bytes: 32,
+            mime: 'video/webm',
+            path: 'relay/' + node + '/' + 'c'.repeat(31) + i + '/' + 'e'.repeat(64),
+        })),
+    );
+    assert.equal((await call('qualification?view=desktop')).teams[0].id, '83');
+    await call('qualification', { action: 'disqualify', uid: 83, revision: 0, reason: 'invalid grant' }, first, 403);
+    const beforeRuling = await call(bundle, scope);
+    const reason = 'private note not for log';
+    await call('qualification', { action: 'disqualify', uid: 83, revision: 0, reason });
+    await call(file(beforeRuling.id), undefined, app, 409);
+    const full = await call(bundle, scope);
+    assert.equal(full.included.length, 3);
+    await call(file(full.id), undefined, browser, 403);
+    const files = await readBundle(await call(file(full.id)));
+    assert.equal(JSON.parse(files.get('受限/取消资格.json'))[0].reason, reason);
+    const sources = await readFiles(files.get('受限/提交代码.zip'));
+    assert.ok(
+        [...sources.values()].some((value) => value.toString() === privateSource),
+        'Keep DQ submissions in the code archive',
+    );
+    const missing = sources
+        .get('提交记录.csv')
+        .toString()
+        .split('\n')
+        .find((row) => row.includes(String(lost)));
+    assert.match(missing || '', /缺失/);
+    const cdp = await readFiles(files.get('成绩/CDP.zip'));
+    assert.ok(!cdp.get('event-feed.ndjson').includes(String(submitted)));
+    assert.ok(![...cdp.values()].some((value) => value.includes(reason)));
+    assert.equal(JSON.parse(files.get('成绩/快照.json')).standings.length, 0);
+    const index = files.get('受限/录像/分段索引.jsonl').toString();
+    assert.deepEqual(
+        index
+            .trim()
+            .split('\n')
+            .map((s) => JSON.parse(s).node)
+            .sort(),
+        nodes,
+    );
+    assert.ok(!index.includes('private-device'));
+    const summary = JSON.parse(files.get('受限/录像/完整性报告.json'));
+    assert.equal(summary.receipts, 2);
+    assert.equal(summary.bytes, 64);
+    assert.equal(summary.missingHash, 0);
+    assert.ok(![...files.keys()].some((name) => /\.webm|\.mp4/.test(name)));
+    await call('qualification', { action: 'restore', uid: 83, revision: 1 });
+    await grant([]);
+    await call(file(limited.id), undefined, first, 403);
+    await call(map, undefined, second, 403);
+    const log = await call('control/audit');
+    assert.ok(
+        log.entries.some((e) => e.scope === 'roles' && e.uid === 82 && e.outcome === 'ok' && e.device.startsWith('Desktop ')),
+    );
+    assert.ok(log.entries.some((e) => e.scope === 'results' && e.outcome === 'ok' && e.target === '提交代码、DQ 原因、录像索引'));
+    assert.ok(log.entries.some((e) => e.scope === 'results' && e.outcome === 'ok' && e.target === '仅成绩与榜单文件'));
+    assert.ok(!JSON.stringify(log).includes(full.id));
+    assert.ok(log.entries.some((e) => e.scope === 'qualification' && e.target === 'UID 83' && e.action.includes('取消资格')));
+    assert.ok(!JSON.stringify(log).includes(reason));
+    assert.ok(log.entries.some((e) => e.outcome === 'failed'));
+    assert.ok(!JSON.stringify(log).includes(bulk.seats));
+    assert.ok(!JSON.stringify(log).includes(app['X-HCB-Desktop']));
+    const denied = (await call('control/audit?uid=' + uid + '&outcome=denied')).entries;
+    assert.equal(denied.filter((e) => e.scope === 'seats' && e.status === 403).length, 1);
+    assert.equal(denied.filter((e) => e.scope === 'roles' && e.status === 403).length, 1);
+    assert.equal(new Set(denied.map((e) => e.device)).size, 2);
+    const filtered = await call('control/audit?scope=roles&uid=82&outcome=ok');
+    assert.ok(filtered.entries.length >= 2 && filtered.entries.every((e) => e.uid === 82 && e.scope === 'roles'));
+    const dest = await request('/contest/' + done.id + '/control/audit');
+    assert.ok(dest.entries.some((e) => e.target === String(tid)));
+    const secondDevice = await connect(browser);
+    const version = (await call(map)).revision;
+    const responses = await Promise.all(
+        [app, secondDevice].map((headers) =>
+            request(path + map, headers, { ...layout, revision: version, prefix: 'B' }, [200, 409]),
+        ),
+    );
+    assert.deepEqual(responses.sort(), [200, 409]);
+    await require('./standby-hydro.cjs')({ ctx, request, app, first });
+};

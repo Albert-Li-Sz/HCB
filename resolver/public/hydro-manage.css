@@ -53,7 +53,7 @@
   .xcpcio-manage dialog { width: auto; }
   #hydro-resolver-config.xcpcio-manage[data-page="onsite"] dialog .xcpcio-detail-table th { white-space: normal; }
 }
-#hydro-resolver-config.xcpcio-manage label.checkbox { display: flex !important; align-items: center; gap: 8px; line-height: 1.8; margin-inline-end: 0 !important; }
+#hydro-resolver-config.xcpcio-manage label.checkbox:not([hidden]) { display: flex !important; align-items: center; gap: 8px; line-height: 1.8; margin-inline-end: 0 !important; }
 #hydro-resolver-config.xcpcio-manage label.checkbox input { display: inline-block; margin: 0; flex: none; }
 #hydro-resolver-config.xcpcio-manage textarea.textbox { min-height: 64px; height: auto; resize: vertical; }
 #hydro-resolver-config.xcpcio-manage textarea.manage-config { min-height: 170px; }
@@ -285,4 +285,19 @@
     .xcpcio-manage #inventory-rows td:nth-child(-n+2) { grid-column: 1 / -1; }
     .xcpcio-manage #inventory-rows td div { display: inline; margin-right: 8px; }
     .xcpcio-manage #inventory-rows .inventory-queue::before { content: '队列 '; }
+}
+
+.xcpcio-control .control-probe .manage-tag--bad { color: var(--manage-bad); background: #f0564617; }
+.xcpcio-control .control-audit .control-checklist { grid-template-columns: minmax(0, 1fr); }
+.xcpcio-control .control-audit .control-row { align-items: center; gap: .5rem; }
+.xcpcio-control .control-audit .control-row > * { margin: 0; width: auto; }
+.xcpcio-control .control-audit .control-row input { max-width: 12em; }
+.xcpcio-control .control-copy :is(form, form > div:not(.control-row)) { display: grid; gap: .85rem; min-width: 0; }
+.xcpcio-control .control-copy :is(.control-row, .supplementary, .button) { margin: 0; }
+.xcpcio-control .control-copy :is(.control-field, .textbox, .select) { min-width: 0; max-width: 100%; }
+.xcpcio-control .control-copy-summary { display: grid; gap: .65rem; }
+.xcpcio-control :is(.control-copy, .control-copy-summary) .supplementary { margin: 0; line-height: 1.6; }
+.xcpcio-control .control-copy-summary .supplementary { color: inherit; }
+@media (max-width: 599px) {
+    .xcpcio-control .control-stages .button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }

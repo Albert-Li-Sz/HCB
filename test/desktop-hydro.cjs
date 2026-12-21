@@ -3,7 +3,7 @@ const { once } = require('node:events');
 const { randomUUID, randomBytes } = require('node:crypto');
 const assert = require('node:assert/strict');
 
-module.exports = async function desktopTrial(ctx) {
+module.exports = async function desktopTrial(ctx, workspaceTrial) {
     if (!/^hcb_review_[a-f0-9]{32}$/.test(ctx.db.db.databaseName) || ctx.db.db.databaseName !== process.env.TRIAL_DB)
         throw Error('Wrong test database');
     // The CLI has a WebService, but deliberately skips the worker's domain,
@@ -91,6 +91,10 @@ module.exports = async function desktopTrial(ctx) {
                 const data = await response.json();
                 throw Error('CC ' + (body?.view || '') + ' ' + response.status + ' ' + data.error);
             }
+            if (workspaceTrial && status !== response.status) {
+                const detail = await response.clone().json().catch(() => ({}));
+                console.log('Unexpected', endpoint, body?.action || body?.operation, status, response.status, detail?.error);
+            }
             assert.equal(response.status, status, endpoint + ' expected ' + status + ' received ' + response.status);
             if (status !== 200) return null;
             if (endpoint === '/hcb-agent/capture') {
@@ -107,8 +111,9 @@ module.exports = async function desktopTrial(ctx) {
             }
             if (endpoint.includes('results/export/')) {
                 assert.match(response.headers.get('content-type'), /^(text\/csv|application\/zip)/);
-                assert.ok((await response.arrayBuffer()).byteLength);
-                return null;
+                const bytes = Buffer.from(await response.arrayBuffer());
+                assert.ok(bytes.length);
+                return bytes;
             }
             return response.json();
         };
@@ -251,6 +256,7 @@ module.exports = async function desktopTrial(ctx) {
         };
         const first = await connect(helper),
             second = await connect(helper);
+        if (workspaceTrial) return await workspaceTrial({ ctx, tid, path, host, request, app, browser, first, second, uid, connect });
         assert.equal((await request(list, first)).contests.length, 0);
         await request(venues, helper, undefined, 403);
         // An owner with no assigned monitoring, rendering or replay jobs can set

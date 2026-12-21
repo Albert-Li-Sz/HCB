@@ -26,12 +26,12 @@ import {
     participantDeviceId, readCaptureSettings, streamAllowed, boardSealed,
 } from './capture';
 import { assertRecordingRelay, onRelayChanged, primaryRelay, relayAvailable, relayEnabled, relayNodes, relayStatus, relayTransport } from './video-relay';
+import { nextRelay, planOf, routeHealth, checkRelay, type RelayAssignment } from './relay-plan';
+import { relaySchedule, superviseRelays } from './relay-supervisor';
 import { startStunServer } from './stun';
 import type { MediaType } from './types';
 
-interface CaptureConfigDoc {
-    relayRequired?: boolean;
-    relayId?: string;
+interface CaptureConfigDoc extends RelayAssignment {
     _id: string;
     settings: CaptureSettings;
     updatedAt: Date;
@@ -92,8 +92,21 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     if (helpers.stunPort) ctx.effect(() => startStunServer(helpers.stunPort, (message) => console.warn(`[xcpcio capture] ${message}`)));
     const stunPort = helpers.stunPort;
     ctx.on('xcpcio/live-capture', (envelope: CaptureEnvelope) => {
-        if (envelope && typeof envelope === 'object' && typeof envelope.id === 'string') relay.receive(envelope);
+        if (envelope && typeof envelope === 'object' && typeof envelope.id === 'string') {
+            if (envelope.message?.type === 'reroute') {
+                mediaCache.delete(envelope.id);
+                promptCache.delete(envelope.id);
+            }
+            relay.receive(envelope);
+        }
     });
+
+    function reroute(key: string, previous: string) {
+        mediaCache.delete(key);
+        promptCache.delete(key);
+        relay.reroute(key,previous);
+    }
+    const checkRelays = superviseRelays(ctx,reroute);
 
     function savedSettings(doc: CaptureConfigDoc | null): CaptureSettings {
         try { return readCaptureSettings(doc?.settings); } catch { return defaultCaptureSettings(); }
@@ -390,17 +403,27 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
 
         @param('payload', Types.String)
         async postRelay(_domainId: string, input: string) {
-            const { id, previous } = this.payload(input);
+            const change = this.payload(input);
+            const { id } = change;
             const key = helpers.key(this.tdoc);
             const doc: CaptureConfigDoc | null = await configs.findOne({ _id: key });
             const before = doc?.relayId || primaryRelay;
-            if (previous !== before) throw new CaptureError('节点已变更，请刷新后再试', 409);
-            if (!relayNodes().some(n => n.id === id && !n.disabled)) throw new CaptureError('请选择可用节点');
-            if (!(await relayStatus(id)).online) throw new CaptureError('节点离线，保留原线路', 503);
+            const previousPlan = planOf(doc);
+            let plan;
+            try { plan = nextRelay(doc,change); }
+            catch (e) { throw new CaptureError((e as Error).message,409); }
+            const now = new Date();
+            if (before !== id || !doc?.relayRequired || !change.plan) {
+                if (!(await checkRelay(id)).online) throw new CaptureError('节点离线，保留原线路',503);
+            }
+            if (plan.automatic && (!previousPlan.automatic || previousPlan.standby !== plan.standby)
+                && !(await checkRelay(plan.standby)).online) throw new CaptureError('备用节点离线，无法开启自动接管',503);
             if (+this.tdoc.endAt <= Date.now()) throw new CaptureError('比赛已结束');
-            const fields = { relayRequired: true, relayId: id, updatedAt: new Date(), updatedBy: this.user._id };
+            const fields = { relayRequired:true, relayId:id, relayPlan:plan, ...relaySchedule(this.tdoc),
+                ...(before !== id ? {relaySwitchedAt:now,relayAutomatic:false}:{}), updatedAt:now, updatedBy:this.user._id };
             if (doc) {
-                const update = await configs.updateOne({ _id: key, relayId: doc.relayId ?? null }, { $set: fields });
+                const update = await configs.updateOne({ _id:key, relayId:doc.relayId ?? null,
+                    'relayPlan.revision': doc.relayPlan?.revision ?? { $exists:false } }, { $set:fields, $unset:{relayProbe:''} });
                 if (!update.matchedCount) throw new CaptureError('其他管理员已切换节点，请刷新', 409);
             } else {
                 try { await configs.insertOne({ _id: key, settings: defaultCaptureSettings(), ...fields }); }
@@ -410,12 +433,10 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 }
             }
             if (before !== id) {
-                mediaCache.delete(key);
-                promptCache.clear();
-                relay.reroute(key, before);
+                reroute(key, before);
                 await history.write(this.tdoc, this.user._id, '直播与录制', '切换中转节点', { relayId: before }, { relayId: id });
             }
-            this.response.body = { relayId: id };
+            this.response.body = { relayId:id, revision:plan.revision };
         }
 
         @param('payload', Types.String)
@@ -456,6 +477,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 this.response.body = {
                     settings, versions: revisions(settings), networkCount: iceServers.length, presets: recordingPresets,
                     relay: { selected, enabled: info.enabled, online: info.online, ended: now >= +this.tdoc.endAt,
+                        plan: info.enabled ? await routeHealth(doc,info.online) : undefined,
                         nodes: relayNodes().filter(n => !n.disabled).map(({ id, name }) => ({ id, name })) },
                 };
                 return;
@@ -465,8 +487,12 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const status = async () => {
                 const { relayId: selected = primaryRelay, relayMissing } = await config;
                 const info = relayMissing ? { enabled: true, online: false, missing: true } : await relayStatus(selected);
-                if (isDesk(this, this.tdoc)) return { ...info, nodeName: relayNodes().find(n => n.id === selected)?.name };
-                return { ...info, selected, ended: now >= +this.tdoc.endAt,
+                const assigned = info.enabled && await configs.findOne({ _id:contestKey },
+                    { projection:{relayId:1,relayPlan:1,relayProbe:1,relaySwitchedAt:1,relayAutomatic:1} });
+                const plan = info.enabled ? await routeHealth(assigned,info.online) : undefined;
+                if (isDesk(this, this.tdoc)) return { ...info, nodeName: relayNodes().find(n => n.id === selected)?.name,
+                    warning:plan?.warning || undefined };
+                return { ...info, selected, ended: now >= +this.tdoc.endAt, plan,
                     nodes: relayNodes().filter(n => !n.disabled).map(({ id, name }) => ({ id, name })) };
             };
             if (view === 'relay') {
@@ -958,7 +984,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     }
 
     return {
-        cc, mediasFor,
+        cc, mediasFor, checkRelays,
         directorStatus,
         settings: { get: (tdoc: Tdoc) => rawSettings(helpers.key(tdoc)), save: saveSettings },
         /** The contest's capture links (lib/links.ts): one per device. */

@@ -1,7 +1,9 @@
 import { ContestModel, type Context, type Tdoc } from 'hydrooj';
 import { isCaptureOnline, type CaptureDevice } from './live/capture';
-import { contestRelay } from './live/video-relay';
-import { recordingFreeBytes } from './recording-store';
+import { primaryRelay, relayEnabled } from './live/video-relay';
+import { checkRelay, routeHealth, type RelayAssignment } from './live/relay-plan';
+import { enabled } from './contest-features';
+import { relayFreeBytes } from './recording-store';
 import { estimateRecording, STORAGE_RESERVE_BYTES } from './recording';
 import type { CaptureSettings } from './live/capture';
 import { screenOnline } from './screen-devices';
@@ -30,7 +32,22 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
             return null;
         }
     }
-    const [roster, judges, printers, capture, screens, recording, storage, review, snapshots, config, free] = await Promise.all([
+    const assignment = enabled(tdoc, 'capture') && deps.capture ? probe(async (): Promise<RelayAssignment> =>
+        (await raw('xcpcio.live.capture.config').findOne({ _id: contestKey },
+            { projection: { relayId: 1, relayPlan: 1, relayRequired: 1, relayProbe: 1, relaySwitchedAt: 1 } })) || {}) : null;
+    // One status request supplies both capacity and the active route. A wave
+    // of workstations refreshing at the same time shares in-flight probes.
+    const inspectRoute = async () => {
+        const doc = await assignment;
+        if (!doc) return null;
+        const relay = !!(doc?.relayRequired || doc?.relayId || relayEnabled());
+        if (!relay) return {relay:false, online:false, standby:false, standbyOnline:false, warning:'', free:null};
+        const status = await checkRelay(doc?.relayId || primaryRelay);
+        const health = await routeHealth(doc, status.online);
+        return { relay, online:status.online, standby:!!health.standby, standbyOnline:health.standbyOnline,
+            warning:health.warning, free:relayFreeBytes(status) };
+    };
+    const [roster, judges, printers, capture, screens, recording, tests, review, snapshots, config, route] = await Promise.all([
         probe(async () => {
             const entries = (await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
                 .project<TeamEntry & { attend?: number }>({ uid: 1, members: 1, attend: 1 }).toArray()).filter(team => !!team.attend);
@@ -57,9 +74,20 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
             gaps: await raw('xcpcio.recording.gaps').countDocuments({ contestKey }) as number,
         })),
         probe(async () => {
-            const [latest] = await raw('xcpcio.recording.tests').find({ contestKey, kind: 'venue' },
-                { projection: { storage: 1, storageError: 1 } }).sort({ startedAt: -1 }).limit(1).toArray();
-            return latest?.storageError ? 'failed' : latest?.storage ? 'passed' : 'untested';
+            const doc = await assignment;
+            if (!doc) return null;
+            // A previous route's successful probe must not certify a different disk.
+            // Returning to the same node also needs a fresh check after recovery.
+            const scope = { contestKey, relayId: doc.relayId || primaryRelay, startedAt: { $gte: doc.relaySwitchedAt?.getTime() || 0 } };
+            const recent = (kind: string) => raw('xcpcio.recording.tests').findOne({ ...scope, kind }, {
+                projection: { startedAt: 1, endedAt: 1, 'summary.passed': 1, storage: 1, storageError: 1 },
+                sort: { startedAt: -1 },
+            });
+            const [venue, disk] = await Promise.all([recent('venue'), recent('storage')]);
+            const latest = (disk?.startedAt || 0) > (venue?.startedAt || 0) ? disk : venue;
+            const storage = latest?.storageError ? 'failed' : latest?.storage ? 'passed' : 'untested';
+            const trial = !venue ? 'untested' : !venue.endedAt ? 'running' : venue.summary?.passed ? 'passed' : 'failed';
+            return { storage, trial };
         }),
         probe(() => deps.review(tdoc)),
         probe(async () => {
@@ -67,11 +95,20 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
             return { total: saved.length, afterEnd: saved.filter(row => row.createdAt.getTime() >= tdoc.endAt.getTime()).length };
         }),
         probe(async () => deps.capture ? await deps.capture.get(tdoc) : null),
-        probe(async () => recordingFreeBytes(ctx, await contestRelay(ctx, contestKey))),
+        probe(inspectRoute),
     ]);
-    const planned = config?.enabled && roster && (config.recording.archive.enabled || config.recording.clips.enabled)
-        ? estimateRecording(config.recording, { teams: roster.count, seconds: (tdoc.endAt.getTime() - tdoc.beginAt.getTime()) / 1000,
+    const free = route?.free ?? null;
+    const options = config && {
+        ...config.recording,
+        archive: { ...config.recording.archive, enabled: enabled(tdoc,'recording') && config.recording.archive.enabled },
+        clips: { ...config.recording.clips, enabled: enabled(tdoc,'reactions') && config.recording.clips.enabled },
+    };
+    const policy = options && config && route && { enabled:config.enabled, recording:options.archive.enabled || options.clips.enabled,
+        relay:route.relay, online:route.online, warning:route.warning, standby:route.standby, standbyOnline:route.standbyOnline };
+    const planned = config?.enabled && options && policy?.recording && roster
+        ? estimateRecording(options, { teams: roster.count, seconds: (tdoc.endAt.getTime() - tdoc.beginAt.getTime()) / 1000,
             problems: tdoc.pids.length }, {}, config.webcam).storageBytes : null;
     const capacity = planned === null ? null : { planned, free, low: free !== null && free < planned + STORAGE_RESERVE_BYTES };
-    return { checkedAt, capacity, roster, judges, printers, capture, screens, recording, storage, review, snapshots };
+    return { checkedAt, policy, capacity, roster, judges, printers, capture, screens, recording,
+        storage: tests?.storage ?? null, trial: tests?.trial ?? null, review, snapshots };
 }

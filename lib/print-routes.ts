@@ -1045,7 +1045,8 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
     ctx.i18n.load('en', { manage_xcpcio_printers: 'Print Servers' });
     return async (key: string, now: number) => {
         const active: ServerDoc[] = await servers.find({ enabled: true, paused: { $ne: true }, lastSeen: { $gt: new Date(now - ONLINE_MS) } })
-            .project({ contests: 1, printers: 1, preferences: 1, client: 1 }).toArray();
-        return active.filter(server => (!server.contests?.length || server.contests.includes(key)) && printsDocuments(server)).length;
+            .project({ contests: 1, printers: 1, preferences: 1, client: 1, jobs: 1 }).toArray();
+        return active.filter(server => (!server.contests?.length || server.contests.includes(key))
+            && (!server.jobs || server.jobs.includes('documents')) && printsDocuments(server)).length;
     };
 }

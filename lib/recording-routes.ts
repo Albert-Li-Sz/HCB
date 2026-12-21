@@ -12,7 +12,7 @@ import {
     teamStorageLimit, type Measured, type SourceName, type StreamName,
 } from './recording';
 import { RecordingStore, serveRecordingMedia, type Clip, type Segment } from './recording-store';
-import { probeRecordingStorage, recordingTests } from './recording-tests';
+import { probeRecordingStorage, recordingTests, testRoute } from './recording-tests';
 
 interface Hooks extends CaptureHelpers {
     cc: import('./cc-camera').CCCamera;
@@ -274,7 +274,10 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             ContestModel.countStatus(tdoc.domainId, { docId: tdoc.docId, attend: { $gt: 0 } }),
             elapsed ? RecordModel.coll.countDocuments(filter) : 0,
             elapsed ? RecordModel.coll.countDocuments({ ...filter, status: 1 }) : 0,
-            store.tests.find({ contestKey, kind: { $ne: 'storage' }, endedAt: { $ne: null } }, { projection: { devices: 1, settings: 1, kind: 1, summary: 1 } }).sort({ endedAt: -1 }).limit(10).toArray(),
+            // Switching back to a recovered node also starts a new measurement period.
+            testRoute(ctx, contestKey).then(({ relayId, since }) => store.tests.find({
+                contestKey, relayId, kind: { $in: ['venue', 'device'] }, startedAt: { $gte: since }, endedAt: { $ne: null },
+            }, { projection: { devices: 1, settings: 1, kind: 1, summary: 1 } }).sort({ startedAt: -1 }).limit(10).toArray()),
         ]);
         const stats = { teams, seconds, submissions, accepted, elapsed, problems: tdoc.pids.length };
         const measured: Measured = {};
@@ -452,16 +455,18 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         async get() {
             if (isDesk(this, this.tdoc)) {
                 const contestKey = hooks.key(this.tdoc);
-                const [targets, recent] = await Promise.all([
+                const [targets, recent, route] = await Promise.all([
                     hooks.devices.find({ contestKey, connection: { $ne: null }, lastSeen: { $gt: new Date(Date.now() - CAPTURE_ONLINE_MS) } })
                         .project({ name: 1, seat: 1 }).sort({ seat: 1, name: 1 }).toArray(),
                     store.tests.find({ contestKey, kind: { $in: ['device', 'venue'] } })
-                        .project({ kind: 1, startedAt: 1, endedAt: 1, durationSeconds: 1, targets: 1, summary: 1 })
+                        .project({ kind: 1, relayId: 1, startedAt: 1, endedAt: 1, durationSeconds: 1, targets: 1, summary: 1 })
                         .sort({ startedAt: -1 }).limit(10).toArray(),
+                    testRoute(ctx, contestKey),
                 ]);
                 this.response.body = {
                     devices: targets.map((d: CaptureDevice) => ({ id: d._id, name: d.name, seat: d.seat })),
                     tests: recent.map((t: Record<string, any>) => ({ id: t._id, kind: t.kind, startedAt: t.startedAt, endedAt: t.endedAt,
+                        currentRoute: t.relayId === route.relayId && t.startedAt >= route.since,
                         count: t.targets.length, durationSeconds: t.durationSeconds, passed: t.summary?.passed,
                         failed: t.summary?.failedDevices?.length, peakMbps: t.summary?.peakMbps })),
                 };
@@ -481,9 +486,17 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         }
         async postStorage() {
             await this.limitRate('xcpcio_recording_storage_probe', 60, 3);
-            const key = hooks.key(this.tdoc), startedAt = Date.now(), storage = await probeRecordingStorage(ctx, key);
-            await store.tests.insertOne({ _id: String(new ObjectId()), contestKey: key, kind: 'storage', startedAt, endedAt: Date.now(), storage, devices: {}, targets: [], series: [] });
-            this.response.body = { storage };
+            const key = hooks.key(this.tdoc), startedAt = Date.now();
+            const { relayId } = await testRoute(ctx, key);
+            const expected = this.input().relayId;
+            if (expected !== undefined && relayId !== expected) throw new RecordingError('中转节点已切换，请刷新后检查', 409);
+            const entry = { _id: String(new ObjectId()), contestKey: key, relayId, kind: 'storage', startedAt, devices: {}, targets: [], series: [] };
+            const storage = await probeRecordingStorage(relayId).catch(async (error) => {
+                await store.tests.insertOne({ ...entry, endedAt: Date.now(), storageError: '本次中转存储读写未通过' });
+                throw error;
+            });
+            await store.tests.insertOne({ ...entry, endedAt: Date.now(), storage });
+            this.response.body = { relayId, storage };
         }
     }
     const base = '/contest/:tid/live/capture';

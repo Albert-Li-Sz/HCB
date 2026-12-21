@@ -17,6 +17,7 @@ export const groups = [
     LayoutDashboard,
     [
       ['home', '赛事总览'],
+      ['workbench', '岗位工作台'],
       ['equipment', '设备状态'],
       ['alerts', '异常告警'],
     ],
@@ -30,6 +31,8 @@ export const groups = [
       ['preflight', '赛前检查'],
       ['control', '现场控制'],
       ['configuration', '比赛配置'],
+      ['staff', '岗位授权'],
+      ['copy', '复制比赛'],
     ],
   ],
   [
@@ -38,9 +41,11 @@ export const groups = [
     Trophy,
     [
       ['ranking', '实时榜单'],
+      ['divisions', '分榜与奖项'],
       ['resolver', '滚榜控制'],
       ['ceremony', '颁奖控制'],
       ['exports', '成绩导出'],
+      ['archive', '一键归档'],
     ],
   ],
   [
@@ -86,6 +91,7 @@ export const groups = [
       ['receipts', '气球小票'],
       ['balloons', '气球配送'],
       ['presence', '机位监控'],
+      ['floor', '机房图'],
       ['seats', '机位分配'],
     ],
   ],
@@ -97,6 +103,7 @@ export const groups = [
       ['monitor', '评测监控'],
       ['desk', '答疑与公告'],
       ['jury', '异常处理'],
+      ['qualification', '参赛资格'],
     ],
   ],
   [
@@ -108,6 +115,7 @@ export const groups = [
       ['relay', 'Relay 状态'],
       ['storage', '存储管理'],
       ['diagnosis', '服务诊断'],
+      ['audit', '操作审计'],
     ],
   ],
   [
@@ -142,6 +150,7 @@ export const needs: Partial<Record<Page, string>> = {
   resolver: 'resolver',
   ceremony: 'resolver',
   exports: 'results',
+  archive: 'results',
   screens: 'screens',
   displays: 'screens',
   switcher: 'screens',
@@ -199,12 +208,13 @@ const entitlement: Partial<Record<Page, string[]>> = {
   home: ['overview'],
   equipment: ['overview'],
   alerts: ['overview'],
-  preflight: ['control'],
+  preflight: ['control', 'overview'],
   control: ['control'],
   ranking: ['board', 'exports'],
   resolver: ['resolver'],
   ceremony: ['ceremony'],
   exports: ['exports'],
+  archive: ['exports'],
   screens: ['screens'],
   displays: ['screens'],
   switcher: ['screens'],
@@ -221,6 +231,7 @@ const entitlement: Partial<Record<Page, string[]>> = {
   receipts: ['receipts'],
   balloons: ['balloons'],
   presence: ['presence'],
+  floor: ['presence'],
   seats: ['presence'],
   monitor: ['monitor'],
   desk: ['desk'],
@@ -231,10 +242,29 @@ const entitlement: Partial<Record<Page, string[]>> = {
 }
 export const configurationPage = (p: Page) => ['configuration', 'recording', 'publication'].includes(p)
 export function permittedPage(p: Page, jobs?: string[], manager = false) {
-  if (configurationPage(p)) return manager
+  if (configurationPage(p) || ['staff', 'copy', 'divisions', 'seats', 'audit', 'qualification'].includes(p)) return manager
+  if (manager && ['preflight', 'floor', 'archive'].includes(p)) return true
   const allowed = entitlement[p]
   return !jobs || !allowed || allowed.some((k) => jobs.includes(k))
 }
 export function landing(jobs?: string[]): Page {
   return destinations.find((item) => entitlement[item.id] && permittedPage(item.id, jobs))?.id || 'events'
+}
+
+// A focused view is only a navigation filter. Print intake and active outputs
+// still depend on the actual contest grants, never on the selected view.
+export const stations: {id: string; name: string; pages: Page[]}[] = [
+  { id: 'admin', name: '赛事管理', pages: ['preflight', 'configuration', 'staff', 'copy', 'seats', 'floor', 'divisions', 'publication', 'recording', 'qualification', 'audit', 'archive'] },
+  { id: 'control', name: '现场指挥', pages: ['home', 'equipment', 'alerts', 'preflight', 'control', 'diagnosis'] },
+  { id: 'rank', name: '榜单与颁奖', pages: ['ranking', 'resolver', 'ceremony', 'exports', 'archive'] },
+  { id: 'show', name: '大屏与导播', pages: ['screens', 'displays', 'switcher', 'broadcast', 'director', 'obs', 'reactions'] },
+  { id: 'watch', name: '监考与回放', pages: ['watch', 'patrol', 'replay', 'relay', 'storage'] },
+  { id: 'print', name: '打印与气球', pages: ['devices', 'documents', 'receipts', 'jobs', 'balloons'] },
+  { id: 'venue', name: '机房值守', pages: ['floor', 'presence', 'seats'] },
+  { id: 'jury', name: '裁判与答疑', pages: ['monitor', 'desk', 'jury', 'qualification'] },
+]
+export const pageNames = Object.fromEntries(destinations.map((t) => [t.id, t.name.split(' / ').pop()!])) as Record<Page, string>
+export function inStation(page: Page, id: string) {
+  return !id || ['workbench', 'services', 'events'].includes(page) || groupFor(page).key === 'settings' ||
+    !!stations.find((item) => item.id === id)?.pages.includes(page)
 }

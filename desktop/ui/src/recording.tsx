@@ -1,5 +1,5 @@
 import { cleanup, computed, signal, View } from 'nsh'
-import { Btn, H2, Panel, row } from './kit'
+import { Btn, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Pick, size, Stats, type Props } from './parts'
 import {
   Actions,
@@ -347,6 +347,15 @@ function Trial(p: { f: Draft }) {
   })
   void load()
   const single = () => mode() === 'device'
+  const disk = signal<RecordData | null>(null)
+  const speed = (v: number) => (Number.isFinite(v) ? v.toFixed(1) + ' MB/s' : '—')
+  const checkDisk = async () => {
+    disk.set(null)
+    await d.perform(async () => {
+      const result = await d.post(path, payload('storage', { relayId: d.data().relay?.selected }))
+      if (!stopped) disk.set(result)
+    }, '存储读写检查完成', false)
+  }
   const reason = () => {
     if (f.base()) return '请先保存采集与录像设置，试录将使用已保存的参数。'
     if (!f.get('enabled') || f.get('monitorOnly')) return '请先开启采集并关闭「仅用于监考」。'
@@ -363,6 +372,7 @@ function Trial(p: { f: Draft }) {
       if (reason() || !ids.length) return
       const seconds = single() ? 30 : 60 * numberField(duration(), '测试分钟数', 3, 15, true)
       const body = payload('start', {
+        relayId: d.data().relay?.selected,
         kind: single() ? 'device' : 'venue',
         deviceIds: ids,
         durationSeconds: seconds,
@@ -385,6 +395,17 @@ function Trial(p: { f: Draft }) {
   }
   return (
     <View style={{ gap: 12 }}>
+      <Panel>
+        <Line title="中转存储" hint={d.data().relay?.online
+            ? '在当前节点写入并读回 50 MiB 临时数据，随后自动清理。无需连接摄像头。'
+            : '请先连接在线的 HCB Relay。'}>
+          <Btn id="probe-storage" label="检查读写" disabled={d.busy() || !d.data().relay?.online} press={() => void checkDisk()} />
+        </Line>
+        <If when={!!disk()?.storage && disk()?.relayId === d.data().relay?.selected}>
+          <Small>{'写入 ' + speed(disk()?.storage?.writeMBps) + '　·　读回 ' + speed(disk()?.storage?.readMBps) +
+            '　·　' + clock(disk()?.storage?.at)}</Small>
+        </If>
+      </Panel>
       <Panel>
         <Line title="试录设备" hint={busy() ? '正在读取…' : devices().length + ' 台在线'}>
           <Btn label="刷新设备与结果" disabled={busy()} press={() => void load()} />
@@ -454,7 +475,8 @@ function Trial(p: { f: Draft }) {
           <Each of={rows(data().tests)} key={(x) => x.id}>
             {(x) => (
               <Line
-                title={(x().kind === 'device' ? '单机' : '全场') + ' · ' + clock(x().startedAt)}
+                title={(x().kind === 'device' ? '单机' : '全场') + ' · ' + clock(x().startedAt) +
+                  (x().currentRoute === false ? ' · 历史线路' : '')}
                 hint={x().count + ' 台 · ' + x().durationSeconds + ' 秒 · 峰值 ' + rate(x().peakMbps)}
                 warn={!!x().endedAt && !x().passed}
               >
@@ -477,34 +499,84 @@ function Trial(p: { f: Draft }) {
 function Relay(p: { f: Draft }) {
   const d = p.f.d,
     relay = () => d.data().relay
+  const plan = () => relay().plan || {}
+  const locked = () => d.busy() || relay().ended || !!p.f.base()
+  function change(standby: string, automatic: boolean) {
+    const data = { primary: plan().primary, standby, automatic }
+    const request = payload('relay', {
+      previous: relay().selected, id: relay().selected, revision: plan().revision, plan: data,
+    })
+    const save = () => void d.act(endpoint, request, '已更新本场主备中转')
+    if (automatic && (!plan().automatic || standby !== plan().standby))
+      d.question('启用自动接管', '仅本场生效。主节点连续三次检查失败且备用在线时，采集与监看会重新连接。恢复后需手动切回。', save)
+    else save()
+  }
   function switchTo(node: RecordData) {
-    const request = payload('relay', { previous: relay().selected, id: node.id })
+    const replace = !!plan().standby && ![plan().primary, plan().standby].includes(node.id)
+    const fallback = rows(relay().nodes).some(x => x.id === relay().selected) ? relay().selected : ''
+    const request = payload('relay', {
+      previous: relay().selected, id: node.id, revision: plan().revision,
+      ...(replace ? {plan:{primary:node.id, standby:fallback, automatic:false}} : {}),
+    })
     d.question(
-      '切换到「' + node.name + '」',
+      (replace ? '更换主节点为「' : '切换到「') + node.name + '」',
+      (replace ? (fallback ? '当前节点改为备用，接管方式恢复为手动。' : '当前节点不可用，切换后需要重新设置备用节点。') : '') +
       '本场现有设备将重新连接，期间画面可能短暂中断。节点不可用时保留原线路。',
       () => void d.act(endpoint, request, '已切换本场中转节点'),
     )
   }
   return (
     <View style={{ gap: 12 }}>
+      <If when={!!plan().warning}><Note warn text={plan().warning} /></If>
       <Panel>
         <Line title="本场视频中转" hint="每场使用一台 Relay。使用中转后不会自动回退直连。" />
         <Each of={rows(relay().nodes)} key={(x) => x.id}>
           {(x) => (
             <Line
               title={x().name}
-              hint={relay().selected === x().id ? (relay().online ? '当前 · 在线' : '当前 · 离线') : ''}
+              hint={[
+                plan().primary === x().id && (plan().primaryOnline ? '主节点在线' : '主节点离线'),
+                plan().standby === x().id && (plan().standbyOnline ? '备用在线' : '备用离线'),
+                relay().selected === x().id && '正在使用',
+              ].filter(Boolean).join(' · ')}
             >
+              <If when={plan().primary && plan().primary !== x().id && !plan().onStandby}>
+                <Btn id={'standby-' + x().id} disabled={locked()}
+                  label={plan().standby === x().id ? '取消备用' : '设为备用'}
+                  press={() => change(plan().standby === x().id ? '' : x().id, false)} />
+              </If>
               <Btn
                 id={'relay-' + x().id}
-                label={relay().selected === x().id ? '使用中' : '切换'}
-                disabled={d.busy() || relay().selected === x().id || relay().ended || !!p.f.base()}
+                label={relay().selected === x().id ? '使用中' : plan().standby === x().id ? '接管' : plan().primary === x().id ? '切回主节点' : plan().standby ? '更换主节点' : '切换'}
+                disabled={locked() || relay().selected === x().id}
                 press={() => switchTo(x())}
               />
             </Line>
           )}
         </Each>
       </Panel>
+      <If when={!!plan().standby}>
+        <Panel>
+          <Line title={plan().automatic ? '自动接管已开启' : '由管理员手动接管'}
+            hint="赛中每 10 秒检查一次。只会从主节点切换到备用节点。已录录像留在原节点。">
+            <Btn id="relay-auto" label={plan().automatic ? '改为手动' : '开启自动接管'}
+              disabled={locked()} press={() => change(plan().standby, !plan().automatic)} />
+          </Line>
+          <If when={!!plan().onStandby}>
+            <Line title="正在使用备用节点" hint="升为主节点后保留当前连接，移除原来的主节点并回到手动接管。">
+              <Btn id="relay-promote" label="升为主节点" disabled={locked()} press={() =>
+                d.question('将当前节点升为主节点', '原主节点将移出本场配置，可稍后重新设置备用节点。', () =>
+                  void d.act(endpoint, payload('relay', {
+                    previous:relay().selected, id:relay().selected, revision:plan().revision,
+                    plan:{primary:relay().selected,standby:'',automatic:false},
+                  }), '已将当前节点设为主节点'))} />
+            </Line>
+          </If>
+          <If when={!!plan().switchedAt}>
+            <Line title={plan().lastAutomatic ? '最近一次自动接管' : '最近一次人工切换'} hint={clock(plan().switchedAt)} />
+          </If>
+        </Panel>
+      </If>
       <If when={relay().ended}>
         <Note text="比赛已结束，中转节点已锁定。" />
       </If>
@@ -523,7 +595,7 @@ export function Recording(p: Props) {
   const s = p.s,
     d = s.d,
     v = d.data,
-    tab = signal('capture')
+    tab = signal(s.startTab() || 'capture')
   const f = draft(
     d,
     () => v().settings || {},

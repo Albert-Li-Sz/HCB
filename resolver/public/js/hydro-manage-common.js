@@ -72,10 +72,14 @@ async function parse(response) {
 
 /** Hydro routes `operation` to the handler's post<Operation> method. */
 export async function post(operation, payload, path = runtime.base) {
+    return postJson(path, { operation, payload: JSON.stringify(payload) });
+}
+
+export async function postJson(path, body) {
     const response = await fetch(path, {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ operation, payload: JSON.stringify(payload) }),
+        body: JSON.stringify(body),
     });
     return parse(response);
 }

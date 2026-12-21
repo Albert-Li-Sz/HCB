@@ -19,9 +19,11 @@ const boards = [
 ]
 const control = {
   contest,
+  canGrant:true,
   versions: {},
   capture: { archive: true },
   participation: { mode: 'web', revision: 0 },
+  schedule: {...contest,pids:[],lockAt:null,staged:true,restricted:true,locked:'',version:'future-1'},
   board: { tieBreak: 'hydro', ccpcBoard: { enabled: false, revealBasis: 'count', reveal: 50, revealPercent: 20 },
     honors: { enabled: false, highest: 25, high: 50, standard: 100 }, unfreezePolicy: 'scheduled',
     medalBasis: 'count', medalRanking: 'team', medals: { gold: 1, silver: 2, bronze: 3 },
@@ -72,6 +74,32 @@ const routes: RecordData = {
       { ...contest, id: 'b'.repeat(24), title: '监考岗位演练', manager: false, jobs: ['watch'] },
     ],
   },
+  'workstations/staff':{ revision:3, jobs:{desk:'答疑公告',watch:'实时监考',replay:'录像回放',documents:'文档打印'},
+    staff:[{name:'工作人员',uid:84,jobs:['desk']}] },
+  'workstations/map': {revision:3,positions:[
+    {room:'东楼',zone:'一区',seat:'B01',row:1,column:1},
+    {room:'实验楼',zone:'西区',seat:'A01',row:1,column:1,uid:83,
+      assignment:{uid:83,room:'实验楼',zone:'西区',seat:'A01',ip:'192.0.2.5',host:'PC-01'}},
+    ...Array.from({length:47},(_,i) => ({room:'实验楼',zone:'西区',seat:'A'+String(i+2).padStart(2,'0'),
+      row:1+Math.floor((i+1)/8),column:1+(i+1)%8,uid:100+i})),
+    {room:'实验楼',zone:'西区',seat:'A49',row:7,column:1},
+  ]},
+  'presence/data':{zones:[{teams:[{seatUid:83,uid:9,name:'云帆',state:'online',agentOnline:true,ip:'192.0.2.5'},
+    ...Array.from({length:47},(_,i) => ({uid:100+i,name:'选手'+i,state:i%3 ? 'online' : 'offline'}))]}]},
+  qualification: { revision: 0, decisions: {}, teams: [
+    { id: '83', name: '云帆', username: 'alpha', organization: '东城中学' },
+    { id: '84', name: '蓝鲸', username: 'azure', organization: '海城中学' },
+  ] },
+  'control/divisions':{ version:'b:1',manualBoards:[{id:'new',name:'新生组',teamIds:['83']}],
+    boardAwards:{'manual-new':{...control.board,firstSolve:false,medals:{gold:0,silver:0,bronze:0},podiumEnabled:false}},
+    specialAwards:[{id:'champ',name:'新人奖',board:'manual-new',kind:'manual',teamIds:['83']}],
+    teams:[{id:'83',name:'云帆',organization:'东城中学',group:['official']},{id:'84',name:'蓝鲸',organization:'海城中学',group:['unofficial']}]},
+  'control/copy':{canCreate:true,next:'more',source:{...contest,problems:2},targets:[{id:'target1',title:'空比赛',problems:0,beginAt:contest.beginAt},
+    {id:'target2',title:'保留题单',problems:5,beginAt:contest.beginAt}]},
+  'control/audit':{ entries:[{id:'1',uid:82,at:contest.beginAt,device:'Desktop 2cdf',scope:'seats',action:'分配机位',status:200,outcome:'ok'}],
+    scopes:{seats:'机房与机位',video:'录像与中转'},next:'' },
+  'results/bundle':{rights:{code:true,dq:true,recordings:false},labels:{code:'比赛源代码',dq:'取消资格的原因与处理人',recordings:'录像索引和完整性报告'},
+    options:[{id:'current',name:'当前成绩'}]},
   'workstations/seats': {
     policy: 'manual',
     revision: 3,
@@ -154,6 +182,14 @@ const routes: RecordData = {
   'reactions/manage/data': { videos: [], paging: { pages: 1 } },
   'control/data': control,
   'control/checks': {
+    report:{checkedAt:contest.beginAt,counts:{blocked:2,attention:2,unknown:0,ok:1,off:1},items:[
+      {title:'题目可用性',detail:'请先添加比赛题目',state:'blocked',page:'configuration',section:'schedule'},
+      {title:'主备状态',detail:'备用节点离线',state:'attention',page:'recording',section:'relay'},
+      {title:'参赛入口',detail:'Web 与 Agent',state:'ok',page:'configuration'},
+      {title:'参赛名单',detail:'未就绪',state:'attention',page:'presence'},
+      {title:'岗位分配',detail:'请添加工作人员',state:'blocked',page:'staff'},
+      {title:'视频采集',detail:'本场未启用',state:'off',page:'recording'},
+    ]},
     roster: { count: 128, missing: 0 },
     judges: { online: 4, total: 4 },
     printers: 2,
@@ -244,7 +280,9 @@ const routes: RecordData = {
       clipScreen: { low: [720, 5, 500], standard: [720, 10, 1000], high: [1080, 15, 2500] },
       clipWebcam: { low: [360, 15, 300], standard: [480, 15, 500], high: [720, 30, 1200] },
     },
-    relay: { online: true, enabled: true, selected: 'east', nodes: [{ id: 'east', name: '东楼中转' }, { id: 'west', name: '西楼中转' }] },
+    relay: { online: true, enabled: true, selected: 'east',
+      plan: { revision: 1, primary: 'east', standby: '', automatic: false, primaryOnline: true, standbyOnline: true },
+      nodes: [{ id: 'east', name: '东楼中转' }, { id: 'west', name: '西楼中转' }] },
   },
   'live/capture/tests': { devices: [{ id: 'camera1', name: '东楼 201', seat: 'A-07' }], tests: [] },
   'reactions/manage/data?view=settings': {
@@ -311,23 +349,78 @@ function TestApp() {
     undefined,
     async (action, arg) => {
       const p = JSON.parse(arg)
-      const key = (p.path || '').replace('/contest/' + contest.id + '/', '').split('?')[0]
+      const copiedId = 'c'.repeat(24)
+      if (p.path === '/hcb-desktop/contests?tid=' + copiedId)
+        return JSON.stringify({ data: { contests: [{ ...contest, id: copiedId, title: '复赛' }] } })
+      const key = (p.path || '').replace('/contest/' + contest.id + '/', '').replace('/contest/' + copiedId + '/', '').split('?')[0]
+      if (key === 'control/copy' && p.path.endsWith('?after=more')) return JSON.stringify({data:{
+        targets:[{id:'target3',title:'另一场测试赛',problems:0,beginAt:contest.beginAt}], next:''}})
       if (action === 'desk.renderState')
         return JSON.stringify({ data: { status: 'idle', active: true, encoder: 'apple', queue: 0 } })
       if (key.startsWith('/contest/' + 'b'.repeat(24))) {
         const route = key.split('/').slice(3).join('/')
-        return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'] } })
+        return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'],manager:false,canGrant:false } })
       }
       if (p.path?.endsWith('?view=settings') && routes[key + '?view=settings'])
         return JSON.stringify({ data: routes[key + '?view=settings'] })
+      if (action === 'desk.export') {
+        if (!p.path?.includes('results/export/bundle?board=all&source=preview-id')) return JSON.stringify({error:'归档来源错误'})
+        return JSON.stringify({data:{path:'Downloads/HCB/备份.zip'}})
+      }
+      if (key === 'results/bundle' && p.body) {
+        if (typeof p.body.choice.code !== 'boolean' || typeof p.body.choice.dq !== 'boolean' || p.body.choice.recordings !== false) return JSON.stringify({error:'未应用选择'})
+        return JSON.stringify({data:{id:'preview-id',expires:Date.now()+600000,at:contest.beginAt,teams:128,boards:2,final:true,
+          included:[p.body.choice.code && '全部提交源代码',p.body.choice.dq && '处罚原因'].filter(Boolean),
+          omitted:[!p.body.choice.code && '全部提交源代码', !p.body.choice.dq && '处罚原因','录像索引'].filter(Boolean)}})
+      }
+      if (key === 'qualification' && p.body) {
+        const { revision, uid, action, reason } = p.body
+        const data = routes.qualification
+        if (revision !== data.revision || uid !== 83) return JSON.stringify({ error: '选手已变更' })
+        if (action === 'disqualify' && reason) data.decisions[uid] = { reason, by: 82, at: contest.beginAt }
+        else if (action === 'restore' && data.decisions[uid]) delete data.decisions[uid]
+        else return JSON.stringify({ error: '操作无效' })
+        return JSON.stringify({ data: { revision: ++data.revision, dq: !!data.decisions[uid] } })
+      }
+      if (key === 'control/copy' && p.body) {
+        const b = p.body
+        if (b.action === 'preview') return JSON.stringify({data:{version:'digest',preview:{...contest,title:'复赛',existing:b.mode==='existing',
+          problems:b.problems?2:0,reused:b.problems,seats:49,rooms:2,boards:1,awards:1,omitted:0,visible:b.visible}}})
+        if (b.version !== 'digest' || b.visible || b.problems || b.mode!=='create') return JSON.stringify({error:'复制选项错误'})
+        return JSON.stringify({data:{id:copiedId,title:'复赛'}})
+      }
+      if (key === 'workstations/staff' && p.body && (p.body.uid!==84 || p.body.revision!==3 || p.body.jobs.includes('documents')))
+        return JSON.stringify({error:'错误的授权'})
+      if (key === 'workstations/map' && p.body && (p.body.mode!=='move' || p.body.revision!==3 || p.body.seat!=='B01'))
+        return JSON.stringify({error:'错误的机位变更'})
+      if (key === 'control' && p.body?.operation==='schedule') {
+        const body = JSON.parse(p.body.payload)
+        if (body.version !== control.schedule.version || body.pids.join(',') !== '3,2,1' || !body.open ||
+            body.beginAt !== contest.beginAt || body.endAt !== contest.endAt)
+          return JSON.stringify({error:'错误的赛程变更'})
+        Object.assign(control.schedule,{pids:body.pids,staged:false,restricted:false,version:'future-2'})
+        return JSON.stringify({data:{ok:true}})
+      }
+      if (key === 'control' && p.body?.operation==='divisions') {
+        const b=JSON.parse(p.body.payload)
+        if (b.version !== 'b:1' || (b.action==='create' && b.teamIds.join(',')!=='83') || (b.action==='awards' && !b.rules.firstSolve))
+          return JSON.stringify({error:'错误的分榜规则'})
+        return JSON.stringify({data:{ok:true}})
+      }
       if (key === 'live/capture' && p.body) {
         const input = JSON.parse(p.body.payload)
         const config = routes['live/capture/data?view=settings']
         if (p.body.operation === 'settings' && input.versions?.recording === config.versions.recording) {
           config.settings = { ...config.settings, ...input.settings }
           config.versions = { recording: 'after-save' }
-        } else if (p.body.operation === 'relay' && input.previous === config.relay.selected) config.relay.selected = input.id
-        else return JSON.stringify({ error: '错误的采集请求' })
+        } else if (p.body.operation === 'relay' && input.previous === config.relay.selected && input.revision === config.relay.plan.revision) {
+          const relay = config.relay
+          const next = input.plan || relay.plan
+          if (![next.primary, next.standby].includes(input.id) || next.primary === next.standby || (!next.standby && next.automatic))
+            return JSON.stringify({ error: '无效的主备计划' })
+          relay.selected = input.id
+          relay.plan = { ...relay.plan, ...next, revision: input.revision + 1, onStandby: input.id === next.standby }
+        } else return JSON.stringify({ error: '错误的采集请求' })
         return JSON.stringify({ data: { ok: true } })
       }
       if (key === 'live/capture/recordings' && p.body?.operation === 'estimate')
@@ -335,6 +428,8 @@ function TestApp() {
           estimate: { storageBytes: 107374182400, averageMbps: 47, peakMbps: 141, utilization: 0.141 } } })
       if (key === 'live/capture/tests' && p.body) {
         const input = JSON.parse(p.body.payload)
+        if (p.body.operation === 'storage') return JSON.stringify({data:{relayId:input.relayId,
+          storage:{writeMBps:143.2,readMBps:246.3,bytes:52428800,at:Date.now()}}})
         if (input.deviceIds?.join(',') !== 'camera1' || input.kind !== 'device')
           return JSON.stringify({ error: '试录目标不正确' })
         routes[key].tests = [{ id: 'trial', kind: 'device', startedAt: Date.now(), durationSeconds: 30, count: 1 }]
@@ -375,6 +470,8 @@ function TestApp() {
           return JSON.stringify({ error: 'Incorrect layout' })
       }
       if (key === 'workstations/seats' && p.body) {
+        if (p.body.action === 'preview_seats') return JSON.stringify({data:{preview:true,total:1,added:1,removed:1,affected:2}})
+        if (p.body.action === 'venue' && p.body.seats === '84,东楼,B,B01' && p.body.revision === 3) return JSON.stringify({data:{ok:true}})
         if (
           p.body.action !== 'assign' ||
           p.body.login !== 'ip' ||

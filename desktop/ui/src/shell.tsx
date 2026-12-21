@@ -22,7 +22,7 @@ function slotKey(s: Store, id: Area) {
 function Rail(props: { s: Store }) {
   const s = props.s
   const sections = computed(() =>
-    nav.map((g) => ({ ...g, tabs: g.tabs.filter((t) => s.d.allowed(t.id)) })).filter((g) => g.tabs.length),
+    nav.map((g) => ({ ...g, tabs: g.tabs.filter((t) => s.d.visible(t.id)) })).filter((g) => g.tabs.length),
   )
   const group = computed(() => groupFor(s.area()))
   return (
@@ -85,9 +85,9 @@ const filters: [Filter, string][] = [
 ]
 function Tabs(props: { s: Store }) {
   const s = props.s
-  const tabs = computed(() => groupFor(s.area()).tabs.filter((t) => s.d.allowed(t.id)))
+  const tabs = computed(() => groupFor(s.area()).tabs.filter((t) => s.d.visible(t.id)))
   return (
-    <View class="border-b border-border" style={{ ...row, paddingHorizontal: 16, height: 48, gap: 6 }}>
+    <View class="border-b border-border" style={{ ...row, paddingHorizontal: 14, paddingVertical: 7, minHeight: 48, flexWrap: 'wrap', gap: 5 }}>
       <Each of={tabs()} key={(t) => t.id}>
         {(t) => (
           <View
@@ -101,7 +101,7 @@ function Tabs(props: { s: Store }) {
               ...ease,
               height: 32,
               borderRadius: 7,
-              paddingHorizontal: 10,
+              paddingHorizontal: tabs().length >= 7 ? 6 : 10,
               justifyContent: 'center',
               backgroundColor: s.area() === t().id ? tint() : undefined,
             }}
@@ -117,9 +117,14 @@ function Tabs(props: { s: Store }) {
         )}
       </Each>
       <View style={fill} />
-      <If when={groupFor(s.area()).key === 'onsite' && s.d.allowed('jobs')}>
+      <If when={!!s.d.station()}>
+        <Btn ghost id="station-view" label={(s.d.stationsForUser().find(t => t.id === s.d.station())?.name || '岗位') + ' · 切换'}
+          press={() => s.go('workbench')} />
+      </If>
+      <If when={groupFor(s.area()).key === 'onsite' && s.d.visible('jobs')}>
         <Btn id="nav-jobs" label="全部任务" ghost press={() => s.go('jobs')} />
       </If>
+      <View style={{ ...row, gap: 4 }}>
       <If when={s.d.busy() || s.d.loading()}>
         <Small>{s.d.busy() ? '正在处理' : '同步中'}</Small>
       </If>
@@ -135,6 +140,7 @@ function Tabs(props: { s: Store }) {
           void s.send(s.offline() ? 'restart' : 'refresh')
         }}
       />
+      </View>
     </View>
   )
 }
@@ -183,7 +189,9 @@ function PrintTabs(props: { s: Store }) {
 export function Shell(props: { s: Store }) {
   const s = props.s
   function go(next: Area) {
-    if (!s.modal() && !s.d.decision()) s.go(next)
+    if (s.modal() || s.d.decision()) return
+    if (!s.d.visible(next) && s.d.station()) { s.go('workbench'); return }
+    s.go(next)
   }
   const command = () => {
     if (!s.d.decision() && (!s.modal() || s.modal() === 'commands')) s.open(s.modal() ? '' : 'commands')
@@ -264,7 +272,7 @@ export function Shell(props: { s: Store }) {
               label={s.d.user() ? '切换比赛' : '连接 Hydro'}
               press={() => s.go(s.d.user() ? 'events' : 'services')}
             />
-            <If when={s.d.allowed('devices')}>
+            <If when={s.d.visible('devices')}>
               <PrintStatus s={s} />
               <Tool id="help" icon={CircleHelp} label="配对帮助" press={() => s.open('guide')} />
             </If>
@@ -298,7 +306,7 @@ export function Shell(props: { s: Store }) {
             </View>
           </If>
           <If when={s.ready()}>
-            <If when={printPage(s.area()) && s.d.allowed('jobs') && s.view().connected}>
+            <If when={printPage(s.area()) && s.d.visible('jobs') && s.view().connected}>
               <IntakeBar s={s} />
             </If>
             <If when={printPage(s.area()) && s.area() !== 'devices' && !s.view().connected && !s.d.owner()}>

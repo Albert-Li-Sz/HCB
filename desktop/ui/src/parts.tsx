@@ -1,7 +1,7 @@
 import { computed, effect, Scroll, signal, Text, View, type JSX, type ScrollRef } from 'nsh'
 import { Icon } from 'nsh-icon'
 import { Input, TextView } from 'nsh/base'
-import { body, Btn, cut, fill, H2, Panel, row, Small, tint } from './kit'
+import { body, Btn, cut, dark, fill, H2, Panel, row, Small, tint } from './kit'
 import type { Store } from './model'
 import type { RecordData } from './workspace'
 export type Props = { s: Store }
@@ -39,7 +39,7 @@ export function Head(p: { title: string; hint?: string; children?: JSX.Element }
 }
 export function Note(p: { text: string; warn?: boolean }) {
   return (
-    <View style={{ backgroundColor: tint(), paddingHorizontal: 14, paddingVertical: 12, borderRadius: 8 }}>
+    <View style={{ backgroundColor: p.warn ? (dark() ? '#452522' : '#FFF1EF') : tint(), paddingHorizontal: 14, paddingVertical: 12, borderRadius: 8 }}>
       <Text class={p.warn ? 'text-destructive' : 'text-primary'} style={{ fontSize: 13, lineHeight: 19 }}>
         {p.text}
       </Text>
@@ -208,6 +208,7 @@ export function Table(p: {
   items: RecordData[]
   empty: string
   hint?: string
+  hideSearch?: boolean
   children: (item: () => RecordData, index: () => number) => JSX.Element
 }) {
   const q = signal(''),
@@ -224,7 +225,7 @@ export function Table(p: {
   const visible = computed(() => filtered().slice((n() - 1) * 20, n() * 20))
   return (
     <View style={{ gap: 9 }}>
-      <If when={p.items.length > 0 || q()}>
+      <If when={!p.hideSearch && (p.items.length > 0 || q())}>
         <View style={row}>
           <Field
             id="filter"

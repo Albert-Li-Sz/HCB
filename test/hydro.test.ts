@@ -182,6 +182,7 @@ describe('Hydro 数据与权限', () => {
         await handler.post('system', 1, 'disqualify', 0, 'private note');
         await handler.get();
         expect(handler.response.body.decisions['1'].reason).toBe('private note');
+        expect(handler.response.body).not.toHaveProperty('teams');
         const board = app.publicBoard();
         await board.prepare('system', id);
         await board.get('system', true);
@@ -1918,7 +1919,9 @@ describe('contest workbench changes', () => {
         }
         await read.get();
         const { versions: _versions, links, canVerdict } = read.response.body;
-        expect(links).toMatchObject({ printers: null, judges: null, seats: null });
+        // A contest owner can arrange its seats but cannot change domain-scoped jobs or system devices.
+        expect(links).toMatchObject({ printers: null, judges: null, seats: '/d/system/contest/' + state.contest.docId + '/workstations' });
+        expect(read.response.body).toMatchObject({manager:true,canGrant:false});
         expect(canVerdict).toBe(false);
         await panel.postBoard('system', JSON.stringify({ _versions, _reason: '赛前复核', unfreezePolicy: 'reviewed' }));
         await expect(panel.postBoard('system', JSON.stringify({ _versions, unfreezePolicy: 'judged' }))).rejects.toThrow('自动解封条件');

@@ -12,10 +12,12 @@ import {
   Tabs,
   type Draft,
 } from './settings-form'
+import { localTime, parseSchedule } from './management'
 import { payload, rows, type RecordData } from './workspace'
 
 const categories = {
   features: '比赛类型与功能',
+  schedule: '赛程与题单',
   participation: '参赛方式',
   board: '赛制与榜单',
   awards: '奖项',
@@ -367,7 +369,35 @@ function Trophies(p: { f: Draft }) {
     </View>
   )
 }
-function Awards(p: { f: Draft }) {
+export function validateAwards(patch: RecordData, v: RecordData) {
+  if (patch.honors) {
+    const { highest, high, standard } = v.honors
+    patch.honors = {
+      enabled: v.honors.enabled,
+      highest: numberField(highest, 'Highest Honors', 1, 100000, true),
+      high: numberField(high, 'High Honors', 1, 100000, true),
+      standard: numberField(standard, 'Honors', 1, 100000, true),
+    }
+    if (patch.honors.highest > patch.honors.high || patch.honors.high > patch.honors.standard)
+      throw Error('请按从小到大的顺序填写荣誉名次。')
+  }
+  if (patch.medals)
+    patch.medals = Object.fromEntries(
+      Object.keys(medals).map((k) => [k, numberField(v.medals[k], medals[k], 0, 100000, true)]),
+    )
+  if (patch.podiumNames || patch.podiumCounts) {
+    patch.podiumNames = v.podiumNames.map((name: string, i: number) => {
+      if (!name.trim() || name.trim().length > 40)
+        throw Error('第 ' + (i + 1) + ' 档奖杯名称应为 1 到 40 个字')
+      return name.trim()
+    })
+    patch.podiumCounts = v.podiumCounts.map((count: number | string, i: number) =>
+      numberField(count, '第 ' + (i + 1) + ' 档名额', 0, 100000, true),
+    )
+  }
+}
+
+export function Awards(p: { f: Draft; division?: string }) {
   const f = p.f
   const ratio = () => f.get('medalBasis') === 'ratio'
   const unit = (k: string) =>
@@ -382,7 +412,7 @@ function Awards(p: { f: Draft }) {
         : '队'
   return (
     <View style={{ gap: 12 }}>
-      <Note text="这里修改主榜奖项。手动分榜保留各自的奖项规则。" />
+      <Note text={p.division ? "仅设置「" + p.division + "」的奖项，不继承主榜名额。" : "这里修改主榜奖项。手动分榜保留各自的奖项规则。"} />
       <Panel>
         <Choice f={f} path="medalRanking" title="奖牌排名" options={basis} />
         <Choice
@@ -425,6 +455,9 @@ function Awards(p: { f: Draft }) {
             </Line>
           )}
         </Each>
+        <Each of={Object.keys(medals)}>
+          {k => <Entry f={f} title={medals[k()] + '名称'} path={k() + 'Citation'} width={210} />}
+        </Each>
         <Flag f={f} path="medalSameScore" title="并列同奖" />
         <Flag f={f} path="unofficialMedals" title="打星队伍参与奖牌" />
       </Panel>
@@ -460,15 +493,63 @@ function Awards(p: { f: Draft }) {
   )
 }
 
+function Schedule(p: { f: Draft }) {
+  const f = p.f
+  const value = () => f.d.data().schedule
+  const locked = () => !value() || !!value()?.locked
+  const scope = () => value()?.staged ? '副本尚未开放' : value()?.restricted ? '沿用 Hydro 用户组限制' : '没有用户组限制'
+  return (
+    <View style={{ gap: 12 }}>
+      <If when={!value()}>
+        <Note warn text="请先升级 Hydro 插件，再读取赛程与题单。" />
+      </If>
+      <If when={!!value() && locked()}>
+        <Note text={value()?.locked} />
+        <Panel>
+          <Line title={f.get('title')} hint={scope()} />
+          <Line title="本机时间" hint={f.get('beginAt') + ' 至 ' + f.get('endAt')} />
+          <If when={!!f.get('lockAt')}><Line title="封榜" hint={f.get('lockAt')} /></If>
+          <Line title="题目数字编号" hint={f.get('pids') || '尚未添加题目'} />
+        </Panel>
+      </If>
+      <If when={!locked()}>
+        <Note text="按本机时区填写日期和时间，例如 2027-04-18 09:30。报名和开赛前可在此修改。" />
+        <Panel>
+          <Entry f={f} path="title" title="比赛标题" width={330} />
+          <Entry f={f} path="beginAt" title="开始时间" width={196} />
+          <Entry f={f} path="endAt" title="结束时间" width={196} />
+          <If when={!value()?.duration}>
+            <Entry f={f} path="lockAt" title="封榜时间" placeholder="留空不封榜" width={196} />
+          </If>
+          <Entry f={f} path="pids" title="题目数字编号" hint="按题单顺序填写同域题目，用逗号或空格分隔。" width={260} placeholder="例如 101, 98, 125" />
+        </Panel>
+        <Panel>
+          <If when={!!value()?.staged}>
+            <Flag f={f} path="open" title="开放此副本" hint="勾选并保存后解除用户组限制。只对指定组开放请在 Hydro 设置。" />
+          </If>
+          <If when={!value()?.staged}>
+            <Line title="参赛范围" hint={scope() + ' · 更改用户组请在 Hydro 设置。'} />
+          </If>
+        </Panel>
+      </If>
+    </View>
+  )
+}
+
 export function ContestSetup(p: Props) {
   const s = p.s,
     d = s.d,
     data = d.data,
-    tab = signal('features')
+    tab = signal(s.startTab() || 'features')
   const section = () => (tab() === 'awards' ? 'board' : tab())
   const source = () => {
     const v = data()
     if (section() === 'features') return v.services?.current || {}
+    if (section() === 'schedule' && v.schedule) {
+      const { title, beginAt, endAt, lockAt, pids } = v.schedule
+      return { title, beginAt:localTime(new Date(beginAt)), endAt:localTime(new Date(endAt)),
+        lockAt:lockAt ? localTime(new Date(lockAt)) : '', pids:pids.join(', '), open:false }
+    }
     if (section() === 'print') return { allowPrint: v.contest?.allowPrint }
     return v[section()] || {}
   }
@@ -480,6 +561,7 @@ export function ContestSetup(p: Props) {
         print: v.versions?.print,
         balloons: v.versions?.balloons,
       }
+    if (section() === 'schedule') return { version:v.schedule?.version, locked:v.schedule?.locked }
     if (section() === 'participation')
       return { revision: v.participation?.revision, locked: v.participation?.locked }
     return { [section()]: v.versions?.[section()] }
@@ -503,6 +585,17 @@ export function ContestSetup(p: Props) {
           v.features.balloons !== data().balloons?.enabled
         )
           detail += (detail ? '。' : '') + '同步本场打印与气球总开关。'
+      }
+      if (op === 'schedule') {
+        const now = data().schedule
+        const time = (key: string) => key in patch ? parseSchedule(v[key]) : now[key]
+        const pids = String(v.pids).trim() ? String(v.pids).trim().split(/[，,\s]+/) : []
+        if (pids.some(pid => !/^[1-9]\d*$/.test(pid)) || new Set(pids).size !== pids.length)
+          throw Error('请按题号顺序填写不重复的数字编号，使用逗号或空格分隔。')
+        if (v.open && !pids.length) throw Error('请先添加比赛题目再开放。')
+        Object.assign(patch,{version:f.versions().version,title:v.title.trim(),beginAt:time('beginAt'),endAt:time('endAt'),
+          lockAt:v.lockAt.trim() ? time('lockAt') : null,pids:pids.map(Number),open:v.open})
+        if (v.open) detail = '即将解除副本的用户组限制。请确认题单、时间和报名范围均已核对。'
       }
       if (op === 'participation') {
         Object.assign(patch, {
@@ -533,35 +626,11 @@ export function ContestSetup(p: Props) {
             revealPercent: numberField(board.revealPercent, '通过比例', 1, 100, true),
           }
         }
-        if (patch.honors) {
-          const { highest, high, standard } = v.honors
-          patch.honors = {
-            enabled: v.honors.enabled,
-            highest: numberField(highest, 'Highest Honors', 1, 100000, true),
-            high: numberField(high, 'High Honors', 1, 100000, true),
-            standard: numberField(standard, 'Honors', 1, 100000, true),
-          }
-          if (patch.honors.highest > patch.honors.high || patch.honors.high > patch.honors.standard)
-            throw Error('请按从小到大的顺序填写荣誉名次。')
-        }
+        validateAwards(patch, v)
         if ('autoUnfreezeMinutes' in patch)
           patch.autoUnfreezeMinutes = String(v.autoUnfreezeMinutes).trim()
             ? numberField(v.autoUnfreezeMinutes, '解封分钟数', 0, 5256000, true)
             : null
-        if (patch.medals)
-          patch.medals = Object.fromEntries(
-            Object.keys(medals).map((k) => [k, numberField(v.medals[k], medals[k], 0, 100000, true)]),
-          )
-        if (patch.podiumNames || patch.podiumCounts) {
-          patch.podiumNames = v.podiumNames.map((name: string, i: number) => {
-            if (!name.trim() || name.trim().length > 40)
-              throw Error('第 ' + (i + 1) + ' 档奖杯名称应为 1 到 40 个字')
-            return name.trim()
-          })
-          patch.podiumCounts = v.podiumCounts.map((count: number | string, i: number) =>
-            numberField(count, '第 ' + (i + 1) + ' 档名额', 0, 100000, true),
-          )
-        }
         if (patch.publicAccess || patch.showIdentity || patch.ccsApi || patch.autoUnfreezeMinutes != null)
           detail = '修改会影响观众可见的比赛信息或解封时间，请确认公开范围。'
       }
@@ -587,7 +656,7 @@ export function ContestSetup(p: Props) {
         title="比赛配置"
         hint={d.contest()?.title || ''}
         save={save}
-        disabled={blocked() || !!locked()}
+        disabled={blocked() || !!locked() || (section() === 'schedule' && (!data().schedule || !!data().schedule.locked))}
       />
       <Tabs id="config" options={categories} active={tab()} select={(key) => f.leave(() => tab.set(key))} />
       <SettingsBody section={tab()}>
@@ -596,6 +665,9 @@ export function ContestSetup(p: Props) {
         </If>
         <If when={tab() === 'features'}>
           <Features f={f} s={s} />
+        </If>
+        <If when={tab() === 'schedule'}>
+          <Schedule f={f} />
         </If>
         <If when={tab() === 'board'}>
           <Board f={f} />

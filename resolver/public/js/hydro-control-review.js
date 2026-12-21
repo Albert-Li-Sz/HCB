@@ -4,7 +4,25 @@ import { el, get, formatTime, runtime } from './hydro-manage-common.js';
 const endpoint = name => runtime.dataUrl.replace(/\/data(?=\?|$)/, '/' + name);
 const action = (text, onclick) => el('button', { class: 'button', type: 'button', text, onclick });
 const muted = text => el('small', { class: 'resolver-muted', text });
-const stages = ['赛前检查', '赛中检查', '赛后检查'];
+const stages = ['赛前检查', '赛中检查', '赛后检查', '一键检查'];
+const full = 3;
+function checklist({ links, services, canGrant }, { report }) {
+    const flags = services.current.features;
+    const destinations = {
+        configuration: '#features', presence: flags.presence && links.presence, floor: links.seats,
+        staff: canGrant && links.seats, divisions: links.settings && links.settings + '#manual-boards',
+        devices: links.printers || '#venue', receipts: links.balloons || '#venue', screens: links.screens, jury: flags.jury && links.jury,
+        monitor: links.judges || (flags.monitor && links.monitor), recording: links.capture, archive: links.results,
+    };
+    const titles = { blocked: '需处理', unknown: '未核实', attention: '提醒', ok: '正常', off: '未启用' };
+    const priority = Object.keys(titles);
+    return [...report.items].sort((a, b) => priority.indexOf(a.state) - priority.indexOf(b.state)).map(item => ({
+        name: item.title, detail: item.detail, tag: titles[item.state], blocked: item.state === 'blocked',
+        state: ['blocked', 'attention', 'unknown'].includes(item.state) ? 'warn' : item.state,
+        href: item.state === 'off' ? '#features' : (item.section === 'schedule' || item.title === '比赛时间') ? links.edit : destinations[item.page],
+        label: item.state === 'off' ? '设置' : '查看',
+    }));
+}
 export const stageOf = phase => phase === 'before' ? 0 : ['sealed', 'ended'].includes(phase) ? 2 : 1;
 
 function report({ contest, board, capture, reactions, balloons, links, services }, health, stage) {
@@ -37,7 +55,7 @@ function report({ contest, board, capture, reactions, balloons, links, services 
         else if (flags.screens) devices('大屏设备', screens, links.screens);
     }
     if (capture?.enabled && (capture.archive || capture.clips)) {
-        if (stage !== 2) item('录制存储', ({ passed: '最近一次全场存储读写通过', failed: '最近一次存储读写失败', untested: '暂无存储读写测试结果' })[storage],
+        if (stage !== 2) item('录制存储', ({ passed: '当前中转已通过存储读写测试', failed: '当前中转存储读写失败', untested: '当前中转尚未验证读写' })[storage],
             storage === 'passed' ? 'ok' : 'warn', links.capture + '#tests', '测试');
         if (stage === 0 && health.capacity) {
             const { planned, free, low } = health.capacity;
@@ -77,7 +95,28 @@ export function checks(data, reload) {
     const summary = el('p', { role: 'status', text: '正在读取比赛状态…' });
     let stage = rememberedStage ?? stageOf(data.contest.phase), current;
     rememberedStage = null;
-    const tabs = stages.map((name, index) => action(name, () => { stage = index; render(); }));
+    let serial = 0;
+    async function read() {
+        const version = ++serial;
+        summary.textContent = '正在读取比赛状态…';
+        filter.hidden = true;
+        content.replaceChildren();
+        try {
+            const health = await get(stage === full ? { view: 'full' } : {}, endpoint('checks'));
+            if (version !== serial) return;
+            if (stage === full && !health.report?.items) throw Error('请升级 HCB Plugin 后重试');
+            current = health;
+            render();
+        } catch (error) {
+            if (version === serial) summary.textContent = '检查失败，' + error.message;
+        }
+    }
+    const tabs = stages.map((name, index) => action(name, () => {
+        stage = index;
+        pendingOnly = false;
+        if (stage === full || !current) { current = null; void read(); }
+        render();
+    }));
     const refresh = action('重新检查', async () => {
         rememberedStage = stage;
         refresh.disabled = true;
@@ -94,22 +133,23 @@ export function checks(data, reload) {
             tab.setAttribute('aria-pressed', String(i === stage));
         });
         if (!current) return;
-        const rows = report(data, current, stage).sort((a, b) => Number(b.state === 'warn') - Number(a.state === 'warn'));
+        const rows = stage === full ? checklist(data, current) : report(data, current, stage).sort((a, b) => Number(b.state === 'warn') - Number(a.state === 'warn'));
         const count = rows.filter(r => r.state === 'warn').length;
-        summary.textContent = (count ? count + ' 项待核对' : '无待核对项') + ' · ' + formatTime(current.checkedAt);
+        summary.textContent = (count ? count + ' 项待核对' : '无待核对项') +
+            (stage === full ? ' · ' + current.report.counts.blocked + ' 项需处理 · ' + current.report.counts.unknown + ' 项未核实' : '') +
+            ' · ' + formatTime(current.checkedAt);
         if (!count) pendingOnly = false;
         filter.hidden = !count;
         filter.textContent = pendingOnly ? '显示全部' : '只看待核对';
         filter.setAttribute('aria-pressed', String(pendingOnly));
         const visible = pendingOnly ? rows.filter(r => r.state === 'warn') : rows;
-        content.replaceChildren(...visible.map(({ name, detail, state, href, label }) => el('div', { class: 'control-probe' },
-            el('span', { class: 'manage-tag manage-tag--' + state, text: { ok: '正常', warn: '核对', off: '提示' }[state] }),
+        content.replaceChildren(...visible.map(({ name, detail, state, href, label, tag, blocked }) => el('div', { class: 'control-probe' },
+            el('span', { class: 'manage-tag manage-tag--' + (blocked ? 'bad' : state), text: tag || { ok: '正常', warn: '核对', off: '提示' }[state] }),
             el('div', {}, el('strong', { text: name }), muted(detail)),
             href ? el('a', { href, text: label, 'aria-label': label + name }) : null)));
     }
     render();
-    get({}, endpoint('checks')).then(health => { current = health; render(); })
-        .catch(error => { summary.textContent = '检查失败，' + error.message; });
+    void read();
     return wrap;
 }
 
@@ -130,5 +170,60 @@ export function historyPanel() {
         }
     }
     refresh();
+    return panel;
+}
+
+export function auditPanel() {
+    const panel = el('div', { class: 'control-audit' });
+    const result = el('div', { class: 'control-checklist' });
+    const summary = el('p', { role: 'status', class: 'supplementary' });
+    const who = el('input', { class: 'textbox', placeholder: '操作人 UID', 'aria-label': '操作人 UID',
+        inputmode: 'numeric', pattern: '[0-9]{1,15}', maxlength: 15 });
+    const choose = (label, entries) => el('select', { class: 'select', 'aria-label': label }, new Option(label, ''),
+        ...Object.entries(entries).map(([id, name]) => new Option(name, id)));
+    const kinds = { ok: '成功', denied: '权限拒绝', failed: '失败' };
+    const scope = choose('全部范围', {});
+    const state = choose('全部结果', kinds);
+    const apply = el('button', { class: 'button primary', type: 'submit', text: '查询' });
+    const controls = el('form', { class: 'control-row' }, scope, state, who, apply);
+    let serial = 0, pages = [''], next = '', filter = {};
+    const back = action('上一页', () => read(pages.slice(0, -1)));
+    const more = action('下一页', () => read([...pages, next]));
+    const indicator = muted('');
+    const nav = el('div', { class: 'control-row' }, back, indicator, more);
+    async function read(cursors) {
+        const version = ++serial;
+        nav.hidden = true;
+        summary.textContent = '正在核对审计记录…';
+        result.replaceChildren();
+        try {
+            const data = await get({ ...filter, before: cursors.at(-1) }, endpoint('audit'));
+            if (version !== serial) return;
+            if (scope.options.length === 1)
+                for (const [id, name] of Object.entries(data.scopes)) scope.add(new Option(name, id));
+            pages = cursors;
+            next = data.next;
+            back.disabled = pages.length < 2;
+            more.disabled = !next;
+            indicator.textContent = '第 ' + pages.length + ' 页';
+            nav.hidden = back.disabled && more.disabled;
+            summary.textContent = data.entries.length ? '按时间倒序显示，设备标识仅用于追溯。' : '没有符合条件的操作。';
+            result.replaceChildren(...data.entries.map(entry => el('div', { class: 'control-probe' },
+                el('span', { class: 'manage-tag manage-tag--' + (entry.outcome === 'ok' ? 'ok' : 'bad'), text: kinds[entry.outcome] }),
+                el('div', {}, el('strong', { text: [data.scopes[entry.scope], entry.action, entry.target].filter(Boolean).join(' · ') }),
+                    muted([formatTime(entry.at), entry.uid ? 'UID ' + entry.uid : '系统', entry.device].join(' · '))),
+                muted(String(entry.status)))));
+        } catch (error) {
+            if (version === serial) summary.textContent = '读取失败，' + error.message;
+        }
+    }
+    controls.addEventListener('submit', event => {
+        event.preventDefault();
+        filter = { scope: scope.value, outcome: state.value, uid: who.value.trim() };
+        read(['']);
+    });
+    controls.append(action('重置', () => { controls.reset(); controls.requestSubmit(); }));
+    panel.append(controls, summary, result, nav);
+    read(pages);
     return panel;
 }

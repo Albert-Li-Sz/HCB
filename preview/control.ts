@@ -1,3 +1,6 @@
+import type { Tdoc } from 'hydrooj';
+import { preflight } from '../lib/preflight';
+import { auditFilter, auditScopes } from '../lib/operation-audit';
 import { featureState, namedPreset, parseProfile, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
 import { entryOf, nextEntry } from '../lib/contest-entry';
 import { changesBetween, checkRevision, contestFields, editReason, revisions } from '../lib/contest-ops';
@@ -50,7 +53,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         const contest = times(phase);
         return {
             services: featureState(profile, custom, true), participation,
-            fields: contestFields, canVerdict: true, systemAdmin: true,
+            manager: true, canGrant: true, fields: contestFields, canVerdict: true, systemAdmin: true,
             versions: Object.fromEntries(Object.entries(values()).map(([key, value]) => [key, revisions(value)])),
             contest: { title: demo().contest.contest_name, ...contest, phase: contestPhase(contest, Date.now()), allowPrint },
             preset: presetOf(settings, balloons), presets: presetIds.map((id) => ({ id, name: presets[id].name, changes: presetChanges(id, settings, balloons) })),
@@ -84,8 +87,9 @@ export function createControlPreview(env: Environment, version: string, demo: ()
     async function operate(request: IncomingMessage) {
         let body = '';
         for await (const chunk of request) { body += chunk; if (body.length > 100000) throw new Error('请求过大'); }
-        const { operation, payload: raw } = JSON.parse(body || '{}');
-        return { operation: String(operation), payload: JSON.parse(raw || '{}') as Record<string, unknown> };
+        const input = JSON.parse(body || '{}');
+        const { operation, payload: raw } = input;
+        return { input, operation: String(operation), payload: JSON.parse(raw || '{}') as Record<string, unknown> };
     }
 
     const handle = async (request: IncomingMessage, response: ServerResponse, url: URL) => {
@@ -100,13 +104,53 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         }
         if (url.pathname === `${base}/control/data`) return json(response, state(phase));
         if (url.pathname === base + '/control/history') return json(response, { entries });
-        if (url.pathname === base + '/control/checks') return json(response, {
+        if (url.pathname === base + '/control/audit') {
+            const filter = auditFilter(Object.fromEntries(url.searchParams));
+            const logs = entries.map((v, i) => ({
+                ...(v as { at: Date; uid: number; action: string }), id: String(i), device:'Web · 本地预览',
+                outcome:'ok', scope:'setup', status:200,
+            })).filter(row => Object.entries(filter).every(([key, value]) => row[key as keyof typeof row] === value));
+            return json(response, { entries:logs.slice(0,50), scopes:auditScopes, next:'' });
+        }
+        if (url.pathname === base + '/control/copy') {
+            const source = { ...times(phase), title:demo().contest.contest_name, problems:demo().contest.problem_quantity };
+            const targets = [{id:'1'.repeat(24),title:'已设置题单',beginAt:times('before').beginAt,problems:2},
+                {id:'2'.repeat(24),title:'尚未设置题单',beginAt:times('before').beginAt,problems:0},
+                {id:'3'.repeat(24),title:'同日另一场',beginAt:times('before').beginAt,problems:0}];
+            if (request.method === 'GET') {
+                const more = url.searchParams.get('after') === 'more';
+                return json(response, { source,canCreate:true,targets:more ? targets.slice(2) : targets.slice(0,2),next:more?'':'more' });
+            }
+            const body = await operate(request);
+            const data = body.input;
+            if (data.action !== 'preview') return json(response, {error:'本地预览不创建或覆盖真实比赛'}, 409);
+            const t = data.mode === 'existing' && targets.find(v => v.id === data.target);
+            return json(response, {version:'preview-only',preview:{
+                ...(t ? {...times('before'), ...t} : data), existing:!!t, reused:data.problems === true,
+                problems:data.problems ? source.problems : t ? t.problems : 0,
+                rooms:1,seats:demo().teams.length,boards:board.get().manualBoards.length,awards:0,omitted:0,
+            }});
+        }
+        if (url.pathname === base + '/control/checks') {
+            const health = {
             checkedAt: Date.now(), roster: { count: demo().teams.length, missing: 1 },
             judges: { total: 2, online: 1 }, printers: 1, capture: { total: 3, online: 2 }, screens: { total: 2, online: 2 },
             capacity: { planned: 7000000000, free: 48000000000, low: false },
-            recording: { missing: 0, gaps: 0 }, storage: 'untested', review: { pending: phase === 'sealed' ? 1 : 0, holds: 0 },
+            recording: { missing: 0, gaps: 0 }, storage: 'untested', trial:'untested', review: { pending: phase === 'sealed' ? 1 : 0, holds: 0 },
             snapshots: { total: 1, afterEnd: ['ended', 'sealed'].includes(phase) ? 1 : 0 },
-        });
+            };
+            if (url.searchParams.get('view') !== 'full') return json(response, health);
+            const count = demo().contest.problem_quantity;
+            const capture = modules.capture.get(), balloons = modules.balloons.get();
+            const report = preflight({ ...times(phase), allowPrint, pids:Array.from({length:count}, (_,i)=>i+1),
+                xcpcioProfile:profile, hcbEntry:participation } as unknown as Tdoc, health as Parameters<typeof preflight>[1], {
+                problems:count,settings:board.get(),staff:1,
+                tickets:{enabled:balloons.enabled && balloons.tickets.enabled,available:1,blocked:0},
+                capture:{ enabled:capture.enabled,recording:capture.recording.archive.enabled,relay:true,online:true,
+                    standby:true,standbyOnline:false,warning:'备用线路离线' },
+            });
+            return json(response,{...health,report});
+        }
         if (request.method !== 'POST' || url.pathname !== `${base}/control`) return false;
         try {
             const { operation, payload: { _reason, _versions, ...payload } } = await operate(request);

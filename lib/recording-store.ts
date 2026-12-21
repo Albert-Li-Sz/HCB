@@ -87,10 +87,15 @@ const currentOwner: Promise<Owner | null> = process.platform === 'linux' ? Promi
     readFile('/proc/sys/kernel/random/boot_id', 'utf8'), readlink('/proc/self/ns/pid'), processStart(process.pid),
 ]).then(([boot, namespace, started]) => started ? { scope: `${boot.trim()}/${namespace}`, pid: process.pid, started } : null).catch(() => null) : Promise.resolve(null);
 
+export function relayFreeBytes(status: unknown) {
+    const { free, reserve } = (status || {}) as { free?: number; reserve?: number };
+    return typeof free === 'number' && typeof reserve === 'number' && Number.isFinite(free)
+        && Number.isFinite(reserve) && free >= 0 && reserve >= 0 ? Math.max(0, free - reserve) : null;
+}
 export async function recordingFreeBytes(_ctx: Context, node?: string): Promise<number | null> {
     if (!relayEnabled()) return null;
     const status = await relayRequest<{ free: number; reserve: number }>('status', {}, 2000, node).catch(() => null);
-    return status ? Math.max(0, status.free - status.reserve) : null;
+    return relayFreeBytes(status);
 }
 
 export class RecordingStore {
@@ -119,6 +124,7 @@ export class RecordingStore {
             this.clips.createIndex({ refreshToken: 1 }, { sparse: true }), this.clips.createIndex({ contestKey: 1, state: 1, priority: 1 }), this.clips.createIndex({ contestKey: 1, teamUid: 1, windowEnd: 1 }),
             this.clips.createIndex({ state: 1, windowEnd: 1 }), this.clips.createIndex({ contestKey: 1, pid: 1, firstSolve: 1 }),
             this.gaps.createIndex({ contestKey: 1, teamUid: 1, from: 1 }), this.tests.createIndex({ contestKey: 1, startedAt: -1 }),
+            this.tests.createIndex({ contestKey: 1, relayId: 1, kind: 1, startedAt: -1 }, { partialFilterExpression: { relayId: { $exists: true } } }),
             this.tests.createIndex({ contestKey: 1, targets: 1 }, { unique: true, partialFilterExpression: { endedAt: null, targets: { $type: 'array' } } }),
             this.counters.createIndex({ testId: 1, at: 1 }), this.tests.createIndex({ endedAt: 1, deadline: 1 }), this.tests.createIndex({ cleanupPending: 1 }),
             this.allocations.createIndex({ held: 1 }, { partialFilterExpression: { held: { $gt: 0 } } }),

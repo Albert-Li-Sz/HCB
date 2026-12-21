@@ -42,7 +42,7 @@
   #hydro-resolver-config .resolver-session { flex-wrap:wrap; }
   #hydro-resolver-config .resolver-session-info { flex-basis:100%; }
 }
-#hydro-resolver-config label.checkbox { display:inline-flex !important; align-items:center; gap:8px; margin-inline-end:1rem !important; }
+#hydro-resolver-config label.checkbox:not([hidden]) { display:inline-flex !important; align-items:center; gap:8px; margin-inline-end:1rem !important; }
 #hydro-resolver-config label.checkbox input { display:inline-block; margin:0 !important; flex:none; }
 #hydro-resolver-config dialog:not(.dialog) { border:0; padding:24px; max-width:calc(100vw - 32px); background:#fff; color:inherit; box-shadow:0 4px 24px #0003; }
 #hydro-resolver-config dialog:not(.dialog)::backdrop { background:#0008; }

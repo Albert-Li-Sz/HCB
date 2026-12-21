@@ -3,6 +3,7 @@ import {
     param, PERM, PRIV, STATUS, Types, ValidationError,
 } from 'hydrooj';
 import type { BoardData } from './board';
+import type { RosterTeam } from './roster';
 import { ghostStandings, nativeRanks, scoreData, qualificationChange, type Qualifications } from './qualification';
 
 interface Decision { reason: string; by: number; at: Date }
@@ -17,7 +18,8 @@ declare module 'hydrooj' {
     interface Collections { 'hcb.qualification': Register }
 }
 
-export function applyQualification(ctx: Context, loadGhost: (t: Tdoc, identity: boolean) => Promise<BoardData>): Qualifications {
+export function applyQualification(ctx: Context, loadGhost: (t: Tdoc, identity: boolean) => Promise<BoardData>,
+    loadRoster: (t: Tdoc) => Promise<RosterTeam[]>): Qualifications {
     const records = ctx.db.collection('hcb.qualification');
     const key = (t: { domainId: string; docId: unknown }) => `${t.domainId}/${t.docId}`;
     const read: Qualifications = async t => {
@@ -39,8 +41,12 @@ export function applyQualification(ctx: Context, loadGhost: (t: Tdoc, identity: 
         }
 
         async get() {
-            const doc = await records.findOne({ _id: key(this.contest) });
-            this.response.body = { revision: doc?.revision ?? 0, decisions: doc?.decisions ?? {} };
+            const [doc, roster] = await Promise.all([
+                records.findOne({ _id: key(this.contest) }),
+                this.request.query?.view === 'desktop' ? loadRoster(this.contest) : undefined,
+            ]);
+            const teams = roster?.map(({ team_id, name, organization, username }) => ({ id: team_id, name, organization, username }));
+            this.response.body = { revision: doc?.revision ?? 0, decisions: doc?.decisions ?? {}, ...(teams && { teams }) };
         }
 
         @param('uid', Types.Int)

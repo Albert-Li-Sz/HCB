@@ -1,6 +1,7 @@
 // Quick settings save through their owning modules. The recording editor shares its explicit save
 // action with the capture page so staff can review both sources and their combined bandwidth.
-import { checks, historyPanel, stageOf } from './hydro-control-review.js';
+import { copyPanel } from './hydro-control-copy.js';
+import { checks, historyPanel, auditPanel, stageOf } from './hydro-control-review.js';
 import { venueClock } from './venue-time.js';
 import { listTable } from './hydro-workspace-table.js';
 import { helpTip } from './hydro-ui.js';
@@ -515,12 +516,13 @@ const sections = [
     ['work', '赛事总览', work], ['features', '比赛类型与功能', featurePanel], ['rules', '赛制与计分', rules], ['awards', '榜单与奖项', awards], ['access', '公开与访问', access],
     ['venue', '现场服务', venue], ['jury', '裁判工作', jury], ['media', '直播与录制', media], ['recording', '录制与存储'],
     ['screens', '大屏管理', screens], ['results', '成绩与颁奖', results],
-    ['history', '操作记录', ({ links }) => [group('操作记录', historyPanel(), related(link('裁判操作记录', links.jury && links.jury + '#log')))]],
+    ['copy', '复制比赛', () => [group('复制比赛', copyPanel())]],
+    ['history', '操作记录', ({ links }) => [group('操作审计', auditPanel()), group('配置变更明细', historyPanel(), related(link('裁判操作记录', links.jury && links.jury + '#log')))]],
 ];
 function render() {
     if (!data) return;
     const flags = data.services.current.features;
-    const show = { recording: !!data.links.capture && (flags.recording || flags.reactions), media: !!(data.links.live || data.reactions || data.links.capture),
+    const show = { copy: data.manager, recording: !!data.links.capture && (flags.recording || flags.reactions), media: !!(data.links.live || data.reactions || data.links.capture),
         venue: flags.print || flags.balloons || flags.presence, jury: flags.jury || flags.desk || flags.monitor,
         screens: flags.screens, results: flags.results || flags.resolver };
     const available = sections.filter(([key]) => show[key] !== false);

@@ -24,7 +24,7 @@ const labels: Record<string, string> = {
     podiumEnabled: '冠亚季军奖杯', podiumBasis: '奖杯排名依据', podiumTie: '奖杯并列规则', podiumNames: '奖杯名称', podiumCounts: '奖杯数量',
     specialAwards: '特别奖', boardAwards: '分榜奖项', manualBoards: '手动分榜', replaceNative: '默认榜单', ccsAutoFinalize: '自动确认最终成绩',
     scope: '公开范围', timing: '公开时机', screen: '屏幕', layoutId: '版式', download: '允许下载', school: '学校信息', locale: '显示语言',
-    lockAt: '封榜时间', endAt: '比赛结束时间', enabled: '启用', tickets: '小票', first: '一血气球', teamColors: '每队各自配色', colors: '气球颜色', afterFreeze: '封榜后的气球',
+    title: '比赛标题', beginAt: '开始时间', pids: '题单', restricted: '限制参赛范围', lockAt: '封榜时间', endAt: '比赛结束时间', enabled: '启用', tickets: '小票', first: '一血气球', teamColors: '每队各自配色', colors: '气球颜色', afterFreeze: '封榜后的气球',
     encourageCount: '鼓励气球数量', screenDuringContest: '比赛中公开选手屏幕', webcam: '摄像头', prompt: '采集提示', webcamAudio: '麦克风',
     screenHeight: '屏幕高度', screenFps: '屏幕帧率', webcamHeight: '摄像头高度', webcamFps: '摄像头帧率', recording: '录制与存储',
     iceServers: '采集网络', allowPrint: '选手打印', publicEnabled: '公开反应视频', unlocked: '解除封榜',

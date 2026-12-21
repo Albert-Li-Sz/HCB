@@ -34,11 +34,11 @@ function Palette(props: { s: Store }) {
       const i = s.shortcuts().findIndex((k) => k === id)
       return i >= 0 ? mod + ((i + 1) % 10) : ''
     }
-    if (s.d.allowed('home')) add('首页', nav[0].icon, () => s.go('home'), shortcut('home'))
-    if (s.d.allowed('devices')) add('打印机', Printer, () => s.go('devices'), shortcut('devices'))
-    if (s.d.allowed('jobs')) add('全部打印任务', History, () => s.go('jobs'), shortcut('jobs'))
+    if (s.d.visible('home')) add('首页', nav[0].icon, () => s.go('home'), shortcut('home'))
+    if (s.d.visible('devices')) add('打印机', Printer, () => s.go('devices'), shortcut('devices'))
+    if (s.d.visible('jobs')) add('全部打印任务', History, () => s.go('jobs'), shortcut('jobs'))
     add('设置', nav[9].icon, () => s.go('settings'), shortcut('settings'))
-    if (s.d.allowed('devices'))
+    if (s.d.visible('devices'))
       add(
         '刷新设备状态',
         RefreshCw,
@@ -49,10 +49,10 @@ function Palette(props: { s: Store }) {
       s.go('updates')
       void s.check()
     })
-    if (s.d.allowed('devices') && !s.view().connected) {
+    if (s.d.visible('devices') && !s.view().connected) {
       add('如何接入打印工作站', CircleHelp, () => s.open('guide'))
       add('进入演练', Play, () => void s.send('demo'))
-    } else if (s.d.allowed('jobs')) {
+    } else if (s.d.visible('jobs')) {
       add('查看待处理任务', History, () => s.go('jobs', 'pending'))
       if (!s.view().paused) add('暂停接单', Pause, s.toggleIntake)
       else add('开始接单', Play, () => {
@@ -63,7 +63,7 @@ function Palette(props: { s: Store }) {
     }
     for (const group of nav)
       for (const tab of group.tabs)
-        if (s.d.allowed(tab.id))
+        if (s.d.visible(tab.id))
           add(group.title + '  /  ' + tab.name, group.icon, () => s.go(tab.id), shortcut(tab.id))
     const terms = find().trim().toLowerCase().split(/\s+/)
     return actions.filter((a) => terms.every((term) => a.title.toLowerCase().includes(term)))

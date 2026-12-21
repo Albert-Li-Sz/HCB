@@ -67,6 +67,7 @@ interface BalloonDoc {
 interface PrintServerDoc {
     _id: ObjectId;
     paused?: boolean;
+    jobs?: string[];
     name: string;
     enabled: boolean;
     contests: string[];
@@ -366,11 +367,15 @@ export function applyBalloons(ctx: Context, dependencies: {
 
     // ---------------------------------------------------------------- Receipt printers
 
-    async function receiptPrinters(now: number): Promise<ReceiptPrinter[]> {
-        const docs = await printServers.find({}).toArray() as PrintServerDoc[];
+    async function receiptPrinters(now: number, key?: string): Promise<ReceiptPrinter[]> {
+        const scope = key ? { $or: [{ contests: key }, { contests: { $size: 0 } }, { contests: { $exists: false } }] } : {};
+        const docs = await printServers.find(scope).project({
+            name: 1, enabled: 1, lastSeen: 1, paused: 1, jobs: 1, contests: 1, seatPrefixes: 1,
+            'client.capabilities': 1, printers: 1, preferences: 1,
+        }).toArray() as PrintServerDoc[];
         return docs.flatMap((doc) => {
             const online = doc.enabled && !!doc.lastSeen && now - new Date(doc.lastSeen).getTime() < ONLINE_MS;
-            const capable = !!doc.client?.capabilities?.includes('receipt');
+            const capable = !!doc.client?.capabilities?.includes('receipt') && (!doc.jobs || doc.jobs.includes('receipts'));
             const reported = new Map(doc.printers.map((printer) => [printer.name, printer]));
             const names = [...new Set([...doc.printers.map((printer) => printer.name), ...Object.keys(doc.preferences || {})])];
             return names.flatMap((name) => {
@@ -802,6 +807,16 @@ export function applyBalloons(ctx: Context, dependencies: {
         /** Balloon settings for 赛事中控. */
         control: {
             get: async (tdoc: Tdoc) => settingsOf(await loadDoc(contestKey(tdoc)), tdoc),
+            async checkTickets(tdoc: Tdoc, now: number) {
+                const key = contestKey(tdoc);
+                const settings = settingsOf(await settingsColl.findOne({ _id: key }, { projection: { settings: 1 } }), tdoc);
+                if (!settings.enabled || !settings.tickets.enabled) return { enabled: false, available: 0, blocked: 0 };
+                const printers = (await receiptPrinters(now, key)).filter(p => p.usable);
+                const available = new Set(printers.map(p => p.server + '\n' + p.printer));
+                const blocked = settings.tickets.rules.filter(rule =>
+                    !rule.printers.some(ref => available.has(ref.server + '\n' + ref.printer))).length;
+                return { enabled: true, available: available.size, blocked };
+            },
             save: saveSettings,
         },
         /** The 气球配送图 screen shows these when the contest uses 气球配送 (else Hydro's balloon records). */

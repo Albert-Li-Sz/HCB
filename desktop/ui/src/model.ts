@@ -164,6 +164,7 @@ export function createStore(
   const ready = signal(false),
     offline = signal(false),
     busy = signal<Action | ''>('')
+  const startTab = signal('')
   const area = signal<Area>('home'),
     filter = signal<Filter>('all'),
     query = signal('')
@@ -203,9 +204,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.7.0'
+      return shellInfo().version || '0.8.0-rc.1'
     } catch {
-      return '0.7.0'
+      return '0.8.0-rc.1'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -249,7 +250,7 @@ export function createStore(
     target.set(name)
     modal.set(popup)
   }
-  const d = workspace(network, area, (next) => go(next), say, async () => {
+  const d = workspace(network, area, (next, tab) => go(next, 'all', tab), say, async () => {
     if (view().connected && !view().demo && !suspended) {
       await send('pause')
       if(!await send('disconnect')) throw Error('请在本机打印服务中确认停止接单')
@@ -315,7 +316,7 @@ export function createStore(
     filter.set('all')
     if (await send('refresh') && d.owner() && area() === 'devices' && !d.busy()) await d.refresh()
   }
-  function go(next: Area, by: Filter = 'all') {
+  function go(next: Area, by: Filter = 'all', tab = '') {
     if (!d.allowed(next)) { say('当前账号未获此岗位权限'); return }
     if (d.busy()) {
       say('请等待当前操作完成')
@@ -324,7 +325,7 @@ export function createStore(
     if (d.unsaved()) {
       d.question('放弃未保存的设置', '离开此页会丢失本次修改。', () => {
         d.unsaved.set(false)
-        go(next, by)
+        go(next, by, tab)
       })
       return
     }
@@ -333,6 +334,8 @@ export function createStore(
       void setPairing('')
       query.set('')
       filter.set(next === 'documents' ? 'document' : next === 'receipts' ? 'receipt' : by)
+      if (!d.visible(next)) d.station.set('')
+      startTab.set(tab)
       area.set(next)
       error.set('')
       d.navigate()
@@ -650,6 +653,7 @@ export function createStore(
     say,
     open,
     go,
+    startTab,
     send,
     ask,
     changeTheme,

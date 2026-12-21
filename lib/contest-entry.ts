@@ -67,3 +67,10 @@ export function ccUploadAllowed(clock: ReturnType<typeof entryStage>, part: CCRe
         && (part.kind === 'archive' || part.kind === 'clip') && Number.isSafeInteger(part.start) && Number.isSafeInteger(part.end)
         && part.start >= clock.begin && part.start < part.end && part.end <= clock.end;
 }
+
+// Only a group created by the copy operation can be removed from Desktop.
+// User and staff groups configured in Hydro remain under Hydro's control.
+export function stagedContest(t: {assign?:string[]}) {
+    const marker = (t as { hcbDraft?: string }).hcbDraft;
+    return !!marker && t.assign?.length === 1 && t.assign[0] === marker;
+}

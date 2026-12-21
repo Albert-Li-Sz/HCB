@@ -1,4 +1,5 @@
-import { computed, signal, View } from 'nsh'
+import { cleanup, computed, signal, View } from 'nsh'
+import { Input } from 'nsh/base'
 import { Btn, fill, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Table, type Props } from './parts'
 import { rows, type RecordData } from './workspace'
@@ -48,12 +49,53 @@ export function Seats(p: Props) {
     previous = signal<RecordData>({})
   const revision = signal(-1)
   const items = computed(() => rows(data().seats).map((v) => ({ ...v, id: v.uid })))
-  const update = (k: string, v: string) => draft.set({ ...draft(), [k]: v })
+  const importing = signal(false), bulk = signal(''), preview = signal<RecordData | null>(null)
+  const code = signal(''), codeFor = signal(0)
+  const update = (k: string, v: string) => {
+    draft.set({ ...draft(), [k]: v })
+    d.unsaved.set(true)
+  }
+  cleanup(() => d.unsaved.set(false))
+  const finish = () => {
+    d.unsaved.set(false)
+    editing.set(false)
+    importing.set(false)
+    preview.set(null)
+    bulk.set('')
+  }
+  function cancel() {
+    if (d.unsaved()) d.question('放弃机位修改', '当前填写的内容尚未保存。',finish)
+    else finish()
+  }
+  async function importList() {
+    if (d.busy() || revision() !== data().revision) return
+    const input = {policy: data().policy, seats:bulk(), revision:revision()}
+    if (!preview()) {
+      await d.perform(async () => {
+        const result = await d.post(api,{action:'preview_seats',...input})
+        if (!result.preview || !result.total) throw Error('未读到有效机位，请核对表格。')
+        preview.set(result)
+      },'',false)
+    } else if (await d.act(api,{action:'venue',...input},'已更新全场机位')) finish()
+  }
+  async function seatCode(item: RecordData) {
+    await d.perform(async () => {
+      const result = await d.post(api,{action:'code',uid:item.uid,revision:data().revision})
+      code.set(result.code)
+      codeFor.set(item.uid)
+    },'',false)
+  }
   const start = (item: RecordData = {}) => {
     previous.set(item)
     draft.set({ ...item, uid: String(item.uid || '') })
     revision.set(data().revision)
     editing.set(true)
+  }
+  const initial = d.seatToEdit()
+  if (initial) {
+    d.seatToEdit.set(null)
+    if (initial.revision !== data().revision) d.error.set('机房图已更新，请重新选择机位。')
+    else start(initial.position)
   }
   const change = (policy: string) => {
     if (policy === data().policy || d.busy()) return
@@ -89,7 +131,7 @@ export function Seats(p: Props) {
       login: v.login || '',
     }
     const apply = async () => {
-      if (await d.act(api, body, '已保存机位')) editing.set(false)
+      if (await d.act(api, body, '已保存机位')) finish()
     }
     if (
       old.uid &&
@@ -111,15 +153,49 @@ export function Seats(p: Props) {
   return (
     <View style={{ gap: 12, paddingBottom: 20 }}>
       <Head title="机位分配" hint="点击登录方式可修改全场默认值。单台机位可独立设置，或恢复跟随全场。">
+        <If when={!editing() && !importing()}>
+          <Btn label="机房图" id="seat-map" press={() => s.go('floor')} />
+          <Btn label="批量导入" id="seat-import" press={() => {revision.set(data().revision);importing.set(true)}} />
+        </If>
         <Btn
           id="seat-new"
           label="分配机位"
           primary
-          disabled={editing() || data().revision === undefined}
+          disabled={editing() || importing() || data().revision === undefined}
           press={() => start()}
         />
       </Head>
-      <If when={!editing()}>
+      <If when={!!code()}>
+        <Panel>
+          <Line title={'UID ' + codeFor() + '　机位码　' + code()} hint="生成后 10 分钟内有效，仅交给对应选手。">
+            <Btn label="隐藏" press={() => code.set('')} />
+          </Line>
+        </Panel>
+      </If>
+      <If when={importing()}>
+        <Panel>
+          <View style={{gap:10,padding:14}}>
+            <H2>粘贴完整机位表</H2>
+            <Small>依次填写 UID、机房、座区、座位、IP、计算机名、登录方式，用逗号或制表符分隔。登录方式可填 manual、ip、mixed，留空跟随全场。</Small>
+            <View class="bg-card border border-border focus-within:border-primary" style={{borderRadius:7,padding:10}}>
+              <Input testID="seat-bulk" accessibilityLabel="机位表" multiline submitBehavior="newline" autoCorrect={false}
+                value={bulk()} placeholder="42,东楼 201,A,A01,10.0.1.1,PC-01,ip" readonly={d.busy()}
+                style={{height:122,fontSize:13,lineHeight:20}} class="text-foreground"
+                onChange={e => {bulk.set(e.value);preview.set(null);d.unsaved.set(!!e.value)}}/>
+            </View>
+            <If when={!!preview()}>
+              <Note warn text={'将替换本场机位表，共 ' + preview()?.total + ' 个机位，新增 ' + preview()?.added + ' 个，移除 ' + preview()?.removed + ' 个。' +
+                (preview()?.affected ? '涉及 ' + preview()?.affected + ' 个账号，原授权将失效，需重新确认。' : '现有登录保持不变。')} />
+            </If>
+            <If when={revision() !== data().revision}><Note warn text="机位表已有修改，请重新核对。" /></If>
+            <View style={row}>
+              <Btn id="seat-apply" primary label={preview() ? '确认替换机位表':'检查并预览'} disabled={d.busy() || !bulk().trim() || revision() !== data().revision} press={() => void importList()} />
+              <Btn label="取消" press={cancel} />
+            </View>
+          </View>
+        </Panel>
+      </If>
+      <If when={!editing() && !importing()}>
         <Panel>
           <View style={{ gap: 10, padding: 14 }}>
             <H2>{'全场默认 · ' + (names[data().policy] || '读取中')}</H2>
@@ -170,14 +246,14 @@ export function Seats(p: Props) {
                 disabled={d.busy() || revision() !== data().revision}
                 press={save}
               />
-              <Btn id="seat-cancel" label="取消" press={() => editing.set(false)} />
+              <Btn id="seat-cancel" label="取消" press={cancel} />
             </View>
           </View>
         </Panel>
       </If>
       <Table
         items={items()}
-        empty="暂无机位，点击右上角分配，或在网页批量导入。"
+        empty="暂无机位，点击右上角分配或批量导入。"
         hint="搜索 UID、机房、座位号、IP 或计算机名"
       >
         {(item) => (
@@ -191,11 +267,12 @@ export function Seats(p: Props) {
               .filter(Boolean)
               .join('　')}
           >
-            <Btn id={'seat-edit-' + item().uid} label="编辑" disabled={editing()} press={() => start(item())} />
+            <Btn id={'seat-code-' + item().uid} label="机位码" disabled={editing() || importing() || d.busy()} press={() => void seatCode(item())} />
+            <Btn id={'seat-edit-' + item().uid} label="编辑" disabled={editing() || importing()} press={() => start(item())} />
             <Btn
               id={'seat-remove-' + item().uid}
               label="移除"
-              disabled={editing()}
+              disabled={editing() || importing()}
               press={() => remove(item())}
             />
           </Line>

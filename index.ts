@@ -266,7 +266,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
      * The contest's board data with its board rules: 过题后忽略再次提交 for everyone, and before the freeze the CCPC
      * board's hidden labels for every public projection (`realtime` false). Every channel reads it through here.
      */
-    const qualification = applyQualification(ctx, (tdoc, identity) => loadContestData(tdoc, true, identity, true));
+    const qualification = applyQualification(ctx, (tdoc, identity) => loadContestData(tdoc, true, identity, true),
+        (tdoc) => loadRoster(tdoc, profileFields));
     const jury = juryStore(ctx.db);
     const rawData = async (tdoc: Tdoc, realtime: boolean, identity = false, results: boolean | 'live' = false, saved?: BoardSettings) =>
         loadContestData(tdoc, realtime, identity, results, identity && (saved || await loadSettings(tdoc)).showIdentity ? ctx.db : undefined);
@@ -380,7 +381,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
             const current = normalizeSettings(doc?.settings || { ...defaultSettings, manualOnly: true, publicAccess: !!config.publicByDefault });
             checkRevision(current, base);
             if (expectedVersion !== undefined && expectedVersion !== versionOf(doc)) {
-                throw new ValidationError('config', '设置已由其他页面修改，请重新加载后核对再保存。此前编辑已保留在当前浏览器。');
+                throw Object.assign(new ValidationError('config', '设置已由其他管理员修改。已保留当前输入，请刷新核对后再保存。'), { status: 409 });
             }
             let settings: BoardSettings;
             try {
@@ -559,6 +560,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
             holds: state.holds.filter(hold => tdoc.pids.includes(hold.pid)).length };
     };
     applyControl(ctx, {
+        roster: (tdoc) => loadRoster(tdoc, profileFields),
         loadAwardData: (tdoc, settings) => loadData(tdoc, true, false, false, settings),
         version: (settings) => settingsVersion.get(settings), loadSettings, updateSettings, reactions,
         inspect, health: tdoc => inspectContest(ctx, tdoc, { machines: monitor.machines, printers, snapshots: results.list, review: inspect, capture: live?.capture || undefined }),

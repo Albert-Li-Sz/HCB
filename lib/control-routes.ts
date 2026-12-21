@@ -1,9 +1,15 @@
 import { isDesk, deskGrant } from './workstations';
+import { applyAudit } from './audit-routes';
+import { saveSchedule, scheduleView } from './contest-schedule';
+import { applyContestCopy } from './copy-routes';
+import { changeDivision } from './desktop-divisions';
+import type { RosterTeam } from './roster';
 import { enabled as serviceEnabled, profileOf, featureNames, featureState } from './contest-features';
 import { featureStore } from './feature-store';
 import { entryMatch, entryOf, nextEntry } from './contest-entry';
 import { checkRevision, contestFields, contestHistory, editReason, revisions } from './contest-ops';
-import type { ReviewState } from './contest-health';
+import type { ReviewState, inspectContest } from './contest-health';
+import { preflight } from './preflight';
 import { timeZone } from './time-zone';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,14 +33,16 @@ class ControlError extends Error {
  * screens and 解除封榜 on one page, each saved through its own module.
  */
 export function applyControl(ctx: Context, dependencies: {
+    roster: (tdoc: Tdoc) => Promise<RosterTeam[]>;
     loadAwardData: (tdoc: Tdoc, settings: BoardSettings) => Promise<BoardData>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
     version: (settings: BoardSettings) => string | undefined;
     updateSettings: (tdoc: Tdoc, mutate: (current: BoardSettings) => BoardSettings, uid: number,
         expected?: string, reason?: string, base?: unknown) => Promise<BoardSettings>;
     inspect(tdoc: Tdoc): Promise<ReviewState>;
-    health(tdoc: Tdoc): Promise<unknown>;
+    health(tdoc: Tdoc): ReturnType<typeof inspectContest>;
     balloons: { get: (tdoc: Tdoc) => Promise<BalloonSettings>;
+        checkTickets: (tdoc: Tdoc, now: number) => Promise<{ enabled: boolean; available: number; blocked: number }>;
         save: (tdoc: Tdoc, input: unknown, uid: number, base?: unknown, reason?: string) => Promise<BalloonSettings> };
     capture: { get: (tdoc: Tdoc) => Promise<CaptureSettings>;
         save: (tdoc: Tdoc, input: unknown, uid: number, base?: unknown, reason?: string) => Promise<CaptureSettings> } | null;
@@ -42,6 +50,8 @@ export function applyControl(ctx: Context, dependencies: {
         setPublic(tdoc: Tdoc, enabled: boolean): Promise<unknown> };
     live: boolean;
 }) {
+    applyAudit(ctx);
+    applyContestCopy(ctx, dependencies.loadSettings);
     const history = contestHistory(ctx);
     const profiles = featureStore(ctx);
     const recordUnlock = (tdoc: Tdoc, uid: number, reason: string) =>
@@ -79,6 +89,7 @@ export function applyControl(ctx: Context, dependencies: {
                 tieBreak: board.tieBreak, ccpcBoard: board.ccpcBoard, ignoreAfterAccept: board.ignoreAfterAccept, autoUnfreezeMinutes: board.autoUnfreezeMinutes, unfreezePolicy: board.unfreezePolicy,
                 medalCounts: board.medalBasis === 'count' ? board.medals : controlMedalCounts(board, await dependencies.loadAwardData(tdoc, board)),
                 podiumCounts: board.podiumCounts,
+                goldCitation: board.goldCitation, silverCitation: board.silverCitation, bronzeCitation: board.bronzeCitation,
                 medals: board.medals, medalBasis: board.medalBasis, medalBase: board.medalBase, medalRounding: board.medalRounding, medalFixed: board.medalFixed, honors: board.honors,
                 medalRanking: board.medalRanking, medalSameScore: board.medalSameScore, unofficialMedals: board.unofficialMedals,
                 podiumEnabled: board.podiumEnabled, podiumBasis: board.podiumBasis, podiumTie: board.podiumTie, podiumNames: board.podiumNames,
@@ -145,6 +156,25 @@ export function applyControl(ctx: Context, dependencies: {
     }
 
     class ControlHandler extends ControlBase {
+        @param('payload', Types.String)
+        async postSchedule(_domainId: string, input: string) {
+            const { patch, reason } = this.input(input, '赛程与题单');
+            const next = await saveSchedule(ctx,this.user,this.tdoc,patch);
+            const summary = (t:Tdoc) => ({title:t.title,beginAt:t.beginAt,endAt:t.endAt,lockAt:t.lockAt || null,
+                pids:t.pids,restricted:!!t.assign?.length});
+            await history.write(this.tdoc,this.user._id,'赛程与题单',reason,summary(this.tdoc),summary(next));
+            this.response.body = { ok:true };
+        }
+
+        @param('payload', Types.String)
+        async postDivisions(_domainId: string, input: string) {
+            const { patch, reason } = this.input(input, '分榜与独立奖项');
+            if (typeof patch.version !== 'string') throw new ControlError('请重新载入分榜后保存', 409);
+            const ids = new Set((await dependencies.roster(this.tdoc)).map(t => t.team_id));
+            await dependencies.updateSettings(this.tdoc, current => changeDivision(current, patch, ids),
+                this.user._id, patch.version, reason);
+            this.response.body = { ok: true };
+        }
         @param('payload', Types.String)
         async postParticipation(_domainId: string, input: string) {
             const t = this.tdoc;
@@ -298,9 +328,36 @@ export function applyControl(ctx: Context, dependencies: {
         }
     }
 
+    class DivisionsHandler extends ControlBase {
+        notUsage = true;
+        async get() {
+            const [settings, roster] = await Promise.all([dependencies.loadSettings(this.tdoc), dependencies.roster(this.tdoc)]);
+            const { manualBoards, boardAwards, specialAwards } = settings;
+            this.response.body = { manualBoards, boardAwards, specialAwards, version: dependencies.version(settings),
+                teams: roster.map(({ team_id, name, organization, group, username }) => ({ id: team_id, name, organization, group, username })) };
+        }
+    }
     class HealthHandler extends ControlBase {
         notUsage = true;
-        async get() { this.response.body = await dependencies.health(this.tdoc); }
+        async get() {
+            const t = this.tdoc;
+            if (this.request.query?.view !== 'full') {
+                this.response.body = await dependencies.health(t);
+                return;
+            }
+            const _id = t.domainId + '/' + t.docId;
+            const now = Date.now();
+            const [health, settings, staff, problems, tickets] = await Promise.all([
+                dependencies.health(t), dependencies.loadSettings(t).catch(() => null),
+                ctx.db.collection('hcb.venues').findOne({ _id }, { projection: { 'staff.uid': 1 } })
+                    .then(v => v?.staff?.length || 0).catch(() => null),
+                ProblemModel.getMulti(t.domainId, { docId: { $in: t.pids } }).project({ docId: 1 }).toArray()
+                    .then(p => p.length).catch(() => null),
+                serviceEnabled(t, 'balloons') && +t.endAt > now
+                    ? dependencies.balloons.checkTickets(t, now).catch(() => null) : null,
+            ]);
+            this.response.body = { ...health, report: preflight(t, health, { settings, staff, problems, tickets, capture: health.policy }) };
+        }
     }
     class HistoryHandler extends ControlBase {
         notUsage = true;
@@ -313,17 +370,20 @@ export function applyControl(ctx: Context, dependencies: {
         async get() {
             this.response.type = 'application/json';
             const grant = deskGrant(this);
-            const manager = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) || this.user.own(this.tdoc);
+            const canGrant = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            const manager = canGrant || this.user.own(this.tdoc);
             const configuration = grant && manager && this.request.query?.view === 'settings';
             if (grant && !configuration && (!grant.roles.includes('control') || this.request.query?.view === 'profile')) {
                 // No standings, awards, history, media or domain preset queries for a station profile.
                 const { current } = featureState(profileOf(this.tdoc), [], false);
-                this.response.body = { contest: contestInfo(this.tdoc), services: { current }, manager, jobs: grant.roles };
+                this.response.body = { contest: contestInfo(this.tdoc), services: { current }, manager, canGrant, jobs: grant.roles };
                 return;
             }
             const value = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
                 this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
-            this.response.body = { ...value, manager, jobs: grant?.roles, participation: grant && !configuration ? undefined : {
+            if (manager) value.links.seats = contestBase(this.tdoc) + '/workstations';
+            this.response.body = { ...value, manager, canGrant, jobs: grant?.roles,
+                schedule: configuration ? scheduleView(this.tdoc,this.user) : undefined, participation: grant && !configuration ? undefined : {
                 ...entryOf(this.tdoc),
                 sharedLimit: SystemModel.get('limit.by_user') ? null : Number(SystemModel.get('limit.add_record') || SystemModel.get('limit.submission')),
             } };
@@ -331,6 +391,7 @@ export function applyControl(ctx: Context, dependencies: {
     }
 
     ctx.Route('contest_xcpcio_control', '/contest/:tid/control', ControlHandler);
+    ctx.Route('hcb_divisions', '/contest/:tid/control/divisions', DivisionsHandler);
     ctx.Route('contest_xcpcio_control_checks', '/contest/:tid/control/checks', HealthHandler);
     ctx.Route('contest_xcpcio_control_history', '/contest/:tid/control/history', HistoryHandler);
     ctx.Route('contest_xcpcio_control_data', '/contest/:tid/control/data', ControlDataHandler);

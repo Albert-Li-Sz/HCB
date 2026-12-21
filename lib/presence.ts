@@ -90,6 +90,7 @@ export function stateOf(doc: Pick<PresenceDoc, 'lastSeen'> | null, now: number):
 
 export interface PresenceTeam {
     uid: number;
+    seatUid?: number;
     name: string;
     seat: string;
     members: string[];

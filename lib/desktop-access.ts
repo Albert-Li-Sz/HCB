@@ -10,9 +10,9 @@ export const shiftTime = 8 * 3600_000;
 // A workstation is never a general Hydro login. No wildcard access to /manage,
 // user credentials, print-worker pairing, arbitrary contests or the public API.
 const reads =
-    /^(?:workstations\/seats|station|control\/(?:data|checks|history)|overview\/data|desktop-board|results(?:\/export\/(?:standings|awards|cdp|code))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
+    /^(?:qualification|workstations\/(?:seats|map|staff)|station|control\/(?:data|checks|history|divisions|copy|audit)|overview\/data|desktop-board|results(?:\/bundle|\/export\/(?:standings|awards|cdp|code|bundle))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:presence\/data|workstations\/seats|station|control|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:qualification|presence\/data|workstations\/(?:seats|map|staff)|station|control|control\/copy|results\/bundle|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -50,11 +50,12 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
     return (method === 'GET' && reads.test(match[2])) || (method === 'POST' && writes.test(match[2]));
 }
 
-const controlSettings = ['features', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation'];
+const controlSettings = ['schedule', 'divisions', 'features', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation'];
 
 // A settings request is authorized independently of operational jobs. A contest
 // owner can configure recording without gaining access to a camera or replay.
 export function desktopConfiguration(resource: string, method: string, body: Record<string, unknown>, view?: unknown) {
+    if (resource === 'qualification' || resource === 'control/audit' || resource === 'control/copy' || resource === 'control/divisions' || resource === 'workstations/staff' || resource === 'workstations/seats' || (resource === 'workstations/map' && method === 'POST')) return true;
     if (method === 'GET') return resource === 'live/capture/tests' || (view === 'settings' &&
         ['control/data', 'live/capture/data', 'reactions/manage/data'].includes(resource));
     if (method !== 'POST') return false;
@@ -111,7 +112,15 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
     if (op !== undefined) return false;
     if (/^resolver\/sessions\/[\w-]+\/(?:delete|rename)$/.test(resource))
         return Number.isSafeInteger(body.revision) && Number(body.revision) >= 0;
-    if (resource === 'workstations/seats') return Number.isSafeInteger(body.revision) && ['assign','unassign','policy','code'].includes(String(body.action));
+    if (resource === 'qualification') return ['disqualify', 'restore'].includes(body.action as string)
+        && Number.isSafeInteger(body.revision) && Number.isSafeInteger(body.uid);
+    if (resource === 'results/bundle') return body.action === 'preview' && typeof body.source === 'string';
+    if (resource === 'control/copy') return ['preview', 'apply'].includes(body.action as string);
+    if (resource === 'workstations/staff') return Number.isSafeInteger(body.revision) && body.action === 'grant' && Number.isSafeInteger(body.uid) && Array.isArray(body.jobs);
+    if (resource === 'workstations/map') return Number.isSafeInteger(body.revision) && body.action === 'layout';
+    if (resource === 'workstations/seats') return Number.isSafeInteger(body.revision)
+        && (['assign','unassign','policy','code'].includes(String(body.action)) || (['venue','preview_seats'].includes(String(body.action))
+            && typeof body.seats === 'string' && ['ip','manual','mixed'].includes(body.policy as string)));
     if (resource === 'station') return ['connect', 'printer', 'area', 'take', 'resolve', 'release', 'configure', 'remove', 'test', 'cancelTest', 'settleTest', 'forget'].includes(String(body.action));
     if (resource === 'live/overlays') return body.action === 'identify' || body.action === 'reload';
     if (resource === 'reactions/manage')

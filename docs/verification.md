@@ -2,6 +2,47 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## V0.8.0-rc.1 本地验收
+
+本轮在 Apple 芯片 Mac、Hydro 5.1.0 和独立的 MongoDB 8.0 环境验证 HCB Plugin 2.7.0-rc.1、Desktop 和 CC 0.8.0-rc.1。只使用临时账号、模拟比赛和本机回环地址。[操作指南](operations.md) · [更新说明](releases/v0.8.0-rc.1.md)
+
+| 检查 | 本地结果 |
+| --- | --- |
+| 插件 | `pnpm lint`、`pnpm typecheck`、`pnpm build` 和 `pnpm check:releases` 通过。提供隔离数据库和 Relay 程序后，`pnpm test --maxWorkers=2` 通过 68 个测试文件、747 项测试。另行通过 `pnpm test:ccs:mongo`。 |
+| Desktop | `pnpm test:desktop` 通过 52 项界面测试和 Go 后台检查。另跑 `pnpm test:desktop:native`，macOS 原生窗口 52 项和应用启动步骤均通过。重点核对 820 和 1200 像素宽的岗位筛选、跨机房定位、修改冲突、预览及确认。 |
+| 网页 | `pnpm test:clients`、`pnpm check:live` 和 `pnpm test:ui` 通过。页面回归覆盖 215 个视图及主要操作。另用 Chrome 在 1280 和 390 像素宽度核对复制、审计、检查、归档和 ZIP 下载。文档站 23 页链接正常。 |
+| 录像 | `pnpm test:relay` 包含并发检查。实测两台本机 Relay 进程和一次 50 MiB 临时文件读写。另用合成摄像头、屏幕和测试音频检查断线重连与片段回执。 |
+| CC、打印与提交 | `pnpm test:cc` 通过 29 项，依赖线上发行服务的 `published_release` 留到发行后。原生界面 22 项通过。打印客户端核对两种 PDF 和任务编号，Submit 验证领取身份和提交回执。未向实体队列发送作业。 |
+| 安装包 | 解开 `pnpm pack` 生成的插件包，在独立 Hydro 配置中从解包目录加载，复跑管理接口、岗位授权、双节点和归档测试。另在本机生成 macOS ARM64 的 Desktop 和 CC 磁盘映像及更新压缩包，核对校验和、应用本地签名和映像完整性。没有使用 Apple 开发者发行签名或公证。 |
+| 视频渲染 | 打包时通过 15 项媒体测试，包括模拟硬件编码失败后改用 CPU。打包后的渲染程序在本机读取测试片段，回传了一段可解码的 1920 × 1080、30 帧 H.264 视频。 |
+
+### 容易出错的流程
+
+- **复制比赛**　同一时间开赛的 53 个候选目标能分两页取完。验证默认不带题、可选复用、禁止覆盖已有题目、保留已有可见范围、拒绝已有报名的目标、重复提交和失败回滚。查看临时成绩预览后仍可复制，已保存快照的目标会被拒绝。另一位管理员已修改的草稿不会随回滚删除。
+- **机房与权限**　用 5000 个位置测试布局上限。值班人员收不到管理用 IP 及绑定数据，撤销权限后重新读取不能沿用管理员缓存。切换岗位视图不会改变授权或停止后台打印与投屏。
+- **检查与审计**　文档打印、气球小票、磁盘检查和全场试录分别判断。查询成功、失败和拒绝操作，核对源比赛与目标比赛的记录。日志保留动作及目标，不保存密钥、源代码和 DQ 原因。
+- **归档**　通过 Hydro 的真实接口下载并解包，核对 CDP、分榜、DQ、缺失代码清单和两台节点的录像索引。预览后变更资格或收回授权会阻止旧预览下载。Desktop 对缺项、额外文件、重复路径、截断或校验不符的 ZIP 拒绝交付。
+
+### 主备接管实测
+
+本场明确开启自动接管后，停止主 Relay 进程，使用正常 10 秒探测周期。一次实测在 **9.935 秒**和 **19.942 秒**保持原线路，**29.937 秒**确认第三次失败后切到备用节点。主节点恢复后，在 **39.944 秒**仍使用备用节点。手动模式、双进程同时探测、手工修改与自动接管同时发生、主备均不可用等情况也分别核对。历史分段保留旧节点位置，新分段写入接管节点。每次切换后需要重新试录。
+
+这里计时到服务端选定新节点为止。另一次同节点进程重启测试中，1 路发布和 2 路播放恢复解码用时 3.094 秒。这两项测试彼此独立，不能据此承诺现场中断上限或录像零丢失。
+
+复测时先启动专用的本机 MongoDB，设置 `CCS_TEST_MONGO_URI` 指向该实例的回环地址和端口。测试自行创建并清理随机数据库。
+
+```sh
+out="$(mktemp -d)"
+(cd video-relay && go build -o "$out/relay" .)
+export HCB_RELAY_TEST_BIN="$out/relay"
+pnpm test --maxWorkers=2
+HCB_RELAY_TIMED_TEST=1 pnpm exec vitest run test/contest-mongo.test.ts \
+  -t 'switches a live contest' --maxWorkers=1 --reporter=verbose --silent=false
+pnpm test:ui
+```
+
+**待现场验收**　实体打印机与小票机、真实采集与 OBS、Linux Wayland 多屏、Windows 与 Intel Mac 安装、长期兼容及完整赛事仍在 [V0.8.0 正式版路线图](next-generation/HCB-版本路线图.md)。本轮没有运行长时压力测试或更新线上服务。
+
 ## V0.7.0 发行前检查
 
 本次使用 HCB Plugin 2.6.0、Desktop 0.7.0 和 CC 0.7.0。[发行说明](releases/v0.7.0.md)列出了相对 V0.6.0 的变化和升级注意事项。

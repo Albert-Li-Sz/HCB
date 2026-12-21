@@ -409,6 +409,55 @@ async function media(page, base) {
     assert.equal(await publish.isChecked(), !previous);
 }
 
+// Only the node registry and selection are simulated. The HTTP state transitions and
+// the failure detector are covered against two processes in contest-mongo.test.ts.
+async function standby(page, base) {
+    const path = base + '/live/capture';
+    const nodes = [{id:'default',name:'本地主节点'}, {id:'b'.repeat(24),name:'备用机房'}, {id:'c'.repeat(24),name:'第三机房'}];
+    const relay = {enabled:true, online:false, nodes, selected:'default',
+        plan:{primary:'default',standby:'',automatic:false,revision:0}};
+    const writes = [];
+    await page.route(path + '/data', async route => {
+        const response = await route.fetch();
+        return route.fulfill({response,json:{...await response.json(),relay}});
+    });
+    await page.route(path, async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        const data = route.request().postDataJSON();
+        if (data.operation !== 'relay') return route.abort();
+        const body = JSON.parse(data.payload);
+        writes.push(body);
+        relay.selected = body.id;
+        relay.plan = {...(body.plan || relay.plan),revision:relay.plan.revision+1};
+        return route.fulfill({json:{ok:true}});
+    });
+    await page.goto(path);
+    const button = name => page.getByRole('button',{name,exact:true});
+    const dialog = page.getByRole('dialog');
+    await button('主备设置').click();
+    const automatic = dialog.getByRole('checkbox');
+    assert.equal(await automatic.isDisabled(),true);
+    await dialog.getByLabel('备用节点',{exact:true}).selectOption(nodes[1].id);
+    assert.equal(await automatic.isChecked(),false);
+    await automatic.check();
+    await button('保存主备设置').click();
+    await dialog.waitFor({state:'hidden'});
+    await page.getByText(/备用机房 · 自动接管/).first().waitFor();
+    assert.deepEqual(writes[0],{previous:'default',id:'default',revision:0,plan:{primary:'default',standby:nodes[1].id,automatic:true}});
+    await button('切换节点').click();
+    assert.deepEqual(await dialog.locator('option').allTextContents(),['备用机房']);
+    await dialog.getByRole('button',{name:'切换节点',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(writes[1],{previous:'default',id:nodes[1].id,revision:1});
+    await button('主备设置').click();
+    await automatic.uncheck();
+    await button('保存主备设置').click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(writes.length,3);
+    assert.equal(writes[2].id,nodes[1].id,'disarming an active backup must not switch back');
+    assert.equal(writes[2].plan.automatic,false);
+}
+
 async function control(page, base, update) {
     await update('board', { medalBasis: 'ratio', medals: { gold: 10, silver: 20, bronze: 30 }, podiumEnabled: false });
     await update('capture', { enabled: true });
@@ -463,7 +512,28 @@ async function operations(page, base, update) {
     await page.getByText('未完成评测', { exact: true }).waitFor();
     await page.getByRole('button', { name: '赛后检查' }).click();
     await page.getByText('滚榜准备', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '一键检查', exact: true }).click();
+    await page.getByText('题目可用性', { exact:true }).waitFor();
+    await page.locator('.control-summary').filter({hasText:'未核实'}).waitFor();
     const category = id => page.locator('#control-nav a[href="#' + id + '"]').click();
+    await category('copy');
+    const reuse = page.getByRole('checkbox', {name:/复用本场/});
+    await reuse.waitFor();
+    assert.equal(await reuse.isChecked(),false);
+    await page.getByLabel('复制方式').selectOption('existing');
+    await page.getByLabel('目标比赛').selectOption('1'.repeat(24));
+    assert.equal(await reuse.isVisible(),false);
+    await page.getByRole('button', {name:'加载更多比赛'}).click();
+    await page.getByRole('button', {name:'加载更多比赛'}).waitFor({state:'hidden'});
+    assert.equal(await page.getByLabel('目标比赛').inputValue(), '1'.repeat(24));
+    await page.getByLabel('目标比赛').selectOption('3'.repeat(24));
+    assert.equal(await reuse.isVisible(),true);
+    await page.getByLabel('目标比赛').selectOption('2'.repeat(24));
+    await reuse.check();
+    await page.getByRole('button', {name:'预览复制'}).click();
+    const preview = page.getByRole('dialog',{name:'核对复制范围'});
+    await preview.getByText(/复用原题/).waitFor();
+    await preview.getByRole('button',{name:'取消'}).click();
     await category('rules');
     assert.equal(await page.locator('#control-reason').count(), 0);
     const field = page.getByLabel('自动解封条件', { exact: true });
@@ -478,6 +548,10 @@ async function operations(page, base, update) {
     await status.filter({ hasText: '已保存' }).waitFor();
     assert.equal(await field.inputValue(), 'reviewed');
     await category('history');
+    await page.locator('.control-audit .control-probe').first().waitFor();
+    await page.getByLabel('操作人 UID').fill('98');
+    await page.locator('.control-audit').getByRole('button',{name:'查询'}).click();
+    await page.getByText('没有符合条件的操作。',{exact:true}).waitFor();
     await page.locator('.control-history summary').filter({ hasText: '工作台快捷设置' }).first().click();
     await page.locator('.control-diff b').filter({ hasText: '自动解封条件' }).waitFor();
     await category('rules');
@@ -508,7 +582,24 @@ async function results(page, base) {
     const pinned = await links.evaluateAll(list => list.map(a => new URL(a.href).searchParams.get('source')));
     assert.equal(new Set(pinned).size, 1);
     assert.match(pinned[0], /\/view-/);
+    const bundle = page.locator('#bundle-preview');
+    const download = page.locator('#bundle-details a');
+    const summary = page.locator('#bundle-details');
+    assert.equal(await bundle.getAttribute('data-source'), pinned[0]);
+    await bundle.click();
+    await download.waitFor();
+    assert.match(await summary.innerText(), /全部提交源代码.*取消资格/);
+    await page.locator('#bundle-code').uncheck();
+    assert.equal(await download.count(), 0);
+    await page.locator('#bundle-dq').uncheck();
+    await bundle.click();
+    await download.waitFor();
+    assert.doesNotMatch(await summary.innerText(), /含受限内容/);
+    const zip = await page.request.get(new URL(await download.getAttribute('href'), page.url()).href);
+    assert.equal((await zip.body()).readUInt32LE(), 0x04034b50);
     await after.selectOption('demo-manual-snapshot');
+    assert.equal(await download.count(), 0);
+    assert.ok(await bundle.isDisabled());
     await page.getByRole('button', { name: '应用', exact: true }).click();
     await page.locator('[data-results-export][href*="source=demo-manual-snapshot"]').first().waitFor();
     assert.match(await page.locator('#results-export-source').innerText(), /示例快照/);
@@ -529,7 +620,7 @@ export async function workspaceEdits(browser, base) {
     });
     const errors = [];
     try {
-        for (const check of [sidebars, resolver, screenPicker, screens, settings, drafts, media, results, control, operations, riskActions]) {
+        for (const check of [sidebars, resolver, screenPicker, screens, settings, drafts, media, standby, results, control, operations, riskActions]) {
             const page = await context.newPage();
             page.on('pageerror', error => errors.push(check.name + ': ' + error.message));
             try {

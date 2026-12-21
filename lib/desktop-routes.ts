@@ -14,6 +14,7 @@ import {
     requestTime,
     shiftTime,
 } from './desktop-access';
+import { auditDeskDenial } from './audit-routes';
 import { resolverCodeBase } from './resolver-data';
 import { toScriptJson } from './settings';
 import { formatDateTime, zoneLabel } from './time-zone';
@@ -98,11 +99,17 @@ export function applyDesktop(ctx: Context) {
                 user.role === 'root' ? null : await venues.findOne({ _id: venueKey(domain, route[1]) }, { projection: { staff: 1 } });
             const canManage = user.role === 'root' || user.hasPerm(PERM.PERM_EDIT_CONTEST);
             const config = desktopConfiguration(route[2], method, h.request.body || {}, h.request.query?.view);
-            const checkOwner = config || /^(?:control\/data|station|presence|workstations|balloons\/dispatch)(?:\/|$)/.test(route[2]);
+            const bundle = ['results/bundle','results/export/bundle'].includes(route[2]);
+            // A disk probe can run during preflight without granting access to recordings.
+            // A designated storage operator can also run it from the storage page.
+            const probe = route[2] === 'live/capture/tests' && method === 'POST' && h.request.body?.operation === 'storage';
+            const checkOwner = config || bundle || probe || route[2] === 'control/checks'
+                || /^(?:control\/data|station|presence|workstations|balloons\/dispatch)(?:\/|$)/.test(route[2]);
             const contest = !canManage && checkOwner && await ContestModel.get(domain, new ObjectId(route[1]));
             const manager = canManage || !!(contest && user.own(contest));
             const roles = permissions(doc, user._id, user.role, manager);
             if (config) return manager ? roles : [];
+            if ((bundle || probe || route[2] === 'control/checks') && manager) return roles;
             if (route[2] === 'live/capture/data') {
                 // Never fall through to the unrestricted browser configuration response.
                 const job = h.request.query?.view === 'relay' ? 'storage' : 'watch';
@@ -113,7 +120,12 @@ export function applyDesktop(ctx: Context) {
         };
         if (route) {
             const roles = await permitted(actor);
-            if (!roles.length) throw new ForbiddenError('没有本场比赛的岗位权限');
+            if (!roles.length) {
+                // The normal handler hooks run after authentication. Only a verified
+                // grant may attribute an early rejection to its actual operator.
+                await auditDeskDenial(ctx, h, domain, route[1], route[2], actor._id, id);
+                throw new ForbiddenError('没有本场比赛的岗位权限');
+            }
             markDesk(h, route[1], roles, id, async () => {
                 const live = await grants.findOne({ _id: id, domain, active: true, expires: valid() });
                 if (!live) return false;
@@ -267,8 +279,10 @@ export function applyDesktop(ctx: Context) {
                 : await venues.find({ domain, 'staff.uid': uid }, { projection: { tid: 1, staff: 1 } }).toArray();
             const byId = new Map(assigned.map((v) => [v.tid, v]));
             const manager = root || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
-            const access = manager ? {} : { $or: [{ owner: uid }, { docId: { $in: assigned.map((v) => new ObjectId(v.tid)) } }] };
-            const list = await ContestModel.getMulti(this.domain._id, { rule: 'acm', ...access })
+            const id = this.request.query?.tid;
+            if (id != null && (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id))) throw deny();
+            const access = manager ? {} : { $or: [{ owner: uid }, { maintainer: uid }, { docId: { $in: assigned.map((v) => new ObjectId(v.tid)) } }] };
+            const list = await ContestModel.getMulti(this.domain._id, { rule: 'acm', ...access, ...(id ? {docId:new ObjectId(id)} : {}) })
                 .sort({ beginAt: -1, docId: -1 })
                 .skip(50 * (page - 1))
                 .limit(51)

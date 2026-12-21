@@ -13,7 +13,8 @@ import {
     type ConnectionHandler,
 } from 'hydrooj';
 import { desktopCode, desktopId, desktopSecret, isSecret } from './desktop-access';
-import { autoAccount, emptyVenue, editSeats, seatChanges, loginPolicy, jobs, roleList, venueKey, type Venue } from './workstations';
+import { autoAccount, emptyVenue, editSeats, seatChanges, loginPolicy, jobs, roleList, venueKey, type Venue, isDesk } from './workstations';
+import { editLayout, floorPlan, layoutAfterEdit } from './venue-layout';
 import { resolverCodeBase } from './resolver-data';
 import { normalizeIp, validIp } from './onsite';
 import { enabled } from './contest-features';
@@ -363,13 +364,16 @@ export function applyVenue(ctx: Context) {
     class VenueHandler extends Handler {
         contest!: Tdoc;
         canGrant = false;
+        manager = false;
+        staffOnly = false;
+        mapOnly = false;
         seatsOnly = false;
         async onerror(error: Parameters<Handler['onerror']>[0]) {
             // Hydro formats field placeholders in its HTML error page. These two
             // JSON clients need the actual explanation supplied by the editor.
             if (error instanceof ValidationError && this.request.method.toLowerCase() === 'post') {
                 const [field, reason] = error.params;
-                this.response.status = error.code;
+                this.response.status = field === 'revision' ? 409 : error.code;
                 this.response.body = { error: typeof reason === 'string' ? reason : '请核对操作和输入内容', field };
                 return;
             }
@@ -382,16 +386,37 @@ export function applyVenue(ctx: Context) {
             if (!contest || contest.rule !== 'acm') throw new ForbiddenError('比赛不存在');
             this.contest = contest;
             this.canGrant = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
-            if (!this.canGrant && !this.user.own(contest)) throw new ForbiddenError('仅比赛管理员可以分配机位');
+            this.manager = this.canGrant || this.user.own(contest);
+            this.staffOnly = this.request.path.endsWith('/staff');
+            this.mapOnly = this.request.path.endsWith('/map');
+            if (this.staffOnly && !this.canGrant) throw new ForbiddenError('仅域 root 和域比赛管理员可以分配岗位');
+            if (!this.manager && !(this.mapOnly && this.request.method.toUpperCase() === 'GET' && isDesk(this, contest, 'presence')))
+                throw new ForbiddenError('仅比赛管理员可以分配机位');
             this.seatsOnly = this.request.path.endsWith('/seats');
             this.response.addHeader('Cache-Control', 'private, no-store');
         }
         async get() {
             const tid = String(this.request.params.tid),
                 domain = this.domain._id;
-            if (!this.seatsOnly && !this.request.path.endsWith('/data')) {
+            if (!this.seatsOnly && !this.staffOnly && !this.mapOnly && !this.request.path.endsWith('/data')) {
                 this.response.template = 'hcb_venue.html';
                 this.response.body = { codeBase: resolverCodeBase(pkg.version), base: base(domain, tid) };
+                return;
+            }
+            if (this.mapOnly) {
+                // An unchanged seat plan is often thousands of rows. Scope this
+                // shortcut to the *current* permission level as well as the revision.
+                const version = (revision: number) => (this.manager ? 'm-' : 'p-') + revision;
+                const known = this.request.query?.layout;
+                if (typeof known === 'string' && /^[mp]-\d{1,15}$/.test(known)) {
+                    const current = await venues.findOne({ _id: venueKey(domain,tid) }, { projection: {revision:1} });
+                    if (known === version(current?.revision ?? 0)) {
+                        this.response.body = {unchanged:true, layout:known};
+                        return;
+                    }
+                }
+                const venue = await read(domain,tid);
+                this.response.body = { ...floorPlan(venue, this.manager), layout:version(venue.revision) };
                 return;
             }
             const doc = await read(domain, tid);
@@ -404,7 +429,7 @@ export function applyVenue(ctx: Context) {
                 doc.staff.map((r) => r.uid),
             );
             this.response.body = {
-                ...doc,
+                ...(this.staffOnly ? { revision: doc.revision } : doc),
                 jobs,
                 staff: doc.staff.map((s) => ({ ...s, name: users[s.uid]?.uname || String(s.uid) })),
             };
@@ -412,8 +437,11 @@ export function applyVenue(ctx: Context) {
         async post() {
             const domain = this.domain._id,
                 tid = String(this.request.params.tid);
+            const preview = this.seatsOnly && this.request.body.action === 'preview_seats';
             const doc = await read(domain, tid),
-                input = this.request.body;
+                input = preview ? { ...this.request.body, action: 'venue' } : this.request.body;
+            if ((this.staffOnly && input.action !== 'grant') || (this.mapOnly && input.action !== 'layout'))
+                throw new ValidationError('action', '请核对操作范围');
             if (input.revision !== doc.revision) throw new ValidationError('revision', '设置已变更，请刷新后重试');
             const uid = Number(input.uid);
             const next: Venue = { ...doc, revision: doc.revision + 1, updatedAt: new Date(), updatedBy: this.user._id };
@@ -427,27 +455,46 @@ export function applyVenue(ctx: Context) {
                     throw new ValidationError('jobs', '请核对所选岗位');
                 }
                 next.staff = doc.staff.filter((row) => row.uid !== uid);
+                if (!roles.length && next.staff.length === doc.staff.length) throw new ValidationError('uid', '未找到此授权');
                 if (roles.length) {
                     if (!actor || !actor.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'guest')
                         throw new ValidationError('uid', '请输入有效域用户 UID');
                     next.staff.push({ uid, jobs: roles });
                 }
+            } else if (input.action === 'layout' && this.mapOnly) {
+                try { next.layout = editLayout(doc, input); }
+                catch (e) { throw new ValidationError('layout', (e as Error).message); }
             } else if (['policy', 'assign', 'unassign', 'venue'].includes(input.action)) {
-                if (this.seatsOnly && input.action === 'venue') throw new ForbiddenError('请在网页批量导入');
                 try {
                     Object.assign(next, editSeats(doc, input));
+                    const layout = layoutAfterEdit(doc, next, input);
+                    if (layout) next.layout = layout;
                     next.hasLoginOverrides = next.seats.some((s) => !!s.login && s.login !== next.policy);
                 } catch (e) {
                     throw new ValidationError('seats', (e as Error).message);
                 }
-                if (input.action === 'assign') {
-                    const actor = await UserModel.getById(domain, uid);
-                    if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'guest')
-                        throw new ValidationError('uid', '请输入有效的参赛账号 UID');
-                    const selected = next.seats.find(s => s.uid === uid)!;
-                    if ((selected.login || next.policy) !== 'manual' && selected.ip && (actor.own(this.contest) || actor.role === 'root'
-                        || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM)))
-                        throw new ValidationError('uid', '不能为管理账号绑定 IP 自动登录');
+                const verify = next.seats.filter(s => input.action === 'assign' ? s.uid === uid
+                    : input.action === 'venue' || (input.action === 'policy' && !s.login && s.ip && next.policy !== 'manual'));
+                // Bulk imports and policy changes must enforce the same restrictions as single-seat edits.
+                for (let i = 0; i < verify.length; i += 32) {
+                    const batch = verify.slice(i, i + 32);
+                    const users = await UserModel.getList(domain, batch.map(s => s.uid));
+                    for (const selected of batch) {
+                        const actor = users[selected.uid];
+                        if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'guest')
+                            throw new ValidationError('uid', '请输入有效的参赛账号 UID · ' + selected.uid);
+                        if ((selected.login || next.policy) !== 'manual' && selected.ip && (actor.own(this.contest) || actor.role === 'root'
+                            || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM)))
+                            throw new ValidationError('uid', '不能为管理账号绑定 IP 自动登录 · ' + selected.uid);
+                    }
+                }
+                if (preview) {
+                    const uids = new Set(doc.seats.map(s => s.uid));
+                    const kept = next.seats.filter(s => uids.has(s.uid)).length;
+                    const { affected } = seatChanges(doc.seats, next.seats, doc.policy, next.policy);
+                    this.response.body = { total: next.seats.length, added: next.seats.length - kept,
+                        removed: doc.seats.length - kept, affected: affected.length, preview: true };
+                    return;
                 }
             } else if (input.action === 'code' && doc.seats.some((s) => s.uid === uid)) {
                 const code = desktopCode();
@@ -471,6 +518,8 @@ export function applyVenue(ctx: Context) {
     ctx.i18n.load('en', { contest_hcb_venue: 'Workstations and seats', hcb_machine: 'Contest seat', hcb_agent_access: 'Authorize HCB Agent' });
     ctx.Route('hcb_venue', '/contest/:tid/workstations', VenueHandler);
     ctx.Route('hcb_venue_seats', '/contest/:tid/workstations/seats', VenueHandler);
+    ctx.Route('hcb_venue_map', '/contest/:tid/workstations/map', VenueHandler);
+    ctx.Route('hcb_venue_staff', '/contest/:tid/workstations/staff', VenueHandler);
     ctx.Route('hcb_venue_data', '/contest/:tid/workstations/data', VenueHandler);
     ctx.Route('hcb_machine', '/contest/:tid/machine', MachinePage);
 
