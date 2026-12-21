@@ -137,8 +137,12 @@ module.exports = async function desktopTrial(ctx) {
         const standby = await request(station);
         assert.deepEqual(standby.roles, ['documents', 'receipts']);
         assert.deepEqual(standby.activeRoles, []);
-        const staged = await request(station, app, { action: 'connect', name: '预先配置', prefixes: 'A、*' });
+        // The proxy terminates HTTPS. The HTTP server sees a public Desktop Referer.
+        const publicBase = host.replace('http:', 'https:') + '/d/trial';
+        const staffApp = { ...app, Referer: publicBase + '/hcb-desktop' };
+        const staged = await request(station, staffApp, { action: 'connect', name: '预先配置', prefixes: 'A、*' });
         const stagedPair = JSON.parse(Buffer.from(staged.code.split(':')[1], 'base64url'));
+        assert.equal(stagedPair.url, publicBase);
         const stagedApi = '/xcpcio-print/' + stagedPair.id + '/';
         const stagedToken = await request(stagedApi + 'pair', { Authorization: 'Bearer ' + stagedPair.token }, {});
         const stagedAuth = { Authorization: 'Bearer ' + stagedToken.token };
@@ -349,6 +353,7 @@ module.exports = async function desktopTrial(ctx) {
         async function printer(session, name) {
             const { code } = await request(station, session, { action: 'connect', name, prefixes: 'A' });
             const pair = JSON.parse(Buffer.from(code.split(':')[1], 'base64url'));
+            assert.equal(pair.url, host + '/d/trial');
             const root = '/xcpcio-print/' + pair.id + '/';
             const { token } = await request(root + 'pair', { Authorization: 'Bearer ' + pair.token }, {});
             const auth = { Authorization: 'Bearer ' + token };

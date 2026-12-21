@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,35 @@ type response struct {
 var domainPattern = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$`)
 var apiPath = regexp.MustCompile(`^/(?:contest/[0-9a-f]{24}/[a-zA-Z0-9_/-]+|hcb-desktop/contests)$`)
 var exportPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/results/export/(standings|awards|cdp|code)$`)
+var stationPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/station$`)
+var stationID = regexp.MustCompile(`^[0-9a-f]{24}$`)
+var stationToken = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
+
+// Only automatic enrollment has a trusted destination. Older plugins can
+// return an empty URL, a proxy's HTTP address or a different default domain.
+// Keep the one-use grant on the exact base that issued it. Pasted codes go
+// directly to the print worker and never use this fallback.
+func stationCode(body []byte, base string) string {
+	const prefix = "hcb-pair:"
+	var reply struct{ Code string }
+	if json.Unmarshal(body, &reply) != nil || len(reply.Code) > 8192 || !strings.HasPrefix(reply.Code, prefix) {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(reply.Code, prefix))
+	var grant struct {
+		Version int    `json:"v"`
+		URL     string `json:"url"`
+		ID      string `json:"id"`
+		Token   string `json:"token"`
+	}
+	if err != nil || json.Unmarshal(payload, &grant) != nil || grant.Version != 1 ||
+		!stationID.MatchString(grant.ID) || !stationToken.MatchString(grant.Token) {
+		return ""
+	}
+	grant.URL = base
+	payload, _ = json.Marshal(grant)
+	return prefix + base64.RawURLEncoding.EncodeToString(payload)
+}
 
 func site(raw, domain string) (string, error) {
 	u, e := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
@@ -184,6 +214,12 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 	}
 	if !json.Valid(body) {
 		return fail("站点未返回 HCB 数据，请检查域和插件版本", 0)
+	}
+	if action == "api" && method == "POST" && stationPath.MatchString(p) {
+		var command struct{ Action string }
+		if json.Unmarshal(in.Body, &command) == nil && command.Action == "connect" {
+			return data(map[string]string{"code": stationCode(body, base)})
+		}
 	}
 	if action == "start" {
 		var x map[string]any

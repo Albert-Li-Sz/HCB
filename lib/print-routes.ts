@@ -9,7 +9,7 @@ import {
     CLAIM_TIMEOUT_MS, connectionCode, desktopPairCode, hashToken, headerFields, languageOfFile, lineCount, MAX_ATTEMPTS, MAX_PRINT_BYTES,
     newPrintToken, normalizePrinterPreference, normalizePrintSettings, normalizeServerInput, ONLINE_MS, PAIR_LIFETIME_MS, REVIEW_AFTER_MS, PrintError,
     type PrinterPreference, type PrintServerInput, type PrintSettings, seatOf, serverTakes, stationPreference as preferenceFor, tokenMatches,
-    printInventory, TYPE_CONTEST_PRINT,
+    desktopPrintBase, printInventory, TYPE_CONTEST_PRINT,
 } from './print';
 import { desktopClaims, notStarted } from './desktop-print';
 import type { ReceiptQueue } from './balloon-routes';
@@ -627,7 +627,8 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 const input = normalizeServerInput({ name: b.name, contests: [this.key], seatPrefixes: b.prefixes });
                 const token = newPrintToken(), until = new Date(Date.now() + PAIR_LIFETIME_MS);
                 const id = doc?._id || new ObjectId();
-                const code = desktopPairCode(serverUrl(this.context.origin), String(id), token);
+                const base = desktopPrintBase(this.domain._id, this.request.host, this.request.headers.referer, SystemModel.get('server.url'));
+                const code = desktopPairCode(base, String(id), token);
                 const settings = { ...input, jobs: this.roles, tokenHash: '', pairing: { hash: hashToken(token), until } };
                 // A confirmed switch ends the previous binding on this PC only.
                 await servers.updateMany({ desktopGrant: this.owner.desktopGrant, _id: { $ne: id } },

@@ -65,11 +65,13 @@ export function StationPanel(props: Props) {
     if (s.view().connected && !s.view().revoked && !(await s.send('disconnect'))) return
     await d.perform(async () => {
       const info = await d.post('station', { action: 'connect', name: title(), prefixes: area() })
-      if (!info.code) throw Error('未收到配对信息，请刷新后再接入')
-      if (!(await s.send('pair', info.code))) {
+      if (!info.code || !(await s.send('pair', info.code))) {
+        const message = info.code ? s.error() : '未收到有效的打印授权，请刷新后重新接入。'
+        // perform() displays this error next to the station form.
+        s.error.set('')
         // A failed pairing must not keep this seating area reserved.
         await d.post('station', { action: 'release' }).catch(() => {})
-        throw Error(s.error() || '未能接入，请检查本机打印服务后重试。')
+        throw Error(message || '未能接入，请检查本机打印服务后重试。')
       }
     }, '设备默认暂停。请设置用途并试打。')
   }
