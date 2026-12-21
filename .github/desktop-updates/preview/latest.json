@@ -1,57 +1,57 @@
 {
   "id": "org.hcb.desktop",
-  "version": "0.7.0-rc.1",
-  "notes": "## 改进\n\n- HCB Desktop 新增「比赛配置」，可调整比赛类型、功能预设、参赛方式、赛制、主榜奖项、打印和气球配送。\n- 在「视频监考 → 采集与录像」设置画质、估算容量、试录和切换 Relay。请先升级 HCB Plugin 到 2.6.0-rc.1，再更新 Desktop。\n- 导播工作台可在上屏前配置七类画面组件。新增 Reaction 成片的公开时间、范围和下载权限设置。\n\n## 问题修复\n\n- 修复打印设备概览仍显示离线主机和已移除打印机的问题。设备恢复上报后自动显示，原有配置和历史记录保留。\n- 修复多台工作站同时编辑时可能覆盖录像配置，以及小窗口下部分操作入口不易找到的问题。\n- 改善 HCB CC 连接页偶尔无法关闭的问题。未连接比赛且没有待处理操作时，关闭窗口可直接退出。\n\n## 破坏性变更\n\n- Desktop 的比赛功能开关改由本场比赛管理员和域 root 管理。仅有「现场控制」岗位的账号不再有权修改这些开关。",
+  "version": "0.7.0-rc.2",
+  "notes": "## 改进\n\n- Hydro 多进程部署时，公开事件流、直播监看和 OBS 连接分别共用限额，断开后释放名额。公开事件流支持断点续传。\n- Desktop 导出成绩、CDP 和代码时检查文件大小和剩余磁盘空间。超限或下载中断时自动清理临时文件。\n\n## 问题修复\n\n- 修复刷新后录制设置偶尔无法显示的问题。切换标签保留草稿，遇到编辑冲突可重新加载。\n- 修复 Linux 机房安装、回滚和 Desktop、CC 在线更新时，安装包在校验后可能被替换的问题。\n- 修复 Relay 重复上传同一录像分片时多次预留磁盘空间的问题。上传中断后可以重试。\n- 修复未完成的登录请求占满 Relay 授权名额，以及 OBS 重复注册画面、过于频繁地写入状态的问题。\n\n## 破坏性变更\n\n- Linux 的 DEB 和 RPM 在线更新需要 `pkexec` 和系统授权。建议从旧版首次升级时由管理员核验并手动安装新版。\n- CCS 公开事件流单次最多读取 10,000 条事件，空闲 5 分钟或连接满 30 分钟后关闭。接入程序需保存最后收到的 `token`，用 `since_token` 续传。",
   "platforms": {
     "linux-aarch64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-aarch64.AppImage",
-      "sha256": "465c3322fd81f7a711aef1b4411118ce9d2c0ac21bd42c1227b922ac652f9d0e",
-      "size": 175815176
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-aarch64.AppImage",
+      "sha256": "630d5a604b1f87faa06229cf959129f66bfdc0c9f557fd02383a8e20ad4f3041",
+      "size": 175831560
     },
     "linux-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-aarch64.deb",
-      "sha256": "1141f8da9e7884c1c8321199a00af066d1bb2649283338516bd3954e608c50bf",
-      "size": 167732556
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-aarch64.deb",
+      "sha256": "12406ae83449c1c85106b8bdbbd3fc9a3c57bff8440bbc7e07c4d776b40cdf34",
+      "size": 167745288
     },
     "linux-aarch64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-aarch64.rpm",
-      "sha256": "c23135ac4eca673523875be13dfa3db2ff5fdab516d691ca2f0d3acbdc8b0a2f",
-      "size": 167607581
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-aarch64.rpm",
+      "sha256": "d447898b3743c50da7ab831ac685a173a87c7af77bb108e0265c43d9f194e00c",
+      "size": 167622041
     },
     "linux-aarch64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-aarch64.tar.gz",
-      "sha256": "69b3df3814c8773498c3d02a0c0c3c70ee875a3a500afbac972ada9c715b2043",
-      "size": 174578853
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-aarch64.tar.gz",
+      "sha256": "93ad993effe3397a1f5e26de60948e597cae17512d09545374d5b8ed4a8cd7e9",
+      "size": 174592715
     },
     "linux-x86_64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-x86_64.AppImage",
-      "sha256": "b50808d9e8a8da76359361442ea44de5998689e40c24c09759f17633450f4356",
-      "size": 184257016
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-x86_64.AppImage",
+      "sha256": "3ef4324df1a0cecdc70d2c1f5b69f638585fe9913743cd513fd6cea1d63fbb03",
+      "size": 184273400
     },
     "linux-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-x86_64.deb",
-      "sha256": "3a99369663f0815dc39a5e697b8400e635e1ef033c4895d23c2b3daa41a7cfef",
-      "size": 177840472
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-x86_64.deb",
+      "sha256": "e81a536a1e2964c86eef1f3f116d9e3c14b3ac1af21e97f0787872d7f0ee7b28",
+      "size": 177858204
     },
     "linux-x86_64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-x86_64.rpm",
-      "sha256": "d8c2a13833f65e8573f98d4580529beaeeb8b419329d2224a0de851e3d088b55",
-      "size": 177742289
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-x86_64.rpm",
+      "sha256": "3f6a3ee1340e5f7dd1962e432747c7d40c4653abd60fa98c4c8522642d231773",
+      "size": 177753909
     },
     "linux-x86_64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-linux-x86_64.tar.gz",
-      "sha256": "646d6b2cb412ae60a101bd8088b510933094b4b6d186872b6593e5d2d8267989",
-      "size": 183179958
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-linux-x86_64.tar.gz",
+      "sha256": "de54c77c03160ec43d475b3a8d4c370b7265d6878c4847d2814ec73baed28342",
+      "size": 183191649
     },
     "macos-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-macos-aarch64.tar.gz",
-      "sha256": "d3fdf6f2f6a764ca3d64f8fd644ecfae6f87ba383e9eda051a8b536318907d60",
-      "size": 72601695
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-macos-aarch64.tar.gz",
+      "sha256": "06e21e269d3b288c9131aa5266b1c80c62f9610bc3f33b11d879601a0de40473",
+      "size": 72605301
     },
     "windows-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.1/HCB-Desktop-0.7.0-rc.1-windows-x86_64.zip",
-      "sha256": "73fd6f28bc7f477877ed7b2f4dee328074e4efc7af842327eaf373d1781004e4",
-      "size": 145213948
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0-rc.2/HCB-Desktop-0.7.0-rc.2-windows-x86_64.zip",
+      "sha256": "67d34bd7ce56c8b19a508f9d93f2dc6322ac41205b0435bd5ac4184c9eb10008",
+      "size": 145228135
     }
   }
 }
