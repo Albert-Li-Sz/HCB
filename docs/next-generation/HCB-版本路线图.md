@@ -1,6 +1,6 @@
 # HCB 版本路线图
 
-当前稳定版为 [V0.7.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)，配套 HCB Plugin 2.6.0。[升级指南](../site/pages/install.md#版本升级) · [本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。预览通道保留 [V0.7.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0-rc.2)。长期压测和现场验收单独记录。
+当前稳定版为 [V0.7.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)，配套 HCB Plugin 2.6.0。[升级指南](../site/pages/install.md#版本升级) · [本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。Desktop 与 CC 预览通道已更新至 [V0.8.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)，配套 HCB Plugin 2.7.0-rc.1。长期压测和现场验收单独记录。
 
 ## V0.7.0-rc.2　Daybreak 安全修复
 
@@ -44,7 +44,9 @@
 
 ## V0.8.0-rc.1　完整办赛工作台
 
-以下勾选项表示本地开发与回归已完成。[工作台使用指南](../operations.md) · [本地验收记录](../verification.md#v080-rc1-本地验收)。公开发行和正式赛场验收分别记录。
+[发行说明](../releases/v0.8.0-rc.1.md) · [工作台使用指南](../operations.md) · [本地验收记录](../verification.md#v080-rc1-本地验收) · [各平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/50898770862)
+
+以下功能已随预览版发布。正式赛场验收安排在 V0.8.0。
 
 - [x] 完整桌面管理和岗位工作台。补齐手动分榜、独立奖项、预设、机位和授权配置。按岗位显示入口，服务端继续校验实际权限。
 - [x] 可视化机房和比赛复制。可新建或套用到同域未开赛的空比赛。默认只复制规则与布局，目标题单为空时可选复用原题。排除成绩、原录像、密钥及有效授权。

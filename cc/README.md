@@ -6,7 +6,7 @@ HCB CC 是给选手使用的比赛客户端。主办方在 Hydro 里按场选择
 
 [选手速查](../docs/site/pages/cc.md) · [安装插件](../docs/site/pages/install.md) · [开发与测试](#开发与测试)
 
-本分支的 V0.8.0-rc.1 与 HCB Plugin 2.7.0-rc.1 配套。比赛切换中转时，检查画面是否重新连上。无法恢复时请报告座位号和中断时间，保留客户端供工作人员核对。[管理员处置](../docs/operations.md#主备中转)
+[V0.8.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)与 HCB Plugin 2.7.0-rc.1 配套。安装时请从同一发行页下载 CC 和对应架构的机房脚本。比赛切换中转时，检查画面是否重新连上。无法恢复时请报告座位号和中断时间，保留客户端供工作人员核对。[管理员处置](../docs/operations.md#主备中转)
 
 ## 用测试队体验
 
