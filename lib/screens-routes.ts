@@ -1,3 +1,4 @@
+import { displaySync, deviceTopic, screenTopics } from './display-sync';
 import { isDesk } from './workstations';
 import { routeAllowed } from './contest-features';
 import { contestHistory } from './contest-ops';
@@ -62,6 +63,7 @@ export function applyScreens(ctx: Context, dependencies: {
     /** The contest's no-login links, revoked together after the contest (lib/links.ts). */
     links?: ContestLinks<Tdoc>;
 }) {
+    const displays = displaySync(ctx);
     const history = contestHistory(ctx);
     const devices = new ScreenDevices(ctx.db);
     ctx.on('app/started', () => devices.ensureIndexes());
@@ -76,9 +78,13 @@ export function applyScreens(ctx: Context, dependencies: {
     const cache = new Map<string, { expires: number; value: Promise<unknown> }>();
     function cached<T>(name: string, load: () => Promise<T>): Promise<T> {
         const now = Date.now();
-        for (const [id, entry] of cache) if (entry.expires <= now) cache.delete(id);
         const existing = cache.get(name);
-        if (existing) return existing.value as Promise<T>;
+        if (existing && existing.expires > now) return existing.value as Promise<T>;
+        // Entries expire in insertion order. Never scan unrelated contests on a hit.
+        for (const [id, entry] of cache) {
+            if (entry.expires > now) break;
+            cache.delete(id);
+        }
         const value = load();
         cache.set(name, { expires: now + 3000, value });
         value.catch(() => { if (cache.get(name)?.value === value) cache.delete(name); });
@@ -230,6 +236,7 @@ export function applyScreens(ctx: Context, dependencies: {
             }
             await collection.updateOne({ _id: doc._id }, { $set: { ...fields, updatedAt: new Date(), updatedBy: this.user._id } });
             if (binding) await this.verifyBinding(binding);
+            displays.publish(key(this.tdoc));
             const changes = (source: ScreenConfig) => {
                 const selected: Record<string, unknown> = {};
                 if ('config.locale' in fields) selected.locale = source.locale;
@@ -264,6 +271,7 @@ export function applyScreens(ctx: Context, dependencies: {
             const doc = (await loadDoc(this.tdoc, this.user._id))!;
             await collection.updateOne({ _id: doc._id }, { $set: { 'config.items.resolver.sessionId': sessionId, updatedAt: new Date(), updatedBy: this.user._id } });
             await this.verifyBinding(sessionId);
+            displays.publish(key(this.tdoc));
             this.response.body = { sessionId, audienceUrl: screenLink(contestBase(this.tdoc), doc.linkKey, 'resolver') };
         }
 
@@ -285,6 +293,7 @@ export function applyScreens(ctx: Context, dependencies: {
                 throw error;
             }
             this.response.body = { images: (await loadDoc(this.tdoc))!.config.items.poster.images };
+            displays.publish(key(this.tdoc));
         }
 
         @param('imageId', Types.String)
@@ -294,6 +303,7 @@ export function applyScreens(ctx: Context, dependencies: {
             await collection.updateOne({ _id }, { $pull: { 'config.items.poster.images': id } });
             await media.deleteOne({ _id: `${_id}/${id}` });
             this.response.body = { images: (await loadDoc(this.tdoc, this.user._id))!.config.items.poster.images };
+            displays.publish(key(this.tdoc));
         }
 
         async postResetToken() {
@@ -301,6 +311,7 @@ export function applyScreens(ctx: Context, dependencies: {
             const linkKey = newScreenLinkKey();
             await collection.updateOne({ _id: doc._id }, { $set: { linkKey, tokenAt: new Date(), updatedAt: new Date(), updatedBy: this.user._id } });
             this.response.body = { links: screenLinks(contestBase(this.tdoc), linkKey) };
+            displays.publish(key(this.tdoc));
         }
 
         async onerror(error: Parameters<Handler['onerror']>[0] | ScreenError) {
@@ -474,6 +485,10 @@ export function applyScreens(ctx: Context, dependencies: {
         @param('session', Types.String, true)
         @param('index', Types.Int, true)
         async get(_domain: string, revision?: number, known?: string, index?: number) {
+            if (this.request.headers['x-hcb-watch'] === '1') {
+                const id = key(this.tdoc);
+                return displays.watch(this, id, screenTopics(id, this.type === 'resolver' ? this.doc.config.items.resolver.sessionId : ''));
+            }
             this.response.body = await readScreen(this, this.tdoc, this.doc, this.type,
                 this.screenUrl, null, revision, known, index);
         }
@@ -495,6 +510,7 @@ export function applyScreens(ctx: Context, dependencies: {
             const boardIds = input.boardId ? (await source(this.tdoc)).boards.map(b => b.id) : [];
             if (input.action === 'claim') await loadDoc(this.tdoc, this.user._id);
             this.response.body = await devices.action(key(this.tdoc), input, boardIds);
+            if (input.id) displays.publish(deviceTopic(key(this.tdoc), String(input.id)));
         }
     }
     const deviceBase = '/xcpcio-screen';
@@ -554,6 +570,10 @@ export function applyScreens(ctx: Context, dependencies: {
             const device = await devices.authenticate(this.cookie());
             if (!device) { this.response.body = { paired: false }; return; }
             const { tdoc, doc } = await boundContest(device);
+            if (this.request.headers['x-hcb-watch'] === '1') {
+                const id = key(tdoc);
+                return displays.watch(this, id, screenTopics(id, device.type === 'resolver' ? doc.config.items.resolver.sessionId : '', device._id));
+            }
             let raw;
             try { raw = JSON.parse(this.request.query.client || '{}'); } catch { throw new ScreenError('设备状态无效'); }
             await devices.heartbeat(device, screenClient(raw, this.request.ip, this.request.headers['user-agent'] || ''));

@@ -206,6 +206,22 @@ export function desktopPairCode(url: string, id: string, token: string) {
     return connectionCode(url, id, token).replace(/^hydro-print:/, 'hcb-pair:');
 }
 
+// Desktop sends its public /d/<domain>/hcb-desktop URL as Referer. Behind a
+// proxy the internal origin can be empty or HTTP even for an HTTPS login.
+export function desktopPrintBase(domain: string, host: string, referer: unknown, configured: unknown) {
+    for (const value of [referer, configured]) {
+        if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) continue;
+        try {
+            const url = new URL(value);
+            const authority = new URL(url.protocol + '//' + host);
+            if (authority.host !== url.host || authority.username || authority.password || authority.pathname !== '/'
+                || authority.search || authority.hash || url.username || url.password || url.search || url.hash) continue;
+            return url.origin + '/d/' + encodeURIComponent(domain);
+        } catch { /* Try the configured public URL. */ }
+    }
+    throw new PrintError('无法核对打印服务地址，请检查 Hydro 站点地址和反向代理的 Host、Referer 设置');
+}
+
 /** A new secret for a print server; only its hash is stored. */
 export const newPrintToken = () => randomBytes(24).toString('base64url');
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');

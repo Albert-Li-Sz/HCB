@@ -1,3 +1,4 @@
+import { CaptureHeartbeat } from './capture-heartbeat';
 import { Admission, admissionSource, type Release, type Rule } from '../admission';
 import { currentMachine, ownsMachine, isAgentWindow } from '../venue-routes';
 import { isDesk } from '../workstations';
@@ -534,14 +535,11 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         recordingTeam: number | null = null;
         closingReason = 'offline';
         lastMetrics = 0;
-        lastStatusWrite = 0;
+        readonly heartbeat = new CaptureHeartbeat();
         closed = false;
         endpoint?: Parameters<CaptureRelay['attachDevice']>[1];
         recheck?: NodeJS.Timeout;
         statusTimer?: NodeJS.Timeout;
-        /** The last status report's streams and screen size, to tell staff only about changes. */
-        reported = '';
-
         /** Still allowed to capture (checked every minute; the bus usually ends it sooner). */
         abstract stillValid(doc: CaptureDevice | null): Promise<boolean>;
 
@@ -624,15 +622,13 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 const screen = typeof message.screen === 'string' ? message.screen.slice(0, 40) : '';
                 const current = [...new Set(streams)].sort();
                 const key = `${current.join(',')}|${screen}`;
-                const changed = key !== this.reported;
-                // Throttle unchanged periodic heartbeats to at most once every 2s per device.
-                if (!changed && now - this.lastStatusWrite < 2000) return;
-                this.lastStatusWrite = now;
-                await devices.updateOne({ _id: this.deviceId, connection: this.endpoint?.connection },
-                    { $set: { lastSeen: new Date(), streams: current, 'client.screen': screen } });
-                // Reports come every few seconds; staff hear only about a change.
-                if (changed && this.endpoint) relay.devicesChanged(this.endpoint.contestKey);
-                this.reported = key;
+                const endpoint = this.endpoint;
+                await this.heartbeat.report(key, now, async changed => {
+                    if (this.closed || this.endpoint !== endpoint) return;
+                    const fields = changed ? { lastSeen: new Date(now), streams: current, 'client.screen': screen } : { lastSeen: new Date(now) };
+                    const updated = await devices.updateOne({ _id: this.deviceId, connection: endpoint.connection }, { $set: fields });
+                    if (changed && updated.matchedCount && !this.closed) relay.devicesChanged(endpoint.contestKey);
+                });
                 return;
             }
             relay.fromDevice(this.deviceId, message);

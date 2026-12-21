@@ -137,8 +137,12 @@ module.exports = async function desktopTrial(ctx) {
         const standby = await request(station);
         assert.deepEqual(standby.roles, ['documents', 'receipts']);
         assert.deepEqual(standby.activeRoles, []);
-        const staged = await request(station, app, { action: 'connect', name: '预先配置', prefixes: 'A、*' });
+        // The proxy terminates HTTPS. The HTTP server sees a public Desktop Referer.
+        const publicBase = host.replace('http:', 'https:') + '/d/trial';
+        const staffApp = { ...app, Referer: publicBase + '/hcb-desktop' };
+        const staged = await request(station, staffApp, { action: 'connect', name: '预先配置', prefixes: 'A、*' });
         const stagedPair = JSON.parse(Buffer.from(staged.code.split(':')[1], 'base64url'));
+        assert.equal(stagedPair.url, publicBase);
         const stagedApi = '/xcpcio-print/' + stagedPair.id + '/';
         const stagedToken = await request(stagedApi + 'pair', { Authorization: 'Bearer ' + stagedPair.token }, {});
         const stagedAuth = { Authorization: 'Bearer ' + stagedToken.token };
@@ -178,6 +182,12 @@ module.exports = async function desktopTrial(ctx) {
         await request(stagedApi + 'heartbeat', stagedAuth, report, 401);
         assert.equal((await inventory()).servers.length, 0);
         console.log('OK training station setup, wildcard, queues gated until activation, revoked credentials denied');
+
+        // Inventory is read-only even for the system administrator.
+        await request('/manage/xcpcio-printers', browser, {
+            operation: 'create', payload: JSON.stringify({ name: '旧版添加入口', origin: host }),
+        }, 403);
+        assert.equal((await inventory()).servers.length, 0);
         assert.ok(cfg.jobs.includes('render') && cfg.jobs.includes('watch'));
         const setup = await request(path + 'control/data?view=settings');
         assert.equal(setup.manager, true);
@@ -187,6 +197,13 @@ module.exports = async function desktopTrial(ctx) {
         const raw = await captureSettings();
         assert.ok(raw.presets?.archiveScreen?.standard);
         assert.ok(!raw.settings.iceServers && !raw.devices && !raw.teams);
+        const archive = await request(capturePath + '/recordings/data?view=archive', browser);
+        assert.ok(Array.isArray(archive.usage) && Array.isArray(archive.integrity));
+        assert.ok(!archive.estimate && !archive.presets);
+        const integrityReport = await request(capturePath + '/recordings/data?view=integrity', browser);
+        assert.equal(integrityReport.ended, true);
+        assert.equal(integrityReport.next, null);
+        assert.ok(!integrityReport.segments && !integrityReport.clips);
         const save = (operation, value) => ({ operation, payload: JSON.stringify(value) });
         const patch = save('settings', { settings: { screenFps: 10 }, versions: raw.versions });
         await request(capturePath, app, patch);
@@ -336,6 +353,7 @@ module.exports = async function desktopTrial(ctx) {
         async function printer(session, name) {
             const { code } = await request(station, session, { action: 'connect', name, prefixes: 'A' });
             const pair = JSON.parse(Buffer.from(code.split(':')[1], 'base64url'));
+            assert.equal(pair.url, host + '/d/trial');
             const root = '/xcpcio-print/' + pair.id + '/';
             const { token } = await request(root + 'pair', { Authorization: 'Bearer ' + pair.token }, {});
             const auth = { Authorization: 'Bearer ' + token };
@@ -766,7 +784,19 @@ module.exports = async function desktopTrial(ctx) {
         const actor = { ...app, 'X-Resolver-Control': JSON.parse((await request(session)).runtimeJson).controlToken };
         await request(session + '/playback', app, undefined, 403);
         const { actions, playback } = await request(session + '/playback?desktop=1', actor);
+        await request(session + '/playback', { ...app, 'X-HCB-Watch': '1' }, undefined, 403);
+        const notices = await fetch(host + '/d/trial' + session + '/playback', {
+            headers: { ...actor, 'X-HCB-Watch': '1', Referer: host + confirm },
+            signal: AbortSignal.timeout(6000),
+        });
+        assert.equal(notices.status, 200);
+        assert.match(notices.headers.get('content-type'), /application\/octet-stream/);
+        const updates = notices.body.getReader();
+        const readPulse = async () => assert.equal(new TextDecoder().decode((await updates.read()).value), '!');
+        await readPulse();
         const next = await request(session + '/playback', actor, { index: actions[1], revision: playback.revision });
+        await readPulse();
+        await updates.cancel();
         assert.equal(next.playback.currentAction, 2);
         await request(session + '/script', actor);
         await request(venues, browser, {

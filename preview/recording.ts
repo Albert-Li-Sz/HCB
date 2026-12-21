@@ -1,3 +1,4 @@
+import { recordingIntegrity } from '../lib/recording-integrity';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -6,7 +7,7 @@ import { deleteRelayFiles, mediaLink, recordingTransfer, relayEnabled, relayRequ
 import { deviceRecording, type CaptureDevice, type CaptureSettings } from '../lib/live/capture';
 import { clipPriority, clipWindow, estimateRecording, gradeTest, inScope, missingIntervals, normalizeRecording, presets, readRange, uploadedRecordingQuality } from '../lib/recording';
 
-interface Sample { id: string; kind: string; stream: string; teamUid: number; startAt: number; endAt: number; bytes: number; mime: string; file: Buffer; path?: string; testId?: string; quality?: ReturnType<typeof uploadedRecordingQuality> }
+interface Sample { createdAt?: number; id: string; kind: string; stream: string; teamUid: number; startAt: number; endAt: number; bytes: number; mime: string; file: Buffer; path?: string; testId?: string; quality?: ReturnType<typeof uploadedRecordingQuality> }
 export function recordingPreview(base: string, config: () => CaptureSettings, contest: {title: string; beginAt: Date; endAt: Date},
     teams: () => {uid: number; seat: string}[], devices: Map<string, CaptureDevice>, send: (id: string, data: any) => void) {
     const endpoint = base + '/live/capture/recordings';
@@ -22,7 +23,7 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
         const start = +contest.beginAt + 300000;
         for (const kind of ['archive', 'clip']) for (const stream of ['screen', 'webcam']) {
             const id = 'fixture-' + kind + (stream === 'webcam' ? '-webcam' : '');
-            segments.set(id, { id, kind, stream, teamUid: uid, startAt: start, endAt: start + 3000, bytes: sample.length, mime: 'video/mp4', file: sample });
+            segments.set(id, { id, kind, stream, teamUid: uid, startAt: start, endAt: start + 3000, createdAt: start + 4000, bytes: sample.length, mime: 'video/mp4', file: sample });
         }
         clips.set('fixture', { rid: 'fixture', teamUid: uid, pid: 1, status: 1, firstSolve: true, state: 'ready', submittedAt: start,
             windowStart: start, windowEnd: start + 3000, streams: { screen: { segments: ['fixture-clip'], missing: [] }, webcam: { segments: ['fixture-clip-webcam'], missing: [] } } });
@@ -132,7 +133,7 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
                 if (!segments.has(id)) {
                     if (segments.size >= 100 || [...segments.values()].reduce((n, r) => n + r.bytes, bytes) > 256 * 1024 * 1024) return json({ error: '预览缓存已满' }, 507);
                     const storedPath = await sealRecording(transfer);
-                    segments.set(id, { id, kind, stream, teamUid, startAt, endAt, bytes, file, path: storedPath, mime: transfer.mime, testId, quality: uploadedRecordingQuality(form.get('quality')) });
+                    segments.set(id, { id, kind, stream, teamUid, startAt, endAt, createdAt: Date.now(), bytes, file, path: storedPath, mime: transfer.mime, testId, quality: uploadedRecordingQuality(form.get('quality')) });
                     if (testId) reports.get(testId)?.series.push({ at: Date.now(), bytes, mbps: bytes * 8 / 1e6, writeMBps: 0 });
                 }
                 if (rid && !clips.get(rid).streams[stream].segments.includes(id)) clips.get(rid).streams[stream].segments.push(id);
@@ -155,9 +156,16 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
             if (req.method === 'GET' && url === testUrl) return json({ tests: [...reports.values()].reverse() });
             const rows = [...segments.values()].filter((s) => s.kind !== 'test');
             if (req.method === 'GET' && url === endpoint + '/data') {
+                const summary = recordingIntegrity([], rows as (Sample & {stream: 'screen' | 'webcam'})[], gaps,
+                    { from: +contest.beginAt, to: +contest.endAt, now: process.env.HCB_UI_SMOKE === '1' && process.env.UI_SMOKE === 'report'
+                        ? +contest.endAt : Date.now(), segmentSeconds: 60, expected: [] });
+                if (u.searchParams.get('view') === 'integrity') {
+                    if (!summary.ended) return json({ error: '赛后才能导出完整性报告' }, 409);
+                    return json({ ...summary, next: null });
+                }
                 const usage = new Map<string, any>();
                 for (const s of rows) { const k = s.kind + s.teamUid, g = usage.get(k) || { kind: s.kind, teamUid: s.teamUid, count: 0, bytes: 0 }; g.count++; g.bytes += s.bytes; usage.set(k, g); }
-                return json({ ...plan(), presets, canClean: true, clips: [...clips.values()].reverse(), segments: rows.map(({ file, ...r }) => ({ ...r, url: endpoint + '/media/' + r.id })), gaps, usage: [...usage.values()], freeBytes: null });
+                return json({ ...plan(), presets, canClean: true, clips: [...clips.values()].reverse(), segments: rows.map(({ file, ...r }) => ({ ...r, url: endpoint + '/media/' + r.id })), ...summary, usage: [...usage.values()], freeBytes: null });
             }
             const body = await readBody(req), payload = JSON.parse(body.payload || '{}');
             if (url === endpoint && body.operation === 'estimate') return json(plan(normalizeRecording(payload.recording, config().recording, config())));

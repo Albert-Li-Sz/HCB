@@ -56,6 +56,58 @@ function player(rows) {
     return el('p', { text: rows.length ? rows.length + ' 段 · 请在 HCB Desktop 的录像回放中查看' : '没有可用的录像' });
 }
 
+function integrityPanel(data, state) {
+    const duration = ms => ms > 0 ? (ms / 1000).toLocaleString('zh-CN', { maximumFractionDigits: 3 }) + ' 秒' : '—';
+    const message = status();
+    const download = button('导出全场报告', async () => {
+        download.disabled = true;
+        message.hidden = true;
+        try {
+            const csv = ['队伍 UID,来源,收到段数,字节数,缺段数,缺失毫秒,已补齐毫秒,最后回执 UTC,缺失区间 UTC,已补齐区间 UTC'];
+            const ranges = rows => rows.map(r => new Date(r.from).toISOString() + ' ~ ' + new Date(r.to).toISOString()).join(' | ');
+            let after;
+            do {
+                const batch = await get({ view: 'integrity', after }, recordings + '/data');
+                if (!batch.ended || !Array.isArray(batch.integrity)) throw new Error('请在赛后使用新版插件导出');
+                const bySource = new Map();
+                for (const gap of batch.gaps) {
+                    const key = gap.teamUid + '/' + gap.stream;
+                    if (!bySource.has(key)) bySource.set(key, []);
+                    bySource.get(key).push(gap);
+                }
+                for (const row of batch.integrity) {
+                    const holes = bySource.get(row.teamUid + '/' + row.stream) || [];
+                    csv.push([row.teamUid, streams[row.stream], row.count, row.bytes, row.missingCount, row.missingMs, row.restoredMs,
+                        row.lastReceipt ? new Date(row.lastReceipt).toISOString() : '', ranges(holes), ranges(row.restored)].join(','));
+                }
+                if (batch.next !== null && (!Number.isSafeInteger(batch.next) || batch.next <= after)) throw new Error('报告分页失败，请刷新后重试');
+                after = batch.next;
+            } while (after !== null);
+            if (csv.length === 1) throw new Error('本场没有可核对的留档');
+            const file = new Blob(['\ufeff' + csv.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+            const href = URL.createObjectURL(file);
+            const a = document.createElement('a');
+            a.href = href;
+            a.download = 'HCB-录像完整性-' + new Date().toISOString().slice(0, 10) + '.csv';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(href), 10000);
+            notify(message, '已导出 ' + (csv.length - 1) + ' 路录像记录');
+        } catch (error) { notify(message, error.message, true); }
+        finally { download.disabled = false; }
+    });
+    download.disabled = !data.ended;
+    const rows = data.integrity.map(r => [
+        teamName(state, r.teamUid), streams[r.stream], String(r.count),
+        el('span', { class: r.missingMs ? 'record-warn' : 'record-ok',
+            text: r.missingMs ? r.missingCount + ' 处 · ' + duration(r.missingMs) : r.count ? '未发现缺段' : '等待回执' }),
+        duration(r.restoredMs), r.lastReceipt ? formatTime(r.lastReceipt) : '—',
+    ]);
+    return group('录像完整性', el('div', { class: 'record-toolbar record-report' }, download, el('span', { class: 'resolver-muted',
+        text: data.ended ? '报告包含全场所有队伍，时间按 UTC 导出。' : '核对至 ' + formatTime(data.checkedUntil) + '，为在途分段预留 90 秒。赛后可导出。' })),
+    el('p', { class: 'resolver-muted', text: '按当前留档设置核对比赛时段。中途启停、换机或清理过录像时，请对照时间轴复核。已补齐时长按曾报告缺段、现已收到录像的时段计算。' }),
+    message, table(['队伍', '来源', '已收段数', '缺段', '已补齐', '最后回执'], rows, '当前没有留档记录'));
+}
+
 function showRecordings(panel, state, data, query, reload) {
     const { clips = [], segments = [], gaps = [], usage = [] } = data;
     const byId = new Map(segments.map((s) => [s.id || s._id, s]));
@@ -111,6 +163,12 @@ function showRecordings(panel, state, data, query, reload) {
                 openDialog({ title: '留档 · ' + teamName(state, uid), confirm: '完成', body: panels });
             }));
             holes.forEach((g) => band(time(g.from), time(g.to), formatTime(g.from) + ' 至 ' + formatTime(g.to) + ' · ' + (reasons[g.reason] || '缺段'), true));
+            const source = data.integrity?.find(row => row.teamUid === uid && row.stream === stream);
+            for (const r of source?.restored || []) {
+                const range = Math.max(1, to - from);
+                strip.append(el('span', { class: 'record-restored', title: formatTime(r.from) + ' 至 ' + formatTime(r.to) + ' · 已补齐',
+                    style: 'left:' + (r.from - from) * 100 / range + '%;width:' + (r.to - r.from) * 100 / range + '%' }));
+            }
             timeline.append(el('div', {}, el('strong', { text: teamName(state, uid) + ' · ' + streams[stream] }), strip));
         }
     }
@@ -144,7 +202,8 @@ function showRecordings(panel, state, data, query, reload) {
     const page = !query.teamUid && totalPages > 1 ? toolbar(previous, el('span', { text: currentPage + ' / ' + totalPages + ' 页' }), next) : null;
     panel.replaceChildren(group('提交片段', detailTable([fieldCells('队伍', team), fieldCells('题目', pid), fieldCells('结果', verdict), fieldCells('状态', phase)], '录像筛选'),
         button('刷新', () => reload()), page, list),
-        group('留档时间轴', toolbar(el('span', { class: 'record-key' }, '有录像'), el('span', { class: 'record-key record-key--gap' }, '缺段'), helpTip('留档回看', '选择时间段可检查片段覆盖，回放请使用 HCB Desktop。')), timeline),
+        ...(data.integrity?.length ? [integrityPanel(data, state)] : []),
+        group('留档时间轴', toolbar(el('span', { class: 'record-key record-key--restored' }, '已补齐'), el('span', { class: 'record-key' }, '有录像'), el('span', { class: 'record-key record-key--gap' }, '缺段'), helpTip('留档回看', '选择时间段可检查片段覆盖，回放请使用 HCB Desktop。')), timeline),
         group('存储用量', el('p', { text: '已用 ' + bytes(usage.reduce((s, r) => s + r.bytes, 0)) + (Number.isFinite(data.freeBytes) ? ' · 磁盘可用 ' + bytes(data.freeBytes) : '') }),
             table(['队伍', '类型', '文件数', '用量'], usage.map((r) => [teamName(state, r.teamUid), kinds[r.kind] || r.kind, String(r.count), bytes(r.bytes)]), '尚无录像文件')),
         ...(data.canClean ? [group('清理录像', detailTable([fieldCells('类型', cleanKind), fieldCells('队伍', cleanTeam), fieldCells('起始时间', from), fieldCells('结束时间', to)], '清理范围'),
@@ -410,7 +469,7 @@ export function installRecordingTabs(state, loadCapture) {
                 extra.replaceChildren(settingsForm);
                 return;
             }
-            const params = key === 'settings' ? { view: 'settings' } : key === 'recordings' ? query : {};
+            const params = key === 'settings' ? { view: 'settings' } : key === 'recordings' ? { ...query, view: 'archive' } : {};
             const values = await get(params, key === 'tests' ? tests : recordings + '/data');
             if (generation !== current) return;
             if (key === 'recordings') showRecordings(extra, state, values, query, (filters) => { Object.assign(query, filters); return open(key); });

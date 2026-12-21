@@ -212,7 +212,8 @@ export async function verifyCC(browser, base) {
                 window.operations.push({ action, ...params });
                 const result = JSON.stringify(request(action, params));
                 const answer = () => window.postMessage(JSON.stringify({ seal, id, result }), '*');
-                if (action === 'pick') setTimeout(answer, 60000);
+                if (action === 'update' && params.op === 'download') window.finishDownload = answer;
+                else if (action === 'pick') setTimeout(answer, 60000);
                 else answer();
             },
         };
@@ -258,6 +259,15 @@ export async function verifyCC(browser, base) {
         await click('版本与更新');
         await click('切换到预览版');
         await click('下载更新');
+        await page.getByText('正在下载并校验安装包…').waitFor();
+        // A native close request during download must not rebound as an
+        // unconditional quit through the embedded home page.
+        const quitDuringDownload = await page.evaluate(() => {
+            window.dispatchEvent(new Event('cc-close'));
+            return window.operations.some(op => op.action === 'quit');
+        });
+        assert.equal(quitDuringDownload, false, 'closing the window interrupted an update');
+        await page.evaluate(() => window.finishDownload());
         await page.getByText('安装包已通过校验。').waitFor();
         await click('返回连接页');
         await click('赛前自测');

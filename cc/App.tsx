@@ -155,8 +155,10 @@ function App() {
         await Clipboard.writeText(JSON.parse(arg).value)
         result = '{}'
       } else if (action === 'quit' && !base) {
-        Application.quit()
-        return
+        // A close relayed through WebKit can arrive after an update or a
+        // connection has started. Recheck native state before exiting.
+        if (!connecting && !updater.applying() && !finishing() && !exam().stage) Application.quit()
+        result = '{}'
       } else if (
         action === 'copyRecord' &&
         !panel() &&

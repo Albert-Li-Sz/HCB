@@ -8,7 +8,7 @@ import {streamFixture} from './desktop-surface-check.mjs';
 //   pnpm test:ui            CHROME_PATH=/path/to/chrome pnpm test:ui            UI_SMOKE=interactions pnpm test:ui
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,7 +22,7 @@ import { captureContinuity } from './capture-continuity-check.mjs';
 import { closingCeremony } from './closing-ceremony-check.mjs';
 import { venueOps } from './venue-ops-check.mjs';
 import { resolverCcpcoj } from './resolver-ccpcoj-check.mjs';
-import { resolverAudience } from './resolver-audience-check.mjs';
+import { resolverAudience, screenSwitch } from './resolver-audience-check.mjs';
 import { contestFeatures } from './contest-features-check.mjs';
 import { workspaceEdits } from './workspace-edits-check.mjs';
 import { liveOverlays, liveOverview, liveResync } from './live-overlays-check.mjs';
@@ -1197,7 +1197,24 @@ async function runClientPages() {
     if (mode === 'venue') await venueWorkflow(browser, base, contest);
     if (!mode || mode === 'resolver-ccpcoj' || mode === 'clients') await resolverCcpcoj(browser, base);
     if (!mode || mode === 'resolver-opening') await resolverOpeningPng(browser, base);
-    if (!mode || mode === 'resolver') console.log('Resolver audience', JSON.stringify(await resolverAudience(browser, base)));
+    if (mode === 'sync' || mode === 'idle') await screenSwitch(browser, base);
+    if (mode === 'report') {
+        const page = await browser.newPage();
+        try {
+            await page.goto(base + contest + '/live/capture#recordings');
+            const [download] = await Promise.all([
+                page.waitForEvent('download', { timeout: 8000 }),
+                page.getByRole('button', { name: '导出全场报告' }).click({ timeout: 6000 }),
+            ]);
+            const csv = await readFile(await download.path(), 'utf8');
+            const rows = csv.trim().split(/\r?\n/);
+            check('integrity report', rows.length === 3 && rows.every(row => row.split(',').length === 10),
+                'expected a header and one entry per source');
+            check('integrity report', csv.includes(',1,57000,0,') && csv.includes(',0,0,0,') && !/fixture|https?:|\/media/.test(csv),
+                'expected one 57s gap, a complete second source and no media links');
+        } finally { await page.close(); }
+    }
+    if (!mode || mode === 'resolver' || mode === 'sync') console.log('Resolver audience', JSON.stringify(await resolverAudience(browser, base)));
     if (!mode || mode === 'live' || mode === 'director' || mode === 'clients') await directorNavigation(browser, base);
     if (!mode || mode === 'live' || mode === 'live-clock') await liveClockFit(browser, base);
     if (!mode || mode === 'live' || mode === 'live-overview' || mode === 'clients') await liveOverview(browser, base, contest);

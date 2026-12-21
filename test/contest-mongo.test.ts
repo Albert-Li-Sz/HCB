@@ -47,7 +47,7 @@ vi.mock('hydrooj', async () => {
         PERM: {},
         ContestModel: {
             get: async () => ({ title: 'sample' }),
-            getMultiStatus: () => ({ toArray: async () => [{ uid: 1 }, { uid: 2 }] }),
+            getMultiStatus: () => ({ project() { return this; }, toArray: async () => [{ uid: 1 }, { uid: 2 }] }),
         },
         DocumentModel: { TYPE_CONTEST: 30 },
         RecordModel: {},
@@ -100,7 +100,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 return 'HCB_TRIAL_COMPLETE';
             `;
             const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, 'cli', 'execute', createContests], {
-                cwd: home, timeout: process.env.HCB_CC_LOAD ? 480000 : process.env.HCB_UI_CAPTURE_DIR ? 75000 : 35000,
+                cwd: home, timeout: process.env.HCB_CC_LOAD ? 480000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 75000 : 35000,
                 env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
                     HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName,
                     CC_REVIEW_DIR: process.env.CC_REVIEW_DIR ? resolve(process.env.CC_REVIEW_DIR) : undefined, HCB_CC_LOAD: process.env.HCB_CC_LOAD,
@@ -120,7 +120,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     }
     it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
         await hydroTrial(`await require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/desktop-hydro.cjs')(ctx);`);
-    }, process.env.HCB_CC_LOAD ? 495000 : process.env.HCB_UI_CAPTURE_DIR ? 80000 : 40000);
+    }, process.env.HCB_CC_LOAD ? 495000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 40000);
     it('loads the addon in Hydro CLI, defaults only ACM to training and migrates old boards once on simultaneous reads', async () => {
         await hydroTrial(`
                 const now = new Date(), end = new Date(+now + 3600000);
@@ -627,6 +627,42 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             await rm(root, { recursive: true, force: true });
         }
     }, 30000);
+    it('pages the end-of-contest recording report without file paths, including teams with no receipts', async () => {
+        const { ctx, routes } = context();
+        const settings = defaultCaptureSettings();
+        settings.recording.archive.enabled = true;
+        settings.webcam = false;
+        applyRecording(ctx, { key: () => key, devices: db.collection('demo.devices'), contestBase: () => '/demo', loadSettings: async () => settings } as any);
+        const h = new routes.contest_xcpcio_recordings_data();
+        h.args = { view: 'integrity' };
+        h.tdoc = { ...tdoc, endAt: new Date(Date.now() + 300000) };
+        await expect(h.get()).rejects.toThrow(/赛后/);
+        h.tdoc = tdoc;
+        const rows = Array.from({ length: 40 }, (_, i) => ({
+            teamUid: i + 2, startAt: 0, endAt: +tdoc.endAt, stream: 'screen', kind: 'archive', contestKey: key,
+            bytes: 1200, path: 'private-object', createdAt: +tdoc.endAt + 100,
+        }));
+        await db.collection('xcpcio.recording.segments').insertMany(rows);
+        await h.get();
+        expect(h.response.body.integrity).toHaveLength(40);
+        expect(h.response.body.integrity[0]).toMatchObject({ teamUid: 1, count: 0, missingMs: +tdoc.endAt });
+        expect(h.response.body.next).toBe(40);
+        expect(JSON.stringify(h.response.body)).not.toContain('private-object');
+        h.args.after = '40';
+        await h.get();
+        expect(h.response.body.next).toBeNull();
+        expect(h.response.body.integrity).toMatchObject([{ teamUid: 41, count: 1, missingMs: 0 }]);
+        settings.recording.archive.enabled = false;
+        h.user.hasPriv = () => false;
+        h.args = { view: 'replay' };
+        await h.get();
+        expect(h.response.body.integrity.some((row: any) => row.teamUid === 2)).toBe(true);
+        expect(h.response.body.usage).toEqual([]);
+        expect(h.response.body).not.toHaveProperty('estimate');
+        expect(h.response.body).not.toHaveProperty('presets');
+        expect(JSON.stringify(h.response.body)).not.toContain('private-object');
+    });
+
     it('R12 deletes only the exact files listed by the confirmed recording cleanup', async () => {
         const { ctx, routes } = context();
         applyRecording(ctx, { key: () => key } as any);

@@ -70,7 +70,7 @@ export async function resolverAudience(browser, base, legacy = false) {
             return viewer.evaluate(() => window.__venuePaint.paint);
         };
         const nextPayload = (revision) => viewer.waitForResponse(async (response) => audienceData(response.url())
-            && response.ok() && (await response.json()).playback?.revision === revision, { timeout: 12000 });
+            && response.ok() && response.headers()['content-type']?.includes('json') && (await response.json()).playback?.revision === revision, { timeout: 12000 });
         const initial = nextPayload(0);
         await viewer.goto(base + screen);
         const snapshot = await (await initial).json();
@@ -114,11 +114,18 @@ export async function resolverAudience(browser, base, legacy = false) {
             await publicDisplay.setOffline(false);
             await caughtUp;
             await awaitPaint(4);
+            if (process.env.UI_SMOKE === 'sync') {
+                const times = [];
+                for (let i = 0; i < 25; i++) times.push((await move(i + 2, 4 + i)).visible);
+                console.log('Resolver visible', timings(times, 150));
+            }
             const other = await post(contest + '/resolver/sessions?running=1', { config: JSON.stringify({ ...config, rehearsal: true }) });
             await post(contest + '/screens', { operation: 'bind_resolver', sessionId: other.id });
             await viewer.locator('canvas[data-session="' + other.id + '"][data-revision="0"]').waitFor();
+            const unbound = viewer.waitForResponse(async (response) => audienceData(response.url())
+                && response.headers()['content-type']?.includes('json') && !!(await response.json()).notice?.includes('删除'));
             await post(other.url + '/delete', {});
-            await viewer.waitForResponse(async (response) => audienceData(response.url()) && !!(await response.json()).notice?.includes('删除'));
+            await unbound;
         }
         return { teams: session.overview.teamCount, problems: session.overview.problemCount, steps: game.steps.length,
             firstPaintMs: Math.round(firstPaint), jumpAckMs: jump.acknowledged, jumpVisibleMs: jump.visible,
@@ -127,4 +134,80 @@ export async function resolverAudience(browser, base, legacy = false) {
         await publicDisplay.close();
         await director.close();
     }
+}
+
+function timings(samples, target) {
+    samples.sort((a, b) => a - b);
+    const p95 = samples[Math.ceil(samples.length * .95) - 1];
+    if (process.env.HCB_SYNC_STRICT === '1') assert.ok(p95 <= target, p95 + ' ms > ' + target + ' ms');
+    return { samples: samples.length, medianMs: samples[Math.floor(samples.length / 2)], p95, target };
+}
+
+export async function screenSwitch(browser, base) {
+    const venue = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    try {
+        const devices = base + contest + '/screens/devices';
+        const send = async payload => {
+            const response = await venue.request.post(devices, { data: { payload: JSON.stringify(payload) } });
+            assert.ok(response.ok(), await response.text());
+        };
+        const { code } = await (await venue.request.post(base + '/xcpcio-screen/pair')).json();
+        await send({ action: 'claim', code, name: 'RC3 投影', type: 'message' });
+        const { devices: rows } = await (await venue.request.get(devices)).json();
+        const { id } = rows.find(row => row.name === 'RC3 投影');
+        const display = await venue.newPage();
+        await display.addInitScript(() => {
+            window.paints = 0;
+            window.ticks = 0;
+            const schedule = window.requestAnimationFrame.bind(window);
+            window.requestAnimationFrame = fn => schedule(time => {
+                if (fn.name === 'frame') window.ticks++;
+                fn(time);
+            });
+            const proto = CanvasRenderingContext2D.prototype, fill = proto.fillRect;
+            proto.fillRect = function (...args) {
+                if (this.canvas.id === 'screen' && !this.canvas.hidden && args[2] >= this.canvas.width) {
+                    window.program = document.body.dataset.program;
+                    window.paints++;
+                }
+                return fill.apply(this, args);
+            };
+        });
+        await display.goto(base + '/xcpcio-screen');
+        const drawn = type => display.waitForFunction(value => window.program === value, type, { timeout: 9000 });
+        await drawn('message');
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        const sample = () => display.evaluate(() => ({ paints: window.paints, ticks: window.ticks }));
+        const before = await sample();
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        const after = await sample();
+        const idle = { fills: after.paints - before.paints, frames: after.ticks - before.ticks };
+        console.log('Idle screen / 3s', idle);
+        if (process.env.UI_SMOKE === 'idle') return;
+        assert.ok(idle.frames > 0 && idle.frames <= 8, 'stationary display is spinning or stalled');
+        const times = [];
+        for (let i = 0; i < 25; i++) {
+            const type = i % 2 ? 'message' : 'clock';
+            const began = performance.now();
+            await send({ id, action: 'edit', type });
+            await drawn(type);
+            times.push(Math.round(performance.now() - began));
+        }
+        console.log('Screen visible', timings(times, 200));
+        // A proxy that rejects streaming must not freeze the display. Reopen it
+        // without the push channel and verify that polling alone still works.
+        let denied = 0;
+        await display.route('**/*', route => {
+            if (route.request().headers()['x-hcb-watch'] !== '1') return route.continue();
+            denied++;
+            return route.fulfill({ status: 429, body: '' });
+        });
+        await display.reload();
+        await drawn('clock');
+        await send({ id, action: 'edit', type: 'message' });
+        await drawn('message');
+        assert.ok(denied > 0, 'no attempt to establish a notification stream');
+        await send({ id, action: 'delete' });
+        await display.locator('body[data-program="pair"]').waitFor();
+    } finally { await venue.close(); }
 }

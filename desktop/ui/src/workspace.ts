@@ -34,40 +34,6 @@ export function outputURL(base: string, id: string, src: string) {
     return ''
   return value
 }
-export function groupFeeds(
-  devices: RecordData[],
-  stream: string,
-  prefix: string,
-  group: number,
-  limit: number,
-) {
-  const prefixes = prefix
-    .toLowerCase()
-    .split(/[,，、;；\s]+/)
-    .filter(Boolean)
-  const allSeats = !prefixes.length || prefixes.includes('*')
-  const live = devices.filter(
-    (x) =>
-      x.online &&
-      x.streams?.includes(stream) &&
-      (allSeats ||
-        prefixes.some((part) =>
-          String(x.seat || '')
-            .trim()
-            .toLowerCase()
-            .startsWith(part),
-        )),
-  )
-  const count = Math.max(1, Math.ceil(live.length / limit)),
-    start = (group % count) * limit
-  return {
-    count,
-    total: live.length,
-    feeds: live
-      .slice(start, start + limit)
-      .map((x) => ({ id: x.id, name: [x.seat, x.team?.name || x.name].filter(Boolean).join(' '), stream })),
-  }
-}
 export function clock(t: string | number) {
   const date = new Date(t)
   if (!Number.isFinite(+date)) return '—'
@@ -383,6 +349,7 @@ export function workspace(
       case 'relay':
         return get('live/capture/data?view=relay')
       case 'replay':
+        return get('live/capture/recordings/data?teamPage=' + recordingPage() + '&view=replay')
       case 'storage':
         return get('live/capture/recordings/data?teamPage=' + recordingPage())
       case 'broadcast':

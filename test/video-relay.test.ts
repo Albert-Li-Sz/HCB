@@ -138,10 +138,19 @@ it('多人查看同一轨道只创建一个发布者，最后一人离开才释�
         }));
         bridge.handle('one', { type: 'stop', session: 'a' });
         expect(device).toHaveBeenCalledTimes(1);
-        missing = true;
+        const leases = () => call.mock.calls.filter(([m]) => m.op === 'lease').map(([m]) => (m.ids as string[]).length);
         await bridge.heartbeat();
+        await bridge.heartbeat(true);
+        expect(leases()).toEqual([2, 1]);
+        call.mockRejectedValueOnce(Error('control timeout'));
+        await bridge.heartbeat(true);
+        expect(viewer).toHaveBeenCalledTimes(2);
+        expect(device).toHaveBeenCalledTimes(1);
+        missing = true;
+        await bridge.heartbeat(true);
+        expect(leases()).toEqual([2, 1, 1, 1, 2]);
         expect(device).toHaveBeenLastCalledWith('one', expect.objectContaining({ type: 'stop' }));
-        expect(viewer).toHaveBeenLastCalledWith('b', expect.objectContaining({ type: 'ended' }));
+        expect(viewer).toHaveBeenLastCalledWith('b', expect.objectContaining({ type: 'ended', reconnect: true }));
         expect(call.mock.calls.filter(([m]) => m.op === 'close')).toHaveLength(3);
     } finally { bridge.dispose(); }
 });

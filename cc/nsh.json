@@ -1,7 +1,7 @@
 {
   "name": "HCB CC",
   "id": "org.hcb.contest-center",
-  "version": "0.7.0-rc.2",
+  "version": "0.7.0-rc.3",
   "build": 9,
   "rust": ".",
   "singleInstance": true,

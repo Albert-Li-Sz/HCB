@@ -188,7 +188,7 @@ HCB_RELAY_REQUIRED=1
 - 拖动进度条触发带摘要的 HTTP Range 请求。首次读取时，Relay 校验整个分段，再把校验通过的内容留在内存中，供后续跳转使用。每次请求仍须通过播放授权。缓存最多 64 MiB、128 份，单份最长复用 30 秒。活动读取计入预算。缓存已满且无法淘汰时，改用流式校验。完整文件请求和无摘要的历史录像不走这条缓存路径。
 - 回放提速主要影响同一分段的重复跳转。第一次打开、跨分段跳转、远端恢复及公网传输都要另测。缓存容量与写入缓冲区并非整个进程的内存上限。
 
-可用 `pnpm test:relay:load` 在隔离的场地测试机压测。默认会在临时目录写入约 9 GB 数据，另需预留校验和系统空间。单独复测重复跳转可在 `video-relay` 下运行 `go test -run '^$' -bench '^BenchmarkVerifiedRange$' -count 3`。
+在独立测试机上先用 `HCB_RELAY_PROFILE=short pnpm test:relay:load` 检查 500 个模拟机位、20 路媒体和 1,000 个短分片。参见[分档复测说明](next-generation/HCB-V0.7.0-rc.3-本地验收.md)。用 `pnpm test:relay:load` 可测试完整的 60 秒分片。默认会在临时目录写入约 9 GB 数据，另需预留校验和系统空间。单独复测重复跳转可在 `video-relay` 下运行 `go test -run '^$' -bench '^BenchmarkVerifiedRange$' -count 3`。
 
 ## V0.7.0-rc.2 的连接与上传限制
 

@@ -391,6 +391,9 @@ func TestLoadRecordings(t *testing.T) {
 				at := time.Now()
 				local := g
 				local.ID = fmt.Sprintf("%032x", n)
+				// Both tracks of one team share a device grant. Every team
+				// goes through the same loopback address and the real IP limit.
+				local.Device = fmt.Sprintf("%064x", n/2+1)
 				tok := s.token(local)
 				payload, _ := json.Marshal(map[string]string{"ticket": tok})
 				for _, req := range []struct {
@@ -426,10 +429,20 @@ func TestLoadRecordings(t *testing.T) {
 		t.Fatal("missing data")
 	}
 	sum := sha256.Sum256(data)
+	// Read every sealed file, but do not allocate an entire archive round in
+	// the load generator during a sustained run.
+	buf := make([]byte, 256<<10)
+	h := sha256.New()
 	for i := range streams {
-		b, e := os.ReadFile(s.file(fmt.Sprintf("%032x", i)))
-		if e != nil || sha256.Sum256(b) != sum {
-			t.Fatal("checksum", i, e)
+		f, e := os.Open(s.file(fmt.Sprintf("%032x", i)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		h.Reset()
+		n, e := io.CopyBuffer(h, io.LimitReader(f, g.Size+1), buf)
+		closeErr := f.Close()
+		if e != nil || closeErr != nil || n != g.Size || !bytes.Equal(h.Sum(nil), sum[:]) {
+			t.Fatal("checksum", i, e, closeErr)
 		}
 	}
 	if elapsed > 60*time.Second {

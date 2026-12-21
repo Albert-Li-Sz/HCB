@@ -1281,6 +1281,7 @@ window.addEventListener('cc-nav', (e) => {
   void go(e.detail)
 })
 window.addEventListener('cc-close', () => {
+  if (updater.applying()) return updater.open()
   if (!s.busy()) {
     quitting = true
     void go('leave')

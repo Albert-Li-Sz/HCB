@@ -10,12 +10,18 @@
 .record-segment { background: #257f70; cursor: pointer; }
 .record-segment:hover, .record-segment:focus { background: #184a7d; }
 .record-gap { background: repeating-linear-gradient(135deg, #c78d45 0 2px, transparent 2px 6px); }
+.record-restored { position: absolute; bottom: 0; height: 6px; min-width: 2px; background: #3483d2; }
+.record-key.record-key--restored::before { background: #3483d2; }
 .record-player video { display: block; width: 100%; max-height: 45vh; background: #161a20; }
 .record-chart { margin: 12px 0; color: #257f70; }
 .record-chart svg { width: 100%; max-width: 720px; height: 110px; background: rgba(51, 133, 113, .06); }
 .record-chart figcaption { color: var(--manage-muted); }
 .record-ok { color: #23795b; }
 .record-warn { color: #95691c; }
+.theme--dark .xcpcio-manage .record-warn { color: #ffca84; }
+.theme--dark .xcpcio-manage .record-ok { color: #89e1ab; }
+.xcpcio-manage .record-toolbar .button { margin-bottom: 0; }
+.record-toolbar.record-report { align-items: center; }
 .record-utilization, .record-key { display: inline-flex; align-items: center; gap: .4em; }
 .record-key::before { content: ''; width: 1.2rem; height: .5rem; background: #257f70; }
 .record-key--gap::before { background: repeating-linear-gradient(135deg, #b88745 0 2px, transparent 2px 5px); }

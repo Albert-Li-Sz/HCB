@@ -23,10 +23,15 @@ export function verifyCCManifest(channel: Channel, manifest: Buffer, signature: 
     return { manifest: manifest.toString('base64'), signature, checkedAt };
 }
 
-async function download(url: string, limit: number, signal: AbortSignal) {
+class TemporaryFailure extends Error {}
+
+async function downloadOnce(url: string, limit: number, signal: AbortSignal) {
     const response = await fetch(url, { signal, redirect: 'error', headers: { 'Cache-Control': 'no-cache' } });
     if (response.status !== 200 || !response.body || Number(response.headers.get('content-length')) > limit) {
         await response.body?.cancel();
+        if ([408, 500, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) {
+            throw new TemporaryFailure('CC 清单暂时不可用');
+        }
         throw Error('CC 清单不可用');
     }
     const reader = response.body.getReader();
@@ -44,11 +49,23 @@ async function download(url: string, limit: number, signal: AbortSignal) {
     }
 }
 
+// A lab shares one check. Retry a broken transfer only once, within the same
+// five-second deadline, without fetching the other file a second time.
+async function download(url: string, limit: number, signal: AbortSignal) {
+    try {
+        return await downloadOnce(url, limit, signal);
+    } catch (error) {
+        // Fetch and interrupted response streams report transport errors as TypeError.
+        if (signal.aborted || !(error instanceof TypeError || error instanceof TemporaryFailure)) throw error;
+        return downloadOnce(url, limit, signal);
+    }
+}
+
 async function official(channel: Channel) {
     const url = root + channel + '/latest.json';
     const signal = AbortSignal.timeout(5000);
     const [data, sig] = await Promise.all([download(url, 1 << 20, signal), download(url + '.sig', 512, signal)]);
-    return verifyCCManifest(channel, data, sig.toString('ascii').trim(), Date.now());
+    return verifyCCManifest(channel, data, sig.toString('utf8').trim(), Date.now());
 }
 
 // Share a single origin request across simultaneous lab logins. Failed lookups

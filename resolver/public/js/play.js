@@ -1,3 +1,4 @@
+import { watchDisplay } from './display-sync.js';
 import { actionIndicesFor, startIndexFor, nextAutomaticAction, awardStops, nextAwardStop, teamJump, hasRows, confirmPrevious } from './playback-model.js';
 import { AutomaticAdvance } from './automatic-advance.js';
 import { ResolverStage, rendererControls } from './render/renderer.js';
@@ -27,6 +28,11 @@ let revision = 0;
 let transitioning = false;
 let connected = true;
 let syncing = false;
+let catchUp = false;
+const displayWatch = watchDisplay(runtime.base + '/playback', { 'X-Resolver-Control': controlToken || '' }, () => {
+  if (syncing || transitioning) catchUp = true;
+  else void syncPlayback();
+});
 let mutationEpoch = 0;
 let ended = false;
 let pollTimer;
@@ -128,6 +134,7 @@ function connectionStatus(online) {
 }
 
 function showError(message) {
+  displayWatch.stop();
   stopAdvance();
   ended = true;
   clearTimeout(pollTimer);
@@ -283,6 +290,7 @@ async function moveTo(targetIndex, { instant = false } = {}) {
   } finally {
     transitioning = false;
     updateHud();
+    if (catchUp) void syncPlayback();
   }
 }
 
@@ -290,7 +298,9 @@ async function syncPlayback() {
   if (ended || isPreview || !game || syncing) return;
   clearTimeout(pollTimer);
   syncing = true;
+  displayWatch.start(gameId);
   if (!transitioning) {
+    catchUp = false;
     const before = revision;
     const epoch = mutationEpoch;
     try {
@@ -309,7 +319,7 @@ async function syncPlayback() {
     } catch { if (!transitioning && epoch === mutationEpoch) connectionStatus(false); }
   }
   syncing = false;
-  if (!ended) pollTimer = setTimeout(syncPlayback, 2000);
+  if (!ended) pollTimer = setTimeout(syncPlayback, catchUp && !transitioning ? 0 : 2000);
 }
 
 function applyActionAt(pos) {
@@ -616,7 +626,7 @@ stageEl?.addEventListener('pointerdown', (event) => {
 });
 window.addEventListener('resolver-calibrating', () => stopAdvance());
 window.addEventListener('offline', () => connectionStatus(false));
-window.addEventListener('online', () => syncPlayback());
+window.addEventListener('online', () => { displayWatch.stop(); syncPlayback(); });
 window.addEventListener('pagehide', () => { stopAdvance(); clearTimeout(pollTimer); });
 window.addEventListener('pageshow', (event) => { if (event.persisted && game && !ended) syncPlayback(); });
 stageEl?.addEventListener('contextmenu', (event) => {
