@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { chromium } = require('playwright-core');
-module.exports = async function checkVenue(host, base, sid, out) {
+module.exports = async function checkVenue(host, base, sid, out, seats) {
     const theme = await fs.readFile(path.join(__dirname, '../preview/hydro/theme.css'), 'utf8');
     const browser = await chromium.launch(
         process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
@@ -130,9 +130,23 @@ module.exports = async function checkVenue(host, base, sid, out) {
         await page.locator('input[value=mixed]').check();
         await page.locator('#hv-rows').fill('\uFEFFUID,room,zone,seat,IP,host\n1000,R,A,A001,192.0.2.1,PC1');
         assert.equal(await page.locator('#hv-total').textContent(), '1 个机位');
-        const rows = Array.from({ length: 500 }, (_, i) =>
+        const saveImport = async () => {
+            await Promise.all([
+                page.waitForResponse(
+                    (r) => r.url() === host + base + '/workstations/data' && r.request().method() === 'POST',
+                    { timeout: 8000 },
+                ),
+                page.locator('#hv-import .hv-primary').click(),
+            ]);
+            await page.locator('#hcb-venue[aria-busy=false]').waitFor({ timeout: 8000 });
+            return page.locator('#hv-status').textContent();
+        };
+        await page.locator('#hv-rows').fill('9999,R,A,A001,192.0.2.1,PC1');
+        assert.match(await saveImport(), /有效的参赛账号 UID · 9999/);
+        assert.equal(await page.locator('#hv-rows').inputValue(), '9999,R,A,A001,192.0.2.1,PC1');
+        const rows = seats.map((uid, i) =>
             [
-                i + 1000,
+                uid,
                 '计算机楼 ' + (201 + Math.floor(i / 100)),
                 String.fromCharCode(65 + Math.floor(i / 100)),
                 String.fromCharCode(65 + Math.floor(i / 100)) + ((i % 100) + 1).toString().padStart(3, '0'),
@@ -142,8 +156,7 @@ module.exports = async function checkVenue(host, base, sid, out) {
         ).join('\n');
         await page.locator('#hv-rows').fill(rows);
         const begin = performance.now();
-        await page.locator('#hv-import .hv-primary').click();
-        await page.locator('#hv-status').filter({ hasText: '已保存' }).waitFor({ timeout: 8000 });
+        assert.match(await saveImport(), /^已保存/);
         console.log('OK 500 seats submitted / reloaded via Hydro HTTP', Math.round(performance.now() - begin), 'ms');
         await page.reload();
         await page.locator('[data-panel=seats]').click();

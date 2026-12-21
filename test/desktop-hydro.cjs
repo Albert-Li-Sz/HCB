@@ -284,8 +284,17 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
             await ContestModel.edit('trial', tid, { owner: 82 });
         }
         await request(venues, browser, { action: 'grant', uid, jobs: ['documents', 'watch', 'board'], revision: 0 });
-        if (process.env.HCB_UI_CAPTURE_DIR)
-            await require('../scripts/check-venue.cjs')(host, '/d/trial/contest/' + tid, sid, process.env.HCB_UI_CAPTURE_DIR);
+        if (process.env.HCB_UI_CAPTURE_DIR) {
+            // The bulk import validates every UID. Seed real profiles in the isolated
+            // trial DB without generating hundreds of unused login credentials.
+            const seats = Array.from({ length: 500 }, (_, i) => 1000 + i);
+            await ctx.db.collection('user').insertMany(seats.map((_id) => {
+                const uname = 'seat' + _id, mail = uname + '@example.invalid';
+                return { _id, uname, unameLower: uname, mail, mailLower: mail, priv: PRIV.PRIV_USER_PROFILE };
+            }));
+            await DomainModel.setUserRole('trial', seats, 'default', true);
+            await require('../scripts/check-venue.cjs')(host, '/d/trial/contest/' + tid, sid, process.env.HCB_UI_CAPTURE_DIR, seats);
+        }
         for (const session of [first, second]) {
             assert.deepEqual((await request(list, session)).contests[0].jobs.sort(), ['board', 'documents', 'watch']);
             await request(path + 'control/checks', session, undefined, 403);
@@ -316,7 +325,8 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
                     if (i >= 5) stats[type].push(performance.now() - begin);
                     size[type] = Buffer.byteLength(JSON.stringify(result));
                     if (type === 'station') {
-                        assert.deepEqual(Object.keys(result).sort(), ['contest', 'jobs', 'manager', 'services']);
+                        assert.deepEqual(Object.keys(result).sort(), ['canGrant', 'contest', 'jobs', 'manager', 'services']);
+                        assert.equal(result.canGrant, false);
                         assert.equal(result.manager, false);
                     }
                 }
