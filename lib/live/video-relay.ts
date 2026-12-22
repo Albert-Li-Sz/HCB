@@ -3,6 +3,7 @@ import type { Context } from 'hydrooj';
 import { RecordingError } from '../recording';
 
 type Message = Record<string, unknown>;
+const probeIntervalMs = 1250;
 const id = () => randomBytes(16).toString('hex');
 export interface RelayConnection { url: string; backend: string; key: string; name?: string; disabled?: boolean }
 export interface RelayRegistry extends RelayConnection { nodes?: Record<string, RelayConnection> }
@@ -67,6 +68,8 @@ function config(node = primaryRelay) {
 }
 export async function relayRequest<T = Message>(action: string, payload: Message = {}, timeout = 5500, node = primaryRelay): Promise<T> {
     const { backend, key } = config(node);
+    // A stuck lease check must not block the next probe. SDP negotiation can take longer.
+    if (action === 'control' && payload.op === 'lease') timeout = Math.min(timeout, probeIntervalMs);
     try {
         const response = await fetch(backend + '/v1/' + action, {
             method: 'POST', body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout), redirect: 'error',
@@ -203,7 +206,7 @@ export class VideoBridge {
             this.device(p.device, { type: 'stop', session: p.id });
             this.close(p.id);
         }
-        if (!this.watches.size) { clearInterval(this.timer); this.timer = undefined; }
+        if (!this.watches.size) { clearTimeout(this.timer); this.timer = undefined; }
     }
     private end(p: Source, reason = '中转连接中断，正在重连', reconnect = false) {
         for (const session of [...p.viewers]) this.remove(session, reason, reconnect);
@@ -212,17 +215,29 @@ export class VideoBridge {
         for (const p of this.sources.values()) if (p.device === device) this.end(p, '采集页已断开');
     }
     dispose() { for (const p of this.sources.values()) this.end(p); }
+    private scheduleProbe(failures = 0) {
+        if (this.timer || !this.watches.size) return;
+        // Cover one normal interval with faster retries, once per bridge, never per viewer.
+        const delay = failures > 0 && failures <= 5 ? probeIntervalMs / 5 : probeIntervalMs;
+        const timer = setTimeout(async () => {
+            const healthy = await this.heartbeat(true);
+            if (this.timer !== timer) return; // Disposed or replaced while the request was pending.
+            this.timer = undefined;
+            this.scheduleProbe(healthy ? 0 : failures + 1);
+        }, delay).unref();
+        this.timer = timer;
+    }
     async heartbeat(probe = false) {
-        if (this.checking || !this.publishes.size) return;
+        if (this.checking || !this.publishes.size) return true;
         this.checking = true;
         try {
             // Probe one established publisher between renewals. Only a confirmed
             // loss triggers a full sweep. A transient control outage can leave RTP intact.
             if (probe && Date.now() < this.nextRenewal) {
                 const first = this.publishes.values().next().value;
-                if (!first?.registered) return;
+                if (!first?.registered) return true;
                 const { missing } = await this.call({ op: 'lease', ids: [first.id] });
-                if (!(missing as string[]).includes(first.id)) return;
+                if (!(missing as string[]).includes(first.id)) return true;
             }
             const all = new Map<string, string>();
             const ids: string[] = [];
@@ -241,7 +256,8 @@ export class VideoBridge {
                 }
             }
             this.nextRenewal = Date.now() + 9500;
-        } catch { /* Retry on the next tick. Never tear down healthy streams on a timeout. */ }
+            return true;
+        } catch { return false; } // A control timeout alone does not mean the streams were lost.
         finally { this.checking = false; }
     }
     handle(device: string, m: Message, contest = '', sourceInfo?: { title: string; label: string }) {
@@ -269,7 +285,7 @@ export class VideoBridge {
         const w: Watch = { id: id(), viewer: String(m.viewer), source: p };
         p.viewers.add(session);
         this.watches.set(session, w);
-        this.timer ||= setInterval(() => { void this.heartbeat(true); }, 1250).unref();
+        this.scheduleProbe();
         void p.ready.then(async () => {
             if (this.watches.get(session) !== w) return;
             const { sdp } = await this.call({ op: 'watch', source: w.source.id, id: w.id, sdp: m.sdp });

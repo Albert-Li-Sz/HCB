@@ -154,3 +154,64 @@ it('多人查看同一轨道只创建一个发布者，最后一人离开才释�
         expect(call.mock.calls.filter(([m]) => m.op === 'close')).toHaveLength(3);
     } finally { bridge.dispose(); }
 });
+
+it('控制通道短暂不可用时共用一次快速复查，确认会话丢失后才让两位观众重连', async () => {
+    vi.useFakeTimers();
+    const viewer = vi.fn();
+    const call = vi.fn(async (m: Record<string, unknown>) => ({ sdp: 'mock', missing: m.ids }));
+    const bridge = new VideoBridge(vi.fn(), viewer, call);
+    for (const session of ['a', 'b']) bridge.handle('one', { type: 'offer', session, stream: 'screen', viewer: session });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(viewer).toHaveBeenCalledTimes(2);
+    viewer.mockClear();
+    call.mockClear().mockResolvedValueOnce({ sdp: '', missing: [] }).mockRejectedValueOnce(Error('offline'));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(viewer).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(250);
+    const leases = call.mock.calls.filter(([m]) => m.op === 'lease').map(([m]) => (m.ids as string[]).length);
+    expect(leases).toEqual([3, 1, 1, 3]);
+    expect(viewer).toHaveBeenCalledTimes(2);
+    for (const session of ['a', 'b']) {
+        expect(viewer).toHaveBeenCalledWith(session, expect.objectContaining({ type: 'ended', session, reconnect: true }));
+    }
+    expect(vi.getTimerCount()).toBe(0);
+});
+
+it('持续离线时限制快速复查次数，恢复后保留有效会话，停止观看后取消探测', async () => {
+    vi.useFakeTimers();
+    const viewer = vi.fn();
+    const call = vi.fn(async (_m: Record<string, unknown>) => ({ sdp: 'mock', missing: [] }));
+    const bridge = new VideoBridge(vi.fn(), viewer, call);
+    bridge.handle('one', { type: 'offer', session: 'a', stream: 'screen', viewer: 'a' });
+    await vi.advanceTimersByTimeAsync(0);
+    call.mockClear();
+    for (let n = 0; n < 6; n++) call.mockRejectedValueOnce(Error('offline'));
+    await vi.advanceTimersByTimeAsync(3749);
+    expect(call).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(call).toHaveBeenCalledTimes(7);
+    await vi.advanceTimersByTimeAsync(1249);
+    expect(call).toHaveBeenCalledTimes(7);
+    expect(viewer).toHaveBeenCalledTimes(1);
+    bridge.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+});
+
+it('探测尚未返回时不并发请求，离开后迟到的失败不会重新启动探测', async () => {
+    vi.useFakeTimers();
+    const viewer = vi.fn();
+    const call = vi.fn(async (_m: Record<string, unknown>) => ({ sdp: 'mock', missing: [] }));
+    const bridge = new VideoBridge(vi.fn(), viewer, call);
+    bridge.handle('one', { type: 'offer', session: 'a', stream: 'screen', viewer: 'a' });
+    await vi.advanceTimersByTimeAsync(0);
+    let fail!: () => void;
+    call.mockClear().mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(Error('late')); }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(call).toHaveBeenCalledTimes(1);
+    bridge.dispose();
+    fail();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(viewer).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+});
