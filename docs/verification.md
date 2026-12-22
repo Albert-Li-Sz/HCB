@@ -2,6 +2,21 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-22 V0.8.0 正式版
+
+[发行说明](releases/v0.8.0.md) · [跨平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51063487895) · [分屏设置](site/pages/screens.md#给一台大屏分区)
+
+配套 HCB Plugin 2.7.0，Desktop 和 CC 均为 0.8.0。使用独立 MongoDB 和测试用 Relay，浏览器与原生界面在后台离屏运行。
+
+| 范围 | 验证结果 |
+| --- | --- |
+| 插件 | 静态检查、类型检查和构建通过。70 个文件共 761 项测试通过。 |
+| 页面与客户端 | 客户端专项测试通过。完整回归覆盖 215 个页面视图和主要交互。 |
+| 分屏 | 四个消息区分别与独立的 960 × 540 ICPC Tools 画布逐像素比对，结果一致。另测滚动、暂停、黑屏、调整窗口、双区 2D 滚榜及恢复单屏。 |
+| Desktop 与 CC | Desktop 常规界面测试 57 项通过，另行以原生方式复测了桌面交互、右上角提醒和正式入口。CC 常规测试通过 29 项，另有 1 项依赖线上发行清单。CC 离屏原生测试通过 22 项。各套测试有重叠。 |
+
+本轮没有在真实比赛现场验证末排可读性、多屏热插拔、实体设备连续出纸或长时间录制。办赛前请按实际显示器、投影和机房网络彩排。
+
 ## 2026-12-22 办赛流程回归
 
 本轮在 Hydro 5.1.5、独立 MongoDB 8.0.12 和临时 Relay 上验证 V0.8.0-rc.2 与 HCB Plugin 2.7.0-rc.2。下表记录本地源码测试结果。各平台安装包的构建和测试见 [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/runs/51023787194)。

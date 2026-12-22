@@ -8,7 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = resolve(root, 'docs/site');
 const dest = resolve(root, 'dist/pages');
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
-const version = '0.7.0';
+const version = '0.8.0';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
@@ -63,6 +63,7 @@ const keywords = {
     maintenance: '更新插件 插件升级 降级 删除插件',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
     ranking: '排行榜 排名 奖牌 打星', judging: '取消比赛资格 取消参赛资格 恢复参赛资格 判罚',
+    screens: '分屏 分区 单屏 双屏 三屏 四屏 竖屏 超宽屏 投影 ICPC Tools',
     printing: '打印机 小票机', seats: '分配权限 IP登录 机房 座位表',
     recording: '录制 回放 反应视频', faq: '掉线 故障排查 报错',
 };

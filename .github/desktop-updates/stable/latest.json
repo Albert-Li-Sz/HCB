@@ -1,57 +1,57 @@
 {
   "id": "org.hcb.desktop",
-  "version": "0.7.0",
-  "notes": "## 改进\n\n- Desktop 可配置比赛类型、参赛方式、奖项、打印、气球配送、采集画质和 Relay 节点。导播可在上屏前调整组件。\n- 滚榜和大屏在操作后立即同步，断线重连后自动追上当前进度。\n- 录像回放按队伍和来源标出缺段、补传时长和最后回执，支持导出全场报告。\n- 减少采集心跳写入和静止画面刷新，加快回放翻页和 Relay 重启后的观看恢复。\n\n## 问题修复\n\n- 修复已通过 HTTPS 登录却提示「配对码格式有误」的问题。打印设备概览只显示在线主机当前上报的设备。\n- 修复录制设置刷新后输入框消失、多人编辑覆盖配置，以及 CC 更新检查失败后无法正常重试的问题。\n- 修复 Linux 安装与更新、桌面端文件导出、公开事件流和直播监看中的安全问题。\n- 修复 Relay 重复上传同一分片时多次占用磁盘配额，以及未完成的登录占满授权名额的问题。\n\n## 破坏性变更\n\n- Desktop 比赛功能开关仅限本场管理员和域 root 修改。请先升级 HCB Plugin 到 2.6.0。\n- Linux 的 DEB 和 RPM 在线更新需要 `pkexec` 和系统授权。首次从旧版升级建议管理员核验安装包后手动安装。\n- CCS 公开事件流每次最多读取 10,000 条事件，空闲 5 分钟或连接满 30 分钟后关闭。接入程序需保存最后收到的 `token`，用 `since_token` 续传。",
+  "version": "0.8.0",
+  "notes": "## 改进\n\n- 每台大屏可选单屏、双屏、三屏或四屏，按窗口大小自动排布。每区可单独选画面和分榜、翻页或临时黑屏。分屏滚榜使用 ICPC Tools 原版 2D。\n- Desktop 新增岗位工作台，支持按机房图安排座位、配置分榜和奖项、管理参赛资格和岗位授权。服务提醒集中在右上角。\n- 比赛配置可复制到新比赛或同域未开赛的空比赛。赛前可一键检查准备情况，赛后按同一份成绩快照归档。\n- 重要公告可按队查看确认情况，只提醒尚未确认的队伍。封榜时可暂停积压气球的配送和小票打印。\n- 每场比赛可指定主备 Relay，默认手动接管，也可单独开启自动接管。\n- 更新 XCPCIO 榜单、Hydro 界面、代码编辑器和桌面运行环境。\n\n## 问题修复\n\n- 修复提交已写入 Hydro，CC 仍显示待确认的问题。按原提交编号查收，不会重复提交。\n- 修复套用 CCPC 赛制后，中控、滚榜和直播的奖牌名额可能不一致的问题。\n- 修复未订阅的参赛队可能漏收重要公告，以及撤下或更正公告后仍可确认旧内容的问题。\n- 修复多人调整配置时旧页面可能覆盖新设置，以及切换 Relay 后仍沿用旧节点试录结果的问题。",
   "platforms": {
     "linux-aarch64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-aarch64.AppImage",
-      "sha256": "c7736d9c2d1cd38ff064cf130fb40637d1af6e7ca8804c70d9b846b38f5d778a",
-      "size": 175835656
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-aarch64.AppImage",
+      "sha256": "546e5fa2a30638b08583b89ef36f30a2503bda9451f4dd10b6bc41a54bf0d96b",
+      "size": 172960264
     },
     "linux-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-aarch64.deb",
-      "sha256": "bd4e1eb58dc082ec552a0bc3e5a31f97d6f5e7e2a46070aade1d8d74302ebf68",
-      "size": 167745980
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-aarch64.deb",
+      "sha256": "cb69e0926772acdcb0b21af8f8a7e8f15267d630054f292ed77625f137be8b7a",
+      "size": 166383344
     },
     "linux-aarch64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-aarch64.rpm",
-      "sha256": "8843804f226d0957c90e1d6757bee54e0724c02e5163639f3996abc2a78814ad",
-      "size": 167623281
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-aarch64.rpm",
+      "sha256": "bc539e6c285515d4c04dfb316d90a3eab8f2039a0adce166a792e92e3b804f44",
+      "size": 166291029
     },
     "linux-aarch64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-aarch64.tar.gz",
-      "sha256": "12d8861e7ce0f6184a96bce7cf13575cf087241db5cea7ddf84b0134348bcf2a",
-      "size": 174597188
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-aarch64.tar.gz",
+      "sha256": "441c02a3d3ba286b0e327f62474301d7bcadce78ec33e7fbea5ccfdbdff22d55",
+      "size": 171812115
     },
     "linux-x86_64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-x86_64.AppImage",
-      "sha256": "d92a07ff5213c0f5e365f63c2f7636f46dafbc98c0fdff331b4b4ee7fc7568f5",
-      "size": 184277496
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-x86_64.AppImage",
+      "sha256": "d2988c3e8b8c9f33bfb1bf9ab7c13dab6f2697ed2494b58f8029bc6869876329",
+      "size": 183151096
     },
     "linux-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-x86_64.deb",
-      "sha256": "99b4ca2f175c139c94c45aba371be6140cff5f49ac08e84ae491cb4877a0be19",
-      "size": 177861304
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-x86_64.deb",
+      "sha256": "9e91144ea7c988ad255a542fe69ccb7aaaae6a115ed32a105e8839e811cc0ce7",
+      "size": 177379068
     },
     "linux-x86_64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-x86_64.rpm",
-      "sha256": "cd59cdacd035d48ee5e06e0e764afbac2f3281c34fa7e0c8367bf54fe8ca6dea",
-      "size": 177756989
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-x86_64.rpm",
+      "sha256": "2fc5bd8178df729d7acbe1e3ad251fa522a2c18bb47acaf60f0500db125cd295",
+      "size": 177328637
     },
     "linux-x86_64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-linux-x86_64.tar.gz",
-      "sha256": "bb6d00ddd8aeb491fc2cfff8a89955811dc974f4a673225876c50c40dc24faad",
-      "size": 183192690
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-linux-x86_64.tar.gz",
+      "sha256": "29638607b7c08ecc66d5aa4566e790f05b3dfa814edb6f64e8fc08f24fa38bf8",
+      "size": 182078415
     },
     "macos-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-macos-aarch64.tar.gz",
-      "sha256": "40eb0f29a8b011eda9a6b090ef6748b588a38007b1443b3f08c8e57eb53f1c9b",
-      "size": 72605479
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-macos-aarch64.tar.gz",
+      "sha256": "43a0b5352b2c656733baea15e85d61123d11dee8dd0ea9d034263a8265dcd3bd",
+      "size": 71855698
     },
     "windows-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-windows-x86_64.zip",
-      "sha256": "704e68789004f746abf0b032c3f3d32f10436da1ce3fca76b81b758beb0f74ea",
-      "size": 145230436
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-windows-x86_64.zip",
+      "sha256": "fbfbcccd2beda83882f4ea59cf7c80feca7e7d7523aca8d23da290e64a3a545c",
+      "size": 156643047
     }
   }
 }

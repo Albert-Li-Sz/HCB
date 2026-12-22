@@ -2,20 +2,20 @@
 
 工作人员在自己的电脑上安装 Desktop。打印室、裁判室和导播机可以使用同一账号登录，也可以各用只授予所需岗位的 Hydro 账号。
 
-[V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)中的复制比赛、岗位工作台和一键检查见[办赛工作台](operations.md)。
+复制比赛、岗位工作台和一键检查见[办赛工作台](operations.md)。
 
-**预览版**　右上角出现红点时，移入查看服务提醒。点击红点可重新连接或进入打印机管理，按 Esc 收起。
+右上角出现红点时，移入查看服务提醒。点击红点可重新连接或进入打印机管理，按 Esc 收起。
 
 ## 选择安装包
 
-下表列出 [V0.7.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)。请先在服务器装好[配套插件](install.md)。
+下表列出 [V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0)。请先在服务器装好[配套插件](install.md)。
 
 工作人员请选择文件名以 `HCB-Desktop-` 开头的安装包。选手电脑请按[机房部署指南](cc-setup.md)安装 HCB CC。
 
 | 电脑 | 安装方式 |
 | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-windows-x86_64.zip) |
-| Apple 芯片 Mac，macOS 14 及以上 | [DMG 安装包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-Desktop-0.7.0-macos-aarch64.dmg) |
+| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-windows-x86_64.zip) |
+| Apple 芯片 Mac，macOS 14 及以上 | [DMG 安装包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-macos-aarch64.dmg) |
 | Linux 图形桌面，x86_64 或 ARM64 | [选择 DEB、RPM、AppImage 或 tar.gz](linux.md) · 测试版 |
 
 **Windows**　打开 Setup，在向导中选择安装目录。默认使用 `%LOCALAPPDATA%\Programs\HCB Desktop`，升级时沿用原位置。使用便携 ZIP 时请完整解压，保留同目录的打印服务和渲染器。
@@ -45,7 +45,7 @@
 
 ## 比赛配置与录像设置
 
-请先将服务器上的 [HCB Plugin 升到 2.6.0](install.md#版本升级)，再从稳定通道更新 Desktop。[Linux 系统包首次升级](linux.md#更新时的系统授权)建议由管理员手动安装。
+请先将服务器上的 [HCB Plugin 升到 2.7.0](install.md#版本升级)，再从稳定通道更新 Desktop。[Linux 系统包首次升级](linux.md#更新时的系统授权)建议由管理员手动安装。
 
 1. 用本场比赛管理员或域 root 账号登录并核对比赛名称。仅有「现场控制」岗位的账号无法修改功能开关。
 2. 在 **赛事管理 → 比赛配置** 选择比赛类型和预设，核对参赛方式、赛制、主榜奖项、打印和气球配送，再保存。

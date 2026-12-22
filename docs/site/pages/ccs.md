@@ -29,4 +29,4 @@ curl -N -u service "$contest/event-feed"
 
 **取消或恢复比赛资格后**，丢弃旧 token 和旧数据，重新同步本场。DQ 队伍及相关提交、评测不会进入滚榜事件流。
 
-完整端点、角色与写入能力见 [CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.7.0/docs/usage.md#ccs-api2026-01)。
+完整端点、角色与写入能力见 [CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.0/docs/usage.md#ccs-api2026-01)。

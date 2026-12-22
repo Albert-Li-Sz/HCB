@@ -1,28 +1,28 @@
 # CC 机房部署与演练
 
-V0.7.0 支持按比赛选择 HCB CC 或网页参赛。选手可阅读[一页速查](cc.md)，裁判和机房人员请保留[现场处置表](cc-incident.md)。
+V0.8.0 支持按比赛选择 HCB CC 或网页参赛。选手可阅读[一页速查](cc.md)，裁判和机房人员请保留[现场处置表](cc-incident.md)。
 
-下表和下载链接对应 [V0.7.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)。试用回执恢复、重要公告和主备 Relay 时，请使用 [V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)和[配套插件](operations.md#安装预览版)。请从同一发行页下载对应架构的 CC 和机房安装脚本。
+请从 [V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0) 下载对应架构的 CC 和机房安装脚本，先更新[配套插件](operations.md#安装稳定版)，再部署选手端。
 
 ## 准备服务器
 
 | 位置 | 配套版本 | 用途 |
 | --- | --- | --- |
-| Hydro 服务器 | HCB Plugin 2.6.0 | 开启 CC 场次、身份核对、题面、提交和回执 |
-| 选手电脑 | HCB CC 0.7.0 | 使用本场 Hydro 竞赛页，CC 场次无需 Agent |
-| 工作人员电脑 | HCB Desktop 0.7.0 | 打印、机位监控、录像核查和导播 |
-| 录像服务器 | HCB Relay v0.7.0 | 只看实时画面可省略。试录、留档、提交片段和 Reaction 素材均需要 |
+| Hydro 服务器 | HCB Plugin 2.7.0 | 开启 CC 场次、身份核对、题面、提交和回执 |
+| 选手电脑 | HCB CC 0.8.0 | 使用本场 Hydro 竞赛页，CC 场次无需 Agent |
+| 工作人员电脑 | HCB Desktop 0.8.0 | 打印、机位监控、录像核查和导播 |
+| 录像服务器 | HCB Relay v0.8.0 | 只看实时画面可省略。试录、留档、提交片段和 Reaction 素材均需要 |
 
 **升级时先更新 HCB Plugin，再更新 CC。** F9 通过 Hydro 评测机运行代码。旧插件缺少赛中自测接口，断网时也无法自测。
 
 按[安装插件](install.md)准备原生 Hydro。推荐使用 HTTPS。安装脚本会重启 Hydro，请在赛前预留维护时间。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.7.0/install.sh -o hcb.sh
-bash hcb.sh install --version v0.7.0
+curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.8.0/install.sh -o hcb.sh
+bash hcb.sh install --version v0.8.0
 ```
 
-已安装插件的站点把 `install` 换成 `upgrade`，保留备份和当前版本号。需要录像时，按[部署 Relay](relay.md)准备 Docker Compose，给安装命令增加 `--image ghcr.io/albert-li-sz/hcb-relay:v0.7.0`。先完成配对和试录，再让选手入场。
+已安装插件的站点把 `install` 换成 `upgrade`，保留备份和当前版本号。需要录像时，按[部署 Relay](relay.md)准备 Docker Compose，给安装命令增加 `--image ghcr.io/albert-li-sz/hcb-relay:v0.8.0`。先完成配对和试录，再让选手入场。
 
 ## 选对安装包
 
@@ -32,16 +32,16 @@ bash hcb.sh install --version v0.7.0
 
 最新版本由新版 CC 自行核验。比赛服务器只核对客户端使用的通信协议和信息格式，不设置最低发行版本。服务器只向客户端提供已验证的版本清单，安装包由选手自行下载或管理员分发。
 
-在 [V0.7.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)核对文件名。选手使用 HCB-CC 开头的文件，工作人员使用 HCB-Desktop。Windows 在「设置 → 系统 → 系统信息」查看系统类型，Mac 在「关于本机」查看芯片，Linux 运行 `uname -m`。
+在 [V0.8.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0)核对文件名。选手使用 HCB-CC 开头的文件，工作人员使用 HCB-Desktop。Windows 在「设置 → 系统 → 系统信息」查看系统类型，Mac 在「关于本机」查看芯片，Linux 运行 `uname -m`。
 
 | 电脑 | 选手端安装包 |
 | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-windows-x86_64-Setup.exe) |
-| Windows ARM64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-windows-aarch64-Setup.exe) |
-| Mac 苹果芯片 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-macos-aarch64.dmg) |
-| Mac Intel | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-macos-x86_64.dmg) |
-| Linux x86_64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-x86_64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-x86_64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-x86_64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-x86_64.tar.gz) |
-| Linux ARM64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-aarch64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-aarch64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-aarch64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.7.0/HCB-CC-0.7.0-linux-aarch64.tar.gz) |
+| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-windows-x86_64-Setup.exe) |
+| Windows ARM64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-windows-aarch64-Setup.exe) |
+| Mac 苹果芯片 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-macos-aarch64.dmg) |
+| Mac Intel | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-macos-x86_64.dmg) |
+| Linux x86_64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-x86_64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-x86_64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-x86_64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-x86_64.tar.gz) |
+| Linux ARM64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-aarch64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-aarch64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-aarch64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-CC-0.8.0-linux-aarch64.tar.gz) |
 
 Windows 运行安装程序并选择目录。Mac 打开 DMG，将应用拖到「应用程序」。Linux 优先用系统包管理器打开 DEB 或 RPM。便携格式仍需 GTK 4.14、WebKitGTK 6.0 和 glibc 2.39 以上的图形环境。使用 Hydro 自测无需在选手电脑上安装编译器。
 
@@ -55,7 +55,7 @@ Windows 运行安装程序并选择目录。Mac 打开 DMG，将应用拖到「�
 
 ## 批量铺机与回退
 
-从 Linux 旧版升级到 V0.7.0 时，重新下载本版的安装脚本和包。请勿复用旧版机房脚本。安装和回退都会在受保护的目录中核验副本，结束后自动清理。后续在线安装 DEB、RPM 时需要[系统授权](linux.md#更新时的系统授权)。
+从 Linux 旧版升级到 V0.8.0 时，重新下载本版的安装脚本和包。请勿复用旧版机房脚本。安装和回退都会在受保护的目录中核验副本，结束后自动清理。后续在线安装 DEB、RPM 时需要[系统授权](linux.md#更新时的系统授权)。
 
 1. 保存所选安装包、同架构的 install-lab 脚本和 SHA256SUMS.txt。通过可信的发行记录核对校验值，将脚本改名为下例中的短文件名。替换命令里的包路径、校验值和比赛地址。
 2. 先在一台隔离电脑检查，再做安装、登录、自测、提交和退回演练。检查失败时不要继续。保留演练通过的安装包，按机房分批安装。

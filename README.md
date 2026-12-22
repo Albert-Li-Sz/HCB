@@ -23,11 +23,11 @@
 
 [![HCB Desktop 赛事总览，显示队伍、提交、评测和设备状态。点击打开桌面端手册。](docs/images/hcb-desktop.png)](desktop/README.md)
 
-**[V0.7.0 发行说明](docs/releases/v0.7.0.md)**　可在 Desktop 配置比赛与录像、检查每支队伍的录像缺段。滚榜和大屏同步更新。修复了部分 HTTPS 站点登录后无法接入本机打印的问题。
+**[V0.8.0 发行说明](docs/releases/v0.8.0.md)**　每台大屏可分为一至四区，分别显示榜单、倒计时和判题队列。Desktop 可按岗位安排机位、检查赛前准备，赛后按同一份成绩归档。
 
-本版配套 HCB Plugin 2.6.0。[下载 V0.7.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0) · [升级步骤](docs/workstations.md#从旧版升级) · [本地验收与待验证项目](docs/verification.md)
+本版配套 HCB Plugin 2.7.0。[下载 V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0) · [升级步骤](docs/workstations.md#从旧版升级) · [本地验收与待验证项目](docs/verification.md)
 
-**[下载 V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)**　配套 HCB Plugin 2.7.0-rc.2。CC 可找回已入库提交的回执。中控、滚榜和直播统一奖牌名额。重要公告可按队核对，封榜时可暂停积压气球和小票。[办赛指南](docs/operations.md) · [改进与修复](docs/releases/v0.8.0-rc.2.md)
+CC 可找回已入库提交的回执。中控、滚榜和直播统一奖牌名额。重要公告可按队核对，封榜时可暂停积压气球和小票。[办赛工作台](docs/operations.md) · [设置分屏](docs/site/pages/screens.md#给一台大屏分区)
 
 主办方按场选择「网页 + Agent」或「HCB CC」。选手可在 CC 内阅读 Hydro 题面或 PDF、在线编程、查提交和榜单、问裁判、申请打印。使用 CC 的场次无需另装 Agent。
 
