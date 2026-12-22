@@ -2,7 +2,9 @@
 
 工作人员在自己的电脑上安装 Desktop。打印室、裁判室和导播机可以使用同一账号登录，也可以各用只授予所需岗位的 Hydro 账号。
 
-[V0.8.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)中的复制比赛、岗位工作台和一键检查见[办赛工作台](operations.md)。
+[V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)中的复制比赛、岗位工作台和一键检查见[办赛工作台](operations.md)。
+
+**预览版**　右上角出现红点时，移入查看服务提醒。点击红点可重新连接或进入打印机管理，按 Esc 收起。
 
 ## 选择安装包
 

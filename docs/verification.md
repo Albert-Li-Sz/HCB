@@ -4,7 +4,9 @@
 
 ## 2026-12-22 办赛流程回归
 
-本地工作区使用 Hydro 5.1.5、独立 MongoDB 8.0.12 和临时 Relay。以下结果对应源码，未发布安装包。
+本轮在 Hydro 5.1.5、独立 MongoDB 8.0.12 和临时 Relay 上验证 V0.8.0-rc.2 与 HCB Plugin 2.7.0-rc.2。下表记录本地源码测试结果。各平台安装包的构建和测试见 [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/runs/51023787194)。
+
+[发行说明](releases/v0.8.0-rc.2.md) · [下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2) · [赛中公告与封榜](operations.md#赛中公告与封榜)
 
 | 场景 | 验证结果 |
 | --- | --- |

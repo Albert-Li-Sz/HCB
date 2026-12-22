@@ -2,7 +2,7 @@
 
 工作人员通过 Hydro 账号登录 Desktop。选手用本场登录策略进入比赛。两套权限分别设置，无需另装 Onsite Toolkit。
 
-[V0.8.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)中的岗位授权和可视化机房见[办赛工作台](operations.md#按岗位分工)。
+[V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)中的岗位授权和可视化机房见[办赛工作台](operations.md#按岗位分工)。
 
 ## 分配岗位
 

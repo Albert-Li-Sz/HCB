@@ -27,7 +27,7 @@
 
 本版配套 HCB Plugin 2.6.0。[下载 V0.7.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0) · [升级步骤](docs/workstations.md#从旧版升级) · [本地验收与待验证项目](docs/verification.md)
 
-**[下载 V0.8.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)**　配套 HCB Plugin 2.7.0-rc.1。可从旧比赛复制规则和机房，按岗位分工，赛前一键检查，赛中切换主备中转，赛后核查操作和打包归档。[办赛指南](docs/operations.md) · [改进与修复](docs/releases/v0.8.0-rc.1.md)
+**[下载 V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)**　配套 HCB Plugin 2.7.0-rc.2。CC 可找回已入库提交的回执。中控、滚榜和直播统一奖牌名额。重要公告可按队核对，封榜时可暂停积压气球和小票。[办赛指南](docs/operations.md) · [改进与修复](docs/releases/v0.8.0-rc.2.md)
 
 主办方按场选择「网页 + Agent」或「HCB CC」。选手可在 CC 内阅读 Hydro 题面或 PDF、在线编程、查提交和榜单、问裁判、申请打印。使用 CC 的场次无需另装 Agent。
 

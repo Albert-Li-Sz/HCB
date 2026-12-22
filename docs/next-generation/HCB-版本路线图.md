@@ -1,6 +1,6 @@
 # HCB 版本路线图
 
-当前稳定版为 [V0.7.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)，配套 HCB Plugin 2.6.0。[升级指南](../site/pages/install.md#版本升级) · [本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。Desktop 与 CC 预览通道已更新至 [V0.8.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)，配套 HCB Plugin 2.7.0-rc.1。长期压测和现场验收单独记录。
+当前稳定版为 [V0.7.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)，配套 HCB Plugin 2.6.0。[升级指南](../site/pages/install.md#版本升级) · [本机短测记录与复测命令](HCB-V0.7.0-rc.3-本地验收.md)。Desktop 与 CC 预览通道已更新至 [V0.8.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)，配套 HCB Plugin 2.7.0-rc.2。长期压测和现场验收单独记录。
 
 ## V0.7.0-rc.2　Daybreak 安全修复
 
@@ -52,6 +52,15 @@
 - [x] 可视化机房和比赛复制。可新建或套用到同域未开赛的空比赛。默认只复制规则与布局，目标题单为空时可选复用原题。排除成绩、原录像、密钥及有效授权。
 - [x] 主备中转。默认手动接管，单场可选自动接管。切换后保留原片位置，已指定中转时禁止自动直连。
 - [x] 记录重要操作的账号、设备、范围与结果。提供一键检查和一键归档。按同一成绩快照生成交付文件，默认勾选有权获取的敏感项。录像只归档索引和完整性报告。
+
+## V0.8.0-rc.2　提交回执与赛中管理
+
+[发行说明](../releases/v0.8.0-rc.2.md) · [办赛指南](../operations.md#赛中公告与封榜) · [本地验收记录](../verification.md#2026-12-22-办赛流程回归) · [各平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51023787194)
+
+- [x] 按原提交编号核对 Hydro 收件记录，处理入库后回执回写中断的情况。
+- [x] 统一中控、滚榜和直播的奖牌计算，保留手动分榜的独立配置。
+- [x] 重要公告按队确认。可按机位核对未确认队伍，内容更正后重新确认。
+- [x] 封榜时可同时暂停积压气球和小票，按考场核对待发和在途情况。
 
 ## V0.8.0　生产验收和长期兼容
 

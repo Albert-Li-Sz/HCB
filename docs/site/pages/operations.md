@@ -1,6 +1,6 @@
 # 预览版办赛工作台
 
-本页介绍 [V0.8.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)。使用 V0.7.0 稳定版时，请按[办第一场比赛](first-contest.md)操作。
+本页介绍 [V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)。使用 V0.7.0 稳定版时，请按[办第一场比赛](first-contest.md)操作。
 
 ## 安装预览版
 
@@ -9,16 +9,16 @@
 > [!WARNING]
 > 插件安装和升级会重启 Hydro。请安排维护时间，使用运行 Hydro 的系统账号执行。
 
-已有插件时，在下载脚本的目录执行以下命令，安装配套的 HCB Plugin 2.7.0-rc.1。首次安装请先完成[安装前检查](install.md#安装前检查)，再把 `upgrade` 换成 `install`。
+已有插件时，在下载脚本的目录执行以下命令，安装配套的 HCB Plugin 2.7.0-rc.2。首次安装请先完成[安装前检查](install.md#安装前检查)，再把 `upgrade` 换成 `install`。
 
 ```bash
-bash install.sh upgrade --version v0.8.0-rc.1
+bash install.sh upgrade --version v0.8.0-rc.2
 ```
 
 使用主备中转时，在两台中转服务器上分别按[部署指南](relay.md)准备环境，再指定预览镜像。两台都配对后，回到比赛里选择主节点和备用节点。
 
 ```bash
-bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.8.0-rc.1
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.8.0-rc.2
 ```
 
 ## 复用去年的比赛
@@ -45,6 +45,13 @@ bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.8.0-rc.1
 进入「赛事管理 → 赛前检查」，或者在网页比赛工作台点「一键检查」。先选「仅待核对」，按每项建议跳转到对应设置，处理完后重新检查。读不到状态的项目标记为「未核实」。仍需在现场试打、试录和核对回放。
 
 文档打印和气球小票分别检查。需要录像时，到「视频监考 → 采集与录像 → 试录」点「检查读写」。Relay 临时写入 50 MiB 并读回校验。读写通过后，还要接入选手机完成全场试录。
+
+## 赛中核对
+
+- **提交回执**　选手已点「递交」却没有回执时，先在 CC 点「核对回执」。已入库的提交按原编号查收。仍显示待确认时，保留草稿并按[现场处置表](cc-incident.md#提交和题面)核对。
+- **重要公告**　在「裁判工作台 → 答疑与公告」发布。点「待确认」按机位核对名单，只提醒未确认的队伍。更正后重新计数。[公告操作](judging.md#答疑与公告)
+- **封榜**　需要到点停止全部配送时，在「比赛配置 → 气球」选择「封榜即停发（含积压）」。现场另行核对已领小票、打印队列和在途气球。[小票与配送](printing.md#设置气球小票)
+- **奖牌**　套用 CCPC 预设前核对有提交的正式队数量。中控、滚榜和直播使用同一套名额。只切换同分规则时，原有奖项配置保留。[主榜与分榜](ranking.md#配置主榜)
 
 ## 处理节点故障
 

@@ -2,7 +2,7 @@
 
 V0.7.0 支持按比赛选择 HCB CC 或网页参赛。选手可阅读[一页速查](cc.md)，裁判和机房人员请保留[现场处置表](cc-incident.md)。
 
-下表和下载链接对应 [V0.7.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)。试用主备 Relay 时，请使用 [V0.8.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.1)和[配套插件](operations.md#安装预览版)。请从同一发行页下载对应架构的 CC 和机房安装脚本。
+下表和下载链接对应 [V0.7.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.7.0)。试用回执恢复、重要公告和主备 Relay 时，请使用 [V0.8.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0-rc.2)和[配套插件](operations.md#安装预览版)。请从同一发行页下载对应架构的 CC 和机房安装脚本。
 
 ## 准备服务器
 
