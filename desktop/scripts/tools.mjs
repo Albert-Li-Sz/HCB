@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { linuxHostEnv } from './linux-host.mjs'
+import { linuxHostEnv, verifyLinuxPackage } from './linux-host.mjs'
 import { createHash } from 'node:crypto'
 import {
   copyFileSync,
@@ -115,11 +115,7 @@ export function invokeNsh(args, opts) {
   if (platform === 'linux' && (packaged || args[0] === 'dev' || (args[0] === 'test' && args.includes('linux')))) {
     const env = { ...process.env, ...opts?.env, ...linuxHostEnv(path.join(desktop, '.tooling'), nsVersion, !packaged) }
     run(cli, args, ui, { ...opts, env })
-    if (packaged) {
-      const lock = readFileSync(path.join(rust, 'Cargo.lock'), 'utf8')
-      const host = lock.split('[[package]]').find(entry => entry.includes('name = "nsh-platform-linux"'))
-      if (!host || host.includes('source =')) throw Error('Packaged without the project Linux overlay fix')
-    }
+    if (packaged) verifyLinuxPackage(project, nsVersion)
   } else run(cli, args, ui, opts)
 }
 export function buildWorker() {

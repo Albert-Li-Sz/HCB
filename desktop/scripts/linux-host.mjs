@@ -36,6 +36,18 @@ const platform = {
   file: 'src/mount.rs',
   apply: detachOverlayChild,
 }
+
+// NSH 0.10.1 packages the Linux app from rust-describe. The development
+// workspace in .nsh/rust can still point at the unpatched registry crate.
+export function verifyLinuxPackage(project, version) {
+  const lock = path.join(project, '.nsh', 'rust-describe', 'Cargo.lock')
+  const packages = readFileSync(lock, 'utf8').split('[[package]]')
+  const hosts = packages.filter(entry => entry.includes('name = "' + platform.name + '"'))
+  if (hosts.length !== 1 || !hosts[0].includes('version = "' + version + '"') || hosts[0].includes('source =')) {
+    throw Error('Packaged without the project Linux overlay fix in ' + lock)
+  }
+}
+
 const dev = {
   name: 'nsh-dev',
   checksum: 'd69aaac39d428d7614b945d139a30369d86052173f3f945487a7b4d8766a0b06',
