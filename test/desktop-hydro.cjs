@@ -1009,7 +1009,9 @@ async function checkApprovalForms({ ctx, host, browser, cookie, request, sid }) 
             body: values && new URLSearchParams(values),
         });
         assert.equal(response.status, status);
+        assert.equal(response.headers.get('referrer-policy'), 'same-origin');
         const html = await response.text();
+        if (status !== 302) assert.match(html, /<meta name="referrer" content="same-origin">/);
         return { html, nonce: html.match(/name="nonce" value="([a-f0-9]{64})"/)?.[1] };
     };
     const blocked = await form(await cookie(82, { sudoUid: 83 }));
@@ -1035,4 +1037,39 @@ async function checkApprovalForms({ ctx, host, browser, cookie, request, sid }) 
     assert.match((await form(browser)).html, /前完成连接/);
     assert.equal((await request('/hcb-desktop/device', client, { action: 'poll' })).active, true);
     assert.doesNotMatch((await form(browser)).html, /前完成连接/);
+    await request('/hcb-desktop/device', client, { action: 'end' });
+
+    // Node fetch doesn't compute Origin from the document's referrer policy.
+    // Submit both forms through Chrome, including the redirect back to Hydro.
+    const { chromium } = require('playwright-core');
+    const chrome = await chromium.launch({
+        headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
+    });
+    try {
+        const tab = await chrome.newPage();
+        tab.setDefaultTimeout(5000);
+        await tab.context().addCookies([{ name: 'sid', value: sid, url: host }]);
+        const grant = await request('/hcb-desktop/device', client, { action: 'start' });
+        await tab.goto(url);
+        const nonce = await tab.locator('input[name="nonce"]').first().inputValue();
+        await request('/hcb-desktop', { ...browser, Origin: 'null' }, { code: grant.code, nonce }, 403);
+        assert.equal((await request('/hcb-desktop/device', client, { action: 'poll' })).active, false);
+        await tab.locator('#hcb-code').fill(grant.code);
+        const submit = async (button, done) => {
+            const [post] = await Promise.all([
+                tab.waitForRequest(r => r.url() === url && r.method() === 'POST'),
+                tab.waitForURL(url + '?done=' + done),
+                button.click(),
+            ]);
+            assert.equal(await post.headerValue('origin'), host);
+        };
+        await submit(tab.getByRole('button', { name: '确认授权这台电脑' }), 'approved');
+        assert.equal((await request('/hcb-desktop/device', client, { action: 'poll' })).active, true);
+        await tab.goto(url);
+        tab.once('dialog', dialog => dialog.accept());
+        await submit(tab.locator('form.auth-device button[type="submit"]').first(), 'revoked');
+        await request('/hcb-desktop/device', client, { action: 'poll' }, 403);
+    } finally {
+        await chrome.close();
+    }
 }

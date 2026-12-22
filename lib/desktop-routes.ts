@@ -151,13 +151,17 @@ export function applyDesktop(ctx: Context) {
 
     abstract class DesktopBase extends Handler {
         noCheckPermView = true;
+        protected readonly referrerPolicy: 'no-referrer' | 'same-origin' = 'no-referrer';
         async prepare() {
             this.response.addHeader('Cache-Control', 'private, no-store');
-            this.response.addHeader('Referrer-Policy', 'no-referrer');
+            this.response.addHeader('Referrer-Policy', this.referrerPolicy);
             this.response.addHeader('X-Frame-Options', 'DENY');
         }
     }
     class DesktopConfirmHandler extends DesktopBase {
+        // With no-referrer, Chrome posts Origin: null even to this page's own
+        // host. Keep Hydro's origin check and the one-use confirmation below.
+        protected override readonly referrerPolicy = 'same-origin';
         private get restriction() {
             if (this.session.sudoUid) return '当前正在代登录。请退出代登录，使用自己的工作人员账号登录后再授权。';
             if (this.session.ipLoggedIn) return '当前使用机位 IP 自动登录。请在未启用自动登录的浏览器或设备上使用自己的工作人员账号登录后再授权。';
@@ -202,6 +206,7 @@ export function applyDesktop(ctx: Context) {
             ]) : [[], ''];
             this.response.template = 'xcpcio_desktop.html';
             this.response.body = {
+                referrerPolicy: this.referrerPolicy,
                 login,
                 blocked,
                 error,
