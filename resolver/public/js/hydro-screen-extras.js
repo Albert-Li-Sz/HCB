@@ -1,4 +1,5 @@
-// Hydro's displays that use contest data without the ICPC Tools presentation format.
+// HCB-specific ICPC Tools presentations, including DOM media and venue data.
+import { JavaPresentation } from './render/presentation-java.js';
 import { Color, ICPCColors } from './render/java-graphics.js';
 import { FONT_FAMILY, initFonts } from './render/text.js';
 import { inkOn } from './ink.js';
@@ -30,7 +31,6 @@ const colors = [Color.RED, Color.GREEN, ICPCColors.BLUE, Color.CYAN, ICPCColors.
     `#${[color.r, color.g, color.b].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
 ));
 const count = (rows, size) => Math.max(1, Math.ceil(rows.length / size));
-const portrait = () => innerWidth / innerHeight < 1.2;
 const time = (ms) => {
     const seconds = Math.floor(ms / 1000);
     return `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
@@ -91,21 +91,31 @@ function seatPages(rows, size) {
     })));
 }
 
-export class HydroScreenExtras {
+export class HydroScreenExtras extends JavaPresentation {
     constructor(root) {
+        super();
         this.root = root;
         this.key = '';
         this.fontLocale = null;
     }
 
     show(state, elapsed, offset = 0) {
-        const { type, item, data } = state;
-        if (!item || !(type in titles)) { this.page = null; return false; }
+        if (!state.item || !(state.type in titles)) { this.page = null; return false; }
+        if (innerWidth !== this.width || innerHeight !== this.height) this.setSize(innerWidth, innerHeight);
+        this.state = state;
+        this.offset = offset;
+        this.frame(this.root, Date.now(), elapsed);
+        return true;
+    }
+
+    paint() {
+        const state = this.state, { type, item, data } = state;
+        const elapsed = this.getRepeatTimeMs(), offset = this.offset;
         this.root.hidden = false;
         this.root.dataset.type = type;
         const interval = (item.interval || 10) * 1000;
         const tick = Math.floor(elapsed / interval);
-        const portrait = innerWidth / innerHeight < 1.2;
+        const portrait = this.width / this.height < 1.2;
         const rows = portrait ? 9 : 12;
         const pages = type === 'floor' || type === 'balloons' ? seatPages(data.seats, portrait ? 20 : 32) : null;
         const total = pages ? pages.length : ({
@@ -117,7 +127,7 @@ export class HydroScreenExtras {
         const current = ((tick + offset) % Math.max(1, total) + Math.max(1, total)) % Math.max(1, total);
         this.page = { current, total };
         // Charts and the seat grids are laid out for the window, so they are redrawn when it changes size.
-        const size = ['rank-trend', 'floor', 'balloons'].includes(type) ? `${innerWidth}x${innerHeight}` : portrait;
+        const size = ['rank-trend', 'floor', 'balloons'].includes(type) ? `${this.width}x${this.height}` : portrait;
         const key = JSON.stringify([type, item, data, state.title, state.locale, current, size]);
         if (key === this.key && this.root.childElementCount) {
             if (type === 'clarifications') {
@@ -306,8 +316,8 @@ export class HydroScreenExtras {
         }));
         body.append(grid);
         // The grid fills what the heading leaves; its cells grow with the screen (font size follows the cell).
-        const { cols, rows } = fitGrid(page.rows.length, grid.clientWidth || innerWidth, grid.clientHeight || innerHeight * 0.75,
-            delivery ? 1.5 : variant === 'problems' ? 2.2 : 1.7, portrait() ? 8 : 12);
+        const { cols, rows } = fitGrid(page.rows.length, grid.clientWidth || this.width, grid.clientHeight || this.height * 0.75,
+            delivery ? 1.5 : variant === 'problems' ? 2.2 : 1.7, this.width / this.height < 1.2 ? 8 : 12);
         grid.style.setProperty('--cols', String(cols));
         grid.style.setProperty('--rows', String(rows));
         // Many problems or balloons need more lines than the cell's height allows: shrink the text of every

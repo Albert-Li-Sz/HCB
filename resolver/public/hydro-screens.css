@@ -179,3 +179,45 @@
 #hydro-screens .screen-feedback:has(#fix-screen[hidden]):has(#save-status:empty) { display: none; }
 #hydro-screens #fix-screen { margin: 0; white-space: normal; }
 #hydro-screens #save-status[data-state="error"] { opacity: 1; }
+
+/* Keep the preview at the target viewport size; only its presentation here is scaled. */
+#hydro-screens .wall-editor {
+  width: min(1280px, 95vw); max-width: 95vw; max-height: 92vh; margin: auto; padding: 0;
+  color: var(--screen-title); background: #fff; border: 1px solid var(--screen-line);
+  border-radius: 12px; box-shadow: 0 18px 76px #10203538; overflow: auto;
+}
+.theme--dark #hydro-screens .wall-editor { background: #1e252e; }
+.wall-editor::backdrop { background: #06132680; }
+#hydro-screens .wall-editor .button { margin: 0; }
+#hydro-screens .wall-editor .wall-bar, .wall-caption, .wall-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wall-bar { padding: 14px 18px; border-bottom: 1px solid var(--screen-line); }
+.wall-bar:last-child { border-top: 1px solid var(--screen-line); border-bottom: 0; }
+.wall-bar strong { font-size: 1.1rem; overflow-wrap: anywhere; }
+.wall-bar strong, .wall-feedback { margin-right: auto; }
+.wall-main { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr) 260px; padding: 18px; }
+.wall-left { min-width: 0; }
+.wall-stage { position: relative; margin: auto; overflow: hidden; background: #060d16; border-radius: 6px; }
+.wall-output, .wall-targets { position: absolute; inset: 0; display: grid; transform-origin: top left; }
+.wall-output[hidden], #hydro-screens .device-row [hidden] { display: none !important; }
+.wall-output iframe { border: 0; pointer-events: none; min-width: 0; min-height: 0; width: 100%; height: 100%; }
+#hydro-screens .wall-editor .wall-targets .button {
+  background: transparent; border: 1px solid #ffffff40; color: #dae3eb; border-radius: 0;
+  padding: 0; white-space: normal; height: auto; min-width: 0; min-height: 0; overflow: hidden;
+}
+#hydro-screens .wall-editor .wall-targets .button:hover { background: #ffffff0c; }
+#hydro-screens .wall-editor .wall-targets .button[aria-pressed=true] { box-shadow: inset 0 0 0 3px #50dacf; }
+.wall-caption, .wall-feedback, #hydro-screens .device-row small { color: var(--screen-muted); font-size: .83rem; }
+.wall-caption { justify-content: space-between; margin-top: 10px; }
+.wall-tabs { flex-wrap: nowrap; padding: 3px; gap: 2px; border: 1px solid var(--screen-line); border-radius: 7px; }
+#hydro-screens .wall-tabs .button { flex: 1; background: transparent; color: var(--screen-text); border: 0; border-radius: 4px; padding: 0 .7em; }
+#hydro-screens .wall-tabs .button[aria-pressed=true] { background: var(--screen-selected); color: var(--screen-accent); font-weight: 600; }
+.wall-fields label { display: grid; gap: 6px; margin-top: 14px; color: var(--screen-text); font-size: .9rem; }
+#hydro-screens .wall-fields :is(.textbox,.select) { width: 100%; margin: 0; min-height: 36px; box-sizing: border-box; }
+#hydro-screens .device-row small { margin-left: 8px; }
+#hydro-screens .device-remote select { max-width: 100%; }
+@media (max-width: 820px) {
+  .wall-main { grid-template-columns: minmax(0,1fr); padding: 12px; gap: 12px; }
+  .wall-bar { padding: 12px; }
+  .wall-bar .wall-tabs { width: 100%; }
+  .wall-feedback { width: 100%; }
+}

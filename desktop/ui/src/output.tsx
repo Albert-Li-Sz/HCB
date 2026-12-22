@@ -1,5 +1,6 @@
 import { copyText } from './clipboard'
-import { cleanup, computed, effect, Scroll, signal, Text, View, WebView } from 'nsh'
+import { WallEditor, WallRemote, wallRequest, wallHint, layouts } from './screen-wall'
+import { cleanup, computed, effect, Storage, Scroll, signal, Text, View, WebView } from 'nsh'
 import { Dialog } from 'nsh/base'
 import { configurable, Highlights, Materials, TeamMixer, WidgetSettings } from './director'
 import { guard, layoutKey, screenNumber } from './display'
@@ -121,7 +122,7 @@ export function ScreenDesk(props: Props) {
     name = signal(''),
     board = signal('follow')
   const options = computed(() =>
-    ((v().types || []) as string[])
+    ((v().wallTypes || v().types || []) as string[])
       .filter((id) => !['resolver', 'reactions', 'balloons'].includes(id) || d.feature(id))
       .map((id) => ({ id, name: v().labels?.[id] || id })),
   )
@@ -160,7 +161,7 @@ export function ScreenDesk(props: Props) {
       s.say('请填写 1 至 80 字的名称，缩放比例为 60 到 200 的整数')
       return
     }
-    const body = { action: 'edit', id: m.id, name: label, scale: size / 100, previous: original() }
+    const body = { action: 'edit', id: m.id, name: label, scale: size / 100, revision: m.wall?.revision || 0, previous: original() }
     const apply = () =>
       void send(body, '已更新大屏设置').then((ok) => {
         if (ok) panel.set('')
@@ -183,7 +184,7 @@ export function ScreenDesk(props: Props) {
     )
   }
   function remove(screen: RecordData) {
-    const request = { action: 'delete', id: screen.id, previous: previous(screen) }
+    const request = { action: 'delete', ...wallRequest(screen) }
     d.question(
       '删除大屏',
       '删除「' + screen.name + '」将解除设备配对，原链接也会失效。再次接入需重新配对。',
@@ -204,6 +205,44 @@ export function ScreenDesk(props: Props) {
     )
   }
   const current = (id: string) => d.projection().find((x) => x.display === id)
+  const draft = signal<RecordData | null>(null)
+  const local = signal('')
+  const close = () => { draft.set(null); local.set('') }
+  const localKey = (id: string) => 'hcb.output.' + d.base() + '/' + d.owner() + '/' + id
+  async function configureLocal(id: string, name: string, width: number, height: number) {
+    const key = localKey(id)
+    const saved = current(id)?.deviceId || await Storage.getItem(key).catch(() => null)
+    if (localKey(id) !== key || s.area() !== 'displays') return
+    const known = rows(v().devices).find(m => m.desktop && m.id === saved)
+    const device = known || { name, type: kind(), boardId: null, scale: 1 }
+    local.set(id)
+    draft.set({ ...device, display: id, client: { width: known?.client?.width || width, height: known?.client?.height || height } })
+  }
+  function applyWall(target: RecordData, panes: RecordData[]) {
+    if (draft() !== target) return
+    const display = local()
+    const output = display && current(display)
+    const launch = display && (!output || !target.id || output.deviceId !== target.id)
+    const key = localKey(display)
+    const body = { ...wallRequest(target), action: launch ? 'project' : 'layout', name: target.name, panes }
+    void d.perform(async () => {
+      const res = await d.post('screens/devices', payload('', body))
+      if (key !== localKey(display)) return
+      if (display) {
+        const deviceId = res.id
+        const link = launch ? picture(d, '/d/' + d.base().split('/d/')[1] + '/contest/' + d.owner() + '/screen/' + res.token + '/wall')
+          : current(display)?.src
+        if (!link || !deviceId) throw Error('大屏投放地址无效，请检查插件版本')
+        if (!displays().some(m => m.id === display) || d.award()?.display === display)
+          throw Error('显示器已变更，请重新选择投放目标')
+        const next = { display, deviceId, src: link, name: layouts[panes.length - 1], ...guard(display, current(display)) }
+        d.projection.set([...d.projection().filter(x => x.display !== display), next])
+        await Storage.setItem(key, deviceId).catch(() => s.say('已应用，本机未能保存显示器关联'))
+      }
+      close()
+      panel.set('')
+    }, '已保存「' + target.name + '」的分屏设置')
+  }
   return (
     <View style={{ gap: 14 }}>
       <Head
@@ -227,6 +266,9 @@ export function ScreenDesk(props: Props) {
           set={(v) => kind.set(v)}
         />
       </If>
+      <Each of={draft() ? [draft()!] : []} key={target => target.display || target.id}>
+        {target => <WallEditor s={s} device={target()} choices={options()} apply={items => applyWall(target(), items)} close={close} />}
+      </Each>
       <If when={s.area() === 'displays'}>
         <Panel>
           <Each of={displays()} key={(m) => m.id}>
@@ -241,6 +283,10 @@ export function ScreenDesk(props: Props) {
                   (current(m().id)?.name || '未投放')
                 }
               >
+                <If when={v().wallSupport && !current(m().id)?.confirm}>
+                  <Btn label="分屏设置" disabled={d.award()?.display === m().id}
+                    press={() => void configureLocal(m().id, m().name || '显示器', m().bounds.size.width, m().bounds.size.height)} />
+                </If>
                 <If when={current(m().id)}>
                   <Btn label="停止" press={() => end(d, m().id)} />
                 </If>
@@ -299,14 +345,20 @@ export function ScreenDesk(props: Props) {
               <Line
                 title={m().name}
                 hint={
-                  (v().labels?.[m().type] || m().type) +
+                  m().wall ? wallHint(m(), v().labels) : (v().labels?.[m().type] || m().type) +
                   (supportsBoard(m().type) ? ' · ' + boardLabel(m()) : '')
                 }
               >
                 <Chip label={m().online ? '在线' : '离线'} ok={m().online} />
+                <If when={v().wallSupport}>
+                  <Btn id={'wall-edit-' + m().id} label="分屏设置" press={() => {
+                    if (draft()?.id === m().id) close()
+                    else { local.set(''); draft.set(m()) }
+                  }} />
+                </If>
                 <Btn
                   id={'screen-source-' + m().id}
-                  label={panel() === m().id ? '收起' : '切换画面'}
+                  label={panel() === m().id ? '收起' : m().wall ? '设备设置' : '切换画面'}
                   primary={panel() !== m().id}
                   press={() => editScreen(m())}
                 />
@@ -352,6 +404,7 @@ export function ScreenDesk(props: Props) {
                       press={() => saveScreen(m())}
                     />
                   </View>
+                  <If when={!m().wall}>
                   <H2>{m().name + ' · 输出画面'}</H2>
                   <View style={{ ...row, flexWrap: 'wrap' }}>
                     <Each of={options()} key={(opt) => opt.id}>
@@ -394,9 +447,13 @@ export function ScreenDesk(props: Props) {
                       </Each>
                     </View>
                   </If>
+                  </If>
                 </View>
               </If>
-              <If when={s.area() === 'switcher'}>
+              <If when={s.area() === 'switcher' && !!m().wall}>
+                <WallRemote s={s} device={m()} />
+              </If>
+              <If when={s.area() === 'switcher' && !m().wall}>
                 <View style={{ ...row, padding: 9, flexWrap: 'wrap' }}>
                   <Each
                     of={[

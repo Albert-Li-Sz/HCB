@@ -1,7 +1,7 @@
 {
   "name": "hydro-scoreboard-xcpcio-plus",
-  "version": "2.7.0-rc.2",
-  "resolverAssetSuffix": "-r3",
+  "version": "2.7.0",
+  "resolverAssetSuffix": "-r4",
   "description": "Hydro XCPCIO 榜单增强、赛后滚榜、场馆大屏、ICPC Live 直播与 CCS Contest API 2026-01",
   "repository": {
     "type": "git",

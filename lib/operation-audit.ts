@@ -141,7 +141,7 @@ export function auditDetail(
     if (
         (path === 'control/copy' && input.action === 'preview') ||
         (path === 'screens' && op === 'resolver_sessions') ||
-        (path === 'screens/devices' && op === 'identify') ||
+        (path === 'screens/devices' && (op === 'identify' || op === 'preview')) ||
         (path === 'live/capture/recordings' && (op === 'estimate' || op === 'preview_delete'))
     )
         return null;
@@ -162,6 +162,10 @@ export function auditDetail(
         return { scope: 'roles', action: Array.isArray(input.jobs) && !input.jobs.length ? '撤销岗位' : '分配岗位', target };
     if (path === 'control' && op === 'schedule' && payload.open === true) action += ' · 开放副本';
     if (op === 'layout') action = verb(input.mode) || action;
+    if (path === 'screens/devices' && (op === 'layout' || op === 'project')) {
+        action = op === 'project' ? '本机投屏' : '应用分屏设置';
+        if (Array.isArray(payload.panes)) action += ' · ' + payload.panes.length + ' 区';
+    }
     if (path.startsWith('resolver/sessions')) {
         action = path === 'resolver/sessions' ? '新建' : verb(path.split('/')[3]);
     }

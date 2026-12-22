@@ -22,6 +22,7 @@ import { captureContinuity } from './capture-continuity-check.mjs';
 import { closingCeremony } from './closing-ceremony-check.mjs';
 import { venueOps } from './venue-ops-check.mjs';
 import { resolverCcpcoj } from './resolver-ccpcoj-check.mjs';
+import { checkScreenWall } from './screen-wall-check.mjs';
 import { resolverAudience, screenSwitch } from './resolver-audience-check.mjs';
 import { contestFeatures } from './contest-features-check.mjs';
 import { workspaceEdits } from './workspace-edits-check.mjs';
@@ -1242,6 +1243,7 @@ async function runClientPages() {
         try { await workspaceEdits(browser, 'http://127.0.0.1:' + isolated + contest); }
         finally { child?.kill(); }
     }
+    if (!mode || mode === 'screen-wall' || mode === 'clients') await checkScreenWall(browser, base, contest);
     if (process.env.BASELINE_PREVIEW) console.log('Resolver v1.18.0', JSON.stringify(await resolverAudience(browser, process.env.BASELINE_PREVIEW, true)));
 }
 

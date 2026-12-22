@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore: ['.github/desktop-updates/**', '.github/cc-updates/**', 'docs/site/**', 'docs/next-generation/**', 'scripts/build-pages.mjs', 'README.md', 'cc/README.md']
+    paths-ignore: ['.github/desktop-updates/**', '.github/cc-updates/**', 'docs/site/**', 'docs/next-generation/**', 'docs/*.md', 'docs/images/**', 'docs/favicon.png', 'scripts/build-pages.mjs', 'README.md', 'cc/README.md', 'desktop/README.md']
   pull_request:
 
 permissions:
@@ -97,6 +97,8 @@ jobs:
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      UI_SWEEP_JOBS: '2'
     strategy:
       fail-fast: false
       matrix:
@@ -145,12 +147,27 @@ jobs:
           UI_SMOKE=report pnpm test:ui
           pnpm exec tsx scripts/check-rc3-performance.ts
 
+  native-scope:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: node scripts/native-matrix.mjs >> "$GITHUB_OUTPUT"
+
   desktop:
-    name: HCB apps on ${{ matrix.os }}
+    name: HCB ${{ matrix.app }} on ${{ matrix.os }}
+    needs: native-scope
+    if: needs.native-scope.outputs.include != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-11-arm]
+        include: ${{ fromJSON(needs.native-scope.outputs.include) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     env:
@@ -176,6 +193,31 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt
       - run: rustup default stable
       - uses: actions/cache@v4
+        id: cache-cc
+        if: matrix.app == 'CC'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.nsh/nshms
+            desktop/.tooling
+            cc/target/runner
+            cc/target/release
+          key: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-CC-${{ hashFiles('cc/Cargo.lock', 'cc/nsh.lock', 'desktop/scripts/tools.mjs') }}
+          restore-keys: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-CC-
+      - uses: actions/cache@v4
+        id: cache-desktop
+        if: matrix.app == 'Desktop'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.nsh/nshms
+            desktop/.tooling
+            desktop/ui/target
+          key: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-Desktop-${{ hashFiles('desktop/ui/Cargo.lock', 'desktop/ui/nsh.lock', 'desktop/scripts/tools.mjs') }}
+          restore-keys: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-Desktop-
+      # Use the previous combined cache only on the first split build.
+      - uses: actions/cache/restore@v4
+        if: steps.cache-cc.outputs.cache-hit == '' && steps.cache-desktop.outputs.cache-hit == ''
         with:
           path: |
             ~/.cargo/registry
@@ -184,8 +226,10 @@ jobs:
             cc/target/runner
             cc/target/release
             desktop/ui/target
-          key: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/ui/Cargo.lock', 'desktop/ui/nsh.lock', 'cc/Cargo.lock', 'cc/nsh.lock', 'desktop/scripts/tools.mjs') }}
-      - run: cargo fmt --manifest-path desktop/ui/Cargo.toml -- --check
+          key: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-legacy
+          restore-keys: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-
+      - if: matrix.app == 'Desktop'
+        run: cargo fmt --manifest-path desktop/ui/Cargo.toml -- --check
       - if: runner.os != 'Linux'
         run: pnpm install --frozen-lockfile
       - name: Linux desktop and test dependencies
@@ -218,10 +262,12 @@ jobs:
           mkdir -p desktop/ui/.cargo
           cp cc/.cargo/config.toml desktop/ui/.cargo/config.toml
       - name: Contest Center native modules, entry and submission tests
+        if: matrix.app == 'CC'
         run: |
           cargo fmt --manifest-path cc/Cargo.toml -- --check
           pnpm test:cc
       - name: Show disk space after CC tests
+        if: matrix.app == 'CC'
         shell: bash
         run: df -h .
       - name: Locate the Windows installer compiler
@@ -232,14 +278,15 @@ jobs:
             choco install innosetup -y --no-progress
           }
       - name: Package Contest Center
+        if: matrix.app == 'CC'
         run: pnpm package:cc
       # Keep the optimized runner cache. Drop the ephemeral CC test build
       # before installing packages and running the two distribution containers.
       - name: Release test build space on Linux
-        if: runner.os == 'Linux'
+        if: matrix.app == 'CC' && runner.os == 'Linux'
         run: cargo clean --manifest-path cc/Cargo.toml --profile dev
       - name: Validate CC offline install package
-        if: runner.os == 'Windows'
+        if: matrix.app == 'CC' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $setup = Get-Item dist/cc/*-Setup.exe
@@ -264,10 +311,10 @@ jobs:
           }
           if (Test-Path (Join-Path $dest 'CC-Web-Licenses.txt')) { throw 'CC installation remains' }
       - name: Check Linux staging with mock package managers
-        if: runner.os == 'Linux'
+        if: matrix.app == 'CC' && runner.os == 'Linux'
         run: sudo bash cc/linux/install-lab.test.sh
       - name: Validate CC offline install package
-        if: runner.os != 'Windows'
+        if: matrix.app == 'CC' && runner.os != 'Windows'
         shell: bash
         run: |
           (cd dist/cc && shasum -a 256 -c *SHA256SUMS.txt)
@@ -278,7 +325,7 @@ jobs:
           done
       - name: Open and close installed and portable CC windows
         id: cc-linux-windows
-        if: runner.os == 'Linux'
+        if: matrix.app == 'CC' && runner.os == 'Linux'
         run: |
           deb=(dist/cc/*-linux-"$(uname -m)".deb)
           sha=$(awk -v name="$(basename "$deb")" '$2 == name {print $1}' dist/cc/*SHA256SUMS.txt)
@@ -310,12 +357,14 @@ jobs:
           retention-days: 1
           path: dist/cc/HCB-CC-*
       - uses: actions/upload-artifact@v4
+        if: matrix.app == 'CC'
         with:
+          compression-level: 0
           name: hcb-cc-${{ runner.os }}-${{ runner.arch }}
           if-no-files-found: error
           path: dist/cc/HCB-CC-*
       - name: Linux Desktop modules and browser bridge
-        if: runner.os == 'Linux'
+        if: matrix.app == 'Desktop' && runner.os == 'Linux'
         run: |
           # ARM64 hosts may not have Google Chrome. Use the browser revision
           # from the locked playwright-core dependency for the same bridge test.
@@ -327,14 +376,14 @@ jobs:
           export CHROME_PATH
           pnpm test:desktop
       - uses: actions/setup-python@v5
-        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel'
+        if: matrix.app == 'Desktop'
         with:
           python-version: '3.12'
       - run: python -m pip install -r media-worker/requirements.txt
-        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel'
-      - if: runner.os == 'macOS' && matrix.os != 'macos-15-intel'
+        if: matrix.app == 'Desktop'
+      - if: matrix.app == 'Desktop' && runner.os == 'macOS'
         run: command -v ffmpeg || brew install ffmpeg
-      - if: runner.os == 'Windows' && matrix.os != 'windows-11-arm'
+      - if: matrix.app == 'Desktop' && runner.os == 'Windows'
         shell: pwsh
         run: |
           if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
@@ -342,13 +391,13 @@ jobs:
           $binary = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffmpeg.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($binary) { $binary.DirectoryName | Out-File $env:GITHUB_PATH -Encoding utf8 -Append }
       - name: Verify two-source rendering and package Desktop
-        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel'
+        if: matrix.app == 'Desktop'
         env:
           HCB_PYTHON: python
           PYTHONUTF8: "1"
         run: pnpm package:desktop
       - name: Linux installed package and native GUI
-        if: runner.os == 'Linux'
+        if: matrix.app == 'Desktop' && runner.os == 'Linux'
         run: |
           case "$(uname -m)" in
             x86_64|aarch64) echo "HCB_LINUX_ARCH=$(uname -m)" >> "$GITHUB_ENV" ;;
@@ -364,7 +413,7 @@ jobs:
           sudo apt-get remove -y hcb-desktop
           bash desktop/scripts/linux-portable-smoke.sh "${deb[0]%.deb}"
       - name: Fedora 43 RPM install, native window and removal
-        if: runner.os == 'Linux'
+        if: matrix.app == 'Desktop' && runner.os == 'Linux'
         run: |
           docker run --rm --shm-size=1g -v "$PWD/dist/desktop:/packages:ro" -v "$PWD/desktop/scripts:/checks:ro" \
             -e HCB_LINUX_ARCH public.ecr.aws/docker/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 bash -ec '
@@ -376,7 +425,7 @@ jobs:
               dnf -y remove hcb-desktop
               test ! -e /usr/bin/hcb-desktop && test ! -e /usr/lib/org.hcb.desktop'
       - name: Debian 13 clean installation
-        if: runner.os == 'Linux'
+        if: matrix.app == 'Desktop' && runner.os == 'Linux'
         run: |
           docker run --rm --shm-size=1g -v "$PWD/dist/desktop:/packages:ro" -v "$PWD/desktop/scripts:/checks:ro" \
             -e HCB_LINUX_ARCH -e DEBIAN_FRONTEND=noninteractive public.ecr.aws/docker/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 bash -ec '
@@ -388,15 +437,15 @@ jobs:
               apt-get remove -y hcb-desktop
               test ! -e /usr/bin/hcb-desktop'
       - name: Native components, pairing, SQLite and print recovery
-        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (runner.os == 'macOS')
+        if: matrix.app == 'Desktop' && (runner.os == 'macOS')
         run: pnpm test:desktop
       - name: Check the Windows worker and NSH project
-        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (runner.os == 'Windows')
+        if: matrix.app == 'Desktop' && (runner.os == 'Windows')
         run: |
           pnpm desktop:setup
           go test -C desktop ./...
       - name: Install Windows Desktop in a custom directory and verify upgrade
-        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (runner.os == 'Windows')
+        if: matrix.app == 'Desktop' && (runner.os == 'Windows')
         shell: pwsh
         timeout-minutes: 8
         run: |
@@ -426,7 +475,7 @@ jobs:
           }
           if ((Test-Path $worker) -or (Test-Path $renderer)) { throw 'Uninstall left Desktop binaries behind' }
       - name: Preserve installers and archives for offline release signing
-        if: matrix.os != 'windows-11-arm' && matrix.os != 'macos-15-intel' && (github.event_name != 'pull_request')
+        if: matrix.app == 'Desktop' && (github.event_name != 'pull_request')
         uses: actions/upload-artifact@v4
         with:
           name: HCB-Desktop-${{ runner.os }}-${{ runner.arch }}

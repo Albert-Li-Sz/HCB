@@ -9,6 +9,8 @@ import type { BoardSettings } from '../lib/settings';
 import { awardsFor, toScriptJson } from '../lib/settings';
 import { resolverBoards, resolverCodeBase } from '../lib/resolver-data';
 import { beforeContestBoard, hideProblemLabels } from '../lib/ccpc-board';
+import { activePanes, screenPanes, paneItem, mediaPane, readWall } from '../lib/screen-wall';
+import type { ScreenItem } from '../lib/screens-data';
 import { ScreenDevices, screenClient, deviceItem, deviceState } from '../lib/screen-devices';
 import { matchesScreenToken, newScreenLinkKey, screenLink, screenLinks } from '../lib/screen-links';
 import type { ContestLinks } from '../lib/links';
@@ -44,13 +46,80 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
         let commands: object | null = null;
         const json = (value: unknown, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(commands ? { ...value as object, ...commands } : value));
         const boards = resolverBoards(data, settings, settings.showIdentity);
+        async function read(type: ScreenType, item: ScreenItem, mediaBase: string, suffix = '', cursor?: { session: string; revision: number; index: number }) {
+            const head = { type, locale: config.locale, serverTime: Date.now(), title: data.contest.contest_name };
+            const upcoming = url.searchParams.get('phase') === 'upcoming';
+            if (upcoming && type !== 'scoreboard' && hiddenBeforeStart.has(type)) {
+                return { ...head, notice: '比赛尚未开始' };
+            }
+            if (type === 'resolver') {
+                const session = item.sessionId ? await sessions.find('system', 'demo', item.sessionId) : null;
+                if (!session) return { ...head, notice: item.sessionId ? '滚榜会话已结束或删除，请重新投屏' : '等待主持人投到观众屏' };
+                else {
+                    const number = (key: string) => url.searchParams.has(key) ? Number(url.searchParams.get(key)) : undefined;
+                    return { ...head, renderer: item.variant, session: session._id, ...await sessions.audience(session, cursor?.session ?? url.searchParams.get('session') ?? undefined, cursor?.revision ?? number('revision'), cursor?.index ?? number('index')) };
+                }
+            }
+            const boardId = standingsTypes.has(type) ? item.boardId : 'all';
+            const board = boards.find((candidate) => candidate.id === boardId);
+            if (!board) { return { ...head, notice: '所选分榜已不存在，请在大屏管理页重新选择' }; }
+            let payload: unknown;
+            const problems = data.contest.problem_id as string[];
+            if (type === 'poster') payload = item.images.map((id) => `${mediaBase}/images/${id}${suffix}`);
+            else if (type === 'reactions') payload = reactionPlaylist(publicVideos(item.layoutId || undefined).map(v => ({ ...v, url: mediaBase + '/videos/' + encodeURIComponent(v.id) + suffix })), item, boardId === 'all' ? null : new Set(board?.teamIds));
+            else if (type === 'clarifications') payload = announcements().map((item) => ({
+                ...item, subject: item.subject === -1 ? '技术' : problems[item.subject - 101] || '',
+            }));
+            else if (type === 'problem-list') payload = problems.map((label, i) => ({ label, title: ['热身题', '星际旅行', '排列组合', '树上路径'][i % 4],
+                color: (data.contest.balloon_color as { background_color: string }[])[i]?.background_color, timeMs: 2000, memoryMb: 256 }));
+            else if (type === 'judges') payload = { queueLength: 3, alerts: 1, machines: [
+                { number: 1, builtin: true, state: 'busy', online: true, active: 2, concurrency: 4, judged5: 15, systemErrors15: 0, cpu: 38, memory: 42, temperature: 52 },
+                { number: 2, builtin: false, state: 'offline', online: false, active: 0, concurrency: 4, judged5: 0, systemErrors15: 1 },
+            ] };
+            else {
+                const seats = settings.showIdentity
+                    ? new Map(data.teams.map((team, i) => [team.team_id, `${String.fromCharCode(65 + Math.floor(i / 8))}-${String(i % 8 + 1).padStart(2, '0')}`]))
+                    : undefined;
+                const visibleData: BoardData = settings.showIdentity
+                    ? data : { ...data, teams: data.teams.map(({ organization: _org, ...team }) => team) };
+                const locked = url.searchParams.get('phase') === 'frozen';
+                const frozen = locked ? { ...visibleData, contest: { ...visibleData.contest, frozen_time: 4 * 3600 } } : visibleData;
+                // As index.ts applyBoardRules: ?running=1 is before the freeze, where the CCPC board hides labels.
+                const source = upcoming && type === 'scoreboard' ? beforeContestBoard(visibleData, settings)
+                    : standingsTypes.has(type) && settings.ccpcBoard.enabled && url.searchParams.get('running') === '1' && !locked
+                    ? hideProblemLabels(frozen, settings.ccpcBoard) : frozen;
+                const rules = awardsFor(settings, boardId);
+                const projection = screenData(source, boardId === 'all' ? null : new Set(board.teamIds), {
+                    logoNames, locked, seats, trend: type === 'rank-trend',
+                    groups: type === 'groups' && item.source === 'boards' ? boards.filter((group) => group.id !== 'all') : null,
+                    firstSolve: rules.firstSolve, unofficialFirstSolve: rules.unofficialFirstSolve, tieBreak: rules.tieBreak,
+                });
+                try {
+                    if (type === 'floor' && !settings.showIdentity) throw new ScreenError('请先开启“向所有观众显示学校”后再展示赛场平面图');
+                    if (type === 'logo-wall' && !projection.contest.organizations.length) throw new ScreenError('暂无可展示的学校，请检查公开榜的学校显示设置');
+                    if (type === 'balloons' && source.hiddenFrom !== undefined) throw new ScreenError('封榜前隐藏题号时不显示气球配送图');
+                    payload = screenProjection(type, item, projection, source.submissions.filter((row) => row.status === 'CORRECT').slice(-5)
+                        .map((row) => ({ teamId: row.team_id, problemId: String(row.problem_id), submissionId: row.submission_id })));
+                } catch (error) {
+                    if (!(error instanceof ScreenError)) throw error;
+                    return { ...head, notice: error.message };
+                }
+            }
+            return { ...head, item: presentationItem(type, item, data), data: payload };
+        }
         try {
             const site = '/xcpcio-screen';
             if (url.pathname === base + '/screens/devices') {
                 if (request.method === 'POST') {
-                    let text = ''; for await (const chunk of request) { text += chunk; if (text.length > 8000) throw new ScreenError('设备请求过大'); }
+                    let text = ''; for await (const chunk of request) { text += chunk; if (text.length > 65000) throw new ScreenError('设备请求过大'); }
                     const input = JSON.parse(JSON.parse(text).payload);
-                    json(await devices.action(contestKey, input, boards.map(b => b.id)));
+                    const ids = boards.map(b => b.id);
+                    if (input.action === 'preview') {
+                        json(await readWall(screenPanes(input.panes, ids), 0, config,
+                            (t, program) => read(t, program, screenLink(base, linkKey, t))));
+                        return true;
+                    }
+                    json(await devices.action(contestKey, input, ids, Date.now(), undefined, linkKey));
                     if (input.id) displays.publish(deviceTopic(contestKey, String(input.id)));
                 } else if (url.searchParams.get('thumb')) json({ thumb: await devices.thumb(contestKey, url.searchParams.get('thumb')!) });
                 else { await devices.watch(contestKey); json({ devices: await devices.list(contestKey) }); }
@@ -118,7 +187,7 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
                 response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(env.render('xcpcio_screens.html', {
                     codeBase, tdoc: { title: data.contest.contest_name }, runtimeJson: toScriptJson({
                         base: `${base}/screens`, contestUrl: `${base}/scoreboard/xcpcio-plus`, links: screenLinks(base, linkKey),
-                        title: data.contest.contest_name, config, types: screenTypes, labels: screenLabels, variants: screenVariants, query: url.search,
+                        title: data.contest.contest_name, config, wallSupport: true, types: screenTypes, labels: screenLabels, variants: screenVariants, query: url.search,
                         categories: screenCategories, groupSources, intervalTypes: [...intervalTypes],
                         reactionLayouts: reactionLayouts(), standingsTypes: [...standingsTypes], scalableTypes: [...scalableTypes], boards: boards.map(({ id, name }) => ({ id, name })),
                         sessions: own.map((row) => ({ id: row.id, createdAt: row.createdAt, title: row.overview.title,
@@ -128,22 +197,40 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
                 }));
                 return true;
             }
-            const match = /^\/contest\/demo\/screen\/([^/]+)\/([a-z-]+)(\/data|\/images\/([a-f\d]{24})|\/videos\/([^/]+))?$/.exec(url.pathname);
+            const match = /^\/contest\/demo\/screen\/([^/]+)\/([a-z-]+)(\/data|\/thumb|\/images\/([a-f\d]{24})|\/videos\/([^/]+))?$/.exec(url.pathname);
             const pairedRoute = url.pathname.startsWith(site + '/');
             if (!match && !pairedRoute) return false;
-            const device = pairedRoute ? await devices.authenticate(cookie) : null;
+            const projected = match?.[2] === 'wall';
+            const device = projected ? await devices.projected(contestKey, match![1], linkKey)
+                : pairedRoute ? await devices.authenticate(cookie) : null;
+            if (projected) {
+                if (!device?.wall) throw new ScreenError('本机投放已失效', 404);
+                if (!match![3]) {
+                    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(env.render('xcpcio_screen_device.html', {
+                        codeBase, title: device.name, runtimeJson: toScriptJson({ device: true, projected: true, version,
+                            dataUrl: url.pathname + '/data', thumbUrl: url.pathname + '/thumb' }),
+                    }));
+                    return true;
+                }
+                if (match![3] === '/thumb') {
+                    let text = ''; for await (const chunk of request) { text += chunk; if (text.length > 200_000) throw new ScreenError('缩略图过大'); }
+                    json({ saved: await devices.saveThumb(device, JSON.parse(text)) });
+                    return true;
+                }
+            }
             if (pairedRoute && !device) {
                 if (url.pathname === site + '/data') json({ paired: false }); else json({ error: '设备未配对' }, 404);
                 return true;
             }
             if (match) match[2] = currentScreenType(match[2]);
-            if (match && (!screenTypes.includes(match[2] as ScreenType) || !matchesScreenToken(linkKey, match[2] as ScreenType, match[1]))) throw new ScreenError('大屏链接无效或已作废', 404);
-            const type = device?.type || match![2] as ScreenType;
+            if (match && !projected && (!screenTypes.includes(match[2] as ScreenType) || !matchesScreenToken(linkKey, match[2] as ScreenType, match[1]))) throw new ScreenError('大屏链接无效或已作废', 404);
+            const pane = device?.wall && !url.pathname.endsWith('/data') ? mediaPane(device.wall, url.searchParams.get('slot'), url.searchParams.get('layout')) : null;
+            const type = pane?.type || device?.type || match![2] as ScreenType;
             if (url.pathname.endsWith('/data') && request.headers['x-hcb-watch'] === '1') {
-                return watchDisplay(response, screenTopics(contestKey, type === 'resolver' ? config.items.resolver.sessionId : '', device?._id));
+                return watchDisplay(response, screenTopics(contestKey, (type === 'resolver' || (device?.wall && activePanes(device.wall).some(p => p.type === 'resolver'))) ? config.items.resolver.sessionId : '', device?._id));
             }
-            const mediaBase = device ? site : screenLink(base, linkKey, type);
-            const item = deviceItem(type, config.items[type], device?.boardId);
+            const mediaBase = projected ? url.pathname.slice(0, -5) : device ? site : screenLink(base, linkKey, type);
+            const item = pane ? paneItem(config, pane) : deviceItem(type, config.items[type], device?.boardId);
             const image = match?.[4] || (device && /^\/xcpcio-screen\/images\/([a-f0-9]{24})$/.exec(url.pathname)?.[1]);
             if (image) {
                 const file = type === 'poster' && config.items.poster.images.includes(image) ? images.get(image) : undefined;
@@ -151,7 +238,7 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
                 response.writeHead(200, { 'Content-Type': file.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' }).end(file.data);
                 return true;
             }
-            if (match?.[5] || (device && url.pathname !== site + '/data')) {
+            if (match?.[5] || (device && !url.pathname.endsWith('/data'))) {
                 const id = decodeURIComponent(match?.[5] || url.pathname.slice((site + '/videos/').length));
                 const teams = item.boardId === 'all' ? null : new Set(boards.find(b => b.id === item.boardId)?.teamIds || []);
                 const video = type === 'reactions' && (match?.[5] || url.pathname.startsWith(site + '/videos/')) && publicVideos(item.layoutId || undefined)
@@ -171,68 +258,12 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
                 }));
                 return true;
             }
-            const head = { type, locale: config.locale, serverTime: Date.now(), title: data.contest.contest_name };
-            const upcoming = url.searchParams.get('phase') === 'upcoming';
-            if (upcoming && type !== 'scoreboard' && hiddenBeforeStart.has(type)) {
-                json({ ...head, notice: '比赛尚未开始' });
-                return true;
-            }
-            if (type === 'resolver') {
-                const session = item.sessionId ? await sessions.find('system', 'demo', item.sessionId) : null;
-                if (!session) json({ ...head, notice: item.sessionId ? '滚榜会话已结束或删除，请重新投屏' : '等待主持人投到观众屏' });
-                else {
-                    const number = (key: string) => url.searchParams.has(key) ? Number(url.searchParams.get(key)) : undefined;
-                    json({ ...head, renderer: item.variant, session: session._id, ...await sessions.audience(session, url.searchParams.get('session') || undefined, number('revision'), number('index')) });
-                }
-                return true;
-            }
-            const boardId = standingsTypes.has(type) ? item.boardId : 'all';
-            const board = boards.find((candidate) => candidate.id === boardId);
-            if (!board) { json({ ...head, notice: '所选分榜已不存在，请在大屏管理页重新选择' }); return true; }
-            let payload: unknown;
-            const problems = data.contest.problem_id as string[];
-            if (type === 'poster') payload = item.images.map((id) => `${mediaBase}/images/${id}`);
-            else if (type === 'reactions') payload = reactionPlaylist(publicVideos(item.layoutId || undefined).map(v => ({ ...v, url: mediaBase + '/videos/' + encodeURIComponent(v.id) })), item, boardId === 'all' ? null : new Set(board?.teamIds));
-            else if (type === 'clarifications') payload = announcements().map((item) => ({
-                ...item, subject: item.subject === -1 ? '技术' : problems[item.subject - 101] || '',
-            }));
-            else if (type === 'problem-list') payload = problems.map((label, i) => ({ label, title: ['热身题', '星际旅行', '排列组合', '树上路径'][i % 4],
-                color: (data.contest.balloon_color as { background_color: string }[])[i]?.background_color, timeMs: 2000, memoryMb: 256 }));
-            else if (type === 'judges') payload = { queueLength: 3, alerts: 1, machines: [
-                { number: 1, builtin: true, state: 'busy', online: true, active: 2, concurrency: 4, judged5: 15, systemErrors15: 0, cpu: 38, memory: 42, temperature: 52 },
-                { number: 2, builtin: false, state: 'offline', online: false, active: 0, concurrency: 4, judged5: 0, systemErrors15: 1 },
-            ] };
-            else {
-                const seats = settings.showIdentity
-                    ? new Map(data.teams.map((team, i) => [team.team_id, `${String.fromCharCode(65 + Math.floor(i / 8))}-${String(i % 8 + 1).padStart(2, '0')}`]))
-                    : undefined;
-                const visibleData: BoardData = settings.showIdentity
-                    ? data : { ...data, teams: data.teams.map(({ organization: _org, ...team }) => team) };
-                const locked = url.searchParams.get('phase') === 'frozen';
-                const frozen = locked ? { ...visibleData, contest: { ...visibleData.contest, frozen_time: 4 * 3600 } } : visibleData;
-                // As index.ts applyBoardRules: ?running=1 is before the freeze, where the CCPC board hides labels.
-                const source = upcoming && type === 'scoreboard' ? beforeContestBoard(visibleData, settings)
-                    : standingsTypes.has(type) && settings.ccpcBoard.enabled && url.searchParams.get('running') === '1' && !locked
-                    ? hideProblemLabels(frozen, settings.ccpcBoard) : frozen;
-                const rules = awardsFor(settings, boardId);
-                const projection = screenData(source, boardId === 'all' ? null : new Set(board.teamIds), {
-                    logoNames, locked, seats, trend: type === 'rank-trend',
-                    groups: type === 'groups' && item.source === 'boards' ? boards.filter((group) => group.id !== 'all') : null,
-                    firstSolve: rules.firstSolve, unofficialFirstSolve: rules.unofficialFirstSolve, tieBreak: rules.tieBreak,
-                });
-                try {
-                    if (type === 'floor' && !settings.showIdentity) throw new ScreenError('请先开启“向所有观众显示学校”后再展示赛场平面图');
-                    if (type === 'logo-wall' && !projection.contest.organizations.length) throw new ScreenError('暂无可展示的学校，请检查公开榜的学校显示设置');
-                    if (type === 'balloons' && source.hiddenFrom !== undefined) throw new ScreenError('封榜前隐藏题号时不显示气球配送图');
-                    payload = screenProjection(type, item, projection, source.submissions.filter((row) => row.status === 'CORRECT').slice(-5)
-                        .map((row) => ({ teamId: row.team_id, problemId: String(row.problem_id), submissionId: row.submission_id })));
-                } catch (error) {
-                    if (!(error instanceof ScreenError)) throw error;
-                    json({ ...head, notice: error.message });
-                    return true;
-                }
-            }
-            json({ ...head, item: presentationItem(type, item, data), data: payload });
+            if (device?.wall) {
+                const wall = device.wall;
+                const client = JSON.parse(url.searchParams.get('client') || '{}');
+                json(await readWall(activePanes(wall), wall.revision, config, (t, program, slot) =>
+                    read(t, program, mediaBase, `?slot=${slot}&layout=${wall.revision}`, client?.cursors?.[slot])));
+            } else json(await read(type, item, mediaBase));
         } catch (error) {
             json({ error: error instanceof Error ? error.message : 'Invalid request' }, error instanceof ScreenError ? error.status : 400);
         }

@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { Context } from 'hydrooj';
 import { currentScreenType, ScreenError, screenTypes, standingsTypes, type ScreenItem, type ScreenType } from './screens-data';
 
+import { activePanes, screenPanes, singlePane, type ScreenWall } from './screen-wall';
+
 export const pairingAlphabet = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
 const secret = () => randomBytes(32).toString('hex');
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -16,14 +18,14 @@ interface Pairing {
     claim?: string; claimUntil?: Date;
 }
 export interface ScreenClient {
-    width: number; height: number; screenWidth: number; screenHeight: number; dpr: number; fullscreen: boolean; version: string; ip: string; ua: string;
+    width: number; height: number; screenWidth: number; screenHeight: number; dpr: number; fullscreen: boolean; version: string; layout?: { revision: number; positions: string[]; warnings: number[] }; ip: string; ua: string;
 }
 /** Keys a manager can press on a screen from the device row; the screen answers each with a receipt. */
 export const remoteKeys = ['prev', 'next', 'pause', 'fullscreen', 'exit-fullscreen'] as const;
 export type RemoteKey = typeof remoteKeys[number];
-export interface RemoteCommand { id: string; key: RemoteKey; at: number }
+export interface RemoteCommand { id: string; key: RemoteKey; at: number; pane?: number; revision?: number }
 export interface RemoteAck {
-    id: string; key: RemoteKey; ok: boolean; message: string; at: number;
+    id: string; key: RemoteKey; pane?: number; ok: boolean; message: string; at: number;
     state: { page?: number; pages?: number; paused?: boolean; fullscreen?: boolean };
 }
 /** What the screen showed: a frame of a canvas screen, or the markup of a DOM screen. */
@@ -32,6 +34,7 @@ export interface ScreenDevice {
     _id: string; contestKey: string; slot: number; name: string; secretHash?: string; linkHash?: string;
     type: ScreenType; boardId: string | null; scale: number; identifyUntil: number; reloadAt: number;
     issuedAt: Date; lastSeen: Date | null; client: ScreenClient | null;
+    wall?: ScreenWall; desktop?: boolean;
     commands?: RemoteCommand[]; ack?: RemoteAck | null; thumb?: ScreenThumb | null;
     /** A manager has the device list open until then; screens send thumbnails meanwhile. */
     watchUntil?: number;
@@ -65,7 +68,7 @@ export function remoteAcks(raw: unknown, pending: RemoteCommand[], now: number):
         const state = { page: count(ack.state?.page), pages: count(ack.state?.pages),
             paused: typeof ack.state?.paused === 'boolean' ? ack.state.paused : undefined,
             fullscreen: typeof ack.state?.fullscreen === 'boolean' ? ack.state.fullscreen : undefined };
-        return [{ id: command.id, key: command.key, ok: ack.ok, message: String(ack.message || '').slice(0, 120), at: now,
+        return [{ id: command.id, key: command.key, ...(command.pane === undefined ? {} : { pane: command.pane }), ok: ack.ok, message: String(ack.message || '').slice(0, 120), at: now,
             state: Object.fromEntries(Object.entries(state).filter(([, v]) => v !== undefined)) }];
     });
 }
@@ -76,7 +79,12 @@ export const deviceState = (device: ScreenDevice, now = Date.now()) => ({
 });
 export function screenClient(raw: any, ip: string, ua: string): ScreenClient {
     const px = (n: unknown) => Math.min(65535, Math.max(0, Math.round(Number(n) || 0)));
-    return { width: px(raw?.width), height: px(raw?.height), screenWidth: px(raw?.screenWidth), screenHeight: px(raw?.screenHeight),
+    const layout = raw?.layout;
+    const report = Number.isSafeInteger(layout?.revision) && layout.revision > 0 && Array.isArray(layout.positions)
+        && layout.positions.length <= 4 && layout.positions.every((p: unknown) => typeof p === 'string' && p.length <= 8)
+        ? { layout: { revision: layout.revision, positions: layout.positions,
+            warnings: [0, 1, 2, 3].filter(i => Array.isArray(layout.warnings) && layout.warnings.includes(i)) } } : {};
+    return { ...report, width: px(raw?.width), height: px(raw?.height), screenWidth: px(raw?.screenWidth), screenHeight: px(raw?.screenHeight),
         dpr: Math.max(.1, Math.min(16, Number(raw?.dpr) || 1)), fullscreen: raw?.fullscreen === true,
         version: String(raw?.version || '').slice(0, 64), ip: ip.slice(0, 128), ua: ua.slice(0, 512) };
 }
@@ -138,6 +146,10 @@ export class ScreenDevices {
         const device = await this.devices.findOne({ $or: [{ secretHash: digest }, { linkHash: digest }] }, { projection: { thumb: 0 } });
         return device && { ...device, type: currentScreenType(device.type) };
     }
+    async projected(contestKey: string, token: string, linkKey: string) {
+        if (!isSecret(token)) return null;
+        return this.devices.findOne({ contestKey, desktop: true, secretHash: hash(linkKey + '/' + token) }, { projection: { thumb: 0 } });
+    }
     async pair(cookie: string | undefined, ip: string, now = Date.now()) {
         await this.ensureIndexes();
         if (await this.authenticate(cookie)) return { paired: true };
@@ -156,7 +168,8 @@ export class ScreenDevices {
             return { cookie: newCookie, code: format(code), expiresAt };
         });
     }
-    async action(contestKey: string, input: Record<string, any>, boards: string[], now = Date.now()) {
+    async action(contestKey: string, input: Record<string, any>, boards: string[], now = Date.now(),
+        enabled: (type: ScreenType) => boolean = () => true, linkKey = '') {
         await this.ensureIndexes();
         const id = String(input.id || '');
         const filter = { _id: id, contestKey };
@@ -173,6 +186,40 @@ export class ScreenDevices {
             ...(expected.name !== undefined ? { name: expected.name as string } : {}),
             ...(expected.scale !== undefined ? { scale: expected.scale as number } : {}),
         } : {};
+        const version = input.revision;
+        if (version !== undefined && (!Number.isSafeInteger(version) || version < 0)) throw new ScreenError('大屏配置版本无效');
+        const versionFilter = version > 0
+            ? { 'wall.revision': version as number } : { wall: { $exists: false } };
+        if (input.action === 'layout' || input.action === 'project') {
+            const panes = screenPanes(input.panes, boards, enabled);
+            const project = input.action === 'project';
+            if (project && !linkKey) throw new ScreenError('本机投放不可用');
+            const token = project ? secret() : '';
+            const output = project ? { desktop: true, secretHash: hash(linkKey + '/' + token), issuedAt: new Date(now),
+                client: null, lastSeen: null, identifyUntil: 0, reloadAt: 0 } : {};
+            const type = panes[0].type, boardId = panes[0].options.boardId ?? null;
+            if (project && !id) {
+                const name = settings({ name: input.name }, boards).name!;
+                const deviceId = randomBytes(12).toString('hex');
+                await insertSlot(async () => {
+                    const rows = await this.devices.find({ contestKey }, { projection: { slot: 1 } }).toArray();
+                    const slot = freeSlot(rows.map(d => d.slot), 50, '每场比赛最多 50 块大屏');
+                    await this.devices.insertOne({ _id: deviceId, contestKey, slot, name, type, boardId, scale: 1,
+                        issuedAt: new Date(now), identifyUntil: 0, reloadAt: 0, lastSeen: null, client: null, ...output,
+                        wall: { count: panes.length, revision: 1, layouts: { [panes.length]: panes } } });
+                });
+                return { id: deviceId, token, revision: 1 };
+            }
+            if (!expected || version === undefined) throw new ScreenError('请刷新大屏配置');
+            const previous = await this.devices.findOne({ ...filter, ...assignment, ...versionFilter, ...(project ? { desktop: true } : {}) });
+            if (!previous) throw new ScreenError('大屏配置已变化，请刷新后确认', 409);
+            const layouts = previous.wall?.layouts ?? { 1: [singlePane(currentScreenType(previous.type), previous.boardId)] };
+            const wall = { count: panes.length, revision: version + 1, layouts: { ...layouts, [panes.length]: panes } };
+            const result = await this.devices.updateOne({ ...filter, ...assignment, ...versionFilter, ...(project ? { desktop: true } : {}) },
+                { $set: { ...output, type, boardId, wall, commands: [], thumb: null, ack: null } });
+            if (!result.matchedCount) throw new ScreenError('大屏配置已变化，请刷新后确认', 409);
+            return { id, revision: wall.revision, ...(project ? { token } : {}) };
+        }
         if (input.action === 'claim' || input.action === 'repair') {
             const patch = input.action === 'claim' ? settings({ name: input.name, type: input.type, boardId: input.boardId ?? null }, boards) : {};
             const code = String(input.code || '').trim().toUpperCase().replace('-', '');
@@ -185,7 +232,7 @@ export class ScreenDevices {
             try {
                 if (await this.devices.findOne({ secretHash: pair.secretHash })) throw unavailable();
                 if (input.action === 'repair') {
-                    const result = await this.devices.updateOne(filter, { $set: { secretHash: pair.secretHash, issuedAt: new Date(now),
+                    const result = await this.devices.updateOne({ ...filter, desktop: { $ne: true } }, { $set: { secretHash: pair.secretHash, issuedAt: new Date(now),
                         lastSeen: null, client: null, identifyUntil: 0, reloadAt: 0, thumb: null, commands: [], ack: null }, $unset: { linkHash: '' } });
                     if (!result.matchedCount) throw new ScreenError('设备不存在', 404);
                 } else {
@@ -208,12 +255,21 @@ export class ScreenDevices {
         if (input.action === 'key') {
             if (!remoteKeys.includes(input.key)) throw new ScreenError('未知按键');
             const command: RemoteCommand = { id: randomBytes(6).toString('hex'), key: input.key, at: now };
-            const result = await this.devices.updateOne({ ...filter, secretHash: { $exists: true } }, { $push: { commands: { $each: [command], $slice: -10 } } });
+            if (version) {
+                const device = await this.devices.findOne({ ...filter, ...versionFilter });
+                if (!device?.wall) throw new ScreenError('布局已切换，请刷新后操作', 409);
+                if (!['fullscreen', 'exit-fullscreen'].includes(input.key)) {
+                    if (!Number.isInteger(input.pane) || !activePanes(device.wall)[input.pane]) throw new ScreenError('请选择遥控分区');
+                    command.pane = input.pane;
+                }
+                command.revision = version;
+            }
+            const result = await this.devices.updateOne({ ...filter, ...versionFilter, secretHash: { $exists: true } }, { $push: { commands: { $each: [command], $slice: -10 } } });
             if (!result.matchedCount) throw new ScreenError('设备不存在或需要重新配对', 404);
             return { command };
         }
         if (input.action === 'delete') {
-            const result = await this.devices.deleteOne({ ...filter, ...assignment });
+            const result = await this.devices.deleteOne({ ...filter, ...assignment, ...versionFilter });
             if (!result.deletedCount) throw new ScreenError('大屏已删除或画面已变化，请刷新后确认', 409);
             return { ok: true };
         }
@@ -221,6 +277,7 @@ export class ScreenDevices {
         let patch: Partial<ScreenDevice>;
         switch (input.action) {
         case 'edit':
+            if (version && ('type' in input || 'boardId' in input)) throw new ScreenError('请在分屏设置中切换画面', 409);
             patch = settings(input, boards);
             if (!Object.keys(patch).length) throw new ScreenError('设备设置无效');
             break;
@@ -229,9 +286,9 @@ export class ScreenDevices {
         case 'link': patch = { linkHash: hash(kioskCookie(token)) }; break;
         default: throw new ScreenError('未知设备操作');
         }
-        const selected = token ? { ...filter, secretHash: { $exists: true } } : input.action === 'edit' ? { ...filter, ...assignment } : filter;
+        const selected = token ? { ...filter, desktop: { $ne: true }, secretHash: { $exists: true } } : input.action === 'edit' ? { ...filter, ...assignment, ...versionFilter } : filter;
         const result = await this.devices.updateOne(selected, { $set: patch });
-        if (!result.matchedCount && expected) throw new ScreenError('大屏已删除或画面已变化，请刷新后确认', 409);
+        if (!result.matchedCount && (expected || input.action === 'edit')) throw new ScreenError('大屏已删除或画面已变化，请刷新后确认', 409);
         if (!result.matchedCount) throw new ScreenError('设备不存在或需要重新配对', 404);
         return token ? { link: `/xcpcio-screen/k/${token}` } : { ok: true };
     }
@@ -244,7 +301,9 @@ export class ScreenDevices {
     async acknowledge(device: ScreenDevice, raw: unknown, now = Date.now()) {
         const acks = remoteAcks(raw, device.commands || [], now);
         if (!acks.length) return;
-        await this.devices.updateOne({ _id: device._id }, { $pull: { commands: { id: { $in: acks.map(a => a.id) } } }, $set: { ack: acks.at(-1)! } });
+        await this.devices.updateOne({ _id: device._id, secretHash: device.secretHash,
+            ...(device.wall ? { 'wall.revision': device.wall.revision } : { wall: { $exists: false } }),
+        }, { $pull: { commands: { id: { $in: acks.map(a => a.id) } } }, $set: { ack: acks.at(-1)! } });
         device.commands = (device.commands || []).filter(c => !acks.some(a => a.id === c.id));
     }
     private watched = new Map<string, number>();
@@ -258,8 +317,10 @@ export class ScreenDevices {
     /** Thumbnails are kept only while someone watches, and at most every 3 seconds per screen. */
     async saveThumb(device: ScreenDevice, raw: unknown, now = Date.now()) {
         if (!device.secretHash || (device.watchUntil || 0) <= now) return false;
+        if (device.wall && (raw as { revision?: number } | null)?.revision !== device.wall.revision) return false;
         const thumb = screenThumb(raw, now);
         const result = await this.devices.updateOne({ _id: device._id, secretHash: device.secretHash,
+            ...(device.wall ? { 'wall.revision': device.wall.revision } : { wall: { $exists: false } }),
             $or: [{ 'thumb.at': { $exists: false } }, { 'thumb.at': { $lte: now - 3000 } }] }, { $set: { thumb } });
         return result.modifiedCount > 0;
     }
@@ -272,7 +333,8 @@ export class ScreenDevices {
     }
     async list(contestKey: string, now = Date.now()) {
         const docs = await this.devices.find({ contestKey }, { projection: { 'thumb.data': 0 } }).sort({ issuedAt: 1 }).toArray();
-        return docs.map(({ _id: id, name, type, boardId, scale, lastSeen, client, secretHash, thumb, ack, commands }) => ({
+        return docs.map(({ _id: id, name, type, boardId, scale, lastSeen, client, secretHash, thumb, ack, commands, wall, desktop }) => ({
+            ...(wall ? { wall } : {}), ...(desktop ? { desktop } : {}),
             id, name, type: currentScreenType(type), boardId, scale, lastSeen, client, online: !!secretHash && screenOnline(lastSeen, now), paired: !!secretHash,
             thumb: thumb && thumb.type === currentScreenType(type) ? { at: thumb.at, type: thumb.type, kind: thumb.kind } : null, ack: ack ?? null,
             pending: (commands || []).map(({ id: command, key, at }) => ({ id: command, key, at })),

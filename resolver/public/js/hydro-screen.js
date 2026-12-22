@@ -1,3 +1,5 @@
+import { paneCanvasSize } from './screen-layout.js';
+import { ScreenWall } from './screen-wall.js';
 import { watchDisplay } from './display-sync.js';
 // Hydro big-screen page. Draws one program item with the ICPC Tools presentation ports from
 // Resolver-Web v1.4.0 (PresentationView) or, for the resolver item, follows a resolver session
@@ -11,6 +13,12 @@ const runtime = JSON.parse(document.getElementById('screen-runtime').textContent
 let canvas = document.getElementById('screen');
 const content = document.getElementById('screen-content');
 const extras = new HydroScreenExtras(content);
+let wall = null;
+function clearWall() {
+    wall?.dispose();
+    wall?.root.remove();
+    wall = null;
+}
 const statusEl = document.getElementById('screen-status');
 let type = runtime.type;
 let scale = 1;
@@ -20,6 +28,7 @@ let identifyUntil = 0;
 let reloadAt = 0;
 const pairPanel = document.getElementById('screen-pair');
 const identify = document.getElementById('screen-identify');
+if (runtime.projected) pairPanel.hidden = true;
 const showCode = pairPanel && bindCopyCode(document.getElementById('screen-code'), document.getElementById('screen-copy'), document.getElementById('screen-copied'));
 
 let state = null;          // last presentation payload
@@ -52,8 +61,10 @@ function status(text) {
 function size() {
     // Render at the physical resolution of the screen, capped at 4K.
     const ratio = Math.min(window.devicePixelRatio || 1, 3);
-    const width = Math.min(3840, Math.round(window.innerWidth * ratio));
-    const height = Math.round(width * window.innerHeight / window.innerWidth);
+    const originalWidth = Math.min(3840, Math.round(innerWidth * ratio));
+    const { width, height } = runtime.pane
+        ? paneCanvasSize(innerWidth, innerHeight, ratio, state?.item?.type, state?.data?.contest?.problems?.length || 0, scale)
+        : { width: originalWidth, height: Math.round(originalWidth * innerHeight / Math.max(1, innerWidth)) };
     // ResolverView sizes its own canvas from the display settings.
     if (!(resolver && !state) && (canvas.width !== width || canvas.height !== height)) {
         canvas.width = width;
@@ -129,6 +140,7 @@ function releaseProgram() {
     content.querySelectorAll('video').forEach(video => { video.pause(); video.removeAttribute('src'); video.load(); });
     content.replaceChildren(); delete content.dataset.type;
     extras.key = itemKey = '';
+    extras.state = extras.page = null;
     content.hidden = canvas.hidden = true;
     for (const key of ['session', 'index', 'revision']) delete canvas.dataset[key];
 }
@@ -163,7 +175,7 @@ async function requestPair() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '配对失败');
     if (data.paired) { pairing = false; return true; }
-    releaseProgram(); type = null;
+    clearWall(); releaseProgram(); type = null;
     identify.hidden = true; pairPanel.hidden = false;
     document.body.dataset.program = 'pair'; document.title = '大屏配对';
     if (document.getElementById('screen-code').textContent !== data.code) showCode(data.code);
@@ -172,19 +184,43 @@ async function requestPair() {
     return false;
 }
 function currentElapsed() { return paused ? pausedElapsed : Math.max(0, performance.now() - itemStartedAt); }
+// The ICPC Tools scoreboard owns row count, animation, scrolling and repeat timing.
+// Remote paging only moves this window's playback clock. Never slice or redraw its standings.
+function scoreboard() {
+    return runtime.pane && state?.item?.type === 'scoreboard' ? presentation?.ports.instance : null;
+}
+function scoreboardTime(elapsed) {
+    const board = scoreboard();
+    return board && state.interval ? elapsed * board.pageScroll.timePerPage / (state.interval * 1000) : elapsed;
+}
+function currentPage() {
+    const board = scoreboard();
+    if (!board) return extras.page;
+    const total = board.getNumPages();
+    const current = Math.min(total - 1, Math.round(board.pageScroll.getScroll(scoreboardTime(currentElapsed()) % board.getRepeat())));
+    return { current, total };
+}
 function remoteState() {
-    const page = type !== 'resolver' && extras.page?.total > 1 ? { page: extras.page.current + 1, pages: extras.page.total } : {};
+    const active = currentPage();
+    const page = type !== 'resolver' && active?.total > 1 ? { page: active.current + 1, pages: active.total } : {};
     return { ...page, paused, fullscreen: !!document.fullscreenElement };
 }
 async function runCommand(key) {
     if (key === 'prev' || key === 'next') {
-        // A command can arrive with the poll that switched the screen: lay out the current item first.
-        const custom = type !== 'resolver' && !!state && extras.show(state, currentElapsed(), pageOffset);
-        if (!custom || !(extras.page?.total > 1)) return { ok: false, message: '该画面不能翻页' };
-        const { total, current } = extras.page;
-        pageOffset += key === 'next' ? 1 : -1;
+        const board = scoreboard();
+        if (!board && type !== 'resolver' && state) extras.show(state, currentElapsed(), pageOffset);
+        const active = currentPage();
+        if (type === 'resolver' || !active || active.total <= 1) return { ok: false, message: '该画面不能翻页' };
+        const step = key === 'next' ? 1 : -1;
+        const target = (active.current + step + active.total) % active.total;
+        if (board) {
+            const { initialDelay, timePerPage, scrollTime } = board.pageScroll;
+            const elapsed = (initialDelay + target * timePerPage + scrollTime / 2) / scoreboardTime(1);
+            if (paused) pausedElapsed = elapsed;
+            else itemStartedAt = performance.now() - elapsed;
+        } else pageOffset += step;
         paintedState = null;
-        return { ok: true, message: '', state: { ...remoteState(), page: ((current + (key === 'next' ? 1 : -1)) % total + total) % total + 1 } };
+        return { ok: true, message: '', state: { ...remoteState(), page: target + 1 } };
     }
     if (key === 'pause') {
         if (type === 'resolver') return { ok: false, message: '滚榜画面跟随主持人' };
@@ -211,7 +247,10 @@ async function runCommands(commands) {
         if (executed.has(command.id)) continue;
         executed.add(command.id);
         if (executed.size > 64) executed.delete(executed.values().next().value);
-        const result = await runCommand(command.key);
+        const result = (wall && (command.revision !== wall.revision || Date.now() + offset - command.at > 15000))
+            ? { ok: false, message: '遥控指令已过期' }
+            : wall && !['fullscreen', 'exit-fullscreen'].includes(command.key)
+                ? await wall.remote(command) : await runCommand(command.key);
         acks.push({ id: command.id, ok: result.ok, message: result.message, state: result.state || remoteState() });
         ran = true;
     }
@@ -225,17 +264,19 @@ function frameData(source, width, height) {
     const webp = c.toDataURL('image/webp', 0.6);
     return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.7);
 }
-function snapshot() {
+function snapshot(asNode = false) {
     const clone = content.cloneNode(true);
     clone.removeAttribute('hidden');
     clone.style.setProperty('--screen-scale', String(scale));
     // Media the manager's browser cannot load (device routes, videos) become small still images.
-    const live = [...content.querySelectorAll('video, img')], copies = [...clone.querySelectorAll('video, img')];
+    const live = [...content.querySelectorAll('video, img, canvas')], copies = [...clone.querySelectorAll('video, img, canvas')];
     live.forEach((element, i) => {
         const copy = copies[i];
-        const local = element.tagName === 'VIDEO' || new URL(element.currentSrc || element.src, location.href).pathname.startsWith('/xcpcio-screen/');
+        const local = element.tagName !== 'IMG' || /\/(?:xcpcio-screen|screen\/[a-f0-9]{64}\/wall)\//.test(
+            new URL(element.currentSrc || element.src, document.baseURI).pathname);
         if (!local) return;
-        const width = element.tagName === 'VIDEO' ? element.videoWidth : element.naturalWidth, height = element.tagName === 'VIDEO' ? element.videoHeight : element.naturalHeight;
+        const width = element.videoWidth ?? element.naturalWidth ?? element.width;
+        const height = element.videoHeight ?? element.naturalHeight ?? element.height;
         let src = '';
         try { if (width && height) src = frameData(element, 320, 320 * height / width); } catch { src = ''; }
         const image = document.createElement('img');
@@ -255,14 +296,15 @@ function snapshot() {
         clone.replaceChildren(...heading ? [heading] : []);
         html = clone.outerHTML;
     }
-    return html;
+    return asNode ? clone : html;
 }
 async function sendThumb() {
     if (thumbBusy || pairing || !watching) return;
     thumbBusy = true;
     try {
         let payload = null;
-        if (!canvas.hidden && canvas.width) {
+        if (wall) payload = { kind: 'html', data: wall.snapshot(), revision: wall.revision };
+        else if (!canvas.hidden && canvas.width) {
             payload = { kind: 'image', data: frameData(canvas, 384, 384 * canvas.height / canvas.width) };
         } else if (!content.hidden) payload = { kind: 'html', data: snapshot() };
         if (!payload) return;
@@ -271,20 +313,38 @@ async function sendThumb() {
         if (response.ok) { thumbAt = Date.now(); thumbType = type; }
     } catch { /* the next poll tries again */ } finally { thumbBusy = false; }
 }
-let polling = false, queued = false, pollTimer;
-const displayWatch = watchDisplay(runtime.dataUrl, {}, wake);
+let polling = false, queued = false, pollTimer, reported = 0;
+const displayWatch = runtime.pane ? null : watchDisplay(runtime.dataUrl, {}, wake);
 function wake() {
     if (polling) { queued = true; return; }
     clearTimeout(pollTimer);
     void poll();
 }
+async function acceptProgram(data, clockOffset = data.serverTime - Date.now()) {
+    offset = clockOffset;
+    if (type === 'resolver') {
+        try { await applyResolver(data); }
+        catch {
+            releaseResolver();
+            status('正在重新同步滚榜画面');
+            return;
+        }
+    }
+    else state = data.notice ? { item: noticeItem(data.notice), data: null, locale: data.locale } : data;
+    const key = JSON.stringify([state?.item, state?.interval, state?.type === 'announce' ? state.data?.[0]?.id : undefined]);
+    // Paging and pause from the device row apply to the item on screen; the next item starts afresh.
+    if (key !== itemKey) { itemKey = key; itemStartedAt = performance.now(); pageOffset = 0; paused = false; pausedElapsed = 0; }
+    failures = 0;
+    status('');
+}
 async function poll() {
     polling = true;
     let delay = type === 'resolver' ? 1000 : 3000;
     try {
-        if (pairing && !await requestPair()) return;
+        if (pairing && !runtime.projected && !await requestPair()) return;
         const url = new URL(runtime.dataUrl, location.href);
         if (runtime.device) url.searchParams.set('client', JSON.stringify({
+            wallSupport: true, layout: wall?.report, cursors: wall?.cursors(),
             width: innerWidth, height: innerHeight, screenWidth: screen.width, screenHeight: screen.height,
             dpr: devicePixelRatio, fullscreen: !!document.fullscreenElement, version: runtime.version,
         }));
@@ -296,7 +356,10 @@ async function poll() {
             url.searchParams.set('index', resolver.playback.index);
         }
         const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-        if (response.status === 404) {
+        if ([401, 403, 404].includes(response.status)) {
+            clearWall();
+            releaseProgram();
+            if (runtime.projected) { pairing = false; pairPanel.hidden = true; }
             displayWatch.stop();
             releaseResolver();
             state = { item: noticeItem('大屏链接已作废，请向管理员获取新链接'), data: null, locale: state?.locale };
@@ -308,26 +371,41 @@ async function poll() {
         const data = await response.json();
         if (runtime.device) {
             acks = acks.filter(ack => !sent.includes(ack));
-            if (!data.paired) { displayWatch.stop(); pairing = true; await requestPair(); return; }
+            if (!data.paired) {
+                clearWall();
+                releaseProgram();
+                displayWatch.stop();
+                if (!runtime.projected) { pairing = true; await requestPair(); }
+                return;
+            }
             switchDevice(data);
             delay = type === 'resolver' ? 1000 : 3000;
         }
-        displayWatch.start(type + '/' + (data.session || ''));
-        offset = data.serverTime - Date.now();
-        if (type === 'resolver') {
-            try { await applyResolver(data); }
-            catch {
-                releaseResolver();
-                status('正在重新同步滚榜画面');
-                return;
+        if (data.wall) {
+            if (!wall) {
+                releaseProgram();
+                const root = document.createElement('div');
+                root.className = 'screen-wall';
+                document.body.prepend(root);
+                root.addEventListener('click', enterFullscreen);
+                wall = new ScreenWall(root);
             }
+            offset = data.serverTime - Date.now();
+            await wall.update(data.wall, data.device.scale);
+            const sessions = data.wall.programs.filter(p => p.type === 'resolver' && !p.blank);
+            displayWatch.start('wall/' + data.wall.revision + '/' + sessions.map(p => p.session).join('/'));
+            if (sessions.length) delay = 1000;
+            failures = 0;
+            status('');
+            const ran = await runCommands(data.device.commands || []);
+            watching = !!data.device.watch;
+            if (watching && (ran || wall.revision !== reported || thumbType !== type || Date.now() - thumbAt >= 10000)) setTimeout(sendThumb, 400);
+            if (ran || wall.revision !== reported) { reported = wall.revision; queued = true; }
+            return;
         }
-        else state = data.notice ? { item: noticeItem(data.notice), data: null, locale: data.locale } : data;
-        const key = JSON.stringify([state?.item, state?.type === 'announce' ? state.data?.[0]?.id : undefined]);
-        // Paging and pause from the device row apply to the item on screen; the next item starts afresh.
-        if (key !== itemKey) { itemKey = key; itemStartedAt = performance.now(); pageOffset = 0; paused = false; pausedElapsed = 0; }
-        failures = 0;
-        status('');
+        clearWall();
+        displayWatch.start(type + '/' + (data.session || ''));
+        await acceptProgram(data);
         if (runtime.device) {
             const ran = await runCommands(data.device.commands || []);
             watching = !!data.device.watch;
@@ -356,7 +434,7 @@ function frame(now) {
     raf = 0;
     const dt = Math.min(64, Math.max(0, now - lastFrame));
     lastFrame = now;
-    if (pairing) return;
+    if (pairing || wall) return;
     // Repaint still slides occasionally for late images. Polling, reconfiguration
     // and display changes all request an immediate paint, including while paused.
     if (loaded && state && still.has(state.item?.type)) idleFrame = setTimeout(requestFrame, 1000);
@@ -395,7 +473,7 @@ function frame(now) {
         // render() returns false until the fonts (including the large Chinese font) have loaded.
         const drawn = presentation.render(ctx, state.data, state.item, {
             width: canvas.width, height: canvas.height, now: Date.now() + offset,
-            elapsed, locale: state.locale, scale,
+            elapsed: scoreboardTime(elapsed), locale: state.locale, scale,
         });
         if (drawn !== loaded) { loaded = drawn; if (!failures) status(drawn ? '' : '正在加载字体…'); }
     }
@@ -429,24 +507,49 @@ function fullscreenChanged() {
     hint.hidden = full || !supported || window.self !== window.top;
     activity();
 }
-if (!supported) {
-    fullButton.hidden = true;
-    status('此浏览器不支持网页全屏，请使用浏览器的全屏或 F11');
-}
-fullButton.addEventListener('click', (event) => { event.stopPropagation(); toggleFullscreen(); });
-document.addEventListener('click', event => { if (event.target === canvas) enterFullscreen(); });
-content.addEventListener('click', enterFullscreen);
-document.addEventListener('dblclick', (event) => { if (event.target === canvas && document.fullscreenElement) { event.preventDefault(); document.exitFullscreen?.(); } });
-window.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) toggleFullscreen();
-    activity();
-});
-window.addEventListener('pointermove', activity, { passive: true });
-document.addEventListener('fullscreenchange', fullscreenChanged);
-fullscreenChanged();
-window.addEventListener('online', () => { displayWatch.stop(); wake(); });
 window.addEventListener('resize', requestFrame);
 document.addEventListener('fullscreenchange', requestFrame);
 document.fonts?.addEventListener('loadingdone', requestFrame);
-poll();
-requestFrame();
+if (runtime.pane) {
+    // Same-origin viewport. The output window owns the only watch and poll.
+    window.screenPane = {
+        async show(data, clockOffset) {
+            type = data.type;
+            document.body.dataset.program = type;
+            if (scale !== data.scale) applyScale(data.scale);
+            await acceptProgram(data, clockOffset);
+            requestFrame();
+        },
+        cursor: () => resolver && ({ session: resolver.session, index: resolver.playback.index, revision: resolver.playback.revision }),
+        async remote(key) {
+            const result = await runCommand(key);
+            requestFrame();
+            return result;
+        },
+        state: remoteState,
+        thumb() {
+            if (canvas.hidden) return { kind: 'html', node: snapshot(true) };
+            const factor = Math.min(1, 280 / Math.max(canvas.width, canvas.height));
+            return { kind: 'image', data: frameData(canvas, factor * canvas.width, factor * canvas.height) };
+        },
+    };
+} else {
+    if (!supported) {
+        fullButton.hidden = true;
+        status('此浏览器不支持网页全屏，请使用浏览器的全屏或 F11');
+    }
+    fullButton.addEventListener('click', (event) => { event.stopPropagation(); toggleFullscreen(); });
+    document.addEventListener('click', event => { if (event.target === canvas) enterFullscreen(); });
+    content.addEventListener('click', enterFullscreen);
+    document.addEventListener('dblclick', (event) => { if (event.target === canvas && document.fullscreenElement) { event.preventDefault(); document.exitFullscreen?.(); } });
+    window.addEventListener('keydown', (event) => {
+        if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) toggleFullscreen();
+        activity();
+    });
+    window.addEventListener('pointermove', activity, { passive: true });
+    document.addEventListener('fullscreenchange', fullscreenChanged);
+    fullscreenChanged();
+    window.addEventListener('online', () => { displayWatch.stop(); wake(); });
+    poll();
+    requestFrame();
+}

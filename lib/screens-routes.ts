@@ -20,11 +20,12 @@ import type { BalloonScreenData } from './balloon-routes';
 import type { ContestLinks } from './links';
 import {
     currentScreenType, broadcastRows, decodePoster, imageBytes, defaultScreenConfig, groupSources, hiddenBeforeStart, intervalTypes, isPosterId, judgeScreen,
-    eligibleScreenReaction, maxPosterImages, reactionPlaylist, type ScreenReaction, normalizeScreenConfig, presentationItem, problemRows, saveScreenConfig, screenCategories, ScreenConfig,
+    eligibleScreenReaction, maxPosterImages, reactionPlaylist, type ScreenReaction, normalizeScreenConfig, presentationItem, problemRows, saveScreenConfig, screenCategories, ScreenConfig, type ScreenItem,
     screenData, ScreenError, screenLabels, screenProjection, ScreenType, screenTypes, screenVariants, standingsTypes, scalableTypes,
 } from './screens-data';
 import { judgeHealth } from './manage/judges';
 import type { MonitorMachine } from './monitor';
+import { activePanes, mediaPane, paneItem, readWall, screenPanes, type ScreenPane } from './screen-wall';
 import { ScreenDevices, deviceItem, deviceState, screenClient, type ScreenDevice } from './screen-devices';
 import { matchesScreenToken, newScreenLinkKey, screenLink, screenLinks } from './screen-links';
 import { seatOf } from './print';
@@ -197,7 +198,7 @@ export function applyScreens(ctx: Context, dependencies: {
                 tdoc: this.tdoc, codeBase,
                 runtimeJson: toScriptJson({
                     base: `${base}/screens`, contestUrl: base, links: screenLinks(base, doc.linkKey),
-                    title: this.tdoc.title, config: doc.config, types: screenTypes, labels: screenLabels, variants: screenVariants,
+                    title: this.tdoc.title, config: doc.config, types: screenTypes, wallTypes: screenTypes.filter(type => routeAllowed(this.tdoc, 'screen/view/' + type)), wallSupport: true, labels: screenLabels, variants: screenVariants,
                     categories: screenCategories, groupSources, intervalTypes: [...intervalTypes],
                     reactionLayouts: await dependencies.screenLayouts?.(this.tdoc) ?? [],
                     standingsTypes: [...standingsTypes], scalableTypes: [...scalableTypes], boards: boards.map(({ id, name }) => ({ id, name })),
@@ -329,6 +330,7 @@ export function applyScreens(ctx: Context, dependencies: {
         noCheckPermView = true;
         tdoc!: Tdoc;
         doc!: ScreenDoc;
+        projected?: ScreenDevice;
         type!: ScreenType;
         screenUrl!: string;
 
@@ -340,6 +342,16 @@ export function applyScreens(ctx: Context, dependencies: {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             const doc = tdoc?.rule === 'acm' ? await loadDoc(tdoc) : null;
             type = currentScreenType(type);
+            if (type === 'wall' && tdoc && doc) {
+                const device = await devices.projected(key(tdoc), token, doc.linkKey);
+                if (!device?.wall || !routeAllowed(tdoc, 'screens')) throw new NotFoundError('本机投放已失效');
+                this.projected = device;
+                this.tdoc = tdoc;
+                this.doc = doc;
+                this.type = device.type;
+                this.screenUrl = `${contestBase(tdoc)}/screen/${token}/wall`;
+                return;
+            }
             if (!tdoc || !doc || !screenTypes.includes(type as ScreenType)
                 || !matchesScreenToken(doc.linkKey, type as ScreenType, token)) {
                 throw new NotFoundError('大屏链接无效或已作废');
@@ -353,6 +365,13 @@ export function applyScreens(ctx: Context, dependencies: {
 
     class ScreenViewHandler extends ScreenPublicHandler {
         async get() {
+            if (this.projected) {
+                this.response.template = 'xcpcio_screen_device.html';
+                this.response.body = { codeBase, title: this.projected.name, runtimeJson: toScriptJson({
+                    device: true, projected: true, version: codeBase.split('/').pop(), dataUrl: this.screenUrl + '/data', thumbUrl: this.screenUrl + '/thumb',
+                }) };
+                return;
+            }
             this.response.template = 'xcpcio_screen_view.html';
             this.response.body = {
                 codeBase, title: `${this.tdoc.title} · ${screenLabels[this.type]}`,
@@ -370,30 +389,39 @@ export function applyScreens(ctx: Context, dependencies: {
         handler.response.type = file.mime;
         handler.response.body = imageBytes(file.data);
     }
-    async function serveVideo(handler: Handler, tdoc: Tdoc, doc: ScreenDoc, type: ScreenType, id: string, boardId?: string | null) {
+    async function serveVideo(handler: Handler, tdoc: Tdoc, doc: ScreenDoc, type: ScreenType, id: string, boardId?: string | null, pane?: ScreenPane) {
         if (type !== 'reactions' || !dependencies.playScreenVideo || !ContestModel.canShowScoreboard.call(handler, tdoc, false)) {
             throw new NotFoundError('视频不可播放');
         }
-        const item = deviceItem(type, doc.config.items.reactions, boardId);
+        const item = pane ? paneItem(doc.config, pane) : deviceItem(type, doc.config.items.reactions, boardId);
         const teams = await screenTeamIds(tdoc, item.boardId);
         await dependencies.playScreenVideo(tdoc, item.layoutId || '', id, handler, video => eligibleScreenReaction(video, item, teams));
+    }
+    function assignedMedia(handler: Handler, tdoc: Tdoc, device: ScreenDevice) {
+        const pane = device.wall ? mediaPane(device.wall, handler.request.query.slot, handler.request.query.layout) : undefined;
+        const type = pane?.type ?? device.type;
+        if (!routeAllowed(tdoc, 'screen/view/' + type)) throw new NotFoundError('该画面不可用');
+        return { pane, type };
     }
     class ScreenImageHandler extends ScreenPublicHandler {
         notUsage = true;
         @param('mid', Types.String)
-        async get(_domain: string, id: string) { await serveImage(this, this.doc, this.type, id); }
+        async get(_domain: string, id: string) { await serveImage(this, this.doc, this.projected ? assignedMedia(this, this.tdoc, this.projected).type : this.type, id); }
     }
     class ScreenReactionHandler extends ScreenPublicHandler {
         notUsage = true;
         @param('vid', Types.String)
-        async get(_domain: string, id: string) { await serveVideo(this, this.tdoc, this.doc, this.type, id); }
+        async get(_domain: string, id: string) {
+            const pane = this.projected && assignedMedia(this, this.tdoc, this.projected).pane;
+            await serveVideo(this, this.tdoc, this.doc, pane?.type ?? this.type, id, null, pane);
+        }
     }
 
     async function readScreen(handler: Handler, tdoc: Tdoc, doc: ScreenDoc, type: ScreenType, mediaBase: string,
-        boardId?: string | null, revision?: number, known?: string, index?: number) {
+        boardId?: string | null, revision?: number, known?: string, index?: number, override?: ScreenItem, suffix = '') {
         if (!routeAllowed(tdoc, 'screen/view/' + type)) throw new ScreenError('本场比赛未启用此功能', 404);
         const { locale, items } = doc.config;
-        const item = deviceItem(type, items[type], boardId);
+        const item = override ?? deviceItem(type, items[type], boardId);
         const base = { type, locale, serverTime: Date.now() };
         if (type === 'resolver') {
             const session = item.sessionId ? await sessions.find(tdoc.domainId, String(tdoc.docId), item.sessionId) : null;
@@ -410,13 +438,13 @@ export function applyScreens(ctx: Context, dependencies: {
         const program = presentationItem(type, item, contest);
         try {
             let payload: unknown;
-            if (type === 'poster') payload = item.images.map((id) => `${mediaBase}/images/${id}`);
+            if (type === 'poster') payload = item.images.map((id) => `${mediaBase}/images/${id}${suffix}`);
             else if (type === 'reactions') {
                 const [videos, teams] = await Promise.all([
                     dependencies.screenVideos?.(tdoc, item.layoutId || undefined) ?? [],
                     screenTeamIds(tdoc, item.boardId),
                 ]);
-                payload = reactionPlaylist(videos.map(v => ({ ...v, url: `${mediaBase}/videos/${encodeURIComponent(v.id)}` })), item, teams);
+                payload = reactionPlaylist(videos.map(v => ({ ...v, url: `${mediaBase}/videos/${encodeURIComponent(v.id)}${suffix}` })), item, teams);
             }
             else if (type === 'clarifications') payload = await cached(`${key(tdoc)}|broadcast`, async () => broadcastRows(
                 await ContestModel.getMultiClarification(tdoc.domainId, tdoc.docId, 0), tdoc.pids, labelsOf(tdoc),
@@ -480,11 +508,18 @@ export function applyScreens(ctx: Context, dependencies: {
             return { ...base, notice: error.message };
         }
     }
+    class ProjectionThumbHandler extends ScreenPublicHandler {
+        async post() {
+            if (!this.projected) throw new NotFoundError('投屏已结束');
+            this.response.body = { saved: await devices.saveThumb(this.projected, this.request.body) };
+        }
+    }
     class ScreenDataHandler extends ScreenPublicHandler {
         @param('revision', Types.Int, true)
         @param('session', Types.String, true)
         @param('index', Types.Int, true)
         async get(_domain: string, revision?: number, known?: string, index?: number) {
+            if (this.projected) return deviceData(this, this.projected, this.tdoc, this.doc, this.screenUrl);
             if (this.request.headers['x-hcb-watch'] === '1') {
                 const id = key(this.tdoc);
                 return displays.watch(this, id, screenTopics(id, this.type === 'resolver' ? this.doc.config.items.resolver.sessionId : ''));
@@ -507,9 +542,18 @@ export function applyScreens(ctx: Context, dependencies: {
             try { input = JSON.parse(payload); } catch { throw new ScreenError('设备设置无效'); }
             if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ScreenError('设备设置无效');
             if (input.type && !routeAllowed(this.tdoc, 'screen/view/' + input.type)) throw new ScreenError('本场比赛未启用此画面', 409);
-            const boardIds = input.boardId ? (await source(this.tdoc)).boards.map(b => b.id) : [];
-            if (input.action === 'claim') await loadDoc(this.tdoc, this.user._id);
-            this.response.body = await devices.action(key(this.tdoc), input, boardIds);
+            const program = ['layout', 'project', 'preview'].includes(input.action);
+            const boardIds = input.boardId || program ? (await source(this.tdoc)).boards.map(b => b.id) : [];
+            const doc = program || input.action === 'claim' ? await loadDoc(this.tdoc, this.user._id) : null;
+            const enabled = (type: ScreenType) => routeAllowed(this.tdoc, 'screen/view/' + type);
+            if (input.action === 'preview' && doc) {
+                const panes = screenPanes(input.panes, boardIds, enabled);
+                this.response.body = await readWall(panes, 0, doc.config, (type, item) =>
+                    readScreen(this, this.tdoc, doc, type, screenLink(contestBase(this.tdoc), doc.linkKey, type),
+                        null, undefined, undefined, undefined, item));
+                return;
+            }
+            this.response.body = await devices.action(key(this.tdoc), input, boardIds, Date.now(), enabled, doc?.linkKey);
             if (input.id) displays.publish(deviceTopic(key(this.tdoc), String(input.id)));
         }
     }
@@ -558,8 +602,36 @@ export function applyScreens(ctx: Context, dependencies: {
         const tdoc = await ContestModel.get(domain, new ObjectId(tid));
         const doc = tdoc?.rule === 'acm' ? await loadDoc(tdoc) : null;
         if (!tdoc || !doc) throw new ScreenError('比赛已删除', 404);
-        if (!routeAllowed(tdoc, 'screen/view/' + device.type)) throw new ScreenError('本场比赛未启用此功能', 404);
+        if (!routeAllowed(tdoc, device.wall ? 'screens' : 'screen/view/' + device.type)) throw new ScreenError('本场比赛未启用此功能', 404);
         return { tdoc, doc };
+    }
+    async function deviceData(handler: Handler, device: ScreenDevice, tdoc: Tdoc, doc: ScreenDoc, base: string) {
+        const wall = device.wall!;
+        const panes = activePanes(wall);
+        if (handler.request.headers['x-hcb-watch'] === '1') {
+            const hasResolver = panes.some(p => p.type === 'resolver' && !p.blank);
+            return displays.watch(handler, key(tdoc), screenTopics(key(tdoc), hasResolver ? doc.config.items.resolver.sessionId : '', device._id));
+        }
+        let raw, acks;
+        try {
+            raw = JSON.parse(handler.request.query.client || '{}');
+            acks = JSON.parse(handler.request.query.acks || '[]');
+        } catch { throw new ScreenError('设备状态无效'); }
+        await devices.heartbeat(device, screenClient(raw, handler.request.ip, handler.request.headers['user-agent'] || ''));
+        // Viewers open before a server update understand a notice and a one-shot reload, not a wall payload.
+        if (raw?.version && raw.wallSupport !== true) {
+            handler.response.body = { paired: true, type: 'message', locale: doc.config.locale, serverTime: Date.now(),
+                notice: '请刷新大屏页面以启用分屏', device: { ...deviceState(device), commands: [], reloadAt: device.issuedAt.getTime() } };
+            return;
+        }
+        await devices.acknowledge(device, acks);
+        const data = await readWall(panes, wall.revision, doc.config, (type, item, slot) => {
+            const cursor = raw?.cursors?.[slot];
+            const valid = typeof cursor?.session === 'string' && Number.isSafeInteger(cursor.index) && Number.isSafeInteger(cursor.revision);
+            return readScreen(handler, tdoc, doc, type, base, null, valid ? cursor.revision : undefined, valid ? cursor.session : undefined,
+                valid ? cursor.index : undefined, item, `?slot=${slot}&layout=${wall.revision}`);
+        });
+        handler.response.body = { ...data, paired: true, device: deviceState(device) };
     }
     class DeviceDataHandler extends DeviceHandler {
         @param('revision', Types.Int, true)
@@ -570,6 +642,7 @@ export function applyScreens(ctx: Context, dependencies: {
             const device = await devices.authenticate(this.cookie());
             if (!device) { this.response.body = { paired: false }; return; }
             const { tdoc, doc } = await boundContest(device);
+            if (device.wall) return deviceData(this, device, tdoc, doc, deviceBase);
             if (this.request.headers['x-hcb-watch'] === '1') {
                 const id = key(tdoc);
                 return displays.watch(this, id, screenTopics(id, device.type === 'resolver' ? doc.config.items.resolver.sessionId : '', device._id));
@@ -600,8 +673,9 @@ export function applyScreens(ctx: Context, dependencies: {
             const device = await devices.authenticate(this.cookie());
             if (!device) throw new NotFoundError('设备未配对');
             const { tdoc, doc } = await boundContest(device);
-            if (kind === 'images') await serveImage(this, doc, device.type, id);
-            else if (kind === 'videos') await serveVideo(this, tdoc, doc, device.type, id, device.boardId);
+            const { type, pane } = assignedMedia(this, tdoc, device);
+            if (kind === 'images') await serveImage(this, doc, type, id);
+            else if (kind === 'videos') await serveVideo(this, tdoc, doc, type, id, device.boardId, pane);
             else throw new NotFoundError('未知素材');
         }
     }
@@ -614,6 +688,7 @@ export function applyScreens(ctx: Context, dependencies: {
     ctx.Route('contest_xcpcio_screen_devices', '/contest/:tid/screens/devices', DeviceAdminHandler);
     ctx.Route('contest_xcpcio_screens', '/contest/:tid/screens', ScreensHandler);
     ctx.Route('contest_xcpcio_screen_view', '/contest/:tid/screen/:token/:type', ScreenViewHandler);
+    ctx.Route('contest_xcpcio_screen_projection_thumb', '/contest/:tid/screen/:token/:type/thumb', ProjectionThumbHandler);
     ctx.Route('contest_xcpcio_screen_data', '/contest/:tid/screen/:token/:type/data', ScreenDataHandler);
     ctx.Route('contest_xcpcio_screen_reaction', '/contest/:tid/screen/:token/:type/videos/:vid', ScreenReactionHandler);
     ctx.Route('contest_xcpcio_screen_image', '/contest/:tid/screen/:token/:type/images/:mid', ScreenImageHandler);

@@ -1,3 +1,4 @@
+import { assignment, counts, currentPanes, editWall } from './screen-wall-editor.js';
 import { detailTable, fieldCells } from './hydro-workspace-table.js';
 // DOM screens arrive as markup and are shown in a sandbox without scripts, styled by the screen's own sheet.
 const screenCss = new URL('../hydro-screen.css', import.meta.url).href;
@@ -92,11 +93,15 @@ export function deviceAdmin(runtime, el, showError) {
         const type = field('select', '设备画面', { class: 'select' }), board = field('select', '设备分榜', { class: 'select' });
         options(type, types); options(board, boards);
         const scale = field('input', '设备缩放', { type: 'number', min: .6, max: 2, step: .1, class: 'textbox device-scale' });
+        let current = device;
         let previous = { type: device.type, boardId: device.boardId ?? null };
+        const layoutLabel = el('small');
+        const layoutStatus = el('small');
+        const target = field('select', '遥控分区', { class: 'select' });
         async function operate(payload) {
             const check = payload.action === 'delete' || payload.action === 'edit';
             try {
-                return await action({ id: device.id, ...(check ? { previous } : {}), ...payload });
+                return await action({ id: device.id, ...(check ? { previous, revision: current.wall?.revision || 0 } : {}), ...payload });
             } finally {
                 await refresh(check ? device.id : null).catch(showError);
             }
@@ -121,16 +126,28 @@ export function deviceAdmin(runtime, el, showError) {
             btn('刷新', () => operate({ action: 'reload' })), copy, btn('重新配对', () => open({ id: device.id, name: name.value })),
             btn('删除', () => confirm('删除大屏「' + name.value + '」并解除配对？原启动链接将失效。') && operate({ action: 'delete' })));
         const minus = btn('−', () => step(-.1)), plus = btn('+', () => step(.1));
+        const configure = btn('分屏设置', () => editWall(current, runtime, el, action, refresh));
+        const black = btn('临时黑屏', async () => {
+            const panes = structuredClone(currentPanes(current, runtime));
+            const pane = panes[Number(target.value || 0)];
+            pane.blank = !pane.blank;
+            await action({ action: 'layout', ...assignment(current), panes });
+            await refresh(current.id);
+        });
+        if (device.desktop) {
+            copy.hidden = true;
+            for (const button of actions.querySelectorAll('button')) if (button.textContent === '重新配对') button.hidden = true;
+        }
         // Remote keys: buttons, or the keyboard while this row's remote is on. Receipts come back from the screen.
         let sent = null;
         const answer = el('span', { class: 'device-receipt', role: 'status' });
         async function press(key) {
-            const { command } = await action({ id: device.id, action: 'key', key });
+            const { command } = await action({ id: device.id, action: 'key', key, pane: Number(target.value || 0), revision: current.wall?.revision || 0 });
             sent = { ...command, label: keyLabels[key] };
             answer.textContent = `${sent.label} 等待执行`;
         }
         const pad = el('div', { class: 'device-remote', hidden: true },
-            ...Object.entries(keyLabels).map(([key, label]) => btn(label, () => press(key))), answer);
+            target, black, ...Object.entries(keyLabels).map(([key, label]) => btn(label, () => press(key))), answer);
         const remote = el('button', { type: 'button', class: 'button', text: '遥控', 'aria-pressed': 'false' });
         const api = {};
         api.remote = (on) => {
@@ -149,16 +166,36 @@ export function deviceAdmin(runtime, el, showError) {
         actions.prepend(remote);
         const status = el('div', { class: 'device-status' }, online, last, monitor);
         row.append(detailTable([
-            ['预览', preview], ['状态', status], fieldCells('设备名称', name), fieldCells('画面', type),
+            ['预览', preview], ['状态', status], ['布局', configure, layoutLabel, layoutStatus], fieldCells('设备名称', name), fieldCells('画面', type),
             fieldCells('分榜', board), ['缩放', minus, scale, plus], ['操作', actions, pad],
         ], '大屏设备'));
         list.append(row);
         return Object.assign(api, { row, update(d, committed) {
+            current = d;
+            const panes = currentPanes(d, runtime);
+            const report = d.client?.layout?.revision === d.wall?.revision ? d.client?.layout : null;
+            const choices = panes.map((p, i) => [String(i), (report?.positions?.[i] || '第' + (i + 1) + '区') + ' · ' +
+                (p.blank ? '黑屏' : runtime.labels[p.type])]);
+            const choiceKey = JSON.stringify(choices);
+            if (target.dataset.choices !== choiceKey) {
+                const index = target.selectedIndex;
+                target.replaceChildren();
+                options(target, choices);
+                target.selectedIndex = index >= 0 && index < panes.length ? index : 0;
+                target.dataset.choices = choiceKey;
+            }
+            target.hidden = panes.length === 1;
+            target.onchange = () => { black.textContent = panes[Number(target.value)].blank ? '恢复显示' : '临时黑屏'; };
+            target.onchange();
+            layoutLabel.textContent = counts[panes.length - 1] + ' · ' + panes.map(p => p.blank ? '黑屏' : runtime.labels[p.type]).join(' / ');
+            layoutStatus.textContent = !d.wall ? '' : !d.online ? '已保存 · 待上线' : !report ? '等待设备同步' :
+                report.warnings.length ? '请核对 ' + report.warnings.map(i => report.positions[i]).join('、') : '已显示';
+            for (const control of [type, board]) control.closest('tr').hidden = !!d.wall;
             if (committed || (document.activeElement !== type && document.activeElement !== board))
                 previous = { type: d.type, boardId: d.boardId ?? null };
             void loadThumb(d).catch(() => {});
             if (sent) {
-                if (d.ack?.id === sent.id) { answer.textContent = receipt(d.ack); sent = null; }
+                if (d.ack?.id === sent.id) { answer.textContent = (report?.positions[d.ack.pane] ? report.positions[d.ack.pane] + ' · ' : '') + receipt(d.ack); sent = null; }
                 else if (Date.now() - sent.at > 10000) { answer.textContent = `${sent.label} 大屏未响应`; sent = null; }
             }
             remote.disabled = !d.paired;
@@ -168,7 +205,7 @@ export function deviceAdmin(runtime, el, showError) {
                 if (document.activeElement !== field || (committed && (field === type || field === board))) field.value = value;
             }
             board.disabled = !runtime.standingsTypes.includes(type.value);
-            const fixed = !runtime.scalableTypes.includes(type.value);
+            const fixed = !panes.some(p => runtime.scalableTypes.includes(p.type));
             for (const control of [scale, minus, plus]) control.disabled = fixed;
             copy.disabled = !d.paired;
             const c = d.client;

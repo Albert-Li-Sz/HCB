@@ -97,7 +97,7 @@ export function workspace(
     school: string
     extras: string
   } | null>(null)
-  const projection = signal<(import('./display').OutputGuard & { display: string; src: string; name: string })[]>([])
+  const projection = signal<(import('./display').OutputGuard & { display: string; src: string; name: string; deviceId?: string })[]>([])
   const drafts = signal<Record<string, string>>({})
   const render = signal<RecordData>({})
   const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
@@ -373,7 +373,7 @@ export function workspace(
       case 'switcher':
       case 'displays': {
         const config = runtime(await get('screens'))
-        return { ...config, ...(p === 'displays' ? {} : await get('screens/devices')) }
+        return { ...config, ...(p === 'displays' && !config.wallSupport ? {} : await get('screens/devices')) }
       }
       case 'balloons':
         return get('balloons/data')

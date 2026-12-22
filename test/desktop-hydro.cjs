@@ -40,6 +40,8 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         await UserModel.create('guest@example.invalid', 'guest', randomUUID(), 0, '127.0.0.1', 0);
     await UserModel.create('desk@example.invalid', 'operator', randomUUID(), 82, '127.0.0.1', PRIV.PRIV_ALL);
     await UserModel.create('team@example.invalid', 'Alpha', randomUUID(), 83, '127.0.0.1', PRIV.PRIV_USER_PROFILE);
+    // Guest kiosk URLs use Hydro's default domain even when the contest belongs to trial.
+    if (!await DomainModel.get('system')) await DomainModel.add('system', 82, 'HCB Kiosk', '');
     await DomainModel.add('trial', 82, 'HCB Desktop', '');
     await DomainModel.add('elsewhere', 82, 'Other domain', '');
     const tid = await ContestModel.add(
@@ -900,6 +902,33 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         assert.equal((await request(screenApi)).devices.find(row=>row.id===screen.id).scale,1.2);
         await setScreen({ action: 'edit', id: screen.id, previous: old, type: 'resolver', boardId: null });
         await setScreen({ action: 'delete', id: screen.id, previous: old }, 409);
+        // Run the additional device requests in a fresh 5 s window of Hydro's HTTP rate limit.
+        await new Promise(resolve => setTimeout(resolve, 5100));
+        const layout = [{ type: 'clock' }, { type: 'message', options: { text: '分屏联调' } }, { type: 'countdown' }];
+        const preview = await setScreen({ action: 'preview', panes: layout });
+        assert.equal(preview.wall.programs[1].item.text, '分屏联调');
+        const display = await setScreen({ action: 'project', name: '本机显示器', panes: layout });
+        const wallUrl = path + 'screen/' + display.token + '/wall/data';
+        const read = () => request(wallUrl, {});
+        assert.deepEqual((await read()).wall.programs.map(p => p.type), ['clock','message','countdown']);
+        const change = { id: display.id, previous: { type: 'clock', boardId: null }, action: 'layout', revision: 1, panes: [
+            { type: 'clock', blank: true }, { type: 'message', options: { text: '左' } }, { type: 'message', options: { text: '右' } },
+        ] };
+        await setScreen(change);
+        await setScreen(change, 409);
+        const updated = await read();
+        assert.equal(updated.wall.revision, 2);
+        assert.equal(updated.wall.programs[0].blank, true);
+        assert.deepEqual(updated.wall.programs.slice(1).map(p => p.item.text), ['左','右']);
+        await setScreen({ action: 'key', id: display.id, pane: 2, revision: 2, key: 'pause' });
+        assert.equal((await read()).device.commands[0].pane, 2);
+        await setScreen({ action: 'delete', id: display.id, previous: change.previous, revision: 2 });
+        await request(wallUrl, {}, undefined, 404);
+        await setScreen({action:'layout',id:screen.id,previous:{type:'resolver',boardId:null},revision:0,panes:layout});
+        const paired = await fetch(host + '/xcpcio-screen/data', {headers:{cookie:'xcpcio_screen='+pairDisplay.cookie,Accept:'application/json'}});
+        assert.equal(paired.status,200);
+        assert.equal((await paired.json()).wall.programs.length,3);
+        console.log('OK scoped wall preview, Desktop output, paired device, stale update and revocation');
         await request(path + 'screens', app, { operation: 'bind_resolver', sessionId: id });
         await request(session + '/delete', helperDesk, { revision: next.playback.revision }, 409);
         const bound = async () => JSON.parse((await request(path + 'screens')).runtimeJson).config.items.resolver.sessionId;
@@ -914,7 +943,7 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         await request(path + 'screens', browser, { config: JSON.stringify({ items: { resolver: { sessionId: id } } }) }, 409);
         assert.equal(await bound(), '');
         assert.ok(!(await request(path + 'resolver/sessions')).sessions.some((row) => row.id === id));
-        await setScreen({ action: 'delete', id: screen.id, previous: { type: 'resolver', boardId: null } });
+        await setScreen({ action: 'delete', id: screen.id, revision: 1, previous: { type: 'clock', boardId: null } });
         assert.equal(await displays.authenticate(pairDisplay.cookie), null);
         assert.ok(!(await request(screenApi)).devices.some((row) => row.id === screen.id));
         console.log('OK stale edits and deletion blocked, playback unbound, deleted display loses access');

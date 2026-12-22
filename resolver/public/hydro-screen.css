@@ -113,3 +113,12 @@ body.fullscreen.idle #screen { cursor: none; }
 #screen-style-controls label { display: flex; gap: .5rem; align-items: center; }
 #screen-style-controls .select { margin: 0; width: auto; }
 body.idle #screen-style-controls:not(:focus-within) { opacity: 0; pointer-events: none; }
+
+/* Isolate presentation viewports while keeping one full-screen and input target. */
+.screen-wall { position: fixed; inset: 0; display: grid; overflow: hidden; background: #000; }
+.wall-viewport { width: 100%; height: 100%; min-width: 0; min-height: 0; border: 0; pointer-events: none; }
+.wall-pane { background: #000; }
+.wall-pane #screen-style-controls, .wall-pane #screen-full, .wall-pane #screen-hint { display: none !important; }
+.wall-pane #screen-content .screen-heading { padding-inline: .4em; }
+.wall-pane #screen-content { --unit: calc(clamp(8px, min(2.15vw, 2.45vh), 36px) * var(--screen-scale, 1)); }
+.wall-error { color: #c8d2de; display: grid; place-items: center; font-size: min(3vw,4vh); }

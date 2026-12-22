@@ -235,6 +235,7 @@ const routes: RecordData = {
     script: { segments: [{ citation: '金奖', teams: [{ name: '云帆', school: '东城中学', extras: [] }] }] },
   },
   screens: {
+    wallSupport: true,
     types: [
       'scoreboard',
       'resolver',
@@ -315,7 +316,7 @@ function TestApp() {
     ...routes.station.hosts[0].printers[0], name, enabled: !i,
   }))
   let sessions = routes['resolver/sessions'].sessions
-  let devices = [
+  let devices: RecordData[] = [
     { id: 'hall', name: '礼堂主屏', online: true, type: 'scoreboard', boardId: null },
     { id: 'other', name: '候场区', online: false, type: 'scoreboard', boardId: 'junior' },
   ]
@@ -512,8 +513,18 @@ function TestApp() {
         if (p.body) {
           const { id, action, previous, ...patch } = JSON.parse(p.body.payload)
           const screen = devices.find((item) => item.id === id)
+          if (action === 'key' && screen?.wall && screen.wall.revision === patch.revision) {
+            screen.ack = { pane: patch.pane, message: '已执行', ok: true }
+            return JSON.stringify({ data: { devices } })
+          }
           if (!screen || previous.type !== screen.type || previous.boardId !== screen.boardId)
             return JSON.stringify({ error: '大屏画面已变化' })
+          if (action === 'layout') {
+            const count = patch.panes.length
+            screen.wall = { count, revision: patch.revision + 1, layouts: { ...screen.wall?.layouts, [count]: patch.panes } }
+            screen.type = patch.panes[0].type
+            screen.boardId = patch.panes[0].options.boardId || null
+          }
           if (action === 'edit') Object.assign(screen, patch)
           if (action === 'delete') devices = devices.filter((item) => item.id !== id)
         }
