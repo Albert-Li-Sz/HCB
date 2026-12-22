@@ -33,6 +33,7 @@ declare module 'hydrooj' {
         'hcb.venues': Venue;
         'xcpcio.desktop.grants': DeskGrant;
         'xcpcio.desktop.lenses': Lens;
+        'xcpcio.desktop.confirmations': { _id: string; expires: Date };
     }
 }
 
@@ -42,6 +43,7 @@ export async function ensureDesktopIndexes(ctx: Context) {
     await Promise.all([
         grants.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
         lenses.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+        ctx.db.collection('xcpcio.desktop.confirmations').createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
         grants.createIndex({ code: 1 }, { sparse: true, unique: true }),
         grants.createIndex({ domain: 1, uid: 1, created: -1 }),
         lenses.createIndex({ owner: 1 }),
@@ -52,6 +54,7 @@ export async function ensureDesktopIndexes(ctx: Context) {
 export function applyDesktop(ctx: Context) {
     const grants = ctx.db.collection('xcpcio.desktop.grants');
     const lenses = ctx.db.collection('xcpcio.desktop.lenses');
+    const confirmations = ctx.db.collection('xcpcio.desktop.confirmations');
     const venues = ctx.db.collection('hcb.venues');
     const stopStation = (grant: string) =>
         ctx.db
@@ -155,21 +158,53 @@ export function applyDesktop(ctx: Context) {
         }
     }
     class DesktopConfirmHandler extends DesktopBase {
+        private get restriction() {
+            if (this.session.sudoUid) return '当前正在代登录。请退出代登录，使用自己的工作人员账号登录后再授权。';
+            if (this.session.ipLoggedIn) return '当前使用机位 IP 自动登录。请在未启用自动登录的浏览器或设备上使用自己的工作人员账号登录后再授权。';
+            if (!this.session._id || this.session.uid !== this.user._id) return '登录状态已变化，请重新登录 Hydro 后再授权。';
+            return '';
+        }
+        // Each tab has its own one-use form. Never write the nonce back into
+        // Hydro's shared session, where another GET can overwrite it.
+        private ticket(value: string) {
+            return desktopId(JSON.stringify([this.session._id, this.domain._id, this.user._id, value]));
+        }
+        private async consume(value: string) {
+            const result = await confirmations.deleteOne({ _id: this.ticket(value), expires: valid() });
+            return result.deletedCount === 1;
+        }
+        private async finish(action: 'approved' | 'revoked') {
+            await confirmations.updateOne(
+                { _id: this.ticket(action) },
+                { $set: { expires: new Date(Date.now() + 60_000) } },
+                { upsert: true },
+            );
+            this.response.redirect = '/d/' + encodeURIComponent(this.domain._id) + auth + '?done=' + action;
+        }
+        private async receipt() {
+            const action = this.request.query.done;
+            if (action !== 'approved' && action !== 'revoked') return '';
+            return await this.consume(action) ? action : '';
+        }
         async get() {
+            return this.renderPage();
+        }
+        private async renderPage(error = '') {
             const domain = this.domain._id;
             const page = '/d/' + encodeURIComponent(domain) + auth;
             const login = this.user._id ? '' : '/login?redirect=' + encodeURIComponent(page);
-            const active = !login
-                ? await grants.find({ domain, uid: this.user._id, expires: valid() }).sort({ created: -1 }).limit(50).toArray()
-                : [];
-            const nonce = desktopSecret();
-            const receipt = (this.session as any).hcbApprovalResult;
-            const done = !login && receipt?.domain === domain && receipt.uid === this.user._id
-                && receipt.action === this.args.done ? receipt.action : '';
-            if (!login) Object.assign(this.session, { hcbConfirm: desktopId(nonce), hcbApprovalResult: null });
+            const blocked = login ? '' : this.restriction;
+            const nonce = login || blocked ? '' : desktopSecret();
+            const [active, done] = nonce ? await Promise.all([
+                grants.find({ domain, uid: this.user._id, expires: valid() }).sort({ created: -1 }).limit(50).toArray(),
+                this.request.method === 'get' ? this.receipt() : '',
+                confirmations.insertOne({ _id: this.ticket(nonce), expires: new Date(Date.now() + 10 * 60_000) }),
+            ]) : [[], ''];
             this.response.template = 'xcpcio_desktop.html';
             this.response.body = {
                 login,
+                blocked,
+                error,
                 page,
                 domain,
                 nonce,
@@ -178,6 +213,7 @@ export function applyDesktop(ctx: Context) {
                 active: active.map((d) => ({
                     id: d._id,
                     ip: d.ip,
+                    pending: !d.active,
                     created: d.created.toISOString(),
                     expires: d.expires.toISOString(),
                     createdLabel: formatDateTime(d.created) + ' ' + zoneLabel(d.created),
@@ -187,30 +223,40 @@ export function applyDesktop(ctx: Context) {
         }
         async post() {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!this.user._id || this.session.sudoUid || (this.session as any).ipLoggedIn) throw deny();
+            if (!this.user._id || this.restriction) {
+                if (this.request.json) throw new ForbiddenError(this.restriction || '请先登录 Hydro');
+                this.response.status = 403;
+                return this.renderPage();
+            }
             const uid = this.user._id;
             const domain = this.domain._id;
             const { revoke, code, nonce } = this.request.body;
-            if (!isSecret(nonce) || (this.session as any).hcbConfirm !== desktopId(nonce)) throw deny();
-            Object.assign(this.session, { hcbConfirm: null });
-            const page = '/d/' + encodeURIComponent(domain) + auth;
+            if (!isSecret(nonce) || !(await this.consume(nonce))) {
+                const message = '此页面已失效。请核对当前账号和域，再重新操作。Desktop 上仍有效的授权码可以继续使用。';
+                if (this.request.json) throw new ForbiddenError(message);
+                this.response.status = 403;
+                return this.renderPage(message);
+            }
             if (isSecret(revoke)) {
                 const removed = await grants.deleteOne({ _id: revoke, domain, uid });
                 if (removed.deletedCount) await Promise.all([lenses.deleteMany({ owner: revoke }), stopStation(revoke)]);
-                Object.assign(this.session, { hcbApprovalResult: { uid, domain, action: 'revoked' } });
-                this.response.redirect = page + '?done=revoked';
-                return;
+                return this.finish('revoked');
             }
             await this.limitRate('hcb_desktop_confirm', 60, 8);
             const digits = String(code ?? '').replace(/[\s-]/g, '');
-            if (!/^\d{8}$/.test(digits)) throw new ValidationError('code', '请核对桌面端的八位数字');
+            if (!/^\d{8}$/.test(digits)) return this.invalidCode('请核对桌面端的八位数字');
             const updated = await grants.updateOne(
                 { code: desktopId(digits), domain, uid: { $exists: false }, expires: valid() },
                 { $set: { uid, scope: String(this.user.scope) }, $unset: { code: '' } },
             );
-            if (!updated.matchedCount) throw new ValidationError('code', '授权码错误或已过期');
-            Object.assign(this.session, { hcbApprovalResult: { uid, domain, action: 'approved' } });
-            this.response.redirect = page + '?done=approved';
+            if (!updated.matchedCount) return this.invalidCode('授权码错误或已过期，请在 Desktop 核对当前授权码，或重新发起授权。');
+            return this.finish('approved');
+        }
+        private invalidCode(message: string) {
+            const error = new ValidationError('code', message);
+            if (this.request.json) throw error;
+            this.response.status = error.code;
+            return this.renderPage(message);
         }
     }
     class DesktopDeviceHandler extends DesktopBase {

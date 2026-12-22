@@ -30,7 +30,7 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
     }
     const { ensureDesktopIndexes } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/desktop-routes.ts');
     await ensureDesktopIndexes(ctx);
-    for (const name of ['grants', 'lenses']) {
+    for (const name of ['grants', 'lenses', 'confirmations']) {
         const indexes = await ctx.db.collection('xcpcio.desktop.' + name).indexes();
         assert.ok(indexes.some((i) => i.key.expires && i.expireAfterSeconds === 0));
         if (name === 'grants') assert.ok(indexes.some((i) => i.key.code && i.unique && i.sparse));
@@ -53,7 +53,10 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         [1, 2],
     );
     await ContestModel.attend('trial', tid, 83);
-    const [sid] = await TokenModel.add(TokenModel.TYPE_SESSION, 600, { uid: 82, scope: PERM.PERM_ALL.toString() });
+    const sessionId = async (uid, extra = {}) =>
+        (await TokenModel.add(TokenModel.TYPE_SESSION, 600, { uid, scope: PERM.PERM_ALL.toString(), ...extra }))[0];
+    const cookie = async (uid, extra) => ({ cookie: 'sid=' + await sessionId(uid, extra) });
+    const sid = await sessionId(82);
     const hydroRequire = require('node:module').createRequire(require.resolve('hydrooj/package.json'));
     const WS = hydroRequire('ws');
     const server = hydroRequire('@hydrooj/framework').httpServer.listen(0, '127.0.0.1');
@@ -119,14 +122,36 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         };
         const start = await request(device, app, { action: 'start' });
         assert.match(start.code, /^\d{8}$/);
-        assert.ok((await request(confirm, {})).login);
+        const guest = await request(confirm, {});
+        assert.ok(guest.login);
+        assert.ok(!guest.nonce);
         assert.equal((await request(device, app, { action: 'poll' })).active, false);
         await request(list, app, undefined, 403);
         const page = await request(confirm + '?done=approved', browser);
         assert.equal(page.done, '');
         assert.ok(page.codeBase);
+        const approval = { code: start.code, nonce: page.nonce };
+        // A second tab or a visit to another domain must not replace the first form.
+        const other = await request(confirm, browser);
+        assert.notEqual(page.nonce, other.nonce);
+        await request(confirm, browser, undefined, 200, 'elsewhere');
+        await request(confirm, browser, approval, 403, 'elsewhere');
+        await request(confirm, await cookie(82), approval, 403);
+        await request(confirm, await cookie(83), approval, 403);
+        for (const [session, reason] of [[{ ipLoggedIn: '127.0.0.1' }, /IP 自动登录/], [{ sudoUid: 83 }, /代登录/]]) {
+            const restricted = await cookie(82, session);
+            const denied = await request(confirm, restricted);
+            assert.match(denied.blocked, reason);
+            assert.ok(!denied.nonce && !denied.active.length);
+            await request(confirm, restricted, approval, 403);
+        }
         await request(confirm, browser, { code: start.code, nonce: 'bad' }, 403);
-        await request(confirm, browser, { code: start.code, nonce: page.nonce });
+        assert.equal((await request(device, app, { action: 'poll' })).active, false);
+        const results = await Promise.all([1, 2].map(() => request(confirm, browser, approval, [200, 403])));
+        assert.deepEqual(results.sort(), [200, 403]);
+        await request(confirm, browser, approval, 403);
+        await request(confirm, browser);
+        assert.equal((await request(confirm + '?done=approved', await cookie(82))).done, '');
         assert.equal((await request(confirm + '?done=approved', browser)).done, 'approved');
         assert.equal((await request(confirm + '?done=approved', browser)).done, '');
         const polls = await Promise.all(Array.from({ length: 3 }, () => request(device, app, { action: 'poll' })));
@@ -242,9 +267,6 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         const uid = 85;
         await UserModel.create('helper@example.invalid', 'helper', randomUUID(), uid, '127.0.0.1', PRIV.PRIV_USER_PROFILE);
         await DomainModel.setUserRole('trial', uid, 'default', true);
-        const cookie = async (uid) => ({
-            cookie: 'sid=' + (await TokenModel.add(TokenModel.TYPE_SESSION, 600, { uid, scope: PERM.PERM_ALL.toString() }))[0],
-        });
         const helper = await cookie(uid);
         const connect = async (user) => {
             const endpoint = { 'X-HCB-Desktop': randomBytes(32).toString('hex') };
@@ -600,6 +622,37 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
                 _reason: '机位测试',
             }),
         });
+        const noticeApi = root + 'team-notices';
+        const desk = root + 'clarification-desk/data';
+        const manageNotice = (payload, status = 200) => request(desk, app, { payload: JSON.stringify(payload) }, status);
+        await manageNotice({ action: 'announce', subject: 0, important: false, text: '普通通知' });
+        assert.deepEqual((await request(noticeApi, oldPC, {})).items, []);
+        await manageNotice({ action: 'announce', subject: 0, text: '核对题目 B' });
+        const currentNotice = async () => (await request(desk)).announcements.find(m => m.delivery);
+        const initialNotice = await currentNotice();
+        assert.equal(initialNotice.delivery.total, 1);
+        assert.equal(initialNotice.delivery.confirmed, 0);
+        assert.deepEqual(initialNotice.delivery.missing.map(m => m.uid), [83]);
+        const remind = { action: 'announcement-remind', id: initialNotice.id, version: initialNotice.delivery.version };
+        assert.equal((await manageNotice(remind)).count, 1);
+        await manageNotice(remind, 409);
+        await request(noticeApi, browser, {}, 403);
+        const [notice] = (await request(noticeApi, oldPC, {})).items;
+        assert.equal(notice.id, initialNotice.delivery.version);
+        assert.equal((await currentNotice()).delivery.confirmed, 0);
+        for (const pc of [oldPC, newPC]) assert.deepEqual((await request(noticeApi, pc, { id: notice.id })).items, []);
+        assert.equal((await currentNotice()).delivery.confirmed, 1);
+        assert.equal((await manageNotice(remind)).count, 0);
+        await manageNotice({ action: 'announcement-edit', id: initialNotice.id, previous: initialNotice.text, text: initialNotice.text, version: notice.id });
+        const correction = await currentNotice();
+        assert.notEqual(correction.delivery.version, notice.id);
+        assert.equal(correction.delivery.confirmed, 0);
+        await request(noticeApi, oldPC, { id: notice.id }, 409);
+        await manageNotice(remind, 409);
+        await manageNotice({ action: 'announcement-remove', id: initialNotice.id, previous: initialNotice.text, version: notice.id }, 409);
+        await manageNotice({ action: 'announcement-remove', id: initialNotice.id, previous: initialNotice.text });
+        assert.deepEqual((await request(noticeApi, newPC, {})).items, []);
+        console.log('OK announcement confirmation is team-scoped, explicit, idempotent and revision-bound');
         await request(root + 'station', app, { action: 'connect', name: '新比赛', prefixes: 'B' });
         await request(receiptApi + 'heartbeat', receiptAuth, notifyPrinters, 401);
         await request(root + 'workstations/data', browser, {
@@ -896,7 +949,9 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
             assert.match(current.createdLabel, /UTC/);
             assert.match(current.expiresLabel, /UTC/);
             assert.ok(Date.parse(current.expires) > Date.parse(current.created));
+            await request(confirm, browser);
             await request(confirm, browser, { nonce: active.nonce, revoke: current.id });
+            assert.equal((await request(confirm + '?done=revoked', browser)).done, 'revoked');
             assert.ok((await request(list, otherDesk)).contests.length);
             const [reason] = await once(socket, 'close', { signal: AbortSignal.timeout(18000) });
             assert.equal(reason, 4003);
@@ -907,7 +962,48 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         await request(device, app, { action: 'poll' }, 403);
         await request(device, app, { action: 'end' });
         await require('./cc-hydro.cjs')({ ctx, request, browser, host, WS, staff: await connect(browser) });
+        await checkApprovalForms({ ctx, host, browser, cookie, request, sid });
     } finally {
         server.close();
     }
 };
+
+async function checkApprovalForms({ ctx, host, browser, cookie, request, sid }) {
+    // The CC trial has loaded Hydro's real HTML renderer. Exercise a normal
+    // form submission without the JSON client's Referer or XHR headers.
+    const url = host + '/d/trial/hcb-desktop';
+    const form = async (session, values, status = 200) => {
+        const response = await fetch(url, {
+            redirect: 'manual',
+            method: values ? 'POST' : 'GET',
+            headers: { ...session, Accept: 'text/html' },
+            body: values && new URLSearchParams(values),
+        });
+        assert.equal(response.status, status);
+        const html = await response.text();
+        return { html, nonce: html.match(/name="nonce" value="([a-f0-9]{64})"/)?.[1] };
+    };
+    const blocked = await form(await cookie(82, { sudoUid: 83 }));
+    assert.match(blocked.html, /代登录/);
+    assert.doesNotMatch(blocked.html, /name="nonce"|name="code"|name="revoke"/);
+    const { TokenModel } = require('hydrooj');
+    const client = { 'X-HCB-Desktop': randomBytes(32).toString('hex') };
+    const { code } = await request('/hcb-desktop/device', client, { action: 'start' });
+    const original = await form(browser);
+    assert.ok(original.nonce);
+    await ctx.db.collection('xcpcio.desktop.confirmations').updateMany({}, { $set: { expires: new Date(0) } });
+    const retry = await form(browser, { nonce: original.nonce, code }, 403);
+    assert.match(retry.html, /此页面已失效/);
+    assert.ok(retry.nonce && retry.nonce !== original.nonce && !retry.html.includes(code));
+    const corrected = await form(browser, { nonce: retry.nonce, code: '00000000' }, 403);
+    assert.match(corrected.html, /授权码错误或已过期/);
+    assert.ok(corrected.nonce && corrected.nonce !== retry.nonce);
+    assert.equal((await request('/hcb-desktop/device', client, { action: 'poll' })).active, false);
+    // A request started before this page loaded may finish afterwards and
+    // write stale session fields back. Even the first click must still work.
+    await TokenModel.update(sid, TokenModel.TYPE_SESSION, 600, { viewLang: 'zh', hcbConfirm: null });
+    await form(browser, { nonce: corrected.nonce, code }, 302);
+    assert.match((await form(browser)).html, /前完成连接/);
+    assert.equal((await request('/hcb-desktop/device', client, { action: 'poll' })).active, true);
+    assert.doesNotMatch((await form(browser)).html, /前完成连接/);
+}

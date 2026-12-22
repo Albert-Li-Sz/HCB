@@ -255,12 +255,29 @@ function renderQueue() {
 
 function renderAnnouncementList() {
     const history = byId('announcement-history');
+    const expanded = new Set([...history.querySelectorAll('details[open]')].map(el => el.dataset.id));
     history.replaceChildren(fragments(state.data.announcements, (row) => {
         const tr = element('tr');
         const content = element('div', undefined, 'typo richmedia');
         showMarkdown(content, row.text);
         const message = element('td'); message.append(content);
-        tr.append(element('td', row.label), element('td', date(row.at)), message);
+        if (row.delivery) {
+            const { confirmed, total, missing, version } = row.delivery;
+            const list = element('details');
+            list.dataset.id = row.id;
+            list.open = expanded.has(row.id);
+            list.append(element('summary', `已确认 ${confirmed} / ${total} 队 · 待确认 ${missing.length} 队`));
+            if (missing.length) {
+                const remind = element('button', '提醒未确认队伍', 'button');
+                remind.type = 'button';
+                remind.onclick = () => void send({ action: 'announcement-remind', id: row.id, version }, '已处理提醒，请核对确认名单。');
+                const names = element('p', missing.map(team => [team.seat, team.name].filter(Boolean).join(' ')).join('、'));
+                names.style.cssText = 'max-height:12rem;overflow:auto;overflow-wrap:anywhere';
+                list.append(names, remind);
+            }
+            message.append(list);
+        }
+        tr.append(element('td', row.label), element('td', (row.corrected ? '更正 · ' : '') + date(row.at)), message);
         return tr;
     }));
     if (!state.data.announcements.length) history.append(noRows(3, states.announcements));
@@ -441,7 +458,7 @@ if (runtime.manager) {
         const form = event.currentTarget;
         void send({
             action: 'announce', subject: Number(byId('announcement-subject').value),
-            text: byId('announcement-text').value, live: runtime.live && byId('announcement-live').checked,
+            text: byId('announcement-text').value, important: byId('announcement-important').checked, live: runtime.live && byId('announcement-live').checked,
         }, '已向全体发布。', () => {
             form.reset();
             previewAnnouncement();

@@ -70,7 +70,7 @@ describe('live contest model', () => {
         const school = info.organizations.find((org) => org.displayName === '南京晓庄学院')!;
         expect(info.teams.find((team) => team.id === '1')!.organizationId).toBe(school.id);
         expect(info.organizations.some((org) => org.displayName === '未填写学校')).toBe(true);
-        expect(info.awardsSettings[0].awards.map((award) => [award.id, award.chainLimit])).toEqual([['gold-medal', 1], ['silver-medal', 3], ['bronze-medal', 6]]);
+        expect(info.awardsSettings[0].awards.map((award) => [award.id, award.chainLimit])).toEqual([['gold-medal', 1], ['silver-medal', 3], ['bronze-medal', 5]]);
         expect(info.freezeTimeMs).toBe(240 * minute);
         expect(info.penaltyRoundingMode).toBe('sum_in_seconds');
     });

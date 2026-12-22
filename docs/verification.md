@@ -2,6 +2,21 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-22 办赛流程回归
+
+本地工作区使用 Hydro 5.1.5、独立 MongoDB 8.0.12 和临时 Relay。以下结果对应源码，未发布安装包。
+
+| 场景 | 验证结果 |
+| --- | --- |
+| 提交回执 | 模拟 Hydro 入库后回执写入失败。同一提交编号重查或重试均能找回原记录，只有一条提交。没有匹配记录时保留待确认。 |
+| 奖牌 | 对 241 支有提交的正式队套用 CCPC 预设，其中 230 支过题。中控与滚榜均为 25 金、48 银、72 铜，直播累计线为 25、73、145。仅切换同分规则时保留奖项配置。 |
+| 重要公告 | 核对未订阅队伍、同队确认去重、按版本催告和更正后重新确认。Desktop 区分普通与重要公告，发出提醒后确认数保持不变。 |
+| 封榜 | 选择封榜即停发时，封榜前积压和新增气球均暂缓，拦截小票领取、开印和补打。已进系统打印队列的纸张仍需现场核对。 |
+
+`pnpm lint`、`pnpm typecheck`、`pnpm build`、`pnpm test:clients` 均通过。`pnpm test` 通过 68 个文件共 750 项，`pnpm test:ui` 通过 215 个视图和主要交互。
+
+Desktop 与 CC 原生测试及 `node desktop/scripts/check-screens.mjs` 均默认离屏运行。macOS 上 Desktop 通过 56 项界面测试及正式入口流程，CC 通过 22 项原生测试。CC 常规测试通过 29 项，另行运行线上发行清单校验通过。模拟与原生测试有重叠。Windows、Linux 仅模拟桌面交互，未用实体打印机。
+
 ## V0.8.0-rc.1 本地验收
 
 本轮在 Apple 芯片 Mac、Hydro 5.1.0 和独立的 MongoDB 8.0 环境验证 HCB Plugin 2.7.0-rc.1、Desktop 和 CC 0.8.0-rc.1。只使用临时账号、模拟比赛和本机回环地址。[操作指南](operations.md) · [更新说明](releases/v0.8.0-rc.1.md)

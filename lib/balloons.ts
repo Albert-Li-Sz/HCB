@@ -55,7 +55,7 @@ export interface BalloonSettings {
      * encourage: a team with fewer than `encourageCount` balloons still gets them (DOMjudge's minimum number of
      * balloons), the rest wait.
      */
-    afterFreeze: 'continue' | 'hold' | 'encourage';
+    afterFreeze: 'continue' | 'hold' | 'encourage' | 'stop';
     encourageCount: number;
     first: { style: FirstStyle; color: BalloonColor; labels: 'number' | 'letter' };
     /** Each team has its own problem-to-colour assignment (the contest's colours, shuffled per team), unknown to teams. */
@@ -149,7 +149,7 @@ export function normalizeBalloonSettings(input: unknown, pids: number[], base = 
     const settings: BalloonSettings = structuredClone(base);
     if (typeof raw.enabled === 'boolean') settings.enabled = raw.enabled;
     if (raw.afterFreeze !== undefined) {
-        if (raw.afterFreeze !== 'continue' && raw.afterFreeze !== 'hold' && raw.afterFreeze !== 'encourage') throw new BalloonError('封榜后的发放方式无效');
+        if (raw.afterFreeze !== 'continue' && raw.afterFreeze !== 'hold' && raw.afterFreeze !== 'encourage' && raw.afterFreeze !== 'stop') throw new BalloonError('封榜后的发放方式无效');
         settings.afterFreeze = raw.afterFreeze;
     }
     if (raw.encourageCount !== undefined) {
@@ -310,7 +310,14 @@ export interface StoredBalloon {
     ticket: TicketState;
 }
 
+// Physical dispatch has its own clock. A pre-freeze solve can be waiting for a
+// judge, a printer or a runner at the exact moment distribution must stop.
+export function dispatchStopped(policy: BalloonSettings['afterFreeze'], contest: { lockAt?: Date | null; unlocked?: boolean }, now = Date.now()) {
+    return policy === 'stop' && !!contest.lockAt && !contest.unlocked && now >= +contest.lockAt;
+}
+
 export interface ReconcileContext {
+    stopped?: boolean;
     now: number;
     lockAt: number | null;
     /** The board is frozen now (Hydro ContestModel.isLocked). */
@@ -338,6 +345,7 @@ export function reconcile(existing: StoredBalloon[], due: DueBalloon[], context:
         counts.set(balloon.uid, count + 1);
     }
     const held = (balloon: DueBalloon) => {
+        if (context.stopped) return true;
         const since = context.heldProblems?.get(balloon.pid);
         if (since !== undefined && balloon.submittedAt >= since) return true;
         if (!(context.hold && context.lockAt !== null && balloon.submittedAt > context.lockAt && context.locked)) return false;

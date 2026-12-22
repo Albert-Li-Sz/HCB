@@ -18,6 +18,11 @@
         <p>使用比赛工作人员账号登录 Hydro，再输入桌面端显示的八位授权码。</p>
         <a class="button primary rounded" href="{{ login }}">登录 Hydro</a>
       </div>
+    {% elif blocked %}
+      <div class="section__body">
+        <p role="alert" class="auth-notice">{{ blocked }}</p>
+        <a class="button primary rounded" href="{{ page }}">重新检查登录状态</a>
+      </div>
     {% elif done == 'approved' %}
       <div class="section__body">
         <p role="status" class="auth-notice">授权成功，请返回 HCB Desktop 选择比赛。</p>
@@ -27,6 +32,7 @@
       <form action="{{ page }}" method="post">
         <div class="section__body">
           {% if done == 'revoked' %}<p role="status" class="auth-notice">已撤销授权。</p>{% endif %}
+          {% if error %}<p role="alert" class="auth-notice">{{ error }}</p>{% endif %}
           <div class="auth-context"><span>当前账号 <strong>{{ user }}</strong></span><span>所在域 <strong>{{ domain }}</strong></span></div>
           <input type="hidden" name="nonce" value="{{ nonce }}">
           <label for="hcb-code">桌面端的八位授权码</label>
@@ -47,7 +53,16 @@
     <form class="section__body auth-device" method="post" action="{{ page }}">
       <input type="hidden" name="nonce" value="{{ nonce }}">
       <input type="hidden" name="revoke" value="{{ device.id }}">
-      <div><strong>{{ device.ip }}</strong><br><small class="supplementary">连接时间 <time datetime="{{ device.created }}">{{ device.createdLabel }}</time><br>到期时间 <time datetime="{{ device.expires }}">{{ device.expiresLabel }}</time></small></div>
+      <div><strong>{{ device.ip }}</strong><br>
+        <small class="supplementary">
+          {% if device.pending %}
+            请在 <time datetime="{{ device.expires }}">{{ device.expiresLabel }}</time> 前完成连接。<br>连接后授权有效期为 8 小时。
+          {% else %}
+            申请时间 <time datetime="{{ device.created }}">{{ device.createdLabel }}</time><br>
+            到期时间 <time datetime="{{ device.expires }}">{{ device.expiresLabel }}</time>
+          {% endif %}
+        </small>
+      </div>
       <button type="submit" class="button rounded" aria-label="撤销 {{ device.ip }} 的授权">撤销授权</button>
     </form>
     {% endfor %}

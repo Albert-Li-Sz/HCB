@@ -1,8 +1,8 @@
 // Only bundled language definitions and words in this problem's current Monaco model.
 // No worker, cross-model completion, file access or external language service.
-import 'monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController'
-import 'monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetController2'
-import { languages } from 'monaco-editor/esm/vs/editor/editor.api'
+import 'monaco-editor/editor/contrib/suggest/browser/suggestController'
+import 'monaco-editor/editor/contrib/snippet/browser/snippetController2'
+import { languages } from 'monaco-editor/editor/editor.api'
 
 const kind = languages.CompletionItemKind
 const library = {

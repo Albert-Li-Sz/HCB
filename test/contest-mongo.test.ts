@@ -353,6 +353,28 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         await guards.resolve(id, 'printed', '核对完成', 99);
         expect((await balloons.findOne({ _id })).ticket.prints).toBe(1);
     });
+    it('stops a previously claimed ticket at the freeze even before reconciliation, until unlock', async () => {
+        const { ContestModel } = await import('hydrooj');
+        const contest = { lockAt: new Date(Date.now() - 10), unlocked: false };
+        const get = vi.spyOn(ContestModel, 'get').mockResolvedValue(contest as any);
+        try {
+            const guards = desktopClaims(name => db.collection(name));
+            const balloons = db.collection('xcpcio.balloons');
+            const _id = new ObjectId(), claim = String(new ObjectId()), key = 'demo/' + tid;
+            await db.collection('xcpcio.balloon.settings').insertOne({
+                _id: key, settings: { enabled: true, afterFreeze: 'stop', tickets: { enabled: true } },
+            });
+            await balloons.insertOne({ _id, state: 'active', contest: key, held: false, delivered: null,
+                ticket: { server: 'A', status: 'printing', claim, printer: 'T', claimedAt: new Date(Date.now() - 1000) } });
+            const start = () => guards.start('balloon-' + _id + '.' + claim, 'A', 'T');
+            await expect(start()).rejects.toMatchObject({ status: 409 });
+            expect(get).toHaveBeenCalledWith('demo', tid);
+            expect((await balloons.findOne({ _id })).xcpcioGuard).toBeUndefined();
+            contest.unlocked = true;
+            await expect(start()).resolves.toEqual({ ok: true });
+            await expect(start()).rejects.toMatchObject({ status: 409 });
+        } finally { get.mockRestore(); }
+    });
     it('R07 lets a document printer take over when the only seat-specific PC only prints receipts', async () => {
         const { servers, main, poll, task, docs } = await printers();
         const receipt = {

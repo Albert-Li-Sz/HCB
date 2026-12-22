@@ -133,7 +133,7 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
             return (
                 resource === 'screens/devices'
                     ? ['identify', 'reload', 'key', 'edit', 'claim']
-                    : ['announce', 'reply', 'claim', 'release', 'announcement-edit', 'announcement-remove']
+                    : ['announce', 'reply', 'claim', 'release', 'announcement-edit', 'announcement-remove', 'announcement-remind']
             ).includes(action);
         } catch {
             return false;

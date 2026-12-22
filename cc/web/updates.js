@@ -25,7 +25,7 @@ export function updateDialog(s, { x, button, line }) {
       button('update-' + id, title, '', primary ? 'primary' : '', !!pending)
     dialog.innerHTML =
       '<div class="kicker">HCB CC · ' +
-      x(current) +
+      x(current) + (window.__ccBuild ? ' · 构建 ' + x(window.__ccBuild) : '') +
       '</div><h2>版本与更新</h2>' +
       line(
         '<strong>下载通道 · ' + (preview ? '预览版' : '稳定版') + '</strong>',
@@ -95,8 +95,6 @@ export function updateDialog(s, { x, button, line }) {
     ) {
       status =
         message || (value.version ? '需要更新至 ' + value.version + ' 后入场' : '连接比赛时将重新核验版本')
-      const el = document.getElementById('version-status')
-      if (el) el.textContent = status
     }
     if (home() && (dialog.open || (quiet && value.version && !message))) {
       paint(message)
@@ -114,7 +112,6 @@ export function updateDialog(s, { x, button, line }) {
       current = version
       return exec('startup', true)
     },
-    status: () => status,
     applying: () => pending === 'download' || pending === 'install',
     open() {
       if (home()) {

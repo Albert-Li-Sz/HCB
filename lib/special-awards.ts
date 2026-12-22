@@ -5,7 +5,7 @@
 import type { BoardData, BoardTeam } from './board';
 import { medalPool } from './board';
 import type { BoardSettings, SpecialAward } from './settings';
-import { awardsFor, medalCounts } from './settings';
+import { awardsFor, boardMedalCounts } from './settings';
 import { SCHOOL_TAG } from './award-policy.mjs';
 import { compareStandings, sameStanding, scoreStandings, type StandingsCell, type StandingsRow } from '../resolver/public/js/standings.js';
 import { configuredAwards } from '../resolver/public/js/medals.js';
@@ -87,7 +87,7 @@ function mainBoardMedals(data: BoardData, settings: Settings, input: ReturnType<
     if (settings.medals && settings.manualBoards && settings.boardAwards) {
         const rules = awardsFor(settings as BoardSettings, 'all');
         const pool = medalPool(data, data.teams.map((team) => team.team_id));
-        const counts = medalCounts(rules, pool);
+        const counts = boardMedalCounts(rules, pool);
         const awards = configuredAwards(contest, { medalMode: 'custom', goldCount: counts.gold, silverCount: counts.silver, bronzeCount: counts.bronze,
             medalSameScore: rules.medalSameScore, unofficialMedals: rules.unofficialMedals, medalRanking: rules.medalRanking }, standings);
         ['gold', 'silver', 'bronze'].forEach((tier, index) => {

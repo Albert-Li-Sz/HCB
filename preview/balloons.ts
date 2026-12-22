@@ -55,7 +55,7 @@ export function createBalloonsPreview(env: Environment, version: string, demo: (
         if (!doc.settings.enabled) return;
         const due = dueBalloons(contestKey, tdoc, [...journals].map(([uid, journal]) => ({ uid, journal })));
         const { inserts, updates } = reconcile(balloons, due, {
-            now: Date.now(), lockAt: lockAt.getTime(), locked: Date.now() > lockAt.getTime(), hold: doc.settings.afterFreeze !== 'continue', encourage: doc.settings.afterFreeze === 'encourage' ? doc.settings.encourageCount : undefined,
+            now: Date.now(), lockAt: lockAt.getTime(), locked: Date.now() > lockAt.getTime(), stopped: doc.settings.afterFreeze === 'stop' && Date.now() >= +lockAt, hold: doc.settings.afterFreeze !== 'continue', encourage: doc.settings.afterFreeze === 'encourage' ? doc.settings.encourageCount : undefined,
             tickets: doc.settings.tickets.enabled, hydroSent: new Set(),
         });
         for (const balloon of inserts) balloons.push({ ...balloon, id: `6750a${hex(++objectSerial, 19)}`, seq: ++doc.seq });
@@ -120,7 +120,7 @@ export function createBalloonsPreview(env: Environment, version: string, demo: (
             const by = manager ? 'admin' : `${String(payload.by || '').trim().slice(0, 20) || '配送员'}（配送员链接）`;
             let updated = 0;
             for (const balloon of balloons) {
-                if (!ids.has(balloon.id)) continue;
+                if (!ids.has(balloon.id) || (!payload.undo && (balloon.held || balloon.state !== 'active'))) continue;
                 updated++;
                 if (payload.undo === true) balloon.delivered = null;
                 else {

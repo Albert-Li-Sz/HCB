@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Environment } from 'nunjucks';
 import type { BoardData } from '../lib/board';
 import type { BalloonSettings } from '../lib/balloons';
-import { contestPhase, controlMedalCounts, patchBoard, presetChanges, presetIds, presetOf, presets, type PresetId } from '../lib/control';
+import { applyPreset, contestPhase, controlMedalCounts, patchBoard, presetChanges, presetIds, presetOf, presets, type PresetId } from '../lib/control';
 import type { CaptureSettings } from '../lib/live/capture';
 import { resolverCodeBase } from '../lib/resolver-data';
 import { type BoardSettings, toScriptJson } from '../lib/settings';
@@ -184,7 +184,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             else if (operation === 'preset') {
                 const id = payload.id as PresetId;
                 if (!presetIds.includes(id)) throw new Error('未知的赛制');
-                await board.set(patchBoard(board.get(), presets[id].board as Record<string, unknown>));
+                await board.set(applyPreset(board.get(), id));
                 try { modules.balloons.save(presets[id].balloons); }
                 catch (error) { await board.set(before.board); throw error; }
             } else throw new Error('未知操作');

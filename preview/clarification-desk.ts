@@ -41,11 +41,14 @@ export function createClarificationPreview(env: Environment, version: string, pu
     ];
     const claims = new Map<string, DeskClaim>();
     const links = new Map<string, { label: string; pid: number; token: string }>();
+    const important = new Set<string>();
     let settings = deskSettings();
     const freezeAt = started + 90 * 60_000;
     const endAt = started + 120 * 60_000;
-    const publish = (text: string, subject: number, live: boolean) => {
-        entries.unshift({ docId: docId(Date.now()), owner: 0, subject, content: text });
+    const publish = (text: string, subject: number, live: boolean, track = true) => {
+        const id = docId(Date.now());
+        entries.unshift({ docId: id, owner: 0, subject, content: text });
+        if (track) important.add(String(id));
         if (live) publishLive(text);
     };
 
@@ -84,7 +87,11 @@ export function createClarificationPreview(env: Environment, version: string, pu
             }
             if (route[2] && request.method === 'GET') {
                 const snapshot = deskView(entries, subjects, identity, claims, actor, now);
-                json({ ...snapshot, now, viewer: actor.label, ...manager ? { settings, freeze: { at: freezeAt, sent: false }, endAt,
+                const announcements = snapshot.announcements.map(row => manager && important.has(row.id) ? {
+                    ...row, delivery: { version: row.id, total: identity.size, confirmed: 0,
+                        missing: [...identity].map(([uid, team]) => ({ uid, ...team })) },
+                } : row);
+                json({ ...snapshot, announcements, now, viewer: actor.label, ...manager ? { settings, freeze: { at: freezeAt, sent: false }, endAt,
                     links: [...links].map(([id, link]) => ({ id, label: link.label, pid: link.pid, url: `${desk}/jury/${link.token}` })) } : { replies: settings.replies } });
                 return true;
             }
@@ -115,7 +122,12 @@ export function createClarificationPreview(env: Environment, version: string, pu
                     } else claims.set(payload.id, { actor: actor.id, name: actor.label, at: now, until: now + clarificationClaimMs });
                 }
             } else if (!manager) throw new ClarificationDeskError('答疑员链接仅能处理所分配题目的提问', 403);
-            else if (payload.action === 'announce') publish(readDeskText(payload.text, '公告'), readDeskSubject(payload.subject, pids, true), payload.live === true);
+            else if (payload.action === 'announce') publish(readDeskText(payload.text, '公告'), readDeskSubject(payload.subject, pids, true), payload.live === true, payload.important !== false);
+            else if (payload.action === 'announcement-remind') {
+                if (payload.id !== payload.version || !important.has(payload.id)) throw new ClarificationDeskError('公告已更新', 409);
+                json({ ok: true, warning: '预览模式，已模拟提醒未确认队伍。' });
+                return true;
+            }
             else if (payload.action === 'settings') settings = readDeskSettings(payload.settings);
             else if (payload.action === 'link-create') {
                 const label = readDeskText(payload.label, '答疑员名称', 60);

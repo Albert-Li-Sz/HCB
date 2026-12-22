@@ -184,7 +184,7 @@ jobs:
             cc/target/runner
             cc/target/release
             desktop/ui/target
-          key: hcb-nsh-0.8.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/ui/Cargo.lock', 'desktop/ui/nsh.lock', 'cc/Cargo.lock', 'cc/nsh.lock', 'desktop/scripts/tools.mjs') }}
+          key: hcb-nsh-0.10.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/ui/Cargo.lock', 'desktop/ui/nsh.lock', 'cc/Cargo.lock', 'cc/nsh.lock', 'desktop/scripts/tools.mjs') }}
       - run: cargo fmt --manifest-path desktop/ui/Cargo.toml -- --check
       - if: runner.os != 'Linux'
         run: pnpm install --frozen-lockfile

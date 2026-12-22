@@ -733,7 +733,7 @@ export function ContestSetup(p: Props) {
               f={f}
               path="afterFreeze"
               title="封榜后的发放"
-              options={{ hold: '解封后发放', continue: '继续发放', encourage: '鼓励发放' }}
+              options={{ stop: '封榜即停发（含积压）', hold: '暂缓封榜后通过的气球', continue: '继续发放', encourage: '鼓励发放' }}
             />
             <If when={f.get('afterFreeze') === 'encourage'}>
               <Entry f={f} path="encourageCount" title="每队鼓励气球数" hint="1 到 20 个" />

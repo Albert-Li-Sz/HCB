@@ -44,12 +44,19 @@ function Delivery(props: Props) {
         <Btn label="待配送" primary={!finished()} press={() => finished.set(false)} />
         <Btn label="已送达" primary={finished()} press={() => finished.set(true)} />
       </Head>
+      <If when={v().afterFreeze === 'stop' && v().contest?.locked}>
+        <Note warn text="已封榜，暂停派送和补打。请核对已领小票及在途气球。" />
+        <Each of={rows(v().backlog)} key={z => z.zone}>
+          {z => <Line title={z().zone + ' · 待核对 ' + z().count + ' 个'}
+            hint={'已领票或已打印 ' + z().inTransit + ' 个 · 最久等待 ' + z().minutes + ' 分钟'} />}
+        </Each>
+      </If>
       <Table items={items()} hint="按座位、队名、题号筛选" empty="当前分类没有配送任务">
         {(b) => (
           <Line
             title={b().title}
             hint={
-              (b().held ? '封榜暂缓 · ' : '') +
+              (b().held && !b().delivered ? '暂缓配送 · ' : '') +
               clock(b().at) +
               (b().ticket?.printer ? ' · ' + b().ticket.printer : '')
             }
@@ -59,7 +66,7 @@ function Delivery(props: Props) {
             </If>
             <Btn
               label={b().delivered ? '撤销送达' : '确认送达'}
-              disabled={!!b().held || !v().enabled}
+              disabled={(!b().delivered && !!b().held) || !v().enabled}
               primary={!b().delivered}
               press={() => act(b())}
             />
@@ -241,6 +248,19 @@ function Questions(props: Props) {
     tab = signal('pending')
   const write = (key: string, text: string) => drafts.set({ ...drafts(), [key]: text })
   const noticeKey = 'announcement'
+  const showMissing = signal('')
+  const important = signal(true)
+  function remind(item: RecordData) {
+    const count = rows(item.delivery.missing).length
+    d.question('提醒未确认队伍', '仅发送给仍未确认该版本的队伍（当前 ' + count + ' 队）。', () => {
+      void d.perform(async () => {
+        const result = await d.post('clarification-desk/data', payload('', {
+          action: 'announcement-remind', id: item.id, version: item.delivery.version,
+        }))
+        warning.set(result.warning || '')
+      }, '已处理提醒，请核对确认名单')
+    }, item.text)
+  }
   const editing = signal<RecordData | null>(null)
   function editNotice(item: RecordData) {
     editing.set(item)
@@ -252,11 +272,12 @@ function Questions(props: Props) {
       action: remove ? 'announcement-remove' : 'announcement-edit',
       id: item.id,
       previous: item.text,
+      version: item.delivery?.version,
       text: remove ? undefined : drafts()[key]?.trim(),
     }
     d.question(
       remove ? '撤下比赛页公告' : '更正比赛页公告',
-      '仅更新本场比赛页。已发出的私信和直播字幕不会同步修改，也不会再次通知选手。',
+      '系统将通知全部参赛队。更正后的公告需要重新确认，原公告推送过直播时会同步发布更正或撤回通知。',
       () => {
         void d.perform(
           async () => {
@@ -276,9 +297,10 @@ function Questions(props: Props) {
     const key = id || noticeKey
     const text = drafts()[key]?.trim() || ''
     const writing = action === 'announce' || action === 'reply'
+    const requireConfirmation = action === 'announce' && important()
     const target = rows(v().pending).find((r) => r.id === id)
     const run = async () => {
-      const args = writing ? { action, id, text, subject: 0 } : { action, id }
+      const args = writing ? { action, id, text, subject: 0, important: requireConfirmation } : { action, id }
       const ok = await d.perform(
         async () => {
           const result = await d.post('clarification-desk/data', payload('', args))
@@ -294,7 +316,9 @@ function Questions(props: Props) {
     if (writing)
       d.question(
         action === 'reply' ? '私下回复 ' + target?.team?.name : '向全场发布公告',
-        action === 'reply' ? '仅提问队伍可见，请核对回复内容。' : '所有参赛队伍都能看到这条公告。',
+        action === 'reply' ? '仅提问队伍可见，请核对回复内容。'
+          : requireConfirmation ? '将通知全部参赛队，每队须确认一次。'
+            : '全场可见，仅通知已订阅的队伍，无需确认。',
         () => void run(),
         text,
       )
@@ -346,6 +370,9 @@ function Questions(props: Props) {
       </If>
       <If when={tab() === 'announcements' && !editing()}>
         <Panel>
+          <Line title="重要公告" hint={important() ? '通知全部参赛队，逐队核对确认状态' : '仅通知已订阅的队伍，无需确认'}>
+            <Btn id="notice-important" label={important() ? '已开启' : '已关闭'} primary={important()} press={() => important.set(!important())} />
+          </Line>
           <MessageEditor
             id="notice"
             value={drafts()[noticeKey] || ''}
@@ -358,9 +385,22 @@ function Questions(props: Props) {
       <Table items={rows(v()[tab()])} empty="当前分类没有内容">
         {(q) => (
           <View style={{ gap: 6 }}>
+            <If when={tab() === 'announcements' && !!q().delivery}>
+              <Line title={'已确认 ' + q().delivery?.confirmed + ' / ' + q().delivery?.total + ' 队'}>
+                <If when={!!rows(q().delivery?.missing).length}>
+                  <Btn id={'missing-' + q().id}
+                    label={showMissing() === q().id ? '收起名单' : '待确认 ' + rows(q().delivery?.missing).length + ' 队'}
+                    press={() => showMissing.set(showMissing() === q().id ? '' : q().id)} />
+                  <Btn id={'remind-' + q().id} label="提醒未确认队伍" disabled={d.busy()} press={() => remind(q())} />
+                </If>
+              </Line>
+              <If when={showMissing() === q().id}>
+                <Note text={rows(q().delivery?.missing).map(t => [t.seat, t.name].filter(Boolean).join(' ')).join('、')} />
+              </If>
+            </If>
             <Line
               title={q().team?.name || q().label || '全场公告'}
-              hint={[q().team?.seat, q().team && q().label, clock(q().at), q().claim?.name]
+              hint={[q().team?.seat, q().team && q().label, q().corrected && '更正', clock(q().at), q().claim?.name]
                 .filter(Boolean)
                 .join(' · ')}
             >

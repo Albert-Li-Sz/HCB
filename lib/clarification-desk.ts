@@ -35,6 +35,7 @@ export interface DeskClaim {
 interface DeskObjectId { toString(): string; getTimestamp(): Date }
 export interface DeskClarification {
     docId: DeskObjectId;
+    hcbEditedAt?: number;
     owner: number;
     subject: number;
     content: string;
@@ -104,7 +105,7 @@ export function deskView(
         const at = doc.docId.getTimestamp().getTime();
         const label = names.get(doc.subject) ?? `题目 #${doc.subject}`;
         if (doc.owner === 0) {
-            if (announcements.length < 50) announcements.push({ id, at, label, subject: doc.subject, text: doc.content });
+            if (announcements.length < 50) announcements.push({ id, at: doc.hcbEditedAt || at, corrected: !!doc.hcbEditedAt, label, subject: doc.subject, text: doc.content });
             continue;
         }
         const reply = firstDeskReply(doc);

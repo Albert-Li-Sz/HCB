@@ -2,7 +2,7 @@ import { schoolLogoUrl } from '../school-logo-url';
 import type { BoardData } from '../board';
 import { balloonUnset, identityBoard, medalPool, problemColorOrNull, schoolGroup, schoolName } from '../board';
 import type { BoardSettings } from '../settings';
-import { awardsFor, medalCounts, type MedalPool } from '../settings';
+import { awardsFor, boardMedalCounts, type MedalPool } from '../settings';
 import { resolverAssetBase } from '../resolver-data';
 import { alphabeticId } from '../submit';
 import { compareSubmissions } from '../submission-order';
@@ -98,7 +98,7 @@ export function contestStatus(contest: LiveContestTimes, now: number): ContestSt
 function medalChain(settings: BoardSettings, pool: MedalPool, group?: string): AwardChain[] {
     const rules = awardsFor(settings, group || 'all');
     const tiebreakMode = rules.medalSameScore ? 'ALL' : 'NONE';
-    const counts = medalCounts(rules, pool);
+    const counts = boardMedalCounts(rules, pool);
     const awards = [];
     let total = 0;
     for (const [key, citation] of [['gold', rules.goldCitation], ['silver', rules.silverCitation], ['bronze', rules.bronzeCitation]] as const) {

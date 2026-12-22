@@ -490,8 +490,16 @@ function TestApp() {
       }
       if (key === 'clarification-desk/data') {
         if (p.body) {
-          const { action, id, text } = JSON.parse(p.body.payload)
-          if (action === 'announce') desk.announcements.push({ id: 'notice', text, at: contest.beginAt })
+          const { action, id, text, important, version } = JSON.parse(p.body.payload)
+          if (action === 'announce') desk.announcements.push({
+            id: 'notice', text, at: contest.beginAt,
+            delivery: important ? { version: 'rev1', total: 2, confirmed: 1, missing: [{ seat: 'A02', name: '星火' }] } : undefined,
+          })
+          if (action === 'announcement-remind') {
+            const notice = desk.announcements.find((item: RecordData) => item.id === id)
+            if (!notice?.delivery || version !== notice.delivery.version) return JSON.stringify({ error: '公告版本已变化' })
+            return JSON.stringify({ data: { count: notice.delivery.missing.length } })
+          }
           if (action === 'reply') {
             const q = desk.pending.find((item: RecordData) => item.id === id)
             desk.answered.push({ ...q, reply: { text, at: contest.beginAt } })

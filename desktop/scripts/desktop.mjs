@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
-import { buildWorker, desktop, dirs, exe, invokeNsh, nsh, platform, root, run, ui } from './tools.mjs'
+import { buildWorker, desktop, dirs, exe, nativeTest, nsh, platform, root, run, ui } from './tools.mjs'
 
 const action = process.argv[2]
 if (action === 'setup') {
@@ -20,10 +20,10 @@ if (action === 'setup') {
   const fixture = path.join(dirs(path.join(desktop, 'build', 'worker')), 'isolated' + exe)
   run('go', ['build', '-o', fixture, './tests/isolated'])
   process.env.HCB_DEV_WORKER = fixture
-  nsh('test', '--target', platform, 'Desktop.test.tsx')
-  invokeNsh(['test', '--target', platform, 'App.tsx'], {
+  nativeTest('Desktop.test.tsx')
+  nativeTest('AlertsHover.test.tsx')
+  nativeTest('App.tsx', {
     input: readFileSync(path.join(desktop, 'tests', 'native.steps')),
-    stdio: ['pipe', 'inherit', 'inherit'],
   })
   if (platform === 'linux' && process.env.HCB_LINUX_TEST_APP) {
     // Exercise the exact packaged launcher and companion on a private X11 bus.

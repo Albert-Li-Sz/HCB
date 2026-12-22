@@ -1,16 +1,15 @@
 // Capture the native UI against deterministic, offline event data.
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { invokeNsh, platform, root } from './tools.mjs'
+import { nativeTest, root } from './tools.mjs'
 
 const dir = path.resolve(process.env.HCB_UI_CAPTURE_DIR || path.join(root, 'test-output/hcb/ui'))
 mkdirSync(dir, { recursive: true })
 const steps = []
 // The native runner gives each scripted entry 30 seconds. Start a fresh window per group.
-function capture() {
-  invokeNsh(['test', '--target', platform, 'EventHarness.tsx'], {
+function capture(entry = 'EventHarness.tsx') {
+  nativeTest(entry, {
     input: Buffer.from(steps.splice(0).join('\n')),
-    stdio: ['pipe', 'inherit', 'inherit'],
   })
 }
 const press = (id) => steps.push('await app.press("id:' + id + '")')
@@ -18,6 +17,24 @@ const wait = (id) => steps.push('await app.waitFor("id:' + id + '")')
 const shot = (label) => {
   steps.push('await app.wait(400)', 'await app.screenshot(' + JSON.stringify(path.join(dir, label + '.png')) + ')')
 }
+steps.push('await app.setViewport(1200,790)')
+wait('service-alerts')
+press('service-alerts')
+wait('restart')
+press('restart')
+wait('service-alerts')
+press('nav-settings')
+press('page-updates')
+shot('service-rest')
+steps.push('await app.hover("id:service-alerts")')
+wait('alert-preview')
+shot('service-hover')
+steps.push('await app.hover("id:pick")', 'await app.setViewport(820,620)')
+press('service-alerts')
+wait('alert-devices')
+shot('service-pinned')
+capture('AlertsHarness.tsx')
+
 steps.push('await app.setViewport(1200,790)')
 const event = 'event-' + 'a'.repeat(24)
 wait(event)
@@ -61,6 +78,14 @@ shot('staff-announcement')
 press('notice-send')
 wait('cancel-action')
 shot('staff-announce-confirm')
+press('do-action')
+wait('missing-notice')
+press('missing-notice')
+steps.push('await app.waitFor("A02 星火")')
+shot('staff-announce-missing')
+press('remind-notice')
+wait('cancel-action')
+shot('staff-announce-remind')
 press('cancel-action')
 press('nav-screens')
 press('page-switcher')

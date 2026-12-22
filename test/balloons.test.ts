@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    balloonKey, dueBalloons, firstBalloons, hydroColor, nearestColorName, normalizeBalloonSettings, pickTarget, problemColors, reconcile,
+    balloonKey, dispatchStopped, dueBalloons, firstBalloons, hydroColor, nearestColorName, normalizeBalloonSettings, pickTarget, problemColors, reconcile,
     STATUS_ACCEPTED, ticketLines, ticketReady, ticketTargets, zoneOf, type ReceiptPrinter, type StoredBalloon,
 } from '../lib/balloons';
 import { encodeGbk, escposTicket, receiptJob, wrapColumns } from '../lib/escpos';
@@ -58,6 +58,24 @@ describe('balloons from journals', () => {
         const earlier = dueBalloons(contest, tdoc, [{ uid: 1, journal: [{ rid: rid(12), pid: 1001, status: STATUS_ACCEPTED }] }]);
         expect(reconcile(existing, earlier, context).updates).toEqual([{ id: 'id-0', set: { rid: rid(12), submittedAt: earlier[0].submittedAt } }]);
         expect(reconcile(existing, first, context)).toEqual({ inserts: [], updates: [] });
+    });
+
+    it('stops even backlogged tickets at the exact dispatch cutoff and resumes only after unlock', () => {
+        const policy = normalizeBalloonSettings({ afterFreeze: 'stop' }, []).afterFreeze;
+        const due = dueBalloons(contest, tdoc, [{ uid: 1, journal: [239, 240, 241].map((m, i) =>
+            ({ rid: rid(m), pid: tdoc.pids[i], status: STATUS_ACCEPTED })) }]);
+        const frozen = { lockAt: lock, unlocked: false };
+        expect(dispatchStopped(policy, frozen, +lock - 1)).toBe(false);
+        expect(dispatchStopped(policy, frozen, +lock)).toBe(true);
+        expect(dispatchStopped('hold', frozen, +lock + 1)).toBe(false);
+        expect(dispatchStopped(policy, { ...frozen, unlocked: true }, +end)).toBe(false);
+        const params = { now: +lock + 60000, lockAt: +lock, locked: true, stopped: true, hold: true, tickets: true, hydroSent: new Set<string>() };
+        const before = stored(due, { held: false });
+        expect(reconcile(before, due, params).updates.every(u => u.set.held)).toBe(true);
+        const rows = reconcile([], due, params).inserts.map((b, i) => ({ ...b, id: String(i), seq: i }));
+        expect(rows).toHaveLength(3);
+        expect(rows.every(b => b.held && !ticketReady(b))).toBe(true);
+        expect(reconcile(rows, due, { ...params, stopped: false, locked: false }).updates.filter(u => u.set.held === false)).toHaveLength(3);
     });
 
     it('holds accepts after the freeze while the board is frozen, when the contest says so', () => {

@@ -1,3 +1,4 @@
+import { ccReceipts } from './cc-receipts';
 import { enabled } from './contest-features';
 import * as Hydro from 'hydrooj';
 import {
@@ -33,12 +34,8 @@ interface Grant {
     boardTicket?: string; boardUntil?: Date;
     lastSeen?: Date; code?: string; uid?: number; team?: number; machine?: number; venue?: number; automatic?: boolean;
 }
-interface Receipt {
-    _id: string; domain: string; tid: string; team: number; created: Date; digest: string;
-    receivedAt?: Date; state: 'pending' | 'received' | 'rejected'; rid?: string; reason?: string;
-}
 declare module 'hydrooj' {
-    interface Collections { 'hcb.cc.grants': Grant; 'hcb.cc.receipts': Receipt }
+    interface Collections { 'hcb.cc.grants': Grant }
 }
 const reject = (message = '本机授权已失效，请重新连接并确认队伍'): never => { throw new SubmitError(message, 403); };
 const stale = () => new SubmitError('机位已变化，请刷新后重新确认', 409);
@@ -54,7 +51,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             h.UiContext.hcbContestCenter = ccPath(t);
     });
     const grants = ctx.db.collection('hcb.cc.grants');
-    const receipts = ctx.db.collection('hcb.cc.receipts');
+    const receiptStore = ccReceipts(ctx);
+    const { receipts } = receiptStore;
     let submit: ProblemSubmitHandler;
     ctx.withHandlerClass('ProblemSubmit', cls => { submit = cls.prototype as ProblemSubmitHandler; });
     ctx.on('app/started', async () => {
@@ -432,8 +430,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                         domain, tid, team, created: new Date(), state: 'rejected', digest: '', reason: '已截止，未交成功，可联系裁判',
                     } }, { upsert: true, returnDocument: 'after', includeResultMetadata: false })
                     : await receipts.findOne({ _id: id });
-                this.response.body = { state: receipt?.state ?? 'unknown', rid: receipt?.rid,
-                    receivedAt: receipt?.receivedAt?.getTime(), reason: receipt?.reason };
+                this.response.body = await receiptStore.lookup(receipt, ContestModel.canShowSelfRecord.call(this, t));
                 return;
             }
             if (action === 'history' || action === 'source') {
@@ -609,15 +606,26 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     return;
                 }
                 if (old?.digest !== digest) throw new SubmitError('提交编号已用于其他内容，请重新核对代码', 409);
-                this.response.body = { state: old.state, rid: old.rid, receivedAt: old.receivedAt?.getTime(), reason: old.reason };
+                this.response.body = await receiptStore.lookup(old, ContestModel.canShowSelfRecord.call(this, t));
                 return;
             }
             try {
-                await submit.post.call(h, domain, input.lang, input.code, false, [], t.docId);
+                await receiptStore.submit({ _id, domain, tid, digest, uid: this.user._id, pid },
+                    () => submit.post.call(h, domain, input.lang, input.code, false, [], t.docId));
             } catch (err) {
+                // A late handler error can follow a committed record. In particular,
+                // the CC client would otherwise discard its nonce on a 4xx response.
+                const bound = await receipts.findOne({ _id, digest, link: { $exists: true } });
+                if (bound) {
+                    delete this.response.redirect;
+                    delete this.response.template;
+                    this.response.body = await receiptStore.lookup(bound, ContestModel.canShowSelfRecord.call(this, t));
+                    ctx.logger('hcb').warn('CC 提交处理异常，已按绑定记录复核收件，请检查评测队列和比赛日志', bound.link?.rid);
+                    return;
+                }
                 const code = Number((err as { code?: number }).code);
                 if (code >= 400 && code < 500) {
-                    await receipts.updateOne({ _id }, { $set: { state: 'rejected', reason: 'Hydro 拒绝本次提交，请检查语言和提交频率' } });
+                    await receipts.updateOne({ _id, state: 'pending', link: { $exists: false } }, { $set: { state: 'rejected', reason: 'Hydro 拒绝本次提交，请检查语言和提交频率' } });
                 }
                 throw err;
             }
@@ -626,7 +634,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             delete this.response.template;
             // A hidden verdict can also suppress rid. Do not guess from the last submission.
             const receivedAt = rid && objectIdPattern.test(rid) ? new ObjectId(rid).getTimestamp() : new Date();
-            await receipts.updateOne({ _id }, { $set: { state: 'received', receivedAt, ...(rid ? { rid } : {}) } });
+            await receiptStore.confirm(_id, receivedAt, rid);
             this.response.body = { state: 'received', rid, receivedAt: +receivedAt };
         }
 

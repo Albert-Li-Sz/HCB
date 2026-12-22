@@ -1,8 +1,8 @@
 {
   "name": "HCB Desktop",
   "id": "org.hcb.desktop",
-  "version": "0.8.0-rc.1",
-  "build": 18,
+  "version": "0.8.0-rc.2",
+  "build": 19,
   "rust": ".",
   "singleInstance": true,
   "capabilities": {
@@ -41,7 +41,7 @@
     "restoreBounds": true
   },
   "dependencies": {
-    "nsh-icon": "0.2.4",
-    "nsh-icon-lucide": "0.2.4"
+    "nsh-icon": "0.2.5",
+    "nsh-icon-lucide": "0.2.5"
   }
 }

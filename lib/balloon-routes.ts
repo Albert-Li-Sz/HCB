@@ -15,7 +15,7 @@ import {
 } from 'hydrooj';
 import {
     BalloonError, balloonKey, balloonLook, defaultReceiptConfig, dueBalloons, firstBalloons, firstNumbers, normalizeBalloonSettings, pickTarget, problemColors,
-    reconcile, ticketLines, ticketReady, ticketTargets, testTicketLines, zoneOf,
+    dispatchStopped, reconcile, ticketLines, ticketReady, ticketTargets, testTicketLines, zoneOf,
     type BalloonSettings, type ReceiptConfig, type ReceiptPrinter, type StoredBalloon, type TicketStatus,
 } from './balloons';
 import { gbkAvailable, receiptJob, type ReceiptJob } from './escpos';
@@ -255,7 +255,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             const due = dueBalloons(key, tdoc, entries as never);
             const { inserts, updates } = reconcile(stored.map(toStored), due, {
                 now, lockAt: tdoc.lockAt ? tdoc.lockAt.getTime() : null, locked: ContestModel.isLocked(tdoc),
-                hold: settings.afterFreeze !== 'continue', encourage: settings.afterFreeze === 'encourage' ? settings.encourageCount : undefined,
+                stopped: dispatchStopped(settings.afterFreeze, tdoc, now), hold: settings.afterFreeze !== 'continue', encourage: settings.afterFreeze === 'encourage' ? settings.encourageCount : undefined,
                 heldProblems: heldProblems(jury, tdoc.beginAt.getTime()), tickets: settings.tickets.enabled,
                 hydroSent: new Set(sent.map((row) => balloonKey(key, row.uid, row.pid))),
             });
@@ -445,7 +445,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                     continue;
                 }
                 const context = await ticketContext(doc._id);
-                if (!context) continue;
+                if (!context || dispatchStopped(context.settings.afterFreeze, context.tdoc, now)) continue;
                 let taken = 0, after = 0;
                 for (const balloon of waiting) {
                     if (jobs.length >= limit) break;
@@ -457,6 +457,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                         : ticketTargets(balloon, seat, doc._id, context.settings.tickets.rules, printers).printers;
                     const target = pickTarget(String(balloon._id), options);
                     if (!target || target.server !== serverId) continue;
+                    if (dispatchStopped(context.settings.afterFreeze, context.tdoc)) break;
                     const claimed = await balloons.findOneAndUpdate({ _id: balloon._id, ...pending, ...notStarted, 'ticket.manualServer': manual ?? null }, {
                         $set: { 'ticket.claim': String(new ObjectId()), 'ticket.status': 'printing', 'ticket.server': serverId, 'ticket.printer': target.printer, 'ticket.claimedAt': new Date(now) },
                         $unset: { 'ticket.report': '' },
@@ -549,14 +550,28 @@ export function applyBalloons(ctx: Context, dependencies: {
         const unofficialFirst = awardsFor(board, 'all').unofficialFirstSolve;
         const first = firstBalloons(stored.map(toStored), (uid) => unofficialFirst || !teams.get(uid)?.unofficial);
         const look = looks(tdoc, settings, doc, stored.map(toStored), first);
+        const stopped = dispatchStopped(settings.afterFreeze, tdoc);
+        const backlog = new Map<string, { zone: string; count: number; inTransit: number; minutes: number }>();
+        if (stopped) {
+            for (const b of stored) {
+                if (b.state !== 'active' || b.delivered) continue;
+                const zone = zoneOf(teams.get(b.uid)?.seat || '') || '未分区';
+                const row = backlog.get(zone) || { zone, count: 0, inTransit: 0, minutes: 0 };
+                row.count++;
+                if (b.ticket.status === 'printing' || b.ticket.status === 'printed') row.inTransit++;
+                if (b.createdAt) row.minutes = Math.max(row.minutes, Math.floor((now - +b.createdAt) / 60000));
+                backlog.set(zone, row);
+            }
+        }
         const serverNames = new Map(printers.map((printer) => [printer.server, printer.serverName]));
         const colors = problemColors(settings, tdoc.pids, tdoc.balloon as Record<string, unknown> | undefined);
         return {
             revision: doc.revision,
             contest: {
                 title: tdoc.title, beginAt: tdoc.beginAt, endAt: tdoc.endAt, lockAt: tdoc.lockAt || null,
-                locked: ContestModel.isLocked(tdoc), ended: ContestModel.isDone(tdoc),
+                locked: stopped || ContestModel.isLocked(tdoc), ended: ContestModel.isDone(tdoc),
             },
+            backlog: [...backlog.values()],
             enabled: settings.enabled, tickets: settings.tickets.enabled, afterFreeze: settings.afterFreeze, encourageCount: settings.encourageCount,
             firstStyle: settings.first.style, teamColors: settings.teamColors,
             problems: tdoc.pids.map((pid, index) => ({
@@ -564,7 +579,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             })),
             teams: [...teams].map(([uid, team]) => ({ uid, name: team.name, school: team.school, seat: team.seat, zone: zoneOf(team.seat), unofficial: team.unofficial })),
             balloons: stored.map((balloon) => ({
-                id: String(balloon._id), uid: balloon.uid, pid: balloon.pid, seq: balloon.seq, at: balloon.submittedAt, state: balloon.state, held: balloon.held,
+                id: String(balloon._id), uid: balloon.uid, pid: balloon.pid, seq: balloon.seq, at: balloon.submittedAt, state: balloon.state, held: balloon.held || (stopped && !balloon.delivered),
                 first: first.has(balloon.key), delivered: balloon.delivered,
                 // The colour handed out, when it is not the problem's (one first-solve balloon, the team's own colours).
                 ...settings.teamColors || settings.first.style !== 'problem' ? { color: look.get(balloon.key)?.color ?? null, firstLabel: look.get(balloon.key)?.firstLabel || '' } : {},
@@ -589,7 +604,9 @@ export function applyBalloons(ctx: Context, dependencies: {
         if (!ids.length) throw new BalloonError('请选择气球');
         const key = contestKey(tdoc);
         const undo = payload.undo === true;
-        const filter = { _id: { $in: ids }, contest: key };
+        if (!undo && dispatchStopped(settingsOf(await loadDoc(key), tdoc).afterFreeze, tdoc))
+            throw new BalloonError('本场已封榜，暂停配送，请核对在途气球', 409);
+        const filter = { _id: { $in: ids }, contest: key, ...(!undo ? { state: 'active', held: false } : {}) };
         if (undo) await balloons.updateMany(filter, { $set: { delivered: null } });
         else {
             await balloons.updateMany({ ...filter, delivered: null }, { $set: { delivered: { at: new Date(), by } } });
@@ -608,6 +625,7 @@ export function applyBalloons(ctx: Context, dependencies: {
 
     async function reprint(tdoc: Tdoc, payload: Record<string, unknown>) {
         const doc = await loadDoc(contestKey(tdoc));
+        if (dispatchStopped(settingsOf(doc, tdoc).afterFreeze, tdoc)) throw new BalloonError('本场已封榜，暂停补打气球小票', 409);
         if (!settingsOf(doc, tdoc).tickets.enabled) throw new BalloonError('请先在设置中开启小票打印');
         const filter: Record<string, unknown> = { contest: contestKey(tdoc), state: 'active', held: false, delivered: null, 'ticket.status': { $ne: 'printing' } };
         if (payload.all !== true) {
@@ -825,7 +843,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             const doc = await settingsColl.findOne({ _id: key }) as SettingsDoc | null;
             const settings = settingsOf(doc, tdoc);
             if (!settings.enabled) return null;
-            if (settings.teamColors || settings.first.style !== 'problem') return { pending: [], colors: [], withheld: true };
+            if (dispatchStopped(settings.afterFreeze, tdoc) || settings.teamColors || settings.first.style !== 'problem') return { pending: [], colors: [], withheld: true };
             await sync(key).catch(() => false);
             const index = new Map(tdoc.pids.map((pid, position) => [pid, String(position)]));
             const waiting = await balloons.find({ contest: key, state: 'active', held: false, delivered: null }).project({ uid: 1, pid: 1, rid: 1 }).toArray() as BalloonDoc[];

@@ -65,8 +65,8 @@ for (const file of await readdir(path.join(target, 'assets'))) {
 if (extendedEngines !== 1) throw new Error('无法定位唯一的 XCPCIO 榜单引擎');
 if (patchedShareMenus !== 1) throw new Error('无法定位唯一的 XCPCIO 榜单页面');
 if (inkRules !== 1) throw new Error(`XCPCIO 气球文字颜色规则有 ${inkRules} 处，预期 1 处，请检查上游构建产物`);
-// The pinned XCPCIO build has 14 layout switches across the board and its components.
-if (layoutSwitches !== 11 || dialogSwitches !== 3) throw new Error(`XCPCIO 布局切换数量异常，榜单 ${layoutSwitches}/11，弹窗 ${dialogSwitches}/3，请检查上游构建产物`);
+// The pinned XCPCIO build has two layout switches and one reaction dialog breakpoint.
+if (layoutSwitches !== 2 || dialogSwitches !== 1) throw new Error(`XCPCIO 布局切换数量异常，榜单 ${layoutSwitches}/2，弹窗 ${dialogSwitches}/1，请检查上游构建产物`);
 await cp(path.join(root, 'client'), target, { recursive: true });
 // Match ui-default's phone breakpoint, without changing the desktop cascade.
 await writeFile(path.join(target, 'enhanced.css'), '\n@media only screen and (max-width:600px){\n' + dialogStyles.join('\n') + '\n}\n', { flag: 'a' });

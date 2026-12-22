@@ -5,7 +5,7 @@ import type { SpecialResult } from './special-awards';
 import type { BoardData } from './board';
 import { projectBoards } from './board';
 import type { BoardAwards, BoardSettings, MedalPool } from './settings';
-import { medalCounts } from './settings';
+import { boardMedalCounts, medalCounts } from './settings';
 import type { ResolverBoard, ResolverConfig, ResolverContest, ResolverPayload } from './resolver-types';
 import { buildGame } from '../resolver/server/lib/engine.js';
 import { compareSubmissions } from './submission-order';
@@ -34,7 +34,7 @@ export function resolverBoards(data: BoardData, settings: BoardSettings, identit
 
 /** `pool`: the board's official teams the medal counts rest on (lib/settings.ts MedalBase). */
 function resolverAwardConfig(awards: BoardAwards, pool: number | MedalPool = 0) {
-    const counts = medalCounts(awards, pool);
+    const counts = typeof pool === 'number' ? medalCounts(awards, pool) : boardMedalCounts(awards, pool);
     const honors = awards.honors;
     return { goldCount: counts.gold, silverCount: counts.silver, bronzeCount: counts.bronze,
         goldCitation: awards.goldCitation, silverCitation: awards.silverCitation, bronzeCitation: awards.bronzeCitation,

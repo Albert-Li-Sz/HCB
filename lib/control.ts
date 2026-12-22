@@ -4,7 +4,7 @@
  */
 import { type BoardData, medalPool } from './board';
 import { type BalloonSettings } from './balloons';
-import { type BoardSettings, defaultPodiumNames, medalCounts, normalizeSettings } from './settings';
+import { type BoardSettings, awardsFor, defaultPodiumNames, medalCounts, normalizeSettings } from './settings';
 
 export type PresetId = 'hydro' | 'icpc' | 'ccpc';
 
@@ -12,7 +12,7 @@ type BalloonPatch = Partial<Pick<BalloonSettings, 'afterFreeze' | 'teamColors'>>
 
 type BoardPatch = Partial<Omit<BoardSettings, 'ccpcBoard'>> & { ccpcBoard?: Partial<BoardSettings['ccpcBoard']> };
 
-/** 赛制: the ranking rule and what goes with it on the board and the balloons. Medals, boards and access stay. */
+/** 赛制: the ranking rule and what goes with it on the board and the balloons. Only the national CCPC preset specifies a medal formula. Independent divisions retain their own rules. */
 export const presets: Record<PresetId, { name: string; board: BoardPatch; balloons: BalloonPatch }> = {
     hydro: {
         name: 'Hydro',
@@ -27,12 +27,15 @@ export const presets: Record<PresetId, { name: string; board: BoardPatch; balloo
     ccpc: {
         name: 'CCPC',
         board: {
+            medalBasis: 'ratio', medalBase: 'submitted', medalRounding: 'cumulative',
+            medals: { gold: 10, silver: 20, bronze: 30 }, medalFixed: { gold: false, silver: false, bronze: false },
+            medalSameScore: true, unofficialMedals: false,
             tieBreak: 'ccpc', ccpcBoard: { enabled: true }, ignoreAfterAccept: true,
             podiumEnabled: true, podiumBasis: 'school', podiumTie: 'lastAccept', podiumNames: defaultPodiumNames, medalRanking: 'team',
             // CCPC 基本规则 6.2: unofficial teams can win first solve.
             firstSolve: true, unofficialFirstSolve: true,
         },
-        balloons: { afterFreeze: 'hold', first: { style: 'uniform' }, teamColors: true },
+        balloons: { afterFreeze: 'stop', first: { style: 'uniform' }, teamColors: true },
     },
 };
 export const presetIds = Object.keys(presets) as PresetId[];
@@ -50,6 +53,7 @@ const matches = (actual: Record<string, unknown>, wanted: Record<string, unknown
 /** The 赛制 the settings follow now, or null when they were changed by hand. */
 export function presetOf(board: BoardSettings, balloons: BalloonSettings | null): PresetId | null {
     return presetIds.find((id) => matches(board as unknown as Record<string, unknown>, presets[id].board as Record<string, unknown>)
+        && (id !== 'ccpc' || !board.boardAwards.all || matches(awardsFor(board, 'all') as unknown as Record<string, unknown>, ccpcMedals()))
         && (!balloons?.enabled || matches(balloons as unknown as Record<string, unknown>, presets[id].balloons as Record<string, unknown>))) ?? null;
 }
 
@@ -64,10 +68,32 @@ export function patchBoard(settings: BoardSettings, patch: Record<string, unknow
     return normalizeSettings(merged);
 }
 
+function ccpcMedals() {
+    const { medals, medalBasis, medalBase, medalRounding, medalFixed, medalRanking, medalSameScore, unofficialMedals } = presets.ccpc.board;
+    return { medals, medalBasis, medalBase, medalRounding, medalFixed, medalRanking, medalSameScore, unofficialMedals };
+}
+
+/** Only an explicit preset confirmation changes awards. Selecting a tie break alone
+ * must not rewrite a local contest's medals or the independent division settings. */
+export function applyPreset(board: BoardSettings, id: PresetId) {
+    const patch = presets[id].board;
+    if (id !== 'ccpc' || !board.boardAwards.all) return patchBoard(board, patch);
+    return patchBoard(board, { ...patch, boardAwards: { all: { ...board.boardAwards.all, ...ccpcMedals() } } });
+}
+
+function medalDescription(rules: ReturnType<typeof awardsFor>) {
+    const pool = { solved: '过题', submitted: '有提交', registered: '已报名' };
+    const mode = rules.medalBasis === 'count' ? '固定' : pool[rules.medalBase] + '正式队' +
+        (rules.medalBasis === 'multiple' ? '，倍数' : rules.medalRounding === 'cumulative' ? '，累计向上取整' : '，分档向上取整');
+    const sizes = (['gold', 'silver', 'bronze'] as const).map(k => rules.medals[k] +
+        (rules.medalBasis === 'count' || rules.medalFixed[k] ? '队' : rules.medalBasis === 'multiple' && k !== 'gold' ? '倍' : '%'));
+    return mode + ' · ' + sizes.join(' / ');
+}
+
 /** Use the same merge as the save path so normalized tiers and unchanged settings are shown accurately. */
 export function presetChanges(id: PresetId, board: BoardSettings, balloons: BalloonSettings) {
     const preset = presets[id];
-    const next = patchBoard(board, preset.board as Record<string, unknown>);
+    const next = applyPreset(board, id);
     const changes: { label: string; before: string; after: string }[] = [];
     const add = (label: string, before: string | boolean, after: string | boolean) => {
         const display = (value: string | boolean) => typeof value === 'boolean' ? (value ? '开启' : '关闭') : value;
@@ -76,7 +102,7 @@ export function presetChanges(id: PresetId, board: BoardSettings, balloons: Ball
     const ranking = { team: '队伍名次', school: '学校名次' };
     const tie = { shared: '并列同奖', lastAccept: '最后通过较早者优先' };
     const style = { uniform: '统一气球', problem: '题目颜色', sequence: '按顺序编号' };
-    const freeze = { hold: '解封后发放', continue: '继续发放', encourage: '鼓励发放' };
+    const freeze = { stop: '封榜即停发（含积压）', hold: '解封后发放', continue: '继续发放', encourage: '鼓励发放' };
     const rule = { hydro: 'Hydro', icpc: 'ICPC', ccpc: 'CCPC' };
     add('同分规则', rule[board.tieBreak], rule[next.tieBreak]);
     add('封榜前隐藏题号', board.ccpcBoard.enabled, next.ccpcBoard.enabled);
@@ -87,6 +113,14 @@ export function presetChanges(id: PresetId, board: BoardSettings, balloons: Ball
     add('奖杯名称', board.podiumNames.join('、'), next.podiumNames.join('、'));
     add('奖杯数量', board.podiumCounts.join('、'), next.podiumCounts.join('、'));
     add('奖牌排名', ranking[board.medalRanking], ranking[next.medalRanking]);
+    if (id === 'ccpc') {
+        const before = awardsFor(board, 'all'), after = awardsFor(next, 'all');
+        add('默认奖牌名额', medalDescription(board), medalDescription(next));
+        if (board.boardAwards.all) add('主榜奖牌名额', medalDescription(before), medalDescription(after));
+        add('主榜并列同奖', before.medalSameScore, after.medalSameScore);
+        add('主榜打星队获奖', before.unofficialMedals, after.unofficialMedals);
+        add('主榜奖牌排名', ranking[before.medalRanking], ranking[after.medalRanking]);
+    }
     add('一血奖', board.firstSolve, next.firstSolve);
     add('打星参与一血奖', board.unofficialFirstSolve, next.unofficialFirstSolve);
     add('一血气球', style[balloons.first.style], style[preset.balloons.first?.style ?? balloons.first.style]);

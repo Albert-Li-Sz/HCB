@@ -1,3 +1,5 @@
+import { clarificationId } from './cc-services';
+import { noticeDelivery, notifyTeams, type Notice } from './announcement-delivery';
 import { isDesk } from './workstations';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -78,6 +80,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
     const links = ctx.db.collection('xcpcio.clarification.links');
     const claims = ctx.db.collection('xcpcio.clarification.claims');
     const native = ctx.db.collection('document');
+    const delivery = noticeDelivery(ctx);
 
     ctx.on('app/started', async () => {
         await Promise.all([
@@ -103,27 +106,21 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
         },
     });
 
-    async function announce(tdoc: Tdoc, content: string, subject: number, ip: string, id?: ObjectId) {
+    async function announce(tdoc: Tdoc, content: string, subject: number, ip: string, id?: ObjectId, important = false, live = false) {
         const { domainId, docId } = tdoc;
         try {
-            if (id) {
+            if (id || important || live) {
+                const notice = id ?? new ObjectId();
                 // Same native clarification shape, with a stable ID for any process retrying this reminder.
                 await DocumentModel.add(domainId, content, 0, DocumentModel.TYPE_CONTEST_CLARIFICATION,
-                    id, DocumentModel.TYPE_CONTEST, docId, { ip, subject, _id: id });
+                    notice, DocumentModel.TYPE_CONTEST, docId, { ip, subject, _id: notice,
+                        ...important ? { hcbRevision: token() } : {}, ...live ? { hcbLive: true } : {} });
             } else await ContestModel.addClarification(domainId, docId, 0, content, ip, subject);
         } catch (error) {
             if (id && duplicate(error)) return {};
             throw error;
         }
-        try {
-            const subscribed = await ContestModel.getMultiStatus(domainId, { docId, subscribe: 1 }).project({ uid: 1 }).toArray();
-            await MessageModel.send(1, [...new Set(subscribed.map(({ uid }) => uid))], JSON.stringify({
-                message: 'Broadcast message from contest {0}:\n{1}', params: [tdoc.title, content], url: `${baseOf(tdoc)}/problems`,
-            }), (ContestModel.isOngoing(tdoc) ? MessageModel.FLAG_ALERT : MessageModel.FLAG_UNREAD) | MessageModel.FLAG_I18N);
-            return {};
-        } catch {
-            return { warning: '公告已发布，Hydro 站内通知发送失败。' };
-        }
+        return notifyTeams(tdoc, content, important);
     }
 
     async function automaticNotices() {
@@ -152,7 +149,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
                 if (!reminder) continue;
                 // The venue's clock (plugin config timeZone), labelled for anyone reading from elsewhere.
                 const time = `${formatClock(lock)}（${zoneLabel(lock)}）`;
-                await announce(tdoc, `封榜提醒：本场比赛将于 ${time} 封榜（约 ${Math.ceil((lock - now) / 60_000)} 分钟后）。封榜期间仍可正常提交。`, 0, '', reminder.id);
+                await announce(tdoc, `封榜提醒：本场比赛将于 ${time} 封榜（约 ${Math.ceil((lock - now) / 60_000)} 分钟后）。封榜期间仍可正常提交。`, 0, '', reminder.id, true);
                 await settings.updateOne(filter, { $set: { checkAt: null, checkedFreeze: lock } });
             } catch { /* A temporarily unavailable contest or database is retried in the next run. */ }
         }
@@ -225,8 +222,10 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             actor.pid === null ? links.find({ contest }).sort({ tokenAt: -1 }).toArray() : [],
         ]);
         const summary = deskView(docs, subjects, identities, new Map(currentClaims.map((claim) => [claim._id.split('/').pop()!, claim])), actor, now);
+        const notices = actor.pid === null ? await delivery.coverage(tdoc, docs.filter(doc => !doc.owner).slice(0, 50)) : null;
         return {
             ...summary, now, viewer: actor.label,
+            announcements: summary.announcements.map(row => ({ ...row, delivery: notices?.get(row.id)?.status })),
             ...actor.pid === null ? {
                 settings: deskSettings(config?.settings),
                 freeze: { at: tdoc.lockAt?.getTime() ?? null, sent: config?.checkedFreeze === tdoc.lockAt?.getTime() && !!tdoc.lockAt },
@@ -309,7 +308,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             }), MessageModel.FLAG_I18N | MessageModel.FLAG_ALERT).catch(() => { warnings.push('回复已保存，Hydro 站内通知发送失败。'); });
             if (publicText) {
                 try {
-                    const published = await announce(tdoc, publicText, question.subject, requestIp, replyId);
+                    const published = await announce(tdoc, publicText, question.subject, requestIp, replyId, true, live);
                     if (published.warning) warnings.push(published.warning);
                     const tickerWarning = await pushLive(publicText);
                     if (tickerWarning) warnings.push(tickerWarning);
@@ -346,6 +345,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             if (operation === 'link-remove') await claims.deleteMany({ contest, actor: `link:${_id}` });
             return {};
         }
+        if (operation === 'announcement-remind') return delivery.remind(tdoc, readId(payload.id), payload.version);
         if (operation === 'announcement-edit' || operation === 'announcement-remove') {
             if (!isDesk(handler, tdoc, 'desk')) throw new ClarificationDeskError('需要本场 Desktop 答疑与公告权限', 403);
             if (typeof payload.previous !== 'string') throw new ClarificationDeskError('请刷新后确认公告内容');
@@ -353,18 +353,42 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
                 domainId: tdoc.domainId, docType: DocumentModel.TYPE_CONTEST_CLARIFICATION, parentType: DocumentModel.TYPE_CONTEST,
                 parentId: tdoc.docId, docId: readId(payload.id), owner: 0, content: payload.previous,
             };
-            // Only the public contest entry is mutable. Never rewrite private replies or delivered inbox messages.
-            const changed = operation === 'announcement-remove'
-                ? (await native.deleteOne(filter)).deletedCount
-                : (await native.updateOne(filter, { $set: { content: readDeskText(payload.text, '公告') } })).matchedCount;
+            // New clients also send the exact revision. Older clients still use
+            // the previous text, so their corrections retain the original CAS.
+            if (payload.version !== undefined) {
+                const latest = await native.findOne(filter) as unknown as Notice | null;
+                if (!latest || clarificationId(latest) !== payload.version)
+                    throw new ClarificationDeskError('公告已更正，请刷新后重试', 409);
+                Object.assign(filter, { hcbRevision: latest.hcbRevision });
+            }
+            const at = Date.now();
+            const remove = operation === 'announcement-remove';
+            const text = remove ? '' : readDeskText(payload.text, '公告');
+            const changed = (remove
+                ? await native.findOneAndDelete(filter, { includeResultMetadata: false })
+                : await native.findOneAndUpdate(filter, { $set: { content: text, hcbRevision: token(), hcbEditedAt: at }, $unset: { hcbReminded: '' } },
+                    { returnDocument: 'before', includeResultMetadata: false })) as unknown as Notice | null;
             if (!changed) throw new ClarificationDeskError('公告不存在或已被修改，请刷新后核对', 409);
             deskData.delete(contest);
-            return { warning: '比赛页已更新。已送达的私信和单独发布的字幕仍保留原内容。' };
+            const original = changed.hcbEditedAt || (+readId(payload.id).getTimestamp());
+            const stamp = (ms: number) => formatClock(ms) + ' ' + zoneLabel(ms);
+            const message = remove
+                ? '【公告撤回】' + stamp(at) + ' 起，请忽略 ' + stamp(original) + ' 的公告：' + changed.content
+                : '【公告更正】' + stamp(at) + ' 起取代 ' + stamp(original) + ' 的公告，请以此为准：' + text;
+            const result = await notifyTeams(tdoc, message, true);
+            const warnings = [result.warning];
+            if (changed.hcbLive) {
+                try {
+                    if (!dependencies.liveTicker) throw new Error();
+                    await dependencies.liveTicker(tdoc, message);
+                } catch { warnings.push('直播字幕未同步，请导播手动更正。'); }
+            }
+            return { warning: warnings.filter(Boolean).join(' ') };
         }
         if (operation === 'announce') {
             const subject = readDeskSubject(payload.subject, tdoc.pids, true);
             const text = readDeskText(payload.text, '公告');
-            const published = await announce(tdoc, text, subject, requestIp);
+            const published = await announce(tdoc, text, subject, requestIp, undefined, payload.important !== false, live);
             deskData.delete(contest);
             return { warning: [published.warning, await pushLive(text)].filter(Boolean).join(' ') };
         }

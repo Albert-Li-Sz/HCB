@@ -200,6 +200,10 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
                     try { name = decodeURIComponent(raw.split('?')[0]); } catch { return original; }
                     return files.has(name) ? `${prefix}./${target.pid}/file/${encodeURIComponent(name)}?tid=${id}` : original;
                 }) : content;
+            // ui-default 4.59 renders statement rows ahead of pdoc.content. CC has
+            // already selected the language, joined its parts and resolved attachments.
+            // Use the theme's legacy content path so it renders that exact document.
+            h.response.body.statements = [];
             h.response.body.pdoc = { ...pdoc, content: linked, html };
         }
         const template = h.response.template;

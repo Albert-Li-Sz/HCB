@@ -233,7 +233,7 @@ export async function verifyCC(browser, base) {
     const frame = page.frameLocator('#hydro');
     const open = () => frame.getByRole('link', { name: '打开 A' }).click();
     const sidebar = page.frameLocator('#submission');
-    const editor = sidebar.locator('.monaco-editor textarea.inputarea');
+    const editor = sidebar.locator('.monaco-editor :is(textarea.inputarea, .native-edit-context)');
     const nav = (detail) =>
         page.evaluate((action) => window.dispatchEvent(new CustomEvent('cc-nav', { detail: action })), detail);
     const value = async (expected) => {
@@ -246,8 +246,12 @@ export async function verifyCC(browser, base) {
     try {
         await page.goto(url);
         await page.locator('#address').waitFor();
-        await page.locator('#version-status').filter({ hasText: '官方更新源已核验' }).waitFor();
+        assert.doesNotMatch(await page.locator('main').innerText(), /构建|更新源|当前为最新版/);
         await shot('home');
+        await page.setViewportSize({ width: 390, height: 720 });
+        assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
+        await shot('home-narrow');
+        await page.setViewportSize({ width: 1230, height: 740 });
         const address = page.locator('#address');
         const warning = page.locator('#http-warning');
         await address.fill('HTTP://192.168.1.5:8888/d/demo/contest/0123456789abcdef01234567');
@@ -255,8 +259,10 @@ export async function verifyCC(browser, base) {
         await shot('http-warning');
         await address.fill('https://oj.example.org/contest/0123456789abcdef01234567');
         await warning.waitFor({ state: 'hidden' });
-        await address.fill('');
+        await click('清空链接');
+        assert.equal(await address.inputValue(), '');
         await click('版本与更新');
+        await page.getByRole('dialog', { name: '版本与更新' }).filter({ hasText: '官方更新源已核验' }).waitFor();
         await click('切换到预览版');
         await click('下载更新');
         await page.getByText('正在下载并校验安装包…').waitFor();
@@ -571,19 +577,19 @@ export async function verifyCC(browser, base) {
         await sidebar.locator('[name=lang]').selectOption('py');
         assert.equal(await page.getByRole('button', { name: '上一题', exact: true }).isDisabled(), true);
         await click('下一题');
-        await sidebar.locator('textarea[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
+        await sidebar.locator(':is(textarea.inputarea, .native-edit-context)[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
         assert.equal(await page.getByRole('button', { name: '下一题', exact: true }).isDisabled(), true);
         assert.equal(await page.getByRole('button', { name: 'B', exact: true }).getAttribute('aria-pressed'), 'true');
         await click('上一题');
-        await sidebar.locator('textarea[aria-label*="A 题在线编程"]').waitFor({ state: 'attached' });
+        await sidebar.locator(':is(textarea.inputarea, .native-edit-context)[aria-label*="A 题在线编程"]').waitFor({ state: 'attached' });
         await value('int draft;');
         await click('B');
-        await sidebar.locator('textarea[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
+        await sidebar.locator(':is(textarea.inputarea, .native-edit-context)[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
         await sidebar.locator('[data-global-hotkey="alt+p"]').click();
         assert.equal(await input.inputValue(), '');
         assert.equal(await expected.inputValue(), '');
         await click('A');
-        await sidebar.locator('textarea[aria-label*="A 题在线编程"]').waitFor({ state: 'attached' });
+        await sidebar.locator(':is(textarea.inputarea, .native-edit-context)[aria-label*="A 题在线编程"]').waitFor({ state: 'attached' });
         await value('int draft;');
         assert.equal(await sidebar.locator('[name=lang]').inputValue(), 'py');
         await page.setViewportSize({ width: 840, height: 532 });

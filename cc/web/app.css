@@ -160,3 +160,22 @@ main[data-local] button.primary:hover,dialog.cc-updates button.primary:hover{bac
 .cc-tabs button{flex:none;min-width:33px;white-space:nowrap}
 .cc-problems>button{flex:none;width:27px;padding:0;font-size:20px;line-height:1}
 @media(max-width:840px){.cc-problems{max-width:100%;flex:1 1 100%}}
+
+/* Keep the entry form independent of Hydro frames and the editor. */
+.center .card:has(>.cc-connect){width:min(512px,100%);border-radius:12px;padding:30px 32px 14px;box-shadow:0 8px 28px #23364a0b,0 1px 3px #23364a08}
+.cc-connect h1{margin-bottom:3px;letter-spacing:.015em}
+.cc-connect label{margin-top:20px}
+.address-field{position:relative}
+.address-field #address{border-radius:6px;padding:0 42px 0 12px}
+.address-field #address:focus{border-color:#2384ce;box-shadow:0 0 0 3px #2284ce1c;outline:none}
+#clear-address{position:absolute;right:5px;top:5px;width:33px;height:33px;padding:0;border:0;background:transparent;color:var(--dull);font-size:21px}
+.cc-connect .actions{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;margin:18px 0 24px}
+.cc-connect .actions button{border-radius:6px;min-height:40px;font-weight:550}
+.connect-tools{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}
+.connect-tools button{background:transparent;border:0;padding:7px 10px;color:var(--dull);font-size:13px}
+.connect-tools button:first-child{margin-left:-10px}
+.connect-tools button:last-child{margin-right:-10px}
+.connect-tools button:hover,#clear-address:hover{background:#2182d019;color:var(--blue)}
+.night .cc-connect{--blue:#87c6ff}
+@media(max-width:520px){.center .card:has(>.cc-connect){padding:22px 18px 10px}.cc-connect .actions{gap:8px}.cc-connect .actions button{padding:6px}}
+@media(max-width:340px){.cc-connect .actions{grid-template-columns:1fr}}

@@ -1,5 +1,5 @@
-Preview-only assets copied from the official npm package @hydrooj/ui-default 4.58.5:
-https://registry.npmjs.org/@hydrooj/ui-default/-/ui-default-4.58.5.tgz
+Preview-only assets copied from the official npm package @hydrooj/ui-default 4.59.2:
+https://registry.npmjs.org/@hydrooj/ui-default/-/ui-default-4.59.2.tgz
 
 Source: https://github.com/hydro-dev/Hydro/tree/master/packages/ui-default
 Hydro is licensed under AGPL-3.0. The theme retains its bundled third-party notices.

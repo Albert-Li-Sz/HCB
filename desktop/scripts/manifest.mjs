@@ -11,7 +11,7 @@ const put = (file, data) => writeFileSync(file, data, { mode: 0o644 })
 export const releaseNotes = () => text(process.env.HCB_RELEASE_NOTES ||
   path.join(desktop, '..', 'docs', 'releases', 'v' + config.version + '.md')).replace(/\r\n/g, '\n')
 
-// NSH 0.8.1 signs the framed, exact bytes with a raw Ed25519 seed. The older
+// NSH 0.10.1 signs the framed, exact bytes with a raw Ed25519 seed. The older
 // GitHub feed and the new DMG clients require different, separately signed data.
 export function manifests(app, folder, notes, secret) {
   const { version, updater, id } = app

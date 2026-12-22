@@ -32,13 +32,13 @@ export function detachOverlayChild(source) {
 
 const platform = {
   name: 'nsh-platform-linux',
-  checksum: '2ffa1e7308ee43e8c9fc56c7b9b4791c6131d7daba055d6b28fbfb9e43b0ecdb',
+  checksum: 'f5eee2b4d013b1859e8ba19232bda05c1e4c22b3f7b91b622d1830ffd5a3aa8a',
   file: 'src/mount.rs',
   apply: detachOverlayChild,
 }
 const dev = {
   name: 'nsh-dev',
-  checksum: '59fdf4b17e0ac71496c7eec521dbf0c281874faf64e3a3932a53a46b9ff34131',
+  checksum: 'd69aaac39d428d7614b945d139a30369d86052173f3f945487a7b4d8766a0b06',
   file: 'src/client.rs',
   apply: retryInterruptedRead,
 }
@@ -59,7 +59,7 @@ function patchCrate(tmp, version, { name, checksum, file, apply }) {
 }
 
 export function linuxHostEnv(base, version, development = true) {
-  if (version !== '0.8.1') throw Error('Review the Linux platform fixes before updating NSH')
+  if (version !== '0.10.1') throw Error('Review the Linux platform fixes before updating NSH')
   const patches = development ? [platform, dev] : [platform]
   const stamp = createHash('sha256').update(readFileSync(import.meta.filename)).digest('hex').slice(0, 12)
   const dest = path.resolve(base, 'linux-' + (development ? 'dev-' : 'package-') + version + '-' + stamp)

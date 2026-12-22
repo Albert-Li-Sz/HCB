@@ -1,4 +1,4 @@
-import { invokeNsh, platform, root, run } from '../desktop/scripts/tools.mjs'
+import { invokeNsh, nativeTest, root, run } from '../desktop/scripts/tools.mjs'
 import path from 'node:path'
 
 import { buildShell } from './bundle.mjs'
@@ -27,7 +27,7 @@ switch (process.argv[2]) {
     check()
     break
   case 'native':
-    nsh('test', '--target', platform, 'Contest.test.tsx')
+    nativeTest('Contest.test.tsx', { cwd })
     break
   default:
     throw Error('Expected dev, check, package, test or native')

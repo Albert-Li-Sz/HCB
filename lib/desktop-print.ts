@@ -1,4 +1,5 @@
-import { ObjectId } from 'hydrooj';
+import { dispatchStopped } from './balloons';
+import { ContestModel, ObjectId } from 'hydrooj';
 import { CLAIM_TIMEOUT_MS, PrintError, REVIEW_AFTER_MS, TICKET_CLAIM_MS, TYPE_CONTEST_PRINT } from './print';
 export const notStarted = { xcpcioGuard: { $exists: false } };
 
@@ -33,8 +34,13 @@ export function desktopClaims(collection: (name: string) => any) {
         };
         if (ticket) {
             const item = await db.findOne({ ...selector, ...filter }, { projection: { contest: 1 } });
-            if (!item || !await settings.findOne({ _id: item.contest, 'settings.enabled': true, 'settings.tickets.enabled': true })) {
-                throw new PrintError('小票已暂缓、取消或送达', 409);
+            const config = item && await settings.findOne({ _id: item.contest, 'settings.enabled': true, 'settings.tickets.enabled': true });
+            if (!config) throw new PrintError('小票已暂缓、取消或送达', 409);
+            // A ticket claimed before the freeze may not have reached the spooler yet.
+            if (config.settings.afterFreeze === 'stop') {
+                const [domain, tid] = item.contest.split('/');
+                const contest = await ContestModel.get(domain, new ObjectId(tid));
+                if (!contest || dispatchStopped('stop', contest)) throw new PrintError('已封榜，暂停打印气球小票', 409);
             }
         }
         const result = await db.updateOne({ ...selector, ...filter, ...notStarted }, { $set: { xcpcioGuard: guard } });

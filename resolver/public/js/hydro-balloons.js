@@ -304,9 +304,13 @@ function renderDeliver() {
     }
     listBox = el('div', { class: 'balloon-list' });
     const notes = [];
+    if (data.afterFreeze === 'stop' && data.contest.locked) notes.push('已封榜，气球小票和配送均已暂停。请收回在途气球，解封后再核对。');
     if (data.afterFreeze === 'hold' && data.contest.locked) notes.push('已封榜：封榜后的通过暂缓配送，解除封榜后自动转为待配送。');
     if (data.afterFreeze === 'encourage' && data.contest.locked) notes.push(`已封榜：气球不足 ${data.encourageCount} 个的队伍继续配送，其余暂缓到解除封榜。`);
     if (!data.teams.some((team) => team.seat)) notes.push('还没有导入座位号：气球无法按考场分组。可用 onsite-toolkit 导入座位后刷新。');
+    for (const row of data.backlog || []) {
+        notes.push(row.zone + ' · 待核对 ' + row.count + ' 个，已领票或已打印 ' + row.inTransit + ' 个，最久等待 ' + row.minutes + ' 分钟。');
+    }
     root.replaceChildren(status, section('配送情况', ...notes.map(text => el('p', { text })), renderStats()), renderMatrix(), renderTeamMatrix(),
         section('配送清单', renderFilters(), listBox));
     renderList();
@@ -351,7 +355,8 @@ function renderSettings() {
     // Basics
     const afterFreeze = el('select', { class: 'select' },
         new Option('继续发放（现场可从气球看出封榜后的通过）', 'continue', false, draft.afterFreeze === 'continue'),
-        new Option('暂缓，解除封榜后再发', 'hold', false, draft.afterFreeze === 'hold'),
+        new Option('封榜即停发（含积压小票和在途气球）', 'stop', false, draft.afterFreeze === 'stop'),
+        new Option('仅暂缓封榜后通过的气球', 'hold', false, draft.afterFreeze === 'hold'),
         new Option('只给气球较少的队伍继续发放（鼓励气球）', 'encourage', false, draft.afterFreeze === 'encourage'));
     afterFreeze.addEventListener('change', () => { draft.afterFreeze = afterFreeze.value; markDirty(); renderSettings(); });
     const encourageCount = el('input', { class: 'textbox', type: 'number', min: 1, max: 20, step: 1, value: draft.encourageCount ?? 3, 'aria-label': '鼓励气球个数' });
@@ -381,7 +386,7 @@ function renderSettings() {
                     openDialog({ title: '关闭气球配送', confirm: '关闭', body: [el('p', { text: '关闭后不再生成新气球、不再打印小票，配送员链接暂停使用；已有的气球和送达记录保留，重新开启后继续。' })],
                         submit: async () => { await post('enable', { enabled: false }); await refresh(true); } });
                 } }))],
-            fieldCells('封榜之后的通过', afterFreeze),
+            fieldCells('封榜时的发放', afterFreeze),
             ...(draft.afterFreeze === 'encourage' ? [fieldCells('每队最多气球（含封榜前）', encourageCount)] : []),
             fieldCells('一血气球', firstStyle),
             ...(draft.first.style !== 'problem' ? [['一血气球颜色', firstPicker, firstName]] : []),

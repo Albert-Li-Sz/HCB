@@ -1,9 +1,9 @@
 import { StationPanel } from './station'
-import { Image, computed, keymap, Text, View } from 'nsh'
+import { Image, computed, keymap, linkedSignal, Scroll, Text, View } from 'nsh'
 import { PageScroll } from './parts'
 import { TitleBar } from 'nsh/base'
 import { Icon } from 'nsh-icon'
-import { CircleHelp, CloudOff, RefreshCw, Search, ChevronsUpDown } from 'nsh-icon-lucide'
+import { CircleHelp, RefreshCw, Search, ChevronsUpDown } from 'nsh-icon-lucide'
 import { Chip, body, Btn, cut, ease, fill, focus, hint, hover, row, Small, Tool } from './kit'
 import { time, type Area, type Filter, type Store } from './model'
 import { Connect, Devices, Home, IntakeBar, Jobs } from './home'
@@ -15,9 +15,9 @@ import { Outputs } from './output'
 import { tint } from './kit'
 import brand from './brand.png'
 
-function slotKey(s: Store, id: Area) {
+function shortcutHint(s: Store, id: Area, label: string, side: 'bottom' | 'right' = 'bottom') {
   const i = s.shortcuts().indexOf(id)
-  return i === -1 ? '' : mod + ((i + 1) % 10)
+  return i === -1 ? undefined : hint(label, mod + ((i + 1) % 10), side)
 }
 function Rail(props: { s: Store }) {
   const s = props.s
@@ -35,7 +35,7 @@ function Rail(props: { s: Store }) {
               role="button"
               accessibilityLabel={g().title}
               accessibilityState={{ selected: group().key === g().key }}
-              tooltip={hint(g().title, slotKey(s, g().tabs[0].id), 'right')}
+              tooltip={shortcutHint(s, g().tabs[0].id, g().title, 'right')}
               onPress={() => s.go(g().tabs[0].id)}
               style={{
                 ...ease,
@@ -95,7 +95,7 @@ function Tabs(props: { s: Store }) {
             testID={'page-' + t().id}
             accessibilityLabel={t().name}
             accessibilityState={{ selected: s.area() === t().id }}
-            tooltip={hint(t().name, slotKey(s, t().id))}
+            tooltip={shortcutHint(s, t().id, t().name)}
             class={s.area() === t().id ? focus : hover}
             style={{
               ...ease,
@@ -144,6 +144,23 @@ function Tabs(props: { s: Store }) {
     </View>
   )
 }
+// Only service-level alerts belong in the title bar. Keep form validation
+// beside its field, and keep normal pause/resume a single click away.
+function serviceAlerts(s: Store) {
+  const v = s.view()
+  const messages = [s.error(), v.notice]
+  if (s.offline()) messages.push('与本机打印服务的连接已中断，请重新连接。')
+  else if (s.d.visible('devices')) {
+    if (v.revoked) {
+      if (!messages.some(m => m?.includes('授权已失效'))) messages.push('打印授权已失效，请在打印机管理中重新接入。')
+    } else if (v.connected && !v.demo) {
+      if (!v.online && !v.notice) messages.push('打印工作站正在等待 Hydro 连接恢复。')
+      else if (v.online && !v.enabled) messages.push('打印工作站已停用，请检查主机和比赛开关。')
+    }
+    if (v.scanError) messages.push('无法读取打印机，请检查系统队列后重新扫描。')
+  }
+  return [...new Set(messages.filter((m): m is string => !!m))].join('\n')
+}
 function PrintStatus(props: { s: Store }) {
   const s = props.s
   const mismatch = () => printPage(s.area()) && !!s.d.owner() && s.view().connected &&
@@ -188,6 +205,15 @@ function PrintTabs(props: { s: Store }) {
 }
 export function Shell(props: { s: Store }) {
   const s = props.s
+  const alerts = computed(() => serviceAlerts(s))
+  // A changed notice or a new dialog invalidates the previous pointer/keyboard action.
+  const alertMode = linkedSignal<'closed' | 'preview' | 'panel'>(() => {
+    alerts()
+    s.modal()
+    s.d.decision()
+    return 'closed'
+  })
+  const closeAlerts = () => alertMode.set('closed')
   function go(next: Area) {
     if (s.modal() || s.d.decision()) return
     if (!s.d.visible(next) && s.d.station()) { s.go('workbench'); return }
@@ -202,6 +228,7 @@ export function Shell(props: { s: Store }) {
   keymap.bind(
     {
       escape: () => {
+        if (alertMode() !== 'closed') { closeAlerts(); return }
         s.d.decision.set(null)
         if (s.modal()) s.open('')
       },
@@ -272,9 +299,27 @@ export function Shell(props: { s: Store }) {
               label={s.d.user() ? '切换比赛' : '连接 Hydro'}
               press={() => s.go(s.d.user() ? 'events' : 'services')}
             />
-            <If when={s.d.visible('devices')}>
+            <If when={s.d.visible('devices') && !alerts()}>
               <PrintStatus s={s} />
+            </If>
+            <If when={s.d.visible('devices')}>
               <Tool id="help" icon={CircleHelp} label="配对帮助" press={() => s.open('guide')} />
+            </If>
+            <If when={alerts()}>
+              <View
+                testID="service-alerts"
+                role="button"
+                accessibilityLabel={'服务提醒，' + alerts()}
+                class={hover}
+                style={{ width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' }}
+                onMouseEnter={() => { if (alertMode() === 'closed') alertMode.set('preview') }}
+                onMouseLeave={() => { if (alertMode() === 'preview') closeAlerts() }}
+                onPress={() => alertMode.set(alertMode() === 'panel' ? 'closed' : 'panel')}
+              >
+                <View style={{ padding: 4, borderRadius: 10, backgroundColor: '#ef444421' }}>
+                  <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#e53935' }} />
+                </View>
+              </View>
             </If>
           </View>
         </View>
@@ -283,23 +328,6 @@ export function Shell(props: { s: Store }) {
         <Rail s={s} />
         <View class="bg-card border border-border" style={{ ...fill, borderRadius: 12, overflow: 'hidden' }}>
           <Tabs s={s} />
-          <If when={s.error() || s.view().notice || s.offline()}>
-            <View
-              class="bg-muted border-b border-border"
-              style={{ ...row, paddingHorizontal: 18, paddingVertical: 10 }}
-            >
-              <Icon icon={CloudOff} class="text-destructive" size={16} />
-              <Text class="text-destructive" style={{ ...fill, fontSize: 13 }}>
-                {s.error() || (s.offline() ? '与本机服务的连接已中断，请检查后台。' : s.view().notice)}
-              </Text>
-              <If when={s.offline()}>
-                <Btn id="restart" label="重新连接" press={() => void s.send('restart')} />
-              </If>
-              <If when={s.error() && !s.offline()}>
-                <Tool label="关闭提示" press={() => s.error.set('')} />
-              </If>
-            </View>
-          </If>
           <If when={!s.ready()}>
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
               <Small>正在连接本机服务…</Small>
@@ -361,6 +389,42 @@ export function Shell(props: { s: Store }) {
           </If>
         </View>
       </View>
+      <If when={alertMode() === 'preview'}>
+        <View
+          testID="alert-preview"
+          class="bg-foreground"
+          style={{ position: 'absolute', top: 46, right: 12, maxWidth: 380, padding: 12, borderRadius: 9, pointerEvents: 'none' }}
+        >
+          <Text class="text-background" style={{ fontSize: 13, lineHeight: 19, numberOfLines: 6, textOverflow: 'ellipsis' }}>{alerts()}</Text>
+        </View>
+      </If>
+      <If when={alertMode() === 'panel'}>
+        <View style={{ position: 'absolute', top: 44, left: 0, right: 0, bottom: 0 }} onPress={closeAlerts} />
+        <View
+          testID="alert-panel"
+          class="bg-card border border-border"
+          style={{ position: 'absolute', top: 46, right: 12, width: 380, padding: 14, borderRadius: 12, gap: 10 }}
+        >
+          <View style={row}>
+            <Text class="text-foreground" style={{ ...fill, fontSize: 14, fontWeight: 600 }}>服务提醒</Text>
+            <Tool id="close-alerts" label="收起提醒" press={closeAlerts} />
+          </View>
+          <Scroll style={{ maxHeight: 182 }}>
+            <Text class="text-secondary-foreground" style={{ fontSize: 13, lineHeight: 20 }}>{alerts()}</Text>
+          </Scroll>
+          <View style={{ ...row, justifyContent: 'flex-end', gap: 8 }}>
+            <If when={s.error() && !s.offline()}>
+              <Btn id="dismiss-error" label="清除错误" press={() => { closeAlerts(); s.error.set('') }} />
+            </If>
+            <If when={s.offline()}>
+              <Btn primary id="restart" label="重新连接" press={() => { closeAlerts(); void s.send('restart') }} />
+            </If>
+            <If when={!s.offline() && s.d.visible('devices')}>
+              <Btn primary id="alert-devices" label="管理打印机" press={() => { closeAlerts(); s.go('devices') }} />
+            </If>
+          </View>
+        </View>
+      </If>
       <Outputs s={s} />
       <If when={!!s.d.decision()}>
         <Confirm s={s} />

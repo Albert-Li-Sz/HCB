@@ -61,7 +61,7 @@ vi.mock('hydrooj', async () => {
             canShowRecord: () => !state.locked, isDone: () => state.ended, isLocked: () => state.locked,
             canShowScoreboard(this: any, tdoc: any, allowPermOverride = true) { return state.started || (allowPermOverride && (this.user.own(tdoc) || this.user.hasPerm(2n))); },
         },
-        RecordModel: { getMulti: vi.fn(() => ({ toArray: async () => state.records })) },
+        RecordModel: { coll: { insertOne: vi.fn() }, getMulti: vi.fn(() => ({ toArray: async () => state.records })) },
         TaskModel: { count: vi.fn(async () => 2) },
         UserModel: { listGroup: async () => [{ name: 'assigned' }], getList: vi.fn(async (_domainId: string, uids: number[]) => Object.fromEntries(uids.filter((uid) => state.users[uid]).map((uid) => [uid, state.users[uid]]))), getById: vi.fn(async () => state.director) },
     };
@@ -1486,14 +1486,14 @@ describe('Hydro Resolver routes', () => {
         // 直播 and 画面采集 appear beside 大屏 for the same managers.
         expect(handler.UiContext).toMatchObject({ xcpcioLiveEnabled: true, xcpcioCaptureEnabled: true });
     });
-    it('inherits selected-board medal defaults for partial API configurations', async () => {
+    it('inherits selected-board tiers and caps awards at the number of eligible solvers', async () => {
         const app = setup(); await app.init(); const settings = app.settings(); settings.user.own = () => true;
         await settings.prepare('system', tid());
-        await settings.post('system', JSON.stringify({ ...defaultSettings, manualBoards: [{ id: 'one', name: '一组', teamIds: ['1'], medals: { gold: 4, silver: 3, bronze: 2 } }] }));
+        await settings.post('system', JSON.stringify({ ...defaultSettings, manualBoards: [{ id: 'one', name: '一组', teamIds: ['1'], medals: { gold: 0, silver: 3, bronze: 2 } }] }));
         const preview = app.resolver('_preview'); preview.user.own = () => true;
         await preview.prepare('system', tid());
         await preview.post('system', JSON.stringify({ boardId: 'manual-one' }));
-        expect(preview.response.body.config).toMatchObject({ goldCount: 4, silverCount: 3, bronzeCount: 2 });
+        expect(preview.response.body.config).toMatchObject({ goldCount: 0, silverCount: 1, bronzeCount: 0 });
     });
     it('shares independently saved board rules with preview and new sessions while preserving snapshots', async () => {
         const app = setup(); await app.init();

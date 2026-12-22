@@ -1,8 +1,8 @@
 {
   "name": "HCB CC",
   "id": "org.hcb.contest-center",
-  "version": "0.8.0-rc.1",
-  "build": 11,
+  "version": "0.8.0-rc.2",
+  "build": 12,
   "rust": ".",
   "singleInstance": true,
   "capabilities": {
@@ -22,5 +22,5 @@
     "minSize": { "width": 840, "height": 590 },
     "restoreBounds": true
   },
-  "dependencies": { "nsh-icon": "0.2.4", "nsh-icon-lucide": "0.2.4" }
+  "dependencies": { "nsh-icon": "0.2.5", "nsh-icon-lucide": "0.2.5" }
 }

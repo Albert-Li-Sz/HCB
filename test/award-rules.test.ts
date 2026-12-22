@@ -6,7 +6,7 @@ import { honorsResults, specialAwardResults } from '../lib/special-awards';
 import { defaultResolverConfig, prepareResolver, resolverBoards } from '../lib/resolver-data';
 import { buildContestInfo, buildRuns, type LiveSource } from '../lib/live/model';
 import { computeScoreboard, runsByTeam } from '../lib/live/scoreboard';
-import { controlMedalCounts, patchBoard } from '../lib/control';
+import { applyPreset, controlMedalCounts, patchBoard } from '../lib/control';
 import { honorsPlaces, honorsWinners } from '../resolver/public/js/honors.js';
 
 const minute = 60_000;
@@ -118,6 +118,20 @@ describe('奖牌名额 v2', () => {
         expect(() => normalizeSettings({ ...defaultSettings, medalBasis: 'multiple', medals: { gold: 10, silver: 30, bronze: 3 } })).toThrow('倍');
         expect(() => normalizeSettings({ ...defaultSettings, medalBase: 'all' })).toThrow('分母');
         expect(() => normalizeSettings({ ...defaultSettings, honors: { enabled: true, highest: 50, high: 25, standard: 100 } })).toThrow('Honors');
+    });
+
+    it('applies the CCPC formula to defaults and the main override only on explicit confirmation', () => {
+        const custom = { medalBasis: 'ratio', medals: { gold: 2, silver: 3, bronze: 5 }, medalFixed: { gold: true } };
+        const prior = normalizeSettings({ ...defaultSettings, boardAwards: { all: custom, official: custom } });
+        expect(patchBoard(prior, { tieBreak: 'ccpc' }).boardAwards.all.medals.gold).toBe(2);
+        const settings = applyPreset(prior, 'ccpc');
+        const data = field({ solved: 230, failed: 11, absent: 9, unofficial: 4 });
+        const expected = { gold: 25, silver: 48, bronze: 72 };
+        expect(controlMedalCounts(settings, data)).toEqual(expected);
+        expect(resolverBoards(data, settings, true)[0].medalCounts).toEqual(expected);
+        expect(buildContestInfo(liveSource(data, settings)).awardsSettings[0].awards.map(a => a.chainLimit)).toEqual([25, 73, 145]);
+        expect(settings.boardAwards.official).toEqual(prior.boardAwards.official);
+        expect(settings.boardAwards.all.medalFixed.gold).toBe(false);
     });
 
     it('shows the same counts in the resolver and on Live', () => {

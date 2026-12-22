@@ -128,7 +128,7 @@ function info() {
   )
   $('needHelp').hidden =
     !e.helpEnabled || !['waiting', 'running'].includes(status()) || s.revoked() || s.page() === 'exit'
-  textIfChanged($('scope'), e.title || 'Contest Center')
+  textIfChanged($('scope'), e.title || (status() === 'home' ? '' : 'Contest Center'))
   const ending = running() && /^00:00:/.test(s.left()) && !s.revoked()
   $('save').classList.toggle('final-minute', ending)
   if (ending)
@@ -168,29 +168,23 @@ const updater = updateDialog(s, { x, button, line })
 const plainHttp = (address) => /^http:\/\//i.test(address.trim())
 function updateAddress(address) {
   s.address.set(address)
+  if ($('clear-address')) $('clear-address').hidden = !address
   if ($('http-warning')) $('http-warning').hidden = !plainHttp(address)
 }
 function welcome(e) {
   if (status() === 'home')
     return center(
-      '<div class="kicker">CONTEST CENTER</div><h1>连接比赛</h1>' +
-        para('粘贴本场 Hydro 比赛链接。已分配机位的选手可直接核对参赛信息。') +
-        '<small>构建 ' +
-        x(window.__ccBuild) +
-        '</small> · <small id="version-status" role="status">' +
-        x(updater.status()) +
-        '</small>' +
-        '<label for="address">比赛链接</label><input id="address" aria-describedby="http-warning" autocomplete="off" spellcheck="false" placeholder="https://oj.example.com/d/main/contest/…" value="' +
+      '<div class="cc-connect"><h1>连接比赛</h1>' +
+        para('粘贴 Hydro 比赛链接，核对队伍和机位。') +
+        '<label for="address">比赛链接</label><div class="address-field">' +
+        '<input id="address" aria-describedby="http-warning" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://oj.example.com/contest/…" value="' +
         x(s.address()) +
-        '">' +
+        '"><button type="button" id="clear-address" data-do="clear-address" aria-label="清空链接"' +
+        (s.address() ? '' : ' hidden') + '>×</button></div>' +
         '<div class="http-warning" id="http-warning" role="status"' + (plainHttp(s.address()) ? '' : ' hidden') +
         '>HTTP 明文连接，登录信息和代码可能被读取或篡改。仅在可信内网使用，监考采集请使用 HTTPS。</div>' +
-        actions(
-          primary('connect', '连接比赛'),
-          button('manual', '使用账号授权'),
-          button('practice', '赛前自测', '', 'push'),
-          button('update', '版本与更新'),
-        ),
+        actions(primary('connect', '连接比赛'), button('manual', '使用账号授权')) +
+        '<div class="connect-tools">' + button('practice', '赛前自测') + button('update', '版本与更新') + '</div></div>',
     )
   if (status() === 'pending')
     return center(
@@ -333,10 +327,10 @@ function messages() {
       .map((m) =>
         item(
           line(
-            '<b>' + x(m.announcement ? '公告' : m.topic || '答疑') + '</b>',
+            '<b>' + x(m.corrected ? '公告更正' : m.important ? '重要公告' : m.announcement ? '公告' : m.topic || '答疑') + '</b>',
             time(m.time),
             m.claimed ? '已受理' : '',
-            m.unread ? button('read', '标记已读', m.id) : '',
+            m.unread ? button('read', m.important ? '代表本队确认' : '标记已读', m.id) : '',
           ) +
             markup(m.text) +
             m.replies.map((r) => '<blockquote>' + markup(r) + '</blockquote>').join(''),
@@ -932,6 +926,12 @@ async function go(a, b = '') {
       s.notice.set('')
       s.error.set('')
       info()
+      return
+    }
+    if (a === 'clear-address' && $('address')) {
+      $('address').value = ''
+      updateAddress('')
+      $('address').focus()
       return
     }
     if (a === 'update' && status() === 'home') return updater.open()

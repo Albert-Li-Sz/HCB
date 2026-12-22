@@ -29,7 +29,7 @@ copyrights, trademarks, and personal rights:
 Detailed Third-Party Component Inventory
 ========================================
 
-The bundled leaderboard application is XCPCIO 0.98.0, MIT License.
+The bundled leaderboard application is XCPCIO 0.107.1, MIT License.
 https://github.com/xcpcio/xcpcio
 Copyright (c) 2020-PRESENT XCPCIO.
 Its upstream license is distributed with the generated public assets.
@@ -114,7 +114,7 @@ no CCPCOJ source code, images or other assets are included.
 
 HCB Contest Center (cc/)
 The online programming pane uses the Hydro Scratchpad editor and toolbar from
-@hydrooj/ui-default 4.58.5 (https://github.com/hydro-dev/Hydro), distributed
+@hydrooj/ui-default 4.59.2 (https://github.com/hydro-dev/Hydro), distributed
 under AGPL-3.0. See licenses/Hydro-AGPL-3.0.txt. The CC integration supplies
 a session-only store and scoped contest operations in cc/web/scratchpad*.js.
 The client packages include CC-Web-Licenses.txt with licenses for the bundled

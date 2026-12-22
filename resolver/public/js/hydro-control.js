@@ -320,7 +320,7 @@ function presetBar() {
             text: preset.name, onclick: () => {
                 if (data.preset === preset.id) return;
                 openDialog({ title: `改用 ${preset.name} 赛制`, confirm: '改用',
-                    body: [el('p', { text: '确认后同时更新榜单与气球设置。奖牌名额、分榜和公开设置保持不变。' }),
+                    body: [el('p', { text: preset.id === 'ccpc' ? '将按有提交的正式队数累计向上取整，封榜时停止派送全部气球。保留分榜独立奖项。' : '确认后同时更新榜单与气球设置。奖牌名额、分榜和公开设置保持不变。' }),
                         listTable(['设置', '当前', '改用后'], preset.changes.map(({ label, before, after }) => [label, before, after]), '设置相同')],
                     submit: () => save('preset', { id: preset.id }, '已改用 ' + preset.name + ' 赛制') });
             },
@@ -441,7 +441,7 @@ function venue({ balloons, contest, links }) {
                 check('每队各自配色', balloons.teamColors, (teamColors) => save('balloons', { teamColors }), { disabled: !balloons.enabled })),
             row(choose('一血气球', balloons.first.style, [['problem', '题目颜色，标记一血'], ['uniform', '统一的一血气球'], ['sequence', '统一，按全场顺序编号']],
                 (style) => save('balloons', { first: { style } }), { disabled: !balloons.enabled }),
-                choose('封榜后的气球', balloons.afterFreeze, [['hold', '解除封榜后发放'], ['continue', '继续发放'], ['encourage', '只给气球较少的队伍']], (afterFreeze) => save('balloons', { afterFreeze })),
+                choose('封榜后的气球', balloons.afterFreeze, [['stop', '封榜即停发（含积压）'], ['hold', '仅暂缓封榜后通过的气球'], ['continue', '继续发放'], ['encourage', '只给气球较少的队伍']], (afterFreeze) => save('balloons', { afterFreeze })),
                 balloons.afterFreeze === 'encourage' ? number('不足几个时继续发', balloons.encourageCount ?? 3, (encourageCount) => save('balloons', { encourageCount }), { min: 1, max: 20 }) : null),
             related(link('气球颜色与小票分单', links.balloons && links.balloons + '#settings'))),
         data.services.current.features.print && group('选手打印', row(check('允许选手打印', contest.allowPrint, (allowPrint) => save('print', { allowPrint }))), related(link('打印设备与队列', links.printers))),

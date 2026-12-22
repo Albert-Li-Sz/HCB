@@ -9,6 +9,8 @@ type Message = {
   text: string
   replies: string[]
   announcement: boolean
+  important?: boolean
+  corrected?: boolean
   topic: string
   claimed: boolean
   unread: boolean

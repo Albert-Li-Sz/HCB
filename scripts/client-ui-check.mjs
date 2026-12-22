@@ -44,10 +44,10 @@ export async function checkBoardDialogs(browser, base) {
                 const style = getComputedStyle(el);
                 return [style.fontSize, style.fontWeight, style.borderLeft, style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius];
             });
-            assert.deepEqual(metrics.slice(0, 2), [width === 390 ? '12px' : '14px', '500']);
+            assert.deepEqual(metrics.slice(0, 2), ['14px', '500']);
             assert.match(metrics[2], /^1px solid /);
-            assert.deepEqual(metrics.slice(3), ['8px', '0px', '8px'],
-                `XCPCIO 0.98.0 tab size mismatch at ${width} ${theme}`);
+            assert.deepEqual(metrics.slice(3), width < 640 ? ['8px', '8px', '0px'] : ['8px', '0px', '8px'],
+                `XCPCIO 0.107.1 tab size mismatch at ${width} ${theme}`);
             await button(tabs, '提交').click();
             await team.getByRole('columnheader', { name: 'Status', exact: true }).waitFor();
             assert.equal(await team.locator(hostControls + ', .xp-data-table, .xp-table-scroll').count(), 0,

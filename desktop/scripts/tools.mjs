@@ -24,14 +24,14 @@ export const win = platform === 'windows'
 export const exe = win ? '.exe' : ''
 export const worker = 'hcb-worker' + exe
 export const dist = path.resolve(process.env.HCB_DESKTOP_OUTPUT || path.join(root, 'dist', 'desktop', config.version))
-export const nsVersion = '0.8.1'
+export const nsVersion = '0.10.1'
 const hashes = {
-  'linux-arm64': 'abce29ca4316c14785978327860d378a9e44701bb3c91d1468073841166ba63e',
-  'linux-x86_64': '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076',
-  'macos-arm64': '9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55',
-  'macos-x86_64': 'a33ea6be3e9bfbdc15506d17cd7502d9b95a8c6df77be1808e84311c09f59b6d',
-  'windows-arm64': '0ba46ef7462fd21d5492fd21f31f64c37d0a15e9b0cb5eeab748feac981f36ea',
-  'windows-x86_64': '8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274',
+  'linux-arm64': '5930aa77a4ad1d809f06dabf4dafd65f474e6ac0e751d51923c14e68a4e3acbf',
+  'linux-x86_64': '2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6',
+  'macos-arm64': 'cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678',
+  'macos-x86_64': 'c30785be36c32b79ab788fd0aa60a2b316a4bb188a43daf3311490b36f7835e3',
+  'windows-arm64': '925eee18999207fdc5fec95db7b54af9003e67ba26c4bd89baf33cb0905fac76',
+  'windows-x86_64': '85f8fd4be215834b92863a0fe882bab6fd4a35873017730331e6d3f253d0b896',
 }
 export const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
 export function run(bin, args, cwd = desktop, opts = {}) {
@@ -86,11 +86,25 @@ let cli
 export function nsh(...args) {
   invokeNsh(args)
 }
+
+// A native target alone still shows its windows. Keep both scripted tests and
+// screenshot runs on the platform renderer, off the operator's desktop.
+export function nativeTest(entry, { cwd = ui, input } = {}) {
+  invokeNsh(['test', '--target', platform, '--headless', entry], {
+    cwd,
+    ...(input === undefined ? {} : { input, stdio: ['pipe', 'inherit', 'inherit'] }),
+  })
+}
+
 export function invokeNsh(args, opts) {
   cli ??= setup()
   const project = opts?.cwd || ui
   const rust = dirs(path.join(project, '.nsh', 'rust'))
-  if (!existsSync(path.join(rust, 'Cargo.lock')))
+  // Icon modules accept several NSH generations. Seed from the app lock again on a CLI
+  // upgrade so the generated host cannot build a second, ABI-incompatible Registry.
+  const lock = path.join(rust, 'Cargo.lock')
+  if (!existsSync(lock) || !readFileSync(lock, 'utf8').includes(`name = "nsh-core"\nversion = "${nsVersion}"`)
+      || readFileSync(lock, 'utf8').split('name = "nsh-core"').length !== 2)
     copyFileSync(path.join(project, 'Cargo.lock'), path.join(rust, 'Cargo.lock'))
   process.env.CARGO_BUILD_JOBS ??= '4'
   process.env.CARGO_PROFILE_DEV_DEBUG ??= '0'

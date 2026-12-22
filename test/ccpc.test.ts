@@ -257,7 +257,7 @@ describe('赛事中控', () => {
         const balloons = normalizeBalloonSettings({ afterFreeze: 'continue' }, []);
         const changes = presetChanges('ccpc', board, balloons);
         expect(changes).toContainEqual({ label: '奖杯数量', before: '2', after: '2、1、1' });
-        expect(changes).toContainEqual({ label: '封榜后的气球', before: '继续发放', after: '解封后发放' });
+        expect(changes).toContainEqual({ label: '封榜后的气球', before: '继续发放', after: '封榜即停发（含积压）' });
         expect(changes).toContainEqual({ label: '冠亚季军奖杯', before: '关闭', after: '开启' });
         expect(presetChanges('hydro', board, balloons)).toEqual([]);
         expect(board.podiumNames).toEqual(['金杯']);
@@ -265,7 +265,7 @@ describe('赛事中控', () => {
 
     it('applies a 赛制 and recognises it again', () => {
         const ccpc = patchBoard(normalizeSettings({ ...defaultSettings, medals: { gold: 4, silver: 6, bronze: 9 } }), presets.ccpc.board as Record<string, unknown>);
-        expect(ccpc).toMatchObject({ tieBreak: 'ccpc', ignoreAfterAccept: true, podiumBasis: 'school', medals: { gold: 4, silver: 6, bronze: 9 } });
+        expect(ccpc).toMatchObject({ tieBreak: 'ccpc', ignoreAfterAccept: true, podiumBasis: 'school', medalBase: 'submitted', medalRounding: 'cumulative', medals: { gold: 10, silver: 20, bronze: 30 } });
         expect(ccpc.ccpcBoard).toEqual({ enabled: true, revealBasis: 'count', reveal: 50, revealPercent: 20 });
         const balloons = normalizeBalloonSettings({ enabled: true, ...presets.ccpc.balloons }, []);
         expect(presetOf(ccpc, balloons)).toBe('ccpc');

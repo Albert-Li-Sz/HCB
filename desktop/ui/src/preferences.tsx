@@ -138,7 +138,7 @@ function Updates(props: { s: Store }) {
       <If when={s.update()?.notes && stage() !== 'failed'}>
         <Scroll style={{ maxHeight: 138 }} contentStyle={{ paddingHorizontal: 18, paddingBottom: 14 }}>
           <Text class="text-secondary-foreground" style={{ fontSize: 13, lineHeight: 20 }}>
-            {s.update()?.notes || ''}
+            {(s.update()?.notes || '').replace(/^#{1,6} +/gm, '').replace(/^[-*] +/gm, '• ')}
           </Text>
         </Scroll>
       </If>

@@ -1072,7 +1072,13 @@ async function interactions(browser, base) {
         await announcementText.fill('现场通知：请保持安静。');
         await deskPage.locator('#desk-announcement-form').getByLabel('同时推送至直播滚动条（5 分钟）').check();
         await deskPage.getByRole('button', { name: '向全体发布' }).click();
-        await deskPage.locator('#desk-announcement-history').getByText('现场通知：请保持安静。', { exact: true }).waitFor();
+        const history = deskPage.locator('#desk-announcement-history');
+        await history.getByText('现场通知：请保持安静。', { exact: true }).waitFor();
+        const notice = history.locator('tr').filter({ hasText: '现场通知：请保持安静。' });
+        await notice.getByText('已确认 0 / 3 队 · 待确认 3 队').click();
+        await notice.getByText(/A-01 林澈/).waitFor();
+        await notice.getByRole('button', { name: '提醒未确认队伍' }).click();
+        await deskPage.getByText('预览模式，已模拟提醒未确认队伍。', { exact: true }).waitFor();
         check(where, !await deskPage.locator('#desk-announcement-preview').isVisible(), 'published draft still visible');
         const tickerData = await context.request.get(`${base}${contest}/live/api/admin/tickerMessage`).then((response) => response.json());
         check(where, tickerData.some((row) => row.settings?.text === '现场通知：请保持安静。'), 'announcement was not sent to the ticker');

@@ -4,7 +4,7 @@
 
 工作人员可以在一个原生窗口完成赛前检查、现场调度和赛后颁奖。可以只管比赛、只接打印任务，也能在同一台电脑上分别授权两项服务。选手继续使用 Hydro，比赛数据和权限仍由 Hydro 插件管理。
 
-**正在使用预览源码？** [V0.8.0-rc.1 办赛工作台](../docs/operations.md)需要配套 HCB Plugin 2.7.0-rc.1。按岗位筛选入口、编辑机房图、复制比赛、设置主备中转、检查准备情况和打包成绩的操作都收在这份指南里。
+**正在使用预览源码？** [V0.8.0-rc.2 办赛工作台](../docs/operations.md)需要配套 HCB Plugin 2.7.0-rc.2。按岗位筛选入口、编辑机房图、复制比赛、设置主备中转、检查准备情况和打包成绩的操作都收在这份指南里。
 
 ## 第一次连接比赛
 
@@ -67,7 +67,7 @@
 
 ### 导出空间
 
-从 V0.7.0-rc.2 起，Desktop 每次只保存一份导出。成绩与获奖名单的 CSV 每份最多 32 MiB，CDP 最多 512 MiB，代码归档最多 2 GiB。V0.8.0-rc.1 的一键归档同样限制为 2 GiB，Desktop 核对每项校验值后才保存文件。当前系统用户的 `Downloads/HCB` 目录中已有文件与本次下载合计最多 4 GiB。开始下载时还会为系统预留 256 MiB。空间不足时请先移走已保存的文件，程序不会替你删除历史导出。
+从 V0.7.0-rc.2 起，Desktop 每次只保存一份导出。成绩与获奖名单的 CSV 每份最多 32 MiB，CDP 最多 512 MiB，代码归档最多 2 GiB。V0.8.0-rc.2 的一键归档同样限制为 2 GiB，Desktop 核对每项校验值后才保存文件。当前系统用户的 `Downloads/HCB` 目录中已有文件与本次下载合计最多 4 GiB。开始下载时还会为系统预留 256 MiB。空间不足时请先移走已保存的文件，程序不会替你删除历史导出。
 
 ### Linux 图形版开发测试
 
@@ -127,6 +127,8 @@ tar -xzf HCB-Desktop-*-linux-"$(uname -m)".tar.gz
 
 ## 日常操作与更新
 
+打印授权失效、服务中断等提醒集中在右上角的红点。悬停查看详情，点击展开后可重新连接或进入打印机管理。按 Esc 收起。正常暂停时可直接点击状态恢复接单。
+
 - **⌘K**（Windows 为 **Ctrl+K**）搜索页面和操作，方向键选择、回车执行、Esc 关闭。用 **⌘1–4** 默认依次打开首页、打印机管理、全部打印任务和设置，**⌘⇧R** 刷新设备。Windows 使用 Ctrl 组合键。
 - **设置 → 快捷键** 可更换数字键对应的页面。选择已分配的页面会交换两个快捷键。**⌘R** 刷新当前页面。
 - 打印工作台展示设备、文档、小票与待处理数。点击数字查看明细。打印动态按 5 分钟分组，取当前和前 11 个时间段，最多统计本机展示的 100 条记录。点击任务可查看时间、设备和回报详情。
@@ -156,7 +158,7 @@ tar -xzf HCB-Desktop-*-linux-"$(uname -m)".tar.gz
 ## 答疑与现场画面
 
 - 在 **裁判工作台 → 答疑与公告** 输入多行 Markdown，预览随输入更新，发送前再核对可见范围。每道提问和全场公告各有一份草稿，切换比赛或退出账号会清空本机草稿。为避免自动加载选手提供的外部资源，Desktop 预览禁用 HTML 和图片。
-- 在 **公告** 中选择 **更正** 或 **撤下**，只会更新比赛页。选手已收到的私信和直播字幕保留原文，系统不会再次通知选手。
+- 在 **公告** 中展开待确认队伍，按机位补告或点击 **提醒未确认队伍**。**更正** 和 **撤下** 会通知全部参赛队，原公告通过此功能推送过直播时会同步追加字幕。更正后的版本需要重新确认。
 - 在 **直播导播 → 导播工作台** 选择 **编排队伍**，核对每个位置后按编排上屏。调整滚动字幕时可选择左侧短栏或右侧长栏。[查看分屏与字幕操作](../docs/workstations.md#视频和导播)。
 - 在 **大屏控制 → 远程画面切换** 找到目标设备，点 **切换画面**。可以单独更改这块屏的画面或分榜，也可以修改设备设置。删除设备后原启动链接失效，再次使用需要重新配对。
 - 在 **榜单与颁奖 → 滚榜控制** 可重命名会话，也可从列表或当前会话删除彩排和正式滚榜。删除后会清空该会话的播放进度，解除关联的观众屏，保留比赛成绩和独立的成绩快照。如果其他电脑已推进滚榜或改了大屏画面，请刷新后重新确认。
@@ -206,7 +208,7 @@ tar -xzf HCB-Desktop-*-linux-"$(uname -m)".tar.gz
 
 授权客户端调用本场 `/station` 接入及管理工作站，按岗位调用 `/balloons/dispatch` 配置小票分单。提交分单时需附带读取到的版本，遇到冲突时先核对最新内容。
 
-[NSH 0.8.1](https://github.com/longbridge/nsh/releases/tag/v0.8.1) 负责窗口、原生控件、托盘、快捷键和更新。工作台布局参考 [XCPC Workstation 0.12.0](https://github.com/lihaoze123/xcpc-workstation/tree/v0.12.0/apps/desktop)。Rust 通过标准输入输出调用随应用附带的 Go 程序，配对码不进命令行。后台只监听本机回环地址的随机端口，拒绝浏览器来源，并验证当前用户目录内的临时令牌。该目录位于系统配置目录下的 `HCB Desktop`，macOS 默认路径为 `~/Library/Application Support/HCB Desktop`。
+[NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) 负责窗口、原生控件、托盘、快捷键和更新。工作台布局参考 [XCPC Workstation 0.12.2](https://github.com/lihaoze123/xcpc-workstation/tree/v0.12.2/apps/desktop)。Rust 通过标准输入输出调用随应用附带的 Go 程序，配对码不进命令行。后台只监听本机回环地址的随机端口，拒绝浏览器来源，并验证当前用户目录内的临时令牌。该目录位于系统配置目录下的 `HCB Desktop`，macOS 默认路径为 `~/Library/Application Support/HCB Desktop`。
 
 - 长期打印凭据由操作系统凭据库保存。接入失败时先检查登录会话和凭据库，再在 Desktop 中重新接入。
 - `station.db` 用 SQLite 保存站点、领取编号、标题、设备、时间、状态和简短说明。标题可能包含队名和座位。数据库不保存代码正文或令牌。打印时操作系统可能使用临时文件或保留队列记录。
@@ -214,14 +216,14 @@ tar -xzf HCB-Desktop-*-linux-"$(uname -m)".tar.gz
 
 ## 本地构建和检查
 
-开发机需要 Node.js 24、仓库指定的 pnpm、Go 1.26 以上、Rust stable、Chrome 和平台编译工具。macOS 需要 Command Line Tools，Windows 需要 MSVC、Windows SDK 和 Inno Setup 6。首次构建需要联网下载依赖。脚本优先使用已有的 NSH 0.8.1，也可以用 `HCB_NSH` 指定路径。缺少时会从官方发布下载对应平台的 CLI，核对 SHA-256 后放在 `desktop/.tooling`。
+开发机需要 Node.js 24、仓库指定的 pnpm、Go 1.26 以上、Rust stable、Chrome 和平台编译工具。macOS 需要 Command Line Tools，Windows 需要 MSVC、Windows SDK 和 Inno Setup 6。首次构建需要联网下载依赖。脚本优先使用已有的 NSH 0.10.1，也可以用 `HCB_NSH` 指定路径。缺少时会从官方发布下载对应平台的 CLI，核对 SHA-256 后放在 `desktop/.tooling`。
 
 Linux 打包依赖见 [CI 的 Ubuntu 构建步骤](../.github/workflows/ci.yml)。构建机需要 GTK 4、WebKitGTK 6、D-Bus 开发库和 `desktop-file-utils`，还需要 `curl rpm rpm2cpio cpio squashfs-tools`。脚本按目标 CPU 下载[固定版本的 AppImage Type 2 运行时](https://github.com/AppImage/type2-runtime/releases/tag/20251108)，也可用 `HCB_APPIMAGE_RUNTIME` 指定本地文件，两种方式都检查 SHA-256。使用 Ubuntu 自带 Python 3.12 打包时还需安装 `libpython3.12t64`。先用普通用户验证便携版，再分别用 APT 和 DNF 验证系统安装。
 
 - `bash desktop/scripts/linux-portable-smoke.sh /absolute/path/HCB-Desktop-版本-linux-架构` 的参数不带扩展名。在未安装 HCB 的隔离桌面中，脚本检验带空格的目录、归档启动入口、AppImage 自解压、X11 窗口唤回、打印后台和解压后的虚拟 Wayland 多屏。
 
 - `bash desktop/scripts/linux-smoke.sh` 在独立的 Xvfb、Openbox、xdotool 和 D-Bus 会话中检查启动器、单实例、隐藏与唤回和后台通信。设置 `HCB_LINUX_TEST_APP=/usr/bin/hcb-desktop` 后运行 `pnpm test:desktop:native`，会依次测试原生组件、应用入口和安装后的完整应用。
-- Linux 原生测试和开发模式会在 `desktop/.tooling` 中准备校验过的 NSH 0.8.1 开发依赖，让被系统信号中断的连接读取自动重试。优先使用本地 Cargo 缓存，缺少时下载并校验 SHA-256。补丁只用于开发进程，打包时使用原版依赖。
+- Linux 原生测试和开发模式会在 `desktop/.tooling` 中准备校验过的 NSH 0.10.1 开发依赖，让被系统信号中断的连接读取自动重试。优先使用本地 Cargo 缓存，缺少时下载并校验 SHA-256。补丁只用于开发进程，打包时使用原版依赖。
 - `bash desktop/scripts/linux-wayland-smoke.sh` 使用 Sway、grim、jq、Python 3 和 D-Bus 检查原生 Wayland 窗口。脚本把窗口移到不同缩放的副屏，移除该虚拟输出，再创建新输出并移回窗口。每一步都检查实际帧、分辨率和后台响应，最后通过界面停止并退出。可将 `HCB_WAYLAND_EVIDENCE` 设为已有目录的绝对路径来保存截图。
 - 有独立签署的预览版时，将 `latest.json`、`latest.json.sig` 和对应架构的 DEB 放在同一个目录。运行 `HCB_TEST_SIGNED_PREVIEW=/absolute/path go test -C desktop -count=1 -v -run '^TestLinuxSignedUpgrade$' .`。测试通过本机 HTTPS 下载，验证内置公钥、架构选择、损坏拒绝、重试和受保护的安装交接。脚本不需要私钥，不会自行安装。要在隔离机上接着验证 APT 升级，可把 `HCB_TEST_DEB_OUTPUT` 设为尚不存在的绝对文件路径，扩展名用 `.deb`。
 
@@ -236,7 +238,7 @@ pnpm desktop:dev
 | 命令 | 检查内容 |
 | --- | --- |
 | `pnpm test:desktop` | Go 依赖、静态检查、NSH 类型和组件测试。启动本地 Hydro 预览，先检查网页管理只读，再经桌面通信管道、SQLite 和内存打印机验证 A4 和 ESC/POS。 |
-| `pnpm test:desktop:native` | 需要可用的桌面会话。测试平台原生窗口、正式入口、Rust 通信管道和使用临时目录的隔离服务。测试不会写入真实配对凭据或向真实打印机出纸。 |
+| `pnpm test:desktop:native` | 需要可用的桌面会话。原生测试和 `desktop/scripts/check-screens.mjs` 截图均使用 `--headless` 离屏运行。测试覆盖正式入口、Rust 通信管道和隔离服务，不写入真实配对凭据，也不向真实打印机出纸。 |
 | `pnpm package:desktop` | 先用打包后的渲染器领取任务、合成双路视频、回传成片并正常退出。再编译 Go 与 NSH，检查版本，生成安装包、完整应用更新包和校验文件。macOS 会只读挂载 DMG，验证拖放入口、应用签名和打印服务文件。 |
 
 产物保存在 `dist/desktop/<版本>/`。Windows 界面需要 Windows x64 构建机。macOS 根据构建机架构生成对应版本。诊断时使用随包的 `hcb-worker`（Windows 为 `hcb-worker.exe`），可传 `--version`、`--status` 或 `--stop-service`。状态输出含任务标题，请避免公开。

@@ -18,7 +18,7 @@ import {
 } from 'hydrooj';
 import type { BoardData } from './board';
 import { type BalloonSettings } from './balloons';
-import { contestPhase, controlMedalCounts, patchBoard, presetChanges, presetIds, presetOf, presets, type PresetId } from './control';
+import { applyPreset, contestPhase, controlMedalCounts, patchBoard, presetChanges, presetIds, presetOf, presets, type PresetId } from './control';
 import { applyAutoUnfreeze } from './auto-unfreeze';
 import type { CaptureSettings } from './live/capture';
 import { resolverCodeBase } from './resolver-data';
@@ -296,7 +296,7 @@ export function applyControl(ctx: Context, dependencies: {
             const [previous, balloons] = await Promise.all([dependencies.loadSettings(tdoc), dependencies.balloons.get(tdoc)]);
             checkRevision(previous, versions.board);
             checkRevision(balloons, versions.balloons);
-            const saved = await dependencies.updateSettings(tdoc, current => patchBoard(current, preset.board as Record<string, unknown>),
+            const saved = await dependencies.updateSettings(tdoc, current => applyPreset(current, id),
                 uid, dependencies.version(previous), note);
             try {
                 await dependencies.balloons.save(tdoc, preset.balloons, uid, revisions(balloons), note);

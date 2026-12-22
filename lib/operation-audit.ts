@@ -93,6 +93,7 @@ const actions: Record<string, string> = {
     announce: '公告',
     'announcement-edit': '编辑公告',
     'announcement-remove': '删除公告',
+    'announcement-remind': '提醒未确认队伍',
     cdp: '导出 CDP',
     awardsFile: '导出获奖名单',
     codeFile: '归档代码',

@@ -1,5 +1,5 @@
 import { mountBoardFilter } from './board-filter.mjs';
-// Accessibility and layout adapter for the pinned XCPCIO 0.98.0 components (desktop layout at every width).
+// Accessibility and layout adapter for the pinned XCPCIO 0.107.1 components (desktop layout at every width).
 // Ranking and submissions remain owned by the upstream Vue application.
 const app = document.getElementById('app');
 if (app) {
@@ -345,17 +345,17 @@ if (app) {
                         rank.setAttribute('aria-label', citation ? `${citation}，${place}` : place);
                         rank.title = citation || '';
                         const team = cells[names.indexOf('team')];
-                        const schoolAction = hasSchool ? cells[1]?.querySelector('[cursor-pointer]') : null;
+                        const schoolAction = hasSchool ? cells[1]?.querySelector('.cursor-pointer, [cursor-pointer]') : null;
                         const schoolName = schoolAction?.textContent.trim() || '';
                         const teamName = team?.querySelector('[line-clamp-2]')?.textContent.trim() || '';
                         const members = teamMembers?.get(teamName);
-                        team?.querySelector('[cursor-pointer]')?.setAttribute('title', members ? `${teamName}\n队员：${members.join('、')}` : teamName);
+                        team?.querySelector('.cursor-pointer, [cursor-pointer]')?.setAttribute('title', members ? `${teamName}\n队员：${members.join('、')}` : teamName);
                         const star = team?.querySelector('[class~="i-line-md:star-alt-filled"]');
                         if (star) { star.title = '打星选手'; star.setAttribute('aria-label', '打星选手'); }
                         let school = team?.querySelector('.xp-mobile-school');
                         if (hasSchool && team && !school) {
                             school = document.createElement('button'); school.type = 'button'; school.className = 'xp-mobile-school';
-                            school.addEventListener('click', () => row.cells[1]?.querySelector('[cursor-pointer]')?.click()); team.append(school);
+                            school.addEventListener('click', () => row.cells[1]?.querySelector('.cursor-pointer, [cursor-pointer]')?.click()); team.append(school);
                         }
                         // Name on the first line, school on the second; unofficial (打星) participants get
                         // a star after the school instead of after the name.

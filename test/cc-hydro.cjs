@@ -11,6 +11,9 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         const ui = require('node:path').dirname(require.resolve('@hydrooj/ui-default/package.json'));
         global.addons['@hydrooj/ui-default'] = ui;
         await require('hydrooj/src/entry/common').locale({ '@hydrooj/ui-default': ui }, []);
+        // ui-default 4.59 registers the statement formats in its entry point.
+        const { presetRenderers } = require('@hydrooj/ui-default/backendlib/contentRenderer');
+        for (const [ext, renderer] of Object.entries(presetRenderers)) ctx.provideModule('contentRenderer', ext, renderer);
         const { TemplateService } = require('@hydrooj/ui-default/backendlib/template');
         const service = new TemplateService(ctx);
         await service[require('hydrooj').Service.init]();
@@ -180,6 +183,17 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal(notice.unread, 1);
     await action('read', { id: notice.items[0].id });
     assert.equal((await action('status', {})).unread, 0);
+    const revised = await ctx.db.collection('document').updateOne(
+        { domainId: domain, parentId: contestId, owner: 0, content: '请确认更正' },
+        { $set: { hcbRevision: 'amended' } },
+    );
+    assert.equal(revised.matchedCount, 1);
+    await action('read', { id: notice.items[0].id }, 409);
+    const correction = await action('messages', {});
+    assert.equal(correction.unread, 1);
+    assert.equal(correction.items[0].important, true);
+    await action('read', { id: correction.items[0].id });
+    assert.equal((await action('status', {})).unread, 0);
     await action('print', { code: '  test print\n', filename: 'A.cpp' });
     assert.equal((await action('printStatus', {})).tasks[0].status, 'pending');
     assert.equal((await ContestModel.getMultiPrintTask(domain, contestId, { owner: 801 }).next()).content, '  test print\n');
@@ -227,7 +241,35 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await action('submit', { ...code, lang: 'java' }, 403);
     await action('page', { view: 'records', number: 0 }, 400);
     await action('page', { view: 'record', rid: 'invalid' }, 400);
-    const { rid } = await action('submit', code);
+    // Record insertion succeeds while the receipt store cannot persist the final state.
+    const receipts = ctx.db.collection('hcb.cc.receipts');
+    const proto = Object.getPrototypeOf(receipts);
+    const update = proto.updateOne;
+    let lost = 0, rid;
+    proto.updateOne = function(filter, change, ...options) {
+        if (this.collectionName === 'hcb.cc.receipts' && change?.$set?.state === 'received') {
+            lost++;
+            throw Error('simulated receipt outage');
+        }
+        return update.call(this, filter, change, ...options);
+    };
+    try {
+        ({ rid } = await action('submit', code));
+        assert.equal((await action('receipt', { nonce: code.nonce })).rid, rid);
+        assert.equal((await action('submit', code)).rid, rid);
+        assert.equal(lost, 3);
+    } finally {
+        proto.updateOne = update;
+    }
+    const linked = await receipts.findOne({ 'link.rid': new ObjectId(rid) });
+    assert.equal(linked.state, 'pending');
+    assert.equal((await action('receipt', { nonce: code.nonce })).state, 'received');
+    assert.equal((await receipts.findOne({ _id: linked._id })).state, 'received');
+    // A reserved ID with no matching insert must not pick up a similar submission.
+    await receipts.updateOne({ _id: linked._id }, { $set: { state: 'pending', 'link.rid': new ObjectId() },
+        $unset: { rid: '', receivedAt: '' } });
+    assert.deepEqual(await action('receipt', { nonce: code.nonce }), { state: 'pending' });
+    await receipts.updateOne({ _id: linked._id }, { $set: { link: linked.link } });
     assert.ok(rid);
     await action('pretestResult', { problem: 'A', rid }, 403);
     assert.equal((await action('submit', code)).rid, rid);
@@ -245,7 +287,25 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal((await action('source', { rid })).code, code.code);
     // Exercise Hydro's own record storage, not a client-side list of the last ten submissions.
     const versions = [{ rid, code: code.code }];
-    for (let n = 2; n <= 12; n++) {
+    // A post-insert error must not be translated into a rejection by CC.
+    let handler;
+    ctx.withHandlerClass('ProblemSubmit', cls => { handler = cls.prototype; });
+    const submitPost = handler.post;
+    const late = { ...code, nonce: randomBytes(16).toString('hex'), code: 'int main() { return 2; }\n' };
+    try {
+        handler.post = async function (...args) {
+            await submitPost.apply(this, args);
+            throw Object.assign(Error('simulated late handler error'), { code: 409 });
+        };
+        const result = await action('submit', late);
+        assert.equal(result.state, 'received');
+        assert.ok(result.rid);
+        assert.equal((await action('submit', late)).rid, result.rid);
+        versions.push({ rid: result.rid, code: late.code });
+    } finally {
+        handler.post = submitPost;
+    }
+    for (let n = 3; n <= 12; n++) {
         const text = 'int main() { return ' + n + '; }\n';
         const result = await action('submit', {
             ...code, nonce: randomBytes(16).toString('hex'), code: text,
@@ -296,7 +356,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     for (const version of versions) {
         assert.equal((await action('source', { rid: version.rid }, 200, same.auth)).code, version.code);
     }
-    // A real, previously received nonce must remain queryable after cutoff.
+    // Even after a restart with identical later submissions, repair by the original ID at cutoff.
+    await receipts.updateOne({ _id: linked._id }, { $set: { state: 'pending' }, $unset: { rid: '', receivedAt: '' } });
     await ContestModel.edit(domain, new (require('hydrooj').ObjectId)(path.split('/')[2]), { endAt: new Date(Date.now() - 1) });
     const finished = await action('status', {}, 200, same.auth);
     assert.equal(finished.stage, 'ended');

@@ -136,6 +136,12 @@ export function deskSection(doc, packet, s, options) {
         if (nodes[i] && (!nodes[i].textContent.trim() || /!\[|\$|\\[([]/.test(text)))
           nodes[i].innerHTML = options.richText(text, packet.pictures)
       })
+      if (m.important) {
+        const badge = document.createElement('strong')
+        badge.textContent = (m.corrected ? '公告更正 · ' + new Date(m.time).toLocaleTimeString() + ' 生效' : '重要公告') +
+          (m.unread ? ' · 待本队确认' : ' · 本队已确认')
+        li.prepend(badge)
+      }
       if (m.claimed) li.append('已受理')
       if (m.problem) {
         const related = button('related', '查看 ' + m.problem + ' 题')
@@ -143,7 +149,7 @@ export function deskSection(doc, packet, s, options) {
         li.append(related)
       }
       if (m.unread) {
-        const read = button('read', m.announcement ? '确认已读' : '标记已读', m.announcement)
+        const read = button('read', m.important ? '代表本队确认' : m.announcement ? '确认已读' : '标记已读', m.announcement)
         read.dataset.thread = m.id
         li.append(read)
       } else if (m.announcement) li.append(' 已确认')

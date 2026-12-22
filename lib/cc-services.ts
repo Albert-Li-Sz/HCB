@@ -10,8 +10,14 @@ declare module 'hydrooj' {
     interface Collections { 'hcb.cc.read': ReadState }
 }
 const keyOf = (t: Tdoc) => t.domainId + '/' + t.docId;
-export function clarificationId(d: { docId: unknown; content: string; reply?: { content: string }[] }) {
-    return desktopId(JSON.stringify([d.docId, d.content, (d.reply || []).map(r => r.content)]));
+export async function markNoticeRead(ctx: Context, t: Tdoc, key: string, id: string) {
+    await ctx.db.collection('hcb.cc.read').updateOne({ _id: key }, {
+        $addToSet: { seen: id }, $set: { expires: new Date(+t.endAt + 86400000) },
+    }, { upsert: true });
+}
+type NoticeMetadata = { hcbRevision?: string; hcbEditedAt?: number };
+export function clarificationId(d: { docId: unknown; content: string; reply?: { content: string }[] } & NoticeMetadata) {
+    return desktopId(JSON.stringify([d.docId, d.content, (d.reply || []).map(r => r.content), ...(d.hcbRevision ? [d.hcbRevision] : [])]));
 }
 // Resolve only public attachments on this contest. Never follow a URL in a message.
 export async function announcementImages(t: Tdoc, docs: {content: string; reply?: {content: string}[]}[]) {
@@ -76,10 +82,12 @@ export function ccServices(ctx: Context) {
         const seen = new Set(state?.seen);
         const items = docs.filter(d => running || !d.subject || d.subject < 0).map(d => {
             const replies = (d.reply || []).map(r => r.content);
-            const id = clarificationId(d);
+            const meta = d as typeof d & NoticeMetadata;
+            const id = clarificationId(meta);
             const subject = d.subject || 0;
             return {
-                id, problem: subject > 0 && t.pids.includes(subject) ? labelOf(t.pids, subject) : undefined, time: d.docId.getTimestamp().getTime(), text: d.content, replies, announcement: !d.owner,
+                id, problem: subject > 0 && t.pids.includes(subject) ? labelOf(t.pids, subject) : undefined, time: meta.hcbEditedAt || d.docId.getTimestamp().getTime(),
+                text: d.content, replies, announcement: !d.owner, important: !d.owner && !!meta.hcbRevision, corrected: !!meta.hcbEditedAt,
                 topic: subject < 0 ? '设备求助' : subject ? labelOf(t.pids, subject) + ' 题' : '全场',
                 claimed: claims.has(contest + '/' + d.docId), unread: (!d.owner || replies.length > 0) && !seen.has(id),
             };
@@ -93,7 +101,7 @@ export function ccServices(ctx: Context) {
             const { _id, items, unread } = await inbox(h, t, status, running);
             if (action === 'messages') return { items, unread };
             if (!items.some(row => row.id === body.id)) throw new SubmitError('通知已更新，请刷新后确认', 409);
-            await reads.updateOne({ _id }, { $addToSet: { seen: body.id }, $set: { expires: new Date(+t.endAt + 86400000) } }, { upsert: true });
+            await markNoticeRead(ctx, t, _id, body.id);
             return { read: true };
         }
         if (can.desk && running && action === 'ask') {

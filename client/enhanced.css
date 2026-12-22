@@ -329,6 +329,10 @@
 /* Keep the upstream dialog above sticky cells, without restyling its controls. */
 #xcpcio-plus #app .xp-overlays { position: relative; z-index: 3000; }
 
+/* The board's fixed layer only sets inset at md. Keep it anchored after
+   moving the portal outside the horizontally scrolling table on phones. */
+#xcpcio-plus #app .xp-overlays > .xp-modal { inset: 0; }
+
 /* Settings and the member picker share Hydro form components. */
 .xp-page .xp-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 0 20px; }
 .xp-settings .xp-page-header .xp-muted:last-child { margin-bottom: 0; }
