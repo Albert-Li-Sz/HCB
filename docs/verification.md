@@ -2,6 +2,20 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-22 至 2026-12-23 V0.8.1 授权与中转恢复
+
+[发行说明](releases/v0.8.1.md) · [十组客户端构建](https://github.com/Albert-Li-Sz/HCB/actions/runs/51089396471) · [服务端复测](https://github.com/Albert-Li-Sz/HCB/actions/runs/51101811126) · [连接 Desktop](../desktop/README.md#第一次连接比赛)
+
+HCB Plugin 2.7.1 在 Hydro 5.1.5 上通过授权回归。Chrome 首次确认后，Desktop 可获取比赛列表。撤销设备后，原连接的下一次轮询被拒绝。独立测试环境同时验证了来源为 `null` 的请求仍会被拒绝。
+
+- 本地静态检查、类型检查、构建和 764 项测试通过。客户端专项检查及 215 个页面视图与主要交互通过。
+- GitHub 页面任务先后遇到字体包下载超时、CC 回车打开 B 题超时。保留 6 秒操作限时，本机连续三次通过 CC 专项，[同一提交的页面复测](https://github.com/Albert-Li-Sz/HCB/actions/runs/51101811126/job/157834947159)通过 215 个视图、大屏同步和归档报告检查。
+- Desktop 常规测试 57 项、macOS 离屏测试 58 项通过。CC 常规测试 29 项、离屏测试 22 项通过。联网版本验证单独执行。
+- 在临时 Hydro 目录用两版发行包从插件 2.7.0 升级至 2.7.1，回滚后再次升级。每步核对版本和唯一注册项，两次升级均回读校验了独立 MongoDB 的备份。使用真实 Hydro 命令行，PM2 重启由测试程序模拟。
+- 修复前，GitHub [第一次](https://github.com/Albert-Li-Sz/HCB/actions/runs/51089396471/job/157755139277)、[第二次](https://github.com/Albert-Li-Sz/HCB/actions/runs/51089396471/job/157784576700)和[第三次](https://github.com/Albert-Li-Sz/HCB/actions/runs/51089396471/job/157788205834)强制重启 Relay 后，两路播放均已恢复，耗时均超过 5 秒。本机三次分别为 2.97、3.37、2.96 秒。
+- 复测仍从强制结束 Relay 进程开始计时，包含 1 秒停机，要求一路发布、两路播放均恢复且画面持续推进，总耗时小于 5 秒。修复后本机三次用时 2.17、2.13、2.53 秒。另在 8 个不同时间点重启，对比同一组测试，平均恢复时间从 2.74 秒降至 2.23 秒。
+- [GitHub 复测](https://github.com/Albert-Li-Sz/HCB/actions/runs/51101811126/job/157798667186)用时 **4.03 秒**，满足原 5 秒标准。录制、仅监考模式、OBS 撤权和 500 个模拟机位的信令检查通过。数据来自合成视频和模拟机位，现场带宽与设备仍需单独验收。
+
 ## 2026-12-22 V0.8.0 正式版
 
 [发行说明](releases/v0.8.0.md) · [跨平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51063487895) · [分屏设置](site/pages/screens.md#给一台大屏分区)

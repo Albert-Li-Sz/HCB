@@ -8,14 +8,14 @@
 
 ## 选择安装包
 
-下表列出 [V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0)。请先在服务器装好[配套插件](install.md)。
+下表列出 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)。请先在服务器装好[配套插件](install.md)。
 
 工作人员请选择文件名以 `HCB-Desktop-` 开头的安装包。选手电脑请按[机房部署指南](cc-setup.md)安装 HCB CC。
 
 | 电脑 | 安装方式 |
 | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-windows-x86_64.zip) |
-| Apple 芯片 Mac，macOS 14 及以上 | [DMG 安装包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/HCB-Desktop-0.8.0-macos-aarch64.dmg) |
+| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-windows-x86_64.zip) |
+| Apple 芯片 Mac，macOS 14 及以上 | [DMG 安装包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-macos-aarch64.dmg) |
 | Linux 图形桌面，x86_64 或 ARM64 | [选择 DEB、RPM、AppImage 或 tar.gz](linux.md) · 测试版 |
 
 **Windows**　打开 Setup，在向导中选择安装目录。默认使用 `%LOCALAPPDATA%\Programs\HCB Desktop`，升级时沿用原位置。使用便携 ZIP 时请完整解压，保留同目录的打印服务和渲染器。
@@ -28,6 +28,8 @@
 2. 选择 **在浏览器中授权**。在系统浏览器登录 Hydro，核对站点、域和当前账号。
 3. 输入这台电脑显示的八位授权码，三分钟内点击 **确认授权这台电脑**。只确认自己发起的连接。
 4. 回到 Desktop，选择比赛，在 **服务管理 → Hydro 连接** 核对账号和比赛。看不到比赛时先检查[岗位授权](seats.md)。
+
+确认或撤销设备授权时若出现 `CsrfTokenError`，请先让站点管理员将 HCB Plugin [更新至 2.7.1](install.md#版本升级)。关闭旧授权页，从 Desktop 重新打开授权页。授权码已过期时，取消本次连接后重新获取。
 
 推荐使用 HTTPS。Desktop 也支持显式输入 `http://`，授权凭证和比赛信息会明文传输，仅在可信内网使用。反向代理需要透传 `X-HCB-Desktop`、`X-Resolver-Control` 以及 WebSocket 升级请求。现场 IP 自动登录账号和代登状态不能确认桌面授权。
 
@@ -45,7 +47,7 @@
 
 ## 比赛配置与录像设置
 
-请先将服务器上的 [HCB Plugin 升到 2.7.0](install.md#版本升级)，再从稳定通道更新 Desktop。[Linux 系统包首次升级](linux.md#更新时的系统授权)建议由管理员手动安装。
+请先将服务器上的 [HCB Plugin 升到 2.7.1](install.md#版本升级)，再从稳定通道更新 Desktop。[Linux 系统包首次升级](linux.md#更新时的系统授权)建议由管理员手动安装。
 
 1. 用本场比赛管理员或域 root 账号登录并核对比赛名称。仅有「现场控制」岗位的账号无法修改功能开关。
 2. 在 **赛事管理 → 比赛配置** 选择比赛类型和预设，核对参赛方式、赛制、主榜奖项、打印和气球配送，再保存。

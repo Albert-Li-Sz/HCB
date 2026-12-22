@@ -1,6 +1,6 @@
 # 办赛工作台
 
-本页介绍 [V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0) 的岗位分工和赛务操作。首次部署请从[办第一场比赛](first-contest.md)开始。
+本页介绍 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 的岗位分工和赛务操作。首次部署请从[办第一场比赛](first-contest.md)开始。
 
 ## 安装稳定版
 
@@ -9,16 +9,16 @@
 > [!WARNING]
 > 插件安装和升级会重启 Hydro。请安排维护时间，使用运行 Hydro 的系统账号执行。
 
-已有插件时，在下载脚本的目录执行以下命令，安装配套的 HCB Plugin 2.7.0。首次安装请先完成[安装前检查](install.md#安装前检查)，再把 `upgrade` 换成 `install`。
+已有插件时，在下载脚本的目录执行以下命令，安装配套的 HCB Plugin 2.7.1。首次安装请先完成[安装前检查](install.md#安装前检查)，再把 `upgrade` 换成 `install`。
 
 ```bash
-bash install.sh upgrade --version v0.8.0
+bash install.sh upgrade --version v0.8.1
 ```
 
 使用主备中转时，在两台中转服务器上分别按[部署指南](relay.md)准备环境，再指定本版镜像。两台都配对后，回到比赛里选择主节点和备用节点。
 
 ```bash
-bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.8.0
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.8.1
 ```
 
 ## 复用去年的比赛

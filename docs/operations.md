@@ -1,6 +1,6 @@
-# V0.8.0 办赛工作台
+# V0.8.1 办赛工作台
 
-请先更新 HCB Plugin 至 2.7.0，再更新 Desktop 和 CC 至 V0.8.0。[升级指南](workstations.md#从旧版升级) · [更新说明](releases/v0.8.0.md) · [本地验收](verification.md)
+请先更新 HCB Plugin 至 2.7.1，再更新 Desktop 和 CC 至 V0.8.1。[升级指南](workstations.md#从旧版升级) · [更新说明](releases/v0.8.1.md) · [本地验收](verification.md)
 
 以复用去年的校赛为例。先复制规则和座位，核对题单后开放报名。再把打印室、裁判室和机房交给各自的值班员。比赛结束后，用同一份成绩生成交付包。
 

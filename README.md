@@ -23,9 +23,9 @@
 
 [![HCB Desktop 赛事总览，显示队伍、提交、评测和设备状态。点击打开桌面端手册。](docs/images/hcb-desktop.png)](desktop/README.md)
 
-**[V0.8.0 发行说明](docs/releases/v0.8.0.md)**　每台大屏可分为一至四区，分别显示榜单、倒计时和判题队列。Desktop 可按岗位安排机位、检查赛前准备，赛后按同一份成绩归档。
+**[V0.8.1 发行说明](docs/releases/v0.8.1.md)**　修复部分浏览器确认或撤销 Desktop 设备授权时出现的 `CsrfTokenError`。同时加快 Relay 重启后的监看画面恢复。请先更新 Hydro 服务器上的插件，再从 Desktop 重新打开授权页。
 
-本版配套 HCB Plugin 2.7.0。[下载 V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0) · [升级步骤](docs/workstations.md#从旧版升级) · [本地验收与待验证项目](docs/verification.md)
+本版配套 HCB Plugin 2.7.1。[下载 V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) · [升级步骤](docs/workstations.md#从旧版升级) · [本地验收与待验证项目](docs/verification.md)
 
 CC 可找回已入库提交的回执。中控、滚榜和直播统一奖牌名额。重要公告可按队核对，封榜时可暂停积压气球和小票。[办赛工作台](docs/operations.md) · [设置分屏](docs/site/pages/screens.md#给一台大屏分区)
 

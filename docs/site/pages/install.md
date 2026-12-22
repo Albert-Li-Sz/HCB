@@ -42,7 +42,7 @@ hydrooj addon list
 pm2 list
 ```
 
-1. 找到 `hydro-scoreboard-xcpcio-plus`。这是 HCB Plugin 在 Hydro 中的注册名。HCB V0.8.0 对应插件 2.7.0。
+1. 找到 `hydro-scoreboard-xcpcio-plus`。这是 HCB Plugin 在 Hydro 中的注册名。HCB V0.8.1 对应插件 2.7.1。
 2. 确认所有相关 PM2 实例均为 `online`，刷新 Hydro 首页。
 3. 用比赛管理员账号进入一场 ACM 比赛，打开 **比赛配置与工作台**。检查榜单和功能设置，再用普通账号核对公开范围。
 
@@ -53,12 +53,12 @@ pm2 list
 需要固定到本手册对应的版本时，可用下面的命令代替交互安装。已安装的站点改用 `upgrade`。
 
 ```bash
-bash hcb.sh install --version v0.8.0
+bash hcb.sh install --version v0.8.1
 ```
 
 | 参数 | 用途 |
 | --- | --- |
-| `--version v0.8.0` | 指定 HCB 发行标签，插件包版本由脚本匹配 |
+| `--version v0.8.1` | 指定 HCB 发行标签，插件包版本由脚本匹配 |
 | `--dir /绝对路径` | 指定插件目录，后续维护沿用相同参数 |
 | `--service 名称` | 设置实际 PM2 进程名，默认 `hydrooj` |
 | `--latest` | 获取最新稳定版 |
@@ -67,15 +67,15 @@ bash hcb.sh install --version v0.8.0
 
 ## 版本升级
 
-[V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0) 配套 HCB Plugin **2.7.0**。先升级插件，再更新 Relay 和客户端。升级会重启 Hydro，请安排维护时段。
+[V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 配套 HCB Plugin **2.7.1**。先升级插件，再更新 Relay 和客户端。升级会重启 Hydro，请安排维护时段。
 
 已有插件的站点使用上面下载的脚本升级。首次安装时将 `upgrade` 换为 `install`。
 
 ```bash
-bash hcb.sh upgrade --version v0.8.0
+bash hcb.sh upgrade --version v0.8.1
 ```
 
-运行 `bash hcb.sh status`，确认插件显示 **2.7.0** 且 Hydro 正常运行。再按本站使用的组件完成升级。
+运行 `bash hcb.sh status`，确认插件显示 **2.7.1** 且 Hydro 正常运行。再按本站使用的组件完成升级。
 
 | 使用场景 | 还需更新或检查 |
 | --- | --- |
@@ -88,10 +88,10 @@ Linux 机房从旧版升级时，建议直接下载同一发行页的新版安�
 
 ## 离线安装
 
-从同一发行页下载 [插件包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/hydro-scoreboard-xcpcio-plus-2.7.0.tgz) 和 [SHA-256 校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.0/hydro-scoreboard-xcpcio-plus-2.7.0.tgz.sha256)，放到服务器的同一目录。核验通过后解压到空目录，并运行包内脚本。
+从同一发行页下载 [插件包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/hydro-scoreboard-xcpcio-plus-2.7.1.tgz) 和 [SHA-256 校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/hydro-scoreboard-xcpcio-plus-2.7.1.tgz.sha256)，放到服务器的同一目录。核验通过后解压到空目录，并运行包内脚本。
 
 ```bash
-pkg=hydro-scoreboard-xcpcio-plus-2.7.0.tgz
+pkg=hydro-scoreboard-xcpcio-plus-2.7.1.tgz
 sha256sum -c "$pkg.sha256" &&
   work=$(mktemp -d) &&
   tar -xzf "$pkg" -C "$work" &&

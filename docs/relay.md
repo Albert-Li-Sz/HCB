@@ -51,13 +51,13 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay
 bash install-relay.sh
 ```
 
-正式版镜像为 `ghcr.io/albert-li-sz/hcb-relay:latest`，固定到本版可传 `--image ghcr.io/albert-li-sz/hcb-relay:v0.6.0`。开发版请在源码根目录先运行 `docker build -t hcb-relay:local video-relay`，再用 `bash install-relay.sh --image hcb-relay:local`。旧二进制不支持生成配对 Token。
+正式版镜像为 `ghcr.io/albert-li-sz/hcb-relay:latest`，固定到本版可传 `--image ghcr.io/albert-li-sz/hcb-relay:v0.8.1`。开发版请在源码根目录先运行 `docker build -t hcb-relay:local video-relay`，再用 `bash install-relay.sh --image hcb-relay:local`。旧二进制不支持生成配对 Token。
 
 离线部署时，将与服务器架构一致的归档传到节点，核对 SHA-256 后执行以下命令。示例是 Linux x86-64，ARM 节点请将两处 `amd64` 改为 `arm64`。脚本和 `scripts/`、`docs/` 请保留原目录结构。若分机使用内置 HTTPS，还需预先准备 `caddy:2-alpine`。
 
 ```bash
-docker load -i HCB-Relay-0.6.0-linux-amd64.docker.tar.gz
-bash install-relay.sh --image hcb-relay:0.6.0-amd64
+docker load -i HCB-Relay-0.8.1-linux-amd64.docker.tar.gz
+bash install-relay.sh --image hcb-relay:0.8.1-amd64
 ```
 
 ### 同机部署

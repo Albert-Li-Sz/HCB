@@ -2,11 +2,11 @@
 
 HCB CC 是给选手使用的比赛客户端。主办方在 Hydro 里按场选择「Web + Agent」或「HCB CC」。选 CC 的场次只需安装一个选手端，工作人员继续用 HCB Desktop。
 
-**V0.8.0** 配套 HCB Plugin 2.7.0。请先在独立测试赛上核对账号、机位、评测和采集。第一队正式确认入场后，全场参赛入口锁定。
+**V0.8.1** 配套 HCB Plugin 2.7.1。请先在独立测试赛上核对账号、机位、评测和采集。第一队正式确认入场后，全场参赛入口锁定。
 
 [选手速查](../docs/site/pages/cc.md) · [安装插件](../docs/site/pages/install.md) · [开发与测试](#开发与测试)
 
-请从 [V0.8.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0) 下载 CC 和对应架构的机房脚本。提交后未收到回执时，先点「核对回执」。重要公告由一名队员代表本队确认，内容更正后请重新阅读并确认。[管理员处置](../docs/operations.md#主备中转)
+请从 [V0.8.1 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 下载 CC 和对应架构的机房脚本。提交后未收到回执时，先点「核对回执」。重要公告由一名队员代表本队确认，内容更正后请重新阅读并确认。[管理员处置](../docs/operations.md#主备中转)
 
 ## 用测试队体验
 

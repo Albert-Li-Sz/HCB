@@ -2,9 +2,9 @@
 
 [在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 
-[V0.8.0 发行说明](releases/v0.8.0.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
+[V0.8.1 发行说明](releases/v0.8.1.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
 
-**[V0.8.0 办赛工作台](operations.md)**　[复制比赛](operations.md#复制比赛) · [分配岗位](operations.md#分工和权限) · [布置机房](operations.md#机房图) · [一键检查](operations.md#一键检查) · [主备中转](operations.md#主备中转) · [操作审计和归档](operations.md#审计与归档)
+**[V0.8.1 办赛工作台](operations.md)**　[复制比赛](operations.md#复制比赛) · [分配岗位](operations.md#分工和权限) · [布置机房](operations.md#机房图) · [一键检查](operations.md#一键检查) · [主备中转](operations.md#主备中转) · [操作审计和归档](operations.md#审计与归档)
 
 第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[配置比赛](contest.md)和[连接桌面端](../desktop/README.md#第一次连接比赛)。选手和志愿者可以直接使用 Hydro 网页。看榜、打印、现场颁奖和只看实时视频的比赛都可以省去 Relay。需要保存新录像时先[接入 Relay](relay.md)。
 

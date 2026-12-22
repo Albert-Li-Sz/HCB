@@ -1,6 +1,6 @@
 # HCB 版本路线图
 
-当前稳定版为 [V0.8.0](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0)，配套 HCB Plugin 2.7.0。[升级指南](../site/pages/install.md#版本升级) · [发行说明](../releases/v0.8.0.md) · [验收记录](../verification.md)。Desktop 与 CC 的独立预览通道保留 V0.8.0-rc.2。
+当前稳定版为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，配套 HCB Plugin 2.7.1。[升级指南](../site/pages/install.md#版本升级) · [发行说明](../releases/v0.8.1.md) · [验收记录](../verification.md)。Desktop 与 CC 的独立预览通道保留 V0.8.0-rc.2。
 
 ## V0.7.0-rc.2　Daybreak 安全修复
 
@@ -66,6 +66,11 @@
 
 - [x] 每台设备可独立设置一至四区，随窗口尺寸自动排布。逐区选择画面、分榜、翻页和黑屏。[分屏设置](../site/pages/screens.md#给一台大屏分区)
 - [x] 按应用和平台分别构建 CC、Desktop，文档和签名清单单独更新时跳过原生打包。[跨平台构建记录](https://github.com/Albert-Li-Sz/HCB/actions/runs/51063487895)
+
+## V0.8.1　Desktop 授权和 Relay 重连
+
+- [x] 修复浏览器确认和撤销设备授权时的来源校验错误，在 Chrome 中验证首次授权和撤销后的连接状态。[发行说明](../releases/v0.8.1.md)
+- [x] 加快中转重启后的会话复查，限制连续复查次数。保留 5 秒双路画面恢复标准。[验证记录](../verification.md)
 
 ## 仍需验证的现场环境和长期兼容性
 

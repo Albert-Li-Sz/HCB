@@ -8,7 +8,7 @@ HCB 把榜单、赛务和现场设备接入 Hydro。选手仍用原来的账号�
 
 已经装好了？跟着[办第一场比赛](first-contest.md)走一遍，从创建训练赛到检查观众看到的榜单。
 
-[V0.8.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.0) 配套 HCB Plugin 2.7.0。提交回执、重要公告、封榜和奖牌的核对方法见[办赛工作台](operations.md#赛中核对)。需要同屏显示多个页面时，请看[大屏分区](screens.md#给一台大屏分区)。
+[V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 配套 HCB Plugin 2.7.1，修复 [Desktop 授权](desktop.md)时可能出现的 `CsrfTokenError`，加快 [Relay](relay.md) 重启后的监看画面恢复。提交回执、重要公告、封榜和奖牌的核对方法见[办赛工作台](operations.md#赛中核对)。需要同屏显示多个页面时，请看[大屏分区](screens.md#给一台大屏分区)。
 
 ## 我需要安装什么
 

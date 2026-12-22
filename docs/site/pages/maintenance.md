@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install.sh -o
 > 脚本不检查比赛状态，执行升级随即进入备份、替换和自动重启流程。请避开比赛时段，并另行保存完整数据库备份。
 
 1. 暂停打印接单，核对已出纸及待回报任务。结束渲染和正在使用的输出。
-2. 已部署 Relay 时先保存 `.env`、中转配置与录像卷，按[中转升级说明](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.0/docs/relay.md#状态检查与升级)更新。
+2. 已部署 Relay 时先保存 `.env`、中转配置与录像卷，按[中转升级说明](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.1/docs/relay.md#状态检查与升级)更新。
 3. 在 Hydro 主机执行以下命令，检查安装日志和所有 PM2 实例。
 4. 更新各工作站的 Desktop。登录测试比赛，核对岗位、打印分区、公开榜单和录像权限。需要命令行的选手从本场题目页重新获取 Agent。
 
@@ -28,7 +28,7 @@ bash hcb.sh upgrade
 bash hcb.sh status
 ```
 
-升级会备份插件文件、`addon.json` 及计划清理或迁移的数据。保存终端给出的备份路径。固定到指定版本可执行 `bash hcb.sh upgrade --version v0.8.0`。
+升级会备份插件文件、`addon.json` 及计划清理或迁移的数据。保存终端给出的备份路径。固定到指定版本可执行 `bash hcb.sh upgrade --version v0.8.1`。
 
 ## 回滚
 

@@ -112,7 +112,7 @@ Schema 测试固定使用官方 2026-01 分支文件；上游 schema 对 runs �
 
 ## 安装
 
-HCB V0.8.0 配套插件 2.7.0。旧站请先核对[升级步骤](workstations.md#从旧版升级)。支持按官方方式原生安装的 Hydro 5.x，需要 Node.js 22+、PM2、curl 和 tar。以 Hydro 运行账号操作，确认 `hydrooj addon list` 可用。请使用与站点一致的 `HYDRO_PROFILE`。插件包含网页和服务端，安装时无需 Docker。
+HCB V0.8.1 配套插件 2.7.1。旧站请先核对[升级步骤](workstations.md#从旧版升级)。支持按官方方式原生安装的 Hydro 5.x，需要 Node.js 22+、PM2、curl 和 tar。以 Hydro 运行账号操作，确认 `hydrooj addon list` 可用。请使用与站点一致的 `HYDRO_PROFILE`。插件包含网页和服务端，安装时无需 Docker。
 
 ### 脚本安装与升级
 
@@ -145,7 +145,7 @@ bash hcb.sh
 ```bash
 set -e
 # 将两个文件放在同一目录，按实际插件版本修改包名
-pkg=hydro-scoreboard-xcpcio-plus-2.7.0.tgz
+pkg=hydro-scoreboard-xcpcio-plus-2.7.1.tgz
 sha256sum -c "$pkg.sha256"
 work=$(mktemp -d)
 tar -xzf "$pkg" -C "$work"
