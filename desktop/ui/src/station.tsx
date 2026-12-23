@@ -1,7 +1,7 @@
 import { computed, signal, View } from 'nsh'
 import { Btn, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Table, type Props } from './parts'
-import { rows, type RecordData } from './workspace'
+import { payload, rows, type RecordData } from './workspace'
 
 export function toggleHost(s: Props['s'], host: RecordData) {
   const local = !!s.view().stationId && s.view().stationId === host.id
@@ -29,6 +29,29 @@ export function StationPanel(props: Props) {
   const status = computed(() => d.data().station)
   const savedZone = () => status()?.prefixes?.join(', ') || ''
   const ready = () => !!status() && s.localStation()
+  const setup = () => s.area() === 'devices' || s.printSetup()
+  const canPrint = () => d.feature('print') && d.profile().contest?.allowPrint !== false
+  function changePrint() {
+    if (!d.manager() || d.busy() || d.loading()) return
+    const owner = d.owner(), enable = !canPrint()
+    d.question(enable ? '开启本场文档打印' : '暂停本场文档打印',
+      enable ? '允许选手申请打印。接入设备并试打后再开始接单。' : '停止接收新的打印申请，已送入队列的任务仍需核对。',
+      () => void d.perform(async () => {
+        const current = await d.get('control/data?view=settings')
+        if (d.owner() !== owner) throw Error('比赛已切换，请重新核对。')
+        const profile = current.services.current
+        const common = { _versions: current.versions, _reason: '打印页 · 文档打印' }
+        if (enable && !profile.features.print) {
+          // Applying a profile also synchronizes the balloon service. Never change it here.
+          if (profile.features.balloons !== current.balloons.enabled)
+            throw Error('气球总开关与预设不一致，请管理员先核对气球设置。')
+          await d.post('control', payload('features', { ...common, kind: profile.kind,
+            revision: profile.revision, features: { ...profile.features, print: true } }))
+        } else if (current.contest.allowPrint !== enable) {
+          await d.post('control', payload('print', { ...common, allowPrint: enable }))
+        }
+      }, enable ? '已开启文档打印，请试打后接单' : '已暂停新的打印申请'))
+  }
   const relevant = (kind: string) =>
     s.area() === 'devices' || s.area() === 'jobs' || s.area() === kind
   const held = computed(() => {
@@ -121,12 +144,24 @@ export function StationPanel(props: Props) {
       <If when={d.error()}>
         <Note text={d.error()} warn />
       </If>
+      <If when={d.allowed('documents') && !!d.updated() && (s.area() === 'documents' || setup())}>
+        <Line title={canPrint() ? '本场允许文档打印' : '本场尚未开放文档打印'}
+          hint={!canPrint() && !d.manager() ? '请联系本场管理员开启文档打印。'
+            : !ready() ? '接入本机后设置打印机和座区。'
+            : !s.available().length ? '选择设备用途并试打，确认出纸后开始接单。'
+            : '交接前先暂停接单，核对在印任务与待处理记录。'}>
+          <If when={d.manager()}>
+            <Btn id="print-service" label={d.busy() ? '正在处理…' : canPrint() ? '暂停新申请' : '开启文档打印'}
+              disabled={d.busy() || d.loading() || !!d.error()} press={changePrint} />
+          </If>
+        </Line>
+      </If>
       <If when={held().length > 0}>
         <View style={row}>
           <View style={{ flex: 1 }}>
             <Note text={'本场未开启' + held().join('、') + '，对应任务暂停分发。'} />
           </View>
-          <If when={d.allowed('control')}>
+          <If when={d.allowed('control') && s.area() !== 'documents'}>
             <Btn id="station-control" label="现场控制" press={() => s.go('control')} />
           </If>
         </View>
@@ -161,10 +196,10 @@ export function StationPanel(props: Props) {
           </View>
         </Panel>
       </If>
-      <If when={s.area() === 'devices' && !!d.data().hosts}>
+      <If when={setup() && !!d.data().hosts}>
         <Fleet s={s} />
       </If>
-      <If when={ready() && s.area() === 'devices' && !d.data().hosts}>
+      <If when={ready() && setup() && !d.data().hosts}>
         <Panel>
           <Line
             title={

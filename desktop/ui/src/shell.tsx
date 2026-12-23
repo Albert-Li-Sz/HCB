@@ -363,6 +363,9 @@ export function Shell(props: { s: Store }) {
                     <Connect s={s} compactBrand />
                   </If>
                 </If>
+                <If when={printPage(s.area()) && s.area() !== 'devices' && s.printSetup() && s.view().connected}>
+                  <Devices s={s} />
+                </If>
                 <If when={printPage(s.area()) && s.d.owner() && !s.view().demo}>
                   <StationPanel s={s} />
                 </If>

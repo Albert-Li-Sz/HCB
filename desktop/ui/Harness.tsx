@@ -17,7 +17,7 @@ function fixture(): Snapshot {
     host: '仅本机演练',
     prefixes: ['A-'],
     contests: 1,
-    worker: 'HCB Desktop/0.8.1',
+    worker: 'HCB Desktop/0.9.0-rc.1',
     devices: [
       {
         name: 'Laser A4 · 01',

@@ -316,7 +316,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 return;
             }
             if (action === 'capture' || action === 'closeCapture') {
-                if (!camera || clock.stage === 'ended' || body.slot !== 'main') return reject('此时无法共享画面');
+                if (!camera || clock.stage === 'ended' || (body.slot !== 'main' && body.slot !== 'rear')) return reject('此时无法共享画面');
                 await grants.updateOne({ _id }, { $set: { lastSeen: new Date() } });
                 if (action === 'capture') this.response.body = await camera.issue(t, _id, team, body.slot, !!grant.machine, body.policyId);
                 else {
@@ -357,6 +357,18 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 if (!result.matchedCount) throw stale();
             }
             const running = clock.stage === 'running' && ContestModel.isOngoing(t, status);
+            const cli = { submit: entry.cliSubmit === true && this.user.hasPerm(PERM.PERM_SUBMIT_PROBLEM),
+                print: entry.cliPrint === true && services.availability(this, t, running).print };
+            if (action === 'cliInfo' || body.origin === 'cli') {
+                if (!grant.machine || !(cli.submit || cli.print)) return reject('本场未授权 CC 命令行');
+                if (action === 'cliInfo') {
+                    this.response.body = { title: t.title, team: status.displayName || this.user.uname, stage: clock.stage,
+                        cli, problems: running ? t.pids.map((_, i) => alphabeticId(i)) : [] };
+                    return;
+                }
+                if (action === 'print' ? !cli.print : !cli.submit || !['history', 'receipt', 'submit'].includes(action))
+                    return reject('本场未授权此命令');
+            }
             if (action === 'status' || action === 'enter') {
                 const can = services.availability(this, t, running);
                 const [seat, inbox, summary, sharing] = await Promise.all([seatOf(), can.desk && clock.stage !== 'ended'
@@ -367,6 +379,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 const signal = !sharing ? '' : sharing.blocked ? '中转不可用' : joining ? '' : [
                     !sharing.screenOn ? '屏幕中断' : health?.screen === 'stalled' && '屏幕传输停滞',
                     sharing.webcam && (!sharing.webcamOn ? '摄像头中断' : health?.webcam === 'stalled' && '摄像头传输停滞'),
+                    sharing.rear && sharing.rearState === 'offline' && '后置机位中断',
                     sharing.audio && sharing.webcamOn && !sharing.audioOn && '麦克风中断',
                     health?.recordIssue && '录像异常', health && health.backlog >= 30 && '录像积压超过 30 秒',
                 ].filter(Boolean).join('、');
@@ -378,6 +391,10 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     health?.ack && '最近一段回执 ' + health.ack.ms + ' ms · ' + health.ack.kbps + ' kbps',
                     health?.backlog && '录像待传 ' + health.backlog + ' 秒',
                 ].filter(Boolean).join(' · ');
+                // Renew only an active machine's existing grant when the organizer extends the contest.
+                if (grant.machine && running && +grant.expires < +t.endAt + 3600000)
+                    await grants.updateOne({ _id, machine: grant.machine, expires: { $gt: new Date() } },
+                        { $max: { expires: new Date(+t.endAt + 3600000) } });
                 const changed = (grant.signal || '') !== signal;
                 if (changed || (grant.media || '') !== media) {
                     const now = Date.now();
@@ -390,7 +407,11 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 } else if (grant.machine) await grants.updateOne({ _id }, { $set: { lastSeen: new Date() } });
                 this.response.body = { ...clock, ...detail, title: t.title, account: this.user.uname, team: status.displayName || this.user.uname,
                     sharing, mediaIssue: signal,
-                    seat, can, summary, unread: inbox?.unread || 0,
+                    seat, can, cli, summary, unread: inbox?.unread || 0,
+                    notifications: inbox?.items.filter(m => m.unread).slice(0, 10).map(m => ({
+                        id: m.id, announcement: m.announcement, corrected: m.corrected, topic: m.topic,
+                        text: (m.announcement ? m.text : m.replies.at(-1) || '').slice(0, 320),
+                    })),
                     editor: entry.editor, problems: clock.stage === 'running' ? t.pids.map((_, i) => alphabeticId(i)) : [] };
                 return;
             }
@@ -417,6 +438,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (['ask', 'messages', 'read', 'print', 'printStatus'].includes(action)) {
                 if (clock.stage === 'ended') return reject('比赛已结束');
                 this.response.body = await services.service(this, t, status, action, running);
+                if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
                 return;
             }
             if (action === 'help') return reject('请从答疑与求助中选择技术问题');
@@ -431,10 +453,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     } }, { upsert: true, returnDocument: 'after', includeResultMetadata: false })
                     : await receipts.findOne({ _id: id });
                 this.response.body = await receiptStore.lookup(receipt, ContestModel.canShowSelfRecord.call(this, t));
+                if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
                 return;
             }
             if (action === 'history' || action === 'source') {
                 await this.history(t, action === 'source');
+                if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
                 return;
             }
             if (clock.stage !== 'running' || !ContestModel.isOngoing(t, status)) return reject('不在本队答题时间内');
@@ -501,6 +525,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             }
             if (action !== 'submit' && action !== 'pretest') throw new SubmitError('没有此操作', 404);
             await this.sendCode(t, team, _id, grant.machine!, problem.pid, action === 'pretest');
+            if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
         }
 
         async finish(t: Tdoc) {
@@ -567,12 +592,21 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         async sendCode(t: Tdoc, team: number, device: string, revision: number, pid: number, pretest: boolean) {
             this.checkPerm(PERM.PERM_SUBMIT_PROBLEM);
             const body = this.request.body;
-            if (!['internal', 'paste'].includes(body.origin) || 'filename' in body || 'file' in body || 'files' in body)
+            const command = body.origin === 'cli' && !pretest && entryOf(t).cliSubmit === true;
+            if ((!command && !['internal', 'paste'].includes(body.origin)) || 'filename' in body || 'file' in body || 'files' in body)
                 return reject('交题仅支持在线编写或粘贴的代码，不能上传文件');
-            const input = parseSubmit(body, SystemModel.get('limit.codelength') || 128 * 1024);
+            const allowed = command ? await this.prepareSubmit(t, pid) : undefined;
+            let lang = body.lang;
+            if (allowed && !lang) {
+                const extensions = ['cc', 'cpp', 'cxx'].includes(body.ext) ? ['cc', 'cpp', 'cxx'] : [body.ext];
+                const options = allowed.filter(key => extensions.includes(describeLanguage(key, SettingModel.langs[key]).ext));
+                if (options.length !== 1) throw new SubmitError('请用 --lang 指定本题语言。可用值 ' + (options.length ? options : allowed).join('、'));
+                [lang] = options;
+            }
+            const input = parseSubmit({ ...body, lang }, SystemModel.get('limit.codelength') || 128 * 1024);
             const domain = t.domainId, tid = String(t.docId);
             const h = this as unknown as ProblemSubmitHandler;
-            if (!(await this.prepareSubmit(t, pid)).includes(input.lang)) return reject('请重新选择 Hydro 允许的语言');
+            if (!(allowed ?? await this.prepareSubmit(t, pid)).includes(input.lang)) return reject('请重新选择 Hydro 允许的语言');
             if ((h.team ?? this.user._id) !== team || !h.tsdoc?.attend || (typeof h.pdoc.config === 'object' &&
                 ['objective', 'submit_answer'].includes(h.pdoc.config.type)) || SettingModel.langs[input.lang]?.isBinary)
                 return reject('请核对本场参赛队伍与单文件题类型');
@@ -635,7 +669,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             // A hidden verdict can also suppress rid. Do not guess from the last submission.
             const receivedAt = rid && objectIdPattern.test(rid) ? new ObjectId(rid).getTimestamp() : new Date();
             await receiptStore.confirm(_id, receivedAt, rid);
-            this.response.body = { state: 'received', rid, receivedAt: +receivedAt };
+            this.response.body = { state: 'received', rid, receivedAt: +receivedAt, ...(command ? { lang: input.lang } : {}) };
         }
 
         async onerror(error: any) {

@@ -69,7 +69,7 @@ export async function verifyCCCapture(browser, base) {
             json: payload.redeem
                 ? {
                       ...profile,
-                      rules: { webcam: true, audio: profile.webcam.audio, broadcast: false,
+                      rules: { webcam: true, rearOnly: !!profile.rearOnly, audio: profile.webcam.audio, broadcast: false,
                           recording: profile.recording.archive.enabled, archive: profile.recording.archive.enabled,
                           relay: !!profile.viaRelay },
                       channel: 'a'.repeat(64),
@@ -333,6 +333,19 @@ export async function verifyCCCapture(browser, base) {
         assert.deepEqual(confirmed.map(c => c.stream).sort(), ['screen', 'webcam']);
         assert.ok(confirmed.every(c => c.end <= timing.end && c.end >= timing.end - 150));
         console.log('CC last segments, bytes in simulated relay', stored, 'commits', confirmed.length);
+        await page.goto('about:blank');
+        profile = { ...config, rearOnly: true };
+        timing = undefined;
+        admitted = true;
+        await page.goto(url + '#' + 'e'.repeat(64));
+        await page.locator('#cc-webcam').waitFor();
+        assert.ok(await page.locator('#cc-screen').isHidden());
+        assert.deepEqual(await page.evaluate(() => window.captureTest.calls), []);
+        await page.locator('#cc-webcam').click();
+        await page.waitForFunction(() => window.captureTest.sockets.length > 0);
+        assert.deepEqual(await page.evaluate(() => window.captureTest.calls), ['webcam']);
+        await page.locator('#cc-stop').click();
+        await page.waitForFunction(() => window.captureTest.tracks.every(t => t.readyState === 'ended'));
         assert.deepEqual(errors, []);
         console.log(
             'OK CC two synthetic sources, live WebRTC frames, reconnect, no automatic recapture, stop on consent change',

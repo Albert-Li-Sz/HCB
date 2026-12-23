@@ -104,7 +104,7 @@ function Presence(props: Props) {
   )
   return (
     <View style={{ gap: 14 }}>
-      <Head title="机位监控">
+      <Head title="机位监控" hint={v().alerts?.length ? '先看异常机位，换机后核对队名和新座位。' : '核对在线人数和座位。需要换机时先找到对应队伍。'}>
         <Btn label={only() ? '全部机位' : '只看异常'} press={() => only.set(!only())} />
       </Head>
       <Stats
@@ -277,7 +277,7 @@ function Questions(props: Props) {
     }
     d.question(
       remove ? '撤下比赛页公告' : '更正比赛页公告',
-      '系统将通知全部参赛队。更正后的公告需要重新确认，原公告推送过直播时会同步发布更正或撤回通知。',
+      '系统将通知全部参赛队。更正后的公告会重新通知，原公告推送过直播时会同步发布更正或撤回通知。',
       () => {
         void d.perform(
           async () => {
@@ -317,7 +317,7 @@ function Questions(props: Props) {
       d.question(
         action === 'reply' ? '私下回复 ' + target?.team?.name : '向全场发布公告',
         action === 'reply' ? '仅提问队伍可见，请核对回复内容。'
-          : requireConfirmation ? '将通知全部参赛队，每队须确认一次。'
+          : requireConfirmation ? '将通知全部参赛队，可在公告列表核对送达情况。'
             : '全场可见，仅通知已订阅的队伍，无需确认。',
         () => void run(),
         text,
@@ -326,7 +326,9 @@ function Questions(props: Props) {
   }
   return (
     <View style={{ gap: 14 }}>
-      <Head title="答疑与公告" hint={'待回复 ' + rows(v().pending).length + ' 条'}>
+      <Head title="答疑与公告" hint={tab() === 'pending'
+        ? (rows(v().pending).length ? '待回复 ' + rows(v().pending).length + ' 条，先认领再回复本队。' : '当前没有待回复的问题。')
+        : tab() === 'announcements' ? '全场可见，发布前去掉队名、代码和个人信息。' : '回看本队提问和裁判回复。'}>
         <Each
           of={[
             ['pending', '待回复'],
@@ -370,7 +372,7 @@ function Questions(props: Props) {
       </If>
       <If when={tab() === 'announcements' && !editing()}>
         <Panel>
-          <Line title="重要公告" hint={important() ? '通知全部参赛队，逐队核对确认状态' : '仅通知已订阅的队伍，无需确认'}>
+          <Line title="重要公告" hint={important() ? '通知全部参赛队，逐队核对送达情况' : '仅通知已订阅的队伍，无需确认'}>
             <Btn id="notice-important" label={important() ? '已开启' : '已关闭'} primary={important()} press={() => important.set(!important())} />
           </Line>
           <MessageEditor
@@ -386,12 +388,14 @@ function Questions(props: Props) {
         {(q) => (
           <View style={{ gap: 6 }}>
             <If when={tab() === 'announcements' && !!q().delivery}>
-              <Line title={'已确认 ' + q().delivery?.confirmed + ' / ' + q().delivery?.total + ' 队'}>
+              <Line title={(q().delivery?.delivered == null ? '已确认 ' + q().delivery?.confirmed : 'CC 已送达 ' + q().delivery?.delivered) + ' / ' + q().delivery?.total + ' 队'}>
                 <If when={!!rows(q().delivery?.missing).length}>
                   <Btn id={'missing-' + q().id}
-                    label={showMissing() === q().id ? '收起名单' : '待确认 ' + rows(q().delivery?.missing).length + ' 队'}
+                    label={showMissing() === q().id ? '收起名单' : (q().delivery?.delivered == null ? '待确认 ' : '未送达 ') + rows(q().delivery?.missing).length + ' 队'}
                     press={() => showMissing.set(showMissing() === q().id ? '' : q().id)} />
-                  <Btn id={'remind-' + q().id} label="提醒未确认队伍" disabled={d.busy()} press={() => remind(q())} />
+                  <If when={q().delivery?.delivered == null}>
+                    <Btn id={'remind-' + q().id} label="提醒未确认队伍" disabled={d.busy()} press={() => remind(q())} />
+                  </If>
                 </If>
               </Line>
               <If when={showMissing() === q().id}>
@@ -467,10 +471,13 @@ function Jury(props: Props) {
     since = signal('0')
   function change(hold?: RecordData) {
     if (!reason().trim()) return
-    const sentence = hold ? '解除 ' + hold.label + ' 题的暂缓' : '暂缓公布所选题目'
+    const problem = rows(v().problems).find(row => String(row.pid) === pid())
+    const sentence = hold ? '解除 ' + hold.label + ' 题的暂缓' : '暂缓公布 ' + problem?.label + ' 题'
+    const impact = hold ? '恢复本题的公开判定，仍按其他暂缓和封榜规则显示。'
+      : '从开赛后第 ' + since() + ' 秒起对所有队伍隐藏本题的公开判定。提交和评测继续。'
     d.question(
       sentence,
-      reason(),
+      impact + ' 原因是' + reason().trim(),
       () =>
         void d.perform(async () => {
           await d.post(

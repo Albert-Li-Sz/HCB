@@ -21,9 +21,9 @@ import (
 )
 
 type grantState struct {
-	Code, Tid, Title, Ticket string
-	Active, Capture          bool
-	Account, Team            int
+	Code, Tid, Title, Ticket, Seat string
+	Active, Capture, Submit        bool
+	Account, Team                  int
 }
 
 func agentFile(base string) (string, error) {
@@ -170,7 +170,21 @@ func runAgent(c *apiClient, o options, out io.Writer) error {
 			_, _ = c.handshake(prior, "logout", "")
 		}
 	}
-	fmt.Fprintf(out, "HCB Agent · %s · 账号 %d · 队伍 %d\n", state.Title, state.Account, state.Team)
+	printSeat := func(current grantState) {
+		seat := current.Seat
+		if seat == "" {
+			seat = "未分配座位"
+		}
+		scope := "浏览器参赛"
+		if current.Submit {
+			scope += " · 可使用 submit"
+		}
+		if current.Capture {
+			scope += " · 请在采集窗口核对共享要求"
+		}
+		fmt.Fprintf(out, "HCB Agent · %s · 账号 %d · 队伍 %d · %s\n%s\n", current.Title, current.Account, current.Team, seat, scope)
+	}
+	printSeat(state)
 	if o.action == "login" {
 		fmt.Fprintln(out, "已关联 Submit。不会开启屏幕或摄像头。")
 		return nil
@@ -218,6 +232,10 @@ func runAgent(c *apiClient, o options, out io.Writer) error {
 			fmt.Fprintln(out, "联系比赛服务器失败，正在重试…")
 		} else {
 			failures = 0
+			if current.Seat != state.Seat || current.Submit != state.Submit || current.Capture != state.Capture {
+				printSeat(current)
+				state = current
+			}
 			syncWindow(current.Capture)
 		}
 		select {

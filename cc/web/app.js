@@ -1,5 +1,6 @@
 import { prefs, settings, splitter, compare, confirmRestore, forgetRecords } from './preferences'
 import { mountBook, stopBook } from './pdf'
+import { rearControl } from './rear'
 import { createContest, time } from '../src/model'
 import { sharingScope } from '../src/navigation'
 import { updateDialog } from './updates'
@@ -9,6 +10,7 @@ import { request, nonce } from './runtime'
 import { escape as x, pages, markup, richText } from './pages'
 const s = createContest(request, nonce),
   lab = s.lab
+const syncRear = rearControl(s, request)
 const $ = (id) => document.getElementById(id)
 const button = (action, text, arg = '', cls = '', disabled = false) =>
   '<button type="button" data-do="' +
@@ -102,8 +104,61 @@ function statuses() {
   }
 }
 let receiptKey = ''
+// This overlay lives outside the editor root so showing or dismissing it keeps focus and undo state.
+const presented = new Set(), outstanding = new Set()
+let sendingDelivery = false, retryDelivery = 0, hideReplies, covered = false
+function notify() {
+  const box = $('broadcast')
+  if (s.revoked() || !['waiting', 'running'].includes(status()) || !s.exam().can?.desk) {
+    presented.clear()
+    outstanding.clear()
+    box.replaceChildren()
+    box.hidden = true
+    return
+  }
+  if (covered || document.hidden || $('cc-consent') || s.page() === 'exit' || s.busy()) return
+  const items = s.exam().notifications || []
+  const fresh = items.filter(m => !presented.has(m.id))
+  if (fresh.length) {
+    clearTimeout(hideReplies)
+    const broadcasts = fresh.filter(m => m.announcement)
+    const personal = fresh.filter(m => !m.announcement)
+    if (box.hidden || !box.classList.contains('public')) box.replaceChildren()
+    box.classList.toggle('public', !!broadcasts.length || !!box.childElementCount)
+    box.querySelector('.actions')?.remove()
+    const content = broadcasts.map(m => item('<b>' + (m.corrected ? '公告更正' : '全场公告') +
+      ' · ' + x(m.topic) + '</b>' + para(m.text))).join('')
+    box.insertAdjacentHTML('beforeend', content +
+      (personal.length ? '<b>' + x(personal[0].topic) + ' · 收到 ' + personal.length + ' 条回复</b>' : '') +
+      actions(button('inbox', '查看消息'), button('close-broadcast', '收起')))
+    box.hidden = false
+    if (!box.classList.contains('public')) hideReplies = setTimeout(() => { box.hidden = true }, 7500)
+    for (const m of fresh) presented.add(m.id)
+    requestAnimationFrame(() => {
+      if (box.hidden || covered || document.hidden) {
+        for (const m of fresh) presented.delete(m.id)
+        return
+      }
+      for (const m of fresh) outstanding.add(m.id)
+      deliver()
+    })
+  }
+  function deliver() {
+    if (sendingDelivery || Date.now() < retryDelivery) return
+    const ids = items.map(m => m.id).filter(id => outstanding.has(id))
+    if (!ids.length) return
+    sendingDelivery = true
+    s.delivered(ids).then(() => {
+      for (const id of ids) outstanding.delete(id)
+    }).catch(() => { retryDelivery = Date.now() + 12000 })
+      .finally(() => { sendingDelivery = false })
+  }
+  deliver()
+}
 function info() {
   syncConsent()
+  syncRear()
+  notify()
   const e = s.exam(),
     alert = s.error() || s.notice() || (e.review && !e.review.done ? '工作人员提示 · ' + e.review.text : '')
   if ($('notice').hidden === !!alert) $('notice').hidden = !alert
@@ -128,7 +183,10 @@ function info() {
   )
   $('needHelp').hidden =
     !e.helpEnabled || !['waiting', 'running'].includes(status()) || s.revoked() || s.page() === 'exit'
-  textIfChanged($('scope'), e.title || (status() === 'home' ? '' : 'Contest Center'))
+  const cli = running() && (e.cli?.submit || e.cli?.print)
+  const hint = cli ? e.commandReady ? '命令行 · submit info' : '命令行不可用' : ''
+  $('scope').title = cli ? [e.title, e.cli.submit && 'submit A.cpp', e.cli.print && 'hcb-print A.cpp'].filter(Boolean).join(' · ') : ''
+  textIfChanged($('scope'), hint || e.title || (status() === 'home' ? '' : 'Contest Center'))
   const ending = running() && /^00:00:/.test(s.left()) && !s.revoked()
   $('save').classList.toggle('final-minute', ending)
   if (ending)
@@ -175,7 +233,7 @@ function welcome(e) {
   if (status() === 'home')
     return center(
       '<div class="cc-connect"><h1>连接比赛</h1>' +
-        para('粘贴 Hydro 比赛链接，核对队伍和机位。') +
+        para('粘贴 Hydro 比赛链接。连接后先核对队伍和座位，再确认入场。') +
         '<label for="address">比赛链接</label><div class="address-field">' +
         '<input id="address" aria-describedby="http-warning" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://oj.example.com/contest/…" value="' +
         x(s.address()) +
@@ -204,13 +262,16 @@ function welcome(e) {
       item('参赛账号　' + x([e.account, e.team].filter(Boolean).join(' · '))) +
       item('机房座位　' + x(e.seat || '未分配')) +
       item('交题方式　Hydro 在线编程，可输入或粘贴代码') +
-      para('草稿只保留到离场或关闭。已提交的代码可从 Hydro 的提交记录找回。') +
+      (e.sharing?.rear ? item('后置机位　入场后在底栏扫码，手机单独授权。仅用于实时监考。') : '') +
+      (s.sharing() && !s.shareReady() ? para('下一步请先检查共享。核对本场要求并完成设备预览后，就能确认入场。')
+        : para('草稿只保留到离场或关闭。已提交的代码可从 Hydro 的提交记录找回。')) +
       (e.contact ? para('断网求助 · ' + e.contact) : '') +
       (e.takeover ? para('接替后原电脑会离场并清除未提交的代码。请先核对原电脑的提交记录。') : '') +
       actions(
-        primary('enter', e.takeover ? '确认接替原机位' : '确认入场', !s.shareReady()),
+        s.sharing() && !s.shareReady() ? primary('share', s.shareTitle()) : '',
+        button('enter', e.takeover ? '确认接替原机位' : '确认入场', '', s.shareReady() ? 'primary' : '', !s.shareReady()),
         button('practice', '赛前自测'),
-        s.sharing() ? button('share', s.shareTitle()) : '',
+        s.sharing() && s.shareReady() ? button('share', s.shareTitle()) : '',
         button('refresh', '刷新'),
         button('quit', '返回'),
       ),
@@ -330,7 +391,7 @@ function messages() {
             '<b>' + x(m.corrected ? '公告更正' : m.important ? '重要公告' : m.announcement ? '公告' : m.topic || '答疑') + '</b>',
             time(m.time),
             m.claimed ? '已受理' : '',
-            m.unread ? button('read', m.important ? '代表本队确认' : '标记已读', m.id) : '',
+            m.announcement ? '全场可见' : '本队对话',
           ) +
             markup(m.text) +
             m.replies.map((r) => '<blockquote>' + markup(r) + '</blockquote>').join(''),
@@ -418,7 +479,6 @@ function mountService(node, page) {
     if (mail) {
       if (inbox) {
         if (action === 'related' && labels().includes(value)) void go('question', value)
-        if (action === 'read' && s.inbox().some((m) => m.id === value && m.unread)) void go('read', value)
         return
       }
       if (action === 'topic' && ['', 'technical', ...labels()].includes(value)) s.topic.set(value)
@@ -851,6 +911,8 @@ async function admission(task) {
 }
 async function go(a, b = '') {
   if (!a || s.busy()) return
+  if (a === 'close-broadcast' || a === 'inbox') $('broadcast').hidden = true
+  if (a === 'close-broadcast') return
   if (s.revoked() && !['dismiss', 'leave', 'quit', 'stay', 'back'].includes(a)) return
   const can = s.exam().can || {}
   if (s.page() === 'exit' && !['stay', 'quit', 'dismiss', 'wait-upload'].includes(a)) return
@@ -1150,7 +1212,6 @@ async function go(a, b = '') {
       messageMode = a === 'inbox' || !running() ? 'inbox' : 'edit'
       await s.service('messages')
     } else if (a === 'compose' && s.page() === 'messages') messageMode = 'edit'
-    else if (a === 'read') await s.read(b)
     else if (a === 'send-message' && s.page() === 'messages' && running() && can.desk) {
       await s.ask()
       if (!s.askText()) messageMode = 'inbox'
@@ -1256,6 +1317,11 @@ document.addEventListener('keydown', (e) => {
   }
 })
 window.addEventListener('cc-nav', (e) => {
+  if (['covered', 'uncovered'].includes(e.detail)) {
+    covered = e.detail === 'covered'
+    if (!covered) notify()
+    return
+  }
   if (e.detail === 'cc-draining') {
     if (!s.revoked() && status() !== 'home') {
       uploadState = '正在上传尾段'

@@ -81,15 +81,16 @@ function audioOn() {
     return !!runtime.consent?.audio && liveTrack(state.webcam?.getAudioTracks()[0]);
 }
 function ccReady() {
-    return videoOn('screen') && (!runtime.consent.webcam || videoOn('webcam')) && (!runtime.consent.audio || audioOn());
+    return (runtime.consent.rearOnly || videoOn('screen')) && (!runtime.consent.webcam || videoOn('webcam')) && (!runtime.consent.audio || audioOn());
 }
 function ccStatus() {
     if (!runtime.cc || state.stopped || !state.profile) return;
     const sources = [videoOn('screen') && '屏幕', videoOn('webcam') && '摄像头', audioOn() && '麦克风'].filter(Boolean).join('、');
-    if (!state.screen && !state.webcam) setStatus('点击「共享屏幕」并选择整个屏幕。' +
+    if (runtime.consent.rearOnly && !state.webcam) setStatus('把手机放在侧后方，核对比赛和队伍后点击「开启摄像头」。请保持本页在前台。');
+    else if (!state.screen && !state.webcam) setStatus('点击「共享屏幕」并选择整个屏幕。' +
         (!runtime.started && state.profile.webcam ? '随后自动请求摄像头' + (runtime.consent.audio ? '和麦克风' : '') + '权限。' : ''));
     else if (!ccReady()) {
-        const missing = [!videoOn('screen') && '屏幕', runtime.consent.webcam && !videoOn('webcam') && '摄像头',
+        const missing = [!runtime.consent.rearOnly && !videoOn('screen') && '屏幕', runtime.consent.webcam && !videoOn('webcam') && '摄像头',
             runtime.consent.audio && !audioOn() && '麦克风'].filter(Boolean);
         setStatus(missing.join('、') + '未就绪，请检查设备或重新授权。', 'warn');
     } else if (!runtime.active) setStatus('本机预览已就绪，确认入场后自动开始共享。');
@@ -127,7 +128,7 @@ function render() {
     $('start').textContent = state.screen || state.webcam ? '补全采集' : '开始采集';
     if (runtime.cc) {
         $('start').hidden = true;
-        $('cc-screen').hidden = !state.profile;
+        $('cc-screen').hidden = !state.profile || !!runtime.consent?.rearOnly;
         $('cc-webcam').hidden = !state.profile || !wantWebcam;
         for (const kind of ['screen', 'webcam']) {
             const control = $('cc-' + kind);
@@ -245,7 +246,7 @@ async function captureWebcam() {
         try {
             const selected = runtime.cc ? $('cc-device').value : '';
             const stream = await mediaDevices.getUserMedia({
-                video: { ...(selected ? { deviceId: { exact: selected } } : {}), width: { ideal: webcam.width }, height: { ideal: webcam.height }, frameRate: { ideal: webcam.frameRate, max: webcam.frameRate } },
+                video: { ...(selected ? { deviceId: { exact: selected } } : runtime.consent?.rearOnly ? { facingMode: { ideal: 'environment' } } : {}), width: { ideal: webcam.width }, height: { ideal: webcam.height }, frameRate: { ideal: webcam.frameRate, max: webcam.frameRate } },
                 audio: webcam.audio,
             });
             if (!state.profile?.webcam || state.stopped || state.profile.webcam.audio !== webcam.audio) {
@@ -712,13 +713,15 @@ async function pairCC(Recorder) {
         runtime.alive = Date.now();
         state.profile = { screen: config.screen, webcam: config.webcam, viaRelay: config.rules.relay, monitorOnly: (!config.rules.recording && !config.rules.broadcast) };
         document.body.classList.add('cc-sharing');
-        $('device-name').textContent = '答题电脑 · 共享预览';
+        $('device-name').textContent = config.rules.rearOnly ? '后置机位 · ' + runtime.contest + ' · ' + config.team : '答题电脑 · 共享预览';
+        if (config.rules.rearOnly) $('screen-tile').hidden = true;
         $('cc-stop').hidden = false;
         $('cc-stop').addEventListener('click', () => stopCC('已停止共享'));
         // Screen selection must begin inside the click. Continue with the disclosed
         // camera and microphone only after the contestant accepts the screen chooser.
         const startCC = async (kind, change = false) => {
             if (state.stopped || runtime.busy || !state.profile || (state[kind] && !change)) return;
+            if (kind === 'screen' && runtime.consent.rearOnly) return;
             if (kind === 'webcam' && !state.profile.webcam) return;
             const combined = kind === 'screen' && !state.webcam && !!state.profile.webcam && !runtime.started;
             if (change) {

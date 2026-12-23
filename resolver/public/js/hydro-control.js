@@ -31,12 +31,12 @@ function featureProfile({ services, contest, balloons }) {
 }
 function showDraft() {
     const badge = $('control-draft');
-    badge.hidden = !featureDraft || location.hash === '#features';
+    badge.hidden = !(featureDraft || entryDraft) || location.hash === '#features';
 }
 
 const retry = $('control-retry'), reload = $('control-reload');
 const savebar = $('control-savebar');
-let failed = null, saving = false, loading = 0;
+let failed = null, saving = false, loading = 0, entryDraft = null;
 $('control-back').href = runtime.base.split('?')[0].replace(/\/control$/, '');
 
 async function load(message = '') {
@@ -48,6 +48,10 @@ async function load(message = '') {
         if (featureDraft && featureDraft.revision !== state.services.current.revision) {
             featureDraft = null;
             message = '本场功能已由其他工作站更新，请重新核对设置。';
+        }
+        if (entryDraft && (state.participation?.locked || entryDraft.revision !== state.participation?.revision)) {
+            entryDraft = null;
+            message = '参赛方式已更新或锁定，请核对当前入口。';
         }
         failed = null;
         root.inert = false;
@@ -73,6 +77,7 @@ async function save(operation, payload, message = '已保存') {
     try {
         await post(operation, { ...payload, _versions: data.versions });
         if (operation === 'features' || operation === 'feature_preset') featureDraft = null;
+        if (operation === 'participation') entryDraft = null;
         await load(message);
     } catch (error) {
         failed = { operation, payload, message };
@@ -97,7 +102,7 @@ retry.onclick = () => {
 reload.onclick = () => {
     if (!failed || confirm('重新加载会丢弃本次未保存的输入，确认继续？')) load('已重新加载');
 };
-addEventListener('beforeunload', event => { if (failed || saving || featureDraft) event.preventDefault(); });
+addEventListener('beforeunload', event => { if (failed || saving || featureDraft || entryDraft) event.preventDefault(); });
 
 const check = (text, checked, onchange, attrs = {}) => {
     const box = el('input', { type: 'checkbox', checked, ...attrs });
@@ -131,15 +136,17 @@ const action = (text, onclick, primary = false) => el('button', { class: primary
 
 function entryPanel(entry) {
     if (!entry) return null;
-    let { mode } = entry;
     const locked = entry.locked || data.contest.phase === 'ended';
-    const modeChoice = choose('参赛方式', mode, [['web', 'Web + Agent'], ['cc', 'HCB CC 选手端']], value => {
+    if (locked || entryDraft?.revision !== entry.revision) entryDraft = null;
+    const editing = entryDraft || entry;
+    let { mode } = editing;
+    const modeChoice = choose('参赛方式', mode, [['web', '浏览器（可配 Agent）'], ['cc', 'HCB CC 选手端']], value => {
         mode = value;
         update();
     }, { disabled: locked });
     const explanation = note('');
     const options = (name, label, placeholder, type = 'text') => {
-        const input = el('input', { class: 'textbox', type, 'aria-label': label, value: entry[name] || '', placeholder, disabled: locked });
+        const input = el('input', { class: 'textbox', type, 'aria-label': label, value: editing[name] || '', placeholder, disabled: locked });
         input.addEventListener('input', update);
         return input;
     };
@@ -148,6 +155,17 @@ function entryPanel(entry) {
     const contact = options('contact', '断网求助方式', '例：举手或拨打赛场电话');
     const settings = row(...[warmup, contact, retention].map(input =>
         el('label', { class: 'control-field' }, input.getAttribute('aria-label'), input)));
+    const command = (name, label) => {
+        const input = el('input', { type: 'checkbox', disabled: locked });
+        input.checked = editing[name] === true;
+        input.addEventListener('change', update);
+        input.dataset.entry = name;
+        settings.append(el('label', { class: 'control-check' }, input, el('span', { text: label })));
+        return input;
+    };
+    const rear = command('rear', '允许手机扫码作为后置机位');
+    const cliSubmit = command('cliSubmit', '允许 CC 命令行交题');
+    const cliPrint = command('cliPrint', '允许 CC 命令行打印');
     const reminder = note('');
     const limits = note('');
     const preview = action('预览选手通知', () => openDialog({ title: '选手赛前通知', confirm: '知道了',
@@ -157,13 +175,24 @@ function entryPanel(entry) {
     url.addEventListener('focus', () => url.select());
     const confirm = action('保存参赛方式', () => openDialog({
         title: '确认本场参赛方式', confirm: '确认保存',
-        body: [note(mode === 'cc' ? '所有队伍须使用 HCB CC。网页和独立 Submit 不能交题。' : '全部选手改用网页参赛，CC 授权将失效。'),
+        body: [note(mode === 'cc' ? '所有队伍须使用 HCB CC。网页和 Agent 不能交题。' : '全部选手改用网页参赛，CC 授权将失效。'),
             note('请重新通知选手。首支队伍正式入场后，参赛方式锁定。')],
-        submit: () => save('participation', { mode, revision: entry.revision, warmup: warmup.value ? Number(warmup.value) : null, retention: retention.value, contact: contact.value }, '参赛方式已保存'),
+        submit: () => save('participation', { mode, revision: entry.revision, cliSubmit: cliSubmit.checked, cliPrint: cliPrint.checked, rear: rear.checked, warmup: warmup.value ? Number(warmup.value) : null, retention: retention.value, contact: contact.value },
+            featureDraft ? '参赛方式已保存。请核对下方功能，再点「应用到本场比赛」。' : '参赛方式已保存'),
     }), true);
+    const restoreEntry = action('恢复参赛方式', () => {
+        warmup.value = entry.warmup || '';
+        contact.value = entry.contact || '';
+        retention.value = entry.retention || '';
+        for (const input of [cliSubmit, cliPrint, rear]) input.checked = entry[input.dataset.entry] === true;
+        const select = modeChoice.querySelector('select');
+        select.value = entry.mode;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        select.focus({ preventScroll: true });
+    });
     function update() {
         explanation.textContent = mode === 'cc'
-            ? '选手在 HCB CC 内查看题目和榜单。可在 Hydro 在线编程区直接编写、粘贴和修改代码，按题选择语言，不能上传文件交题。打印时可粘贴文本或选择文件。'
+            ? '选手在 HCB CC 内查看题目和榜单。可在 Hydro 在线编程区直接编写、粘贴和修改代码，按题选择语言。编辑器不提供文件上传交题。打印时可粘贴文本或选择文件。'
             : '选手从网页答题。使用命令行等功能时按需安装 Agent。';
         const f = featureProfile(data).features;
         settings.hidden = mode !== 'cc';
@@ -171,6 +200,9 @@ function entryPanel(entry) {
         limits.textContent = limits.hidden ? '' : '机房提醒：当前 Hydro 按 IP 限制提交，同一出口每分钟最多 ' + entry.sharedLimit
             + ' 次。多人共用出口时，请站点管理员核对 limit.by_user 并在测试赛演练集中交题。';
         reminder.textContent = mode === 'cc' ? [
+            rear.checked ? '请开启画面采集。独立后置机位仅供实时监考，不录音、不录像、不公开。' : '',
+            cliSubmit.checked ? '可在 CC 登录后用 submit 提交本地源码。' : '',
+            cliPrint.checked ? '命令行打印还需开启文档打印。' : '',
             warmup.value ? '确认入场前可用自测题连接评测机，不会计入正赛。' : '未配置独立自测题，仅支持本机试运行。',
             !f.presence ? '机位与在线状态已关闭，Desktop 无法查看自测报告。' : '',
             f.capture ? '请预览屏幕和本场要求的摄像头。' : '',
@@ -178,12 +210,16 @@ function entryPanel(entry) {
             contact.value ? '断网求助：' + contact.value : '建议预留断网求助方式。',
         ].join(' ') : f.submit ? '命令行交题需安装 HCB Agent，其他选手可直接使用浏览器。' : '直接使用浏览器，无需安装 Agent。';
         confirm.disabled = locked || (mode === entry.mode && (mode !== 'cc' ||
-            (Number(warmup.value) === (entry.warmup || 0) && retention.value === (entry.retention || '') && contact.value === (entry.contact || ''))));
+            (cliSubmit.checked === !!entry.cliSubmit && cliPrint.checked === !!entry.cliPrint && rear.checked === !!entry.rear && Number(warmup.value) === (entry.warmup || 0) && retention.value === (entry.retention || '') && contact.value === (entry.contact || ''))));
+        entryDraft = confirm.disabled ? null : { revision: entry.revision, mode, cliSubmit: cliSubmit.checked, cliPrint: cliPrint.checked,
+            rear: rear.checked, warmup: warmup.value, retention: retention.value, contact: contact.value };
+        restoreEntry.hidden = !entryDraft;
+        showDraft();
     }
     update();
     return group('选手参赛方式', row(modeChoice, preview), explanation, settings, limits, reminder, url,
         locked ? note('本场入口已锁定。管理员仍可在机位分配中调整登录方式。')
-            : el('footer', { class: 'section__footer control-links' }, confirm, note('独立保存，套用预设不会更改入口。')));
+            : el('footer', { class: 'section__footer control-links' }, confirm, restoreEntry, note('只保存参赛方式，下方比赛功能需单独应用。')));
 }
 
 function featurePanel({ services, contest, balloons, participation }) {
@@ -271,7 +307,7 @@ function featurePanel({ services, contest, balloons, participation }) {
     const picker = choose('套用预设', selected?.id || '', [
         ['', '当前配置'], ...choices.map(p => [p.id, (p.revision ? '域内 · ' : '') + p.name]),
     ], selectPreset);
-    const restore = action('恢复当前配置', () => {
+    const restore = action('恢复当前功能', () => {
         const select = picker.querySelector('select');
         select.value = '';
         selectPreset('');
@@ -289,7 +325,55 @@ function featurePanel({ services, contest, balloons, participation }) {
             submit: () => save('features', { kind, features, revision: current.revision }, '本场比赛功能已更新') });
     }, true);
     refresh();
-    return [entryPanel(participation), group('比赛类型与功能', row(picker, description),
+    const entry = entryPanel(participation);
+    const suggest = () => {
+        if (!entry || participation.locked || contest.phase === 'ended') return null;
+        const mode = entry.querySelector('select');
+        const rear = entry.querySelector('[data-entry=rear]');
+        const initial = '先选接近本场的方案，检查参赛方式和功能。只有点保存并确认才会生效。';
+        const guidance = el('p', { role: 'status', text: initial });
+        const plans = [
+            ['首次小赛', 'training', 'web', false, '选手使用浏览器。准备题目、评测机和两个测试账号。'],
+            ['标准机房赛', 'onsite', 'web', false, '选手用浏览器和本地 IDE。先预装 Agent，再核对座位和登录方式。'],
+            ['校赛监考', 'onsite', 'cc', false, '用 CC 监考。仅录屏时关闭摄像头和麦克风，先在一台电脑试录。'],
+            ['线上监考', 'online', 'cc', true, '核对 Relay 和采集授权。正式入场后在 CC 底栏配对后置机位。'],
+        ];
+        const buttons = plans.map(([name, preset, target, phone, detail]) => action(name, () => {
+            const model = choices.find(p => p.id === preset);
+            if (!model) return;
+            picker.querySelector('select').value = preset;
+            selectPreset(preset);
+            if (target === 'cc') {
+                boxes.capture.checked = boxes.presence.checked = true;
+                boxes.submit.checked = false;
+                refresh();
+            }
+            mode.value = target;
+            rear.checked = phone;
+            mode.dispatchEvent(new Event('change'));
+            buttons.forEach(b => {
+                const selected = b.textContent === name;
+                b.setAttribute('aria-pressed', String(selected));
+                b.classList.toggle('primary', selected);
+            });
+            guidance.textContent = detail + ' ' + (entryDraft ? '先点「保存参赛方式」，再核对下方功能。' : '参赛方式已匹配，请核对下方功能。');
+        }));
+        const clearChoice = () => {
+            for (const b of buttons) {
+                b.setAttribute('aria-pressed', 'false');
+                b.classList.remove('primary');
+            }
+            guidance.textContent = entryDraft ? '参赛方式尚未保存，核对后请点「保存参赛方式」。'
+                : featureDraft ? '功能修改尚未应用，核对后请点「应用到本场比赛」。' : initial;
+        };
+        entry.addEventListener('change', clearChoice);
+        picker.addEventListener('change', clearChoice);
+        restore.addEventListener('click', clearChoice);
+        for (const box of Object.values(boxes)) box.addEventListener('change', clearChoice);
+        clearChoice();
+        return group('这场比赛怎么参加', row(...buttons), guidance);
+    };
+    return [suggest(), entry, group('比赛类型与功能', row(picker, description),
         note('切换预设后可以逐项调整，标记的选项将在确认后变更。命令行 Submit 不影响网页提交。'),
         ...options, el('footer', { class: 'section__footer control-links control-apply' }, apply, restore,
             el('span', { class: 'supplementary', text: '录像、采集和公开直播须单独授权。' }))),
@@ -334,6 +418,29 @@ const clock = venueClock(runtime.timeZone, {});
 const datedClock = venueClock(runtime.timeZone, { month: 'numeric', day: 'numeric' });
 const shortTime = (value, withDate) => withDate ? datedClock(value) : clock(value);
 
+function extendContest(schedule) {
+    const minutes = el('input', { class: 'textbox', type: 'number', min: 1, step: 1, value: 10, required: true });
+    const reason = el('input', { class: 'textbox', required: true, maxlength: 160, placeholder: '例如 机房网络中断' });
+    const preview = el('p', { role: 'status' });
+    const update = () => {
+        const end = Date.parse(schedule.endAt) + minutes.valueAsNumber * 60000;
+        preview.textContent = minutes.validity.valid && Number.isFinite(end)
+            ? '所有队伍的截止时间将从 ' + formatTime(schedule.endAt) + ' 改为 ' + formatTime(end) + '。封榜时刻不变，按结束时间计算的解封相应顺延。'
+            : '请用正整数填写分钟数。';
+    };
+    minutes.oninput = update;
+    update();
+    openDialog({ title: '延长比赛时间', confirm: '确认延时', body: [
+        el('label', { class: 'control-field' }, '延长分钟数', minutes), preview,
+        el('label', { class: 'control-field' }, '延时原因（写入操作记录）', reason),
+        note('保存后请通知全场，并核对选手倒计时。'),
+    ], submit: () => {
+        if (!reason.value.trim()) throw Error('请填写延时原因');
+        return save('schedule', { version: schedule.version, extendMinutes: minutes.valueAsNumber, _reason: reason.value.trim() },
+            '已延时。请发送全场公告并核对倒计时。');
+    } });
+}
+
 function contestBlock() {
     const { contest } = data;
     const [phase, tone] = phases[contest.phase];
@@ -351,6 +458,8 @@ function contestBlock() {
             text: (data.board.unfreezePolicy === 'scheduled' ? '定时解封 ' : '开始检查解封条件 ') + shortTime(new Date(contest.endAt).getTime() + data.board.autoUnfreezeMinutes * 60_000, false),
             title: formatTime(new Date(contest.endAt).getTime() + data.board.autoUnfreezeMinutes * 60_000),
         }) : null,
+        data.schedule?.extension && !data.schedule.extension.blocked ? action('延长比赛', () => extendContest(data.schedule)) : null,
+        data.schedule?.extension?.blocked ? link('在 Hydro 核对赛程', data.links.edit) : null,
         unlock);
 }
 

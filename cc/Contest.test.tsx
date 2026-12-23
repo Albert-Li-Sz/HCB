@@ -1,7 +1,7 @@
 import { test, expect } from 'nsh/test'
 import { permittedPaths } from './src/internal'
-import { canQuitFromHome, menu } from './src/navigation'
-import { compare } from './src/compare'
+import { boardBounds, canQuitFromHome, menu } from './src/navigation'
+import { compare, outputDiff } from './src/compare'
 import { createContest, duration, type Request } from './src/model'
 import { practice } from './src/practice'
 import { updates } from './src/updates'
@@ -26,9 +26,9 @@ test('every CC launch asks the native verifier and never treats a failed check a
     expect(JSON.parse(arg).address).toBe(address)
     attempts++
     if (attempts === 1) return JSON.stringify({ error: 'offline' })
-    return JSON.stringify({ current: true, channel: 'stable', latest: '0.8.1', source: 'contest' })
+    return JSON.stringify({ current: true, channel: 'preview', latest: '0.9.0-rc.1', source: 'contest' })
   })
-  u.setInstalledVersion('0.8.1')
+  u.setInstalledVersion('0.9.0-rc.1')
   const blocked = await u.run('startup', undefined, address)
   expect(!!blocked.error).toBe(true)
   const retry = await u.run('check', undefined, address)
@@ -216,6 +216,16 @@ test('custom output comparison skips omitted expectations and reports the first 
   expect(compare('0\n', '')).toBe('首处不同在第 1 行，第 1 列')
   expect(compare('12\n183', '12\n184')).toBe('首处不同在第 2 行，第 3 列')
   expect(compare('anything')).toBe('运行完成')
+  const diff = outputDiff('2\n3 \n6', '2\n3\n5')
+  expect(diff.first).toBe(2)
+  expect(diff.rows[1].note).toBe('末尾多了一个空格')
+  expect(diff.rows[2].column).toBe(1)
+  expect(outputDiff('2\n3 \n6', '2\n3\n5', true).first).toBe(3)
+  expect(outputDiff('😃2','😃3').rows[0].column).toBe(2)
+  expect(outputDiff('1\r\n','1').count).toBe(0)
+  expect(outputDiff('1\n\n','1').rows[1].note).toBe('多出这一行')
+  expect(outputDiff('1','1\n2').rows[1].note).toBe('缺少这一行')
+  expect(outputDiff('\n'.repeat(20000), '1').rows.length).toBe(60)
 })
 
 test('Hydro pretest sends just the typed case, including empty stdin, even with Hydro samples', async () => {
@@ -573,4 +583,13 @@ test('offline at zero stops new attempts, preserves the draft and checks for an 
   expect(s.draft().text).toBe('int main(){}')
   s.exam.set({ stage: 'running', end: Date.now() + 50000 })
   expect(s.atDeadline()).toBe(false)
+})
+
+test('detached scoreboard stays on the visible part of its monitor', () => {
+  const screen = { origin: { x: -1601, y: 25 }, size: { width: 1601, height: 875 } }
+  expect(boardBounds(screen, false).origin.x).toBe(-1601)
+  const right = boardBounds(screen, true)
+  expect(right.origin.x + right.size.width).toBe(0)
+  expect(right.origin.y).toBe(25)
+  expect(right.size.height).toBe(875)
 })

@@ -133,6 +133,9 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(path + '/cc/status', { ...first, ...a.auth }, {}, 403);
     await control(path, 'web', 3, browser, 409);
     const action = (op, data, status = 200, auth = a.auth) => request(path + '/cc/' + op, auth, data, status);
+    await action('cliInfo', {}, 403);
+    await action('submit', { origin: 'cli', problem: 'A', ext: 'cpp', code: 'int main(){}' }, 403);
+    await action('print', { origin: 'cli', filename: 'A.cpp', code: 'int main(){}' }, 403);
     await action('page', { view: 'admin' }, 403);
     await action('page', { view: 'problem', problem: 'B' }, 400);
     await action('page', { view: 'detail' }, 403, first);
@@ -192,7 +195,14 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const correction = await action('messages', {});
     assert.equal(correction.unread, 1);
     assert.equal(correction.items[0].important, true);
-    await action('read', { id: correction.items[0].id });
+    const notifications = (await action('status', {})).notifications;
+    assert.equal(notifications[0].text, '请确认更正');
+    assert.equal(notifications[0].id, correction.items[0].id);
+    await action('read', { delivered: true, ids: [notice.items[0].id] }, 409);
+    await action('read', { delivered: true, ids: [correction.items[0].id] });
+    const delivery = await ctx.db.collection('hcb.cc.read').findOne({ delivered: correction.items[0].id });
+    assert.ok(delivery && !delivery.seen.includes(correction.items[0].id));
+    assert.deepEqual((await action('status', {})).notifications, []);
     assert.equal((await action('status', {})).unread, 0);
     await action('print', { code: '  test print\n', filename: 'A.cpp' });
     assert.equal((await action('printStatus', {})).tasks[0].status, 'pending');
@@ -426,10 +436,63 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(future + '/cc/board', wait.auth, {}, 403);
     await request(future + '/file/private/test.pdf', first, undefined, 403);
     // HCB CC uses a one-time camera-only capability, separate from all participant and browser credentials.
+    const withCli = await create(Date.now() - 1000);
+    await request(withCli + '/control', browser, {
+        operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0, cliSubmit: true }),
+    });
+    const fromTerminal = await pair(withCli, other);
+    await fromTerminal.confirm();
+    const schedule = (await request(withCli + '/control/data', browser)).schedule;
+    assert.equal(schedule.extension.blocked, '');
+    const extend = (minutes, reason, status, auth = browser) => request(withCli + '/control', auth, {
+        operation: 'schedule', payload: JSON.stringify({ version: schedule.version, extendMinutes: minutes, _reason: reason }),
+    }, status);
+    await extend(10, '网络恢复', 403, other);
+    await extend(10, '', 400);
+    await extend(-1, '回退', 400);
+    await extend(10, '网络恢复', 200);
+    await extend(10, '防止重复', 409);
+    assert.equal((await request(withCli + '/cc/status', fromTerminal.auth, {})).end, Date.parse(schedule.endAt) + 600000);
+    const cli = (name, body = {}, status) => request(withCli + '/cc/' + name, fromTerminal.auth, { ...body, origin: 'cli' }, status);
+    assert.deepEqual((await cli('cliInfo')).cli, { submit: true, print: false });
+    await cli('print', { filename: 'A.cpp', code: code.code }, 403);
+    const attempt = { nonce: randomBytes(16).toString('hex'), problem: 'A', ext: 'cpp', code: code.code };
+    const result = await cli('submit', attempt);
+    assert.equal(result.lang, 'cc');
+    assert.ok(result.rid);
+    assert.equal((await cli('submit', attempt)).rid, result.rid);
+    assert.equal((await cli('receipt', { nonce: attempt.nonce })).rid, result.rid);
+    assert.equal((await cli('history')).records.length, 1);
+    await request(withCli + '/cc/exit', fromTerminal.auth, {});
+    await cli('cliInfo', {}, 403);
+
+    const printOnly = await create(Date.now() - 1000);
+    await request(printOnly + '/control', browser, {
+        operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0, cliPrint: true }),
+    });
+    const printSetup = await request(printOnly + '/control/data', browser);
+    await request(printOnly + '/control', browser, {
+        operation: 'features', payload: JSON.stringify({ kind: 'onsite', features: onsite.features,
+            revision: printSetup.services.current.revision, _versions: printSetup.versions, _reason: '只开放命令行打印' }),
+    });
+    const printing = await pair(printOnly, other);
+    await printing.confirm();
+    const terminal = (name, body = {}, status) => request(printOnly + '/cc/' + name, printing.auth, { ...body, origin: 'cli' }, status);
+    assert.deepEqual((await terminal('cliInfo')).cli, { submit: false, print: true });
+    await terminal('submit', attempt, 403);
+    await terminal('history', {}, 403);
+    const tasks = await Promise.all(['first', 'second'].map(text => terminal('print', { filename: 'A.cpp', code: text })));
+    assert.ok(tasks.every(item => item.queued && /^[0-9a-f]{24}$/.test(item.taskId)));
+    assert.notEqual(tasks[0].taskId, tasks[1].taskId);
+    const queue = (await request(printOnly + '/cc/printStatus', printing.auth, {})).tasks;
+    assert.deepEqual(queue.map(item => item.id).sort(), tasks.map(item => item.taskId).sort());
+    assert.ok(queue.every(item => item.status === 'pending'));
+    await request(printOnly + '/cc/exit', printing.auth, {});
+
     const online = await create(Date.now() - 1000);
     const onlineId = online.split('/')[2];
     await request(online + '/control', browser, {
-        operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0 }),
+        operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0, rear: true }),
     });
     await ctx.db.collection('document').updateOne({ docId: new ObjectId(onlineId), domainId: domain },
         { $set: { 'xcpcioProfile.features.capture': true } });
@@ -439,6 +502,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(online + '/cc/capture', onlinePC.auth, { slot: 'side' }, 403);
     assert.equal(onlinePC.state.sharing.broadcast, false);
     assert.equal(onlinePC.state.sharing.recording, false);
+    await request(online + '/cc/capture', onlinePC.auth, { slot: 'rear', policyId: onlinePC.state.sharing.policyId }, 403);
     await onlinePC.confirm(409);
     const camera = async (slot, policyId) => {
         const { ticket } = await request(online + '/cc/capture', onlinePC.auth, { slot, policyId });
@@ -513,6 +577,30 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         assert.equal(alarm.sharing.health.screen, 'sending');
         await request(online + '/cc-camera', {}, { ...main, flow: { screen: 'sending', webcam: 'sending' } });
         assert.equal((await request(online + '/cc/status', onlinePC.auth, {})).mediaIssue, '');
+        const localPolicy = (await progress()).policyId;
+        await request(online + '/cc/capture', onlinePC.auth, { slot: 'rear', policyId: 'stale' }, 403);
+        const rear = await camera('rear', localPolicy);
+        rear.streams = ['webcam'];
+        await request(online + '/cc-camera', {}, rear);
+        const secondary = await share(rear);
+        for (let i = 0; i < 30 && (await progress()).rearState !== 'online'; i++) await new Promise(r => setTimeout(r, 50));
+        assert.equal((await progress()).rearState, 'online');
+        const adminDevices = (await request(online + '/live/capture/data', browser)).devices;
+        const privateCamera = adminDevices.find(device => device.rear);
+        assert.ok(privateCamera?.online);
+        assert.equal(privateCamera.url, undefined);
+        const removal = await request(online + '/live/capture', browser, {
+            operation: 'delete', payload: JSON.stringify({ ids: [privateCamera.id] }),
+        });
+        assert.equal(removal.deleted, 0);
+        assert.equal((await progress()).rearState, 'online');
+        assert.equal((await progress()).ready, true);
+        const revoked = once(secondary, 'close', { signal: AbortSignal.timeout(4000) });
+        const reissued = await camera('rear', localPolicy);
+        assert.equal((await revoked)[0], 4004);
+        await request(online + '/cc-camera', {}, rear, 403);
+        assert.equal((await progress()).ready, true);
+        await request(online + '/cc-camera', {}, { ...reissued, stop: true });
         const closed = once(primary, 'close', { signal: AbortSignal.timeout(4000) });
         await request(online + '/cc/closeCapture', onlinePC.auth, { slot: 'main' });
         assert.equal((await closed)[0], 4004);

@@ -31,8 +31,10 @@ export function Ranking(props: Props) {
       <Head
         title={s.area() === 'ranking' ? '实时榜单' : '成绩导出'}
         hint={
-          d.source() === 'current'
-            ? '管理员成绩，可能包含封榜后判定。请勿直接投屏。'
+          s.area() === 'exports'
+            ? (v().isFinal ? '先核对成绩来源和分榜，再选择导出格式。' : '成绩尚未结算。先核对待评测和暂缓公布记录。')
+            : d.source() === 'current'
+            ? '管理员成绩可能包含封榜后判定。请用观众视角投屏。'
             : '正在查看已保存的成绩版本。'
         }
       >

@@ -191,7 +191,8 @@ export function IntakeBar(props: { s: Store }) {
         <Btn id="pending-jobs" label={'待处理 ' + s.wanted().length} press={() => s.go('jobs', 'pending')} />
       </If>
       <If when={s.area() !== 'devices'}>
-        <Btn id="manage-printers" label="管理打印机" press={() => s.go('devices')} />
+        <Btn id="manage-printers" label={s.printSetup() ? '收起设备设置' : '设备与座区'}
+          disabled={s.d.busy() || !!s.busy()} press={() => s.printSetup.set(!s.printSetup())} />
       </If>
       <If when={s.hostPaused()}>
         <Btn id="resume-host" label="恢复主机接单" primary
@@ -276,7 +277,7 @@ export function Devices(props: { s: Store }) {
       .view()
       .devices.filter(
         (d) =>
-          !s.localStation() || s.filter() === 'all' || (d.receipt ? 'receipt' : 'document') === s.filter(),
+          s.printSetup() || !s.localStation() || s.filter() === 'all' || (d.receipt ? 'receipt' : 'document') === s.filter(),
       ),
   )
   const hint = computed(() => {

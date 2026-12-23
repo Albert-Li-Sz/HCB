@@ -164,3 +164,7 @@ dialog[open] {max-width:96vw; max-height:94vh; border:none; padding:8px; overflo
 dialog::backdrop {background:#102433aa}
 dialog img {display:block; cursor:zoom-out; max-width:none}
 dialog button {position:sticky; top:0; left:0}
+.cc-desk .cc-public,.cc-desk .cc-private{padding:12px;border-inline-start:3px solid #3188c8;overflow-wrap:anywhere}
+.cc-desk .cc-private{border-inline-start-color:#92a1b0}
+.cc-desk .cc-answer{margin:10px 0 0 18px;padding:10px 14px;background:#2486cf0e;border-radius:6px}
+.cc-desk .cc-answer:before{content:'工作人员回复';display:block;font-weight:600;margin-bottom:6px}

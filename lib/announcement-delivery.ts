@@ -51,7 +51,9 @@ export function noticeDelivery(ctx: Context) {
             loadSeats(ctx.db, teams.flatMap(team => [team.uid, ...recipients(team)]), t),
             reads.find({ _id: { $in: teams.map(team => key(team.uid)) } }).toArray(),
         ]);
-        const seen = new Map(states.map(row => [row._id, new Set(row.seen)]));
+        const cc = entryOf(t).mode === 'cc';
+        const seen = new Map(states.map(row => [row._id, new Set([...(row.seen || []), ...(cc ? row.delivered || [] : [])])]));
+        const acknowledged = new Map(states.map(row => [row._id, new Set(row.seen)]));
         return new Map(important.map(doc => {
             const version = clarificationId(doc);
             const pending = teams.filter(team => !seen.get(key(team.uid))?.has(version));
@@ -59,11 +61,14 @@ export function noticeDelivery(ctx: Context) {
                 uid: team.uid, name: team.displayName || '#' + team.uid,
                 seat: seatOf(seats, team.uid, isTeamEntry(team) ? team.members : []),
             }));
-            return [String(doc.docId), { pending, status: { version, total: teams.length, confirmed: teams.length - missing.length, missing } }];
+            const confirmed = teams.filter(team => acknowledged.get(key(team.uid))?.has(version)).length;
+            return [String(doc.docId), { pending, status: { version, total: teams.length, confirmed, missing,
+                ...(cc ? { delivered: teams.length - missing.length } : {}) } }];
         }));
     }
 
     async function remind(t: Tdoc, id: ObjectId, version: unknown) {
+        if (entryOf(t).mode === 'cc') throw new ClarificationDeskError('CC 自动显示新公告，请先核对未送达队伍的连接');
         const filter = { ...selector(t), docId: id };
         const doc = await documents.findOne(filter) as unknown as Notice | null;
         if (!doc || Date.now() >= +t.endAt + 86400000 || clarificationId(doc) !== version) throw new ClarificationDeskError('公告已更新，请刷新后重试', 409);

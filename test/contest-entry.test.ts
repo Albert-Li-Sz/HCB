@@ -3,6 +3,18 @@ import { ccUploadAllowed, contestantPath, entryMatch, entryOf, entryStage, nextE
 
 describe('HCB Contest Center entry', () => {
     const tid = '1234567890123456789abcde';
+    it('separates CC shell capabilities from the editor, preserves old client updates and drops them for web', () => {
+        const initial = nextEntry({}, { mode: 'cc', revision: 0, cliSubmit: true });
+        expect(initial).toMatchObject({ cliSubmit: true, editor: 'internal' });
+        expect(initial.cliPrint).toBeUndefined();
+        const doc = { hcbEntry: initial };
+        expect(nextEntry(doc, { mode: 'cc', revision: 1 }).cliSubmit).toBe(true);
+        const changed = nextEntry(doc, { mode: 'cc', revision: 1, cliSubmit: false, cliPrint: true });
+        expect(changed.cliPrint).toBe(true);
+        expect(changed.cliSubmit).toBeUndefined();
+        expect(nextEntry(doc, { mode: 'web', revision: 1 }).cliSubmit).toBeUndefined();
+        expect(() => nextEntry(doc, { mode: 'cc', revision: 1, cliSubmit: 'false' })).toThrow();
+    });
     it('preserves Web for old contests and rejects stale or locked changes', () => {
         const old = { mode: 'web', editor: 'both', revision: 0 };
         expect(entryOf({})).toEqual(old);

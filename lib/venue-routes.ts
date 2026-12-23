@@ -576,8 +576,10 @@ export function applyVenue(ctx: Context) {
                         .findOne({ _id: key } as never, { projection: { 'settings.enabled': 1 } }) as Promise<{ settings?: { enabled?: boolean } } | null>
                     : null;
                 const now = new Date();
-                const [live, heartbeat, machine] = await Promise.all([
+                const [live, assigned, heartbeat, machine] = await Promise.all([
                     config,
+                    ctx.db.collection('hcb.venues').findOne({ _id: key },
+                        { projection: { seats: { $elemMatch: { uid: grant.uid } } } }),
                     action === 'heartbeat' && agents.updateOne(
                         { _id, domain, revision: grant.revision, device: grant.device, expires: { $gt: now } },
                         { $set: { windowSeen: now } },
@@ -610,9 +612,12 @@ export function applyVenue(ctx: Context) {
                     this.response.body = { active: true, ticket };
                     return;
                 }
+                const seat = assigned?.seats?.[0];
                 this.response.body = {
                     active: true,
                     tid: grant.tid,
+                    seat: seat ? [seat.room, seat.zone, seat.seat].filter(Boolean).join(' · ') : '',
+                    submit: !!enabled(t, 'submit'),
                     account: grant.uid,
                     team: grant.team,
                     title: t.title,

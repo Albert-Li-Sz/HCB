@@ -726,6 +726,19 @@ async function interactions(browser, base) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['camera', 'microphone'] });
     let where = 'capture';
     try {
+        // A CC phone is paired on the contestant's machine, never by sharing a reusable link.
+        const rear = await context.newPage();
+        await rear.route('**/live/capture/data*', async route => {
+            const response = await route.fetch();
+            await route.fulfill({ response, json: { ...await response.json(), devices: [
+                { id: 'phone', rear: true, name: '后置机位', seat: '', teamUid: null, streams: ['webcam'], online: true },
+            ] } });
+        });
+        await rear.goto(base + contest + '/live/capture');
+        await rear.getByText('仅监看，在 CC 中配对').waitFor({ timeout: 7000 });
+        check(where, !(await rear.locator('tbody .col-check input, tbody .col-actions button').count()), 'CC phone has generic device controls');
+        check(where, await rear.getByRole('button', { name: '导出链接' }).isDisabled(), 'phone pairing must not be exported');
+        await rear.close();
         // 画面采集: enable, add devices by seat and one in another zone, filter by seat prefix.
         const manage = await open(context, base, `${contest}/live/capture`, where);
         await manage.waitForTimeout(1000);

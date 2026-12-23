@@ -1,6 +1,6 @@
 import { SubmitError } from './submit';
 
-export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; locked?: boolean; warmup?: number; retention?: string; contact?: string };
+export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; locked?: boolean; cliSubmit?: boolean; cliPrint?: boolean; rear?: boolean; warmup?: number; retention?: string; contact?: string };
 const fallback: Participation = { mode: 'web', editor: 'both', revision: 0 };
 export function entryOf(doc: unknown): Participation {
     const entry = (doc as { hcbEntry?: Participation } | null)?.hcbEntry || fallback;
@@ -17,6 +17,11 @@ export function nextEntry(doc: unknown, input: Record<string, unknown>): Partici
         throw new SubmitError('请核对参赛方式和代码来源');
     const result: Participation = { mode, editor: mode === 'cc' ? 'internal' : 'both', revision: current.revision + 1 };
     if (mode === 'cc') {
+        for (const key of ['cliSubmit', 'cliPrint', 'rear'] as const) {
+            const value = input[key] === undefined ? current[key] : input[key];
+            if (value !== undefined && typeof value !== 'boolean') throw new SubmitError(key === 'rear' ? '后置机位设置无效' : '命令行授权无效');
+            if (value) result[key] = true;
+        }
         if (input.warmup != null && input.warmup !== '') {
             if (!Number.isSafeInteger(input.warmup) || Number(input.warmup) < 1) throw new SubmitError('请填写公开自测题的数字编号');
             result.warmup = Number(input.warmup);

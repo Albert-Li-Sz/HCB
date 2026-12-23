@@ -158,11 +158,13 @@ export function applyControl(ctx: Context, dependencies: {
     class ControlHandler extends ControlBase {
         @param('payload', Types.String)
         async postSchedule(_domainId: string, input: string) {
-            const { patch, reason } = this.input(input, '赛程与题单');
+            const { patch, reason } = this.input(input, '');
+            const extending = patch.extendMinutes !== undefined;
+            if (extending && !reason) throw new ControlError('请填写本次延时原因');
             const next = await saveSchedule(ctx,this.user,this.tdoc,patch);
             const summary = (t:Tdoc) => ({title:t.title,beginAt:t.beginAt,endAt:t.endAt,lockAt:t.lockAt || null,
                 pids:t.pids,restricted:!!t.assign?.length});
-            await history.write(this.tdoc,this.user._id,'赛程与题单',reason,summary(this.tdoc),summary(next));
+            await history.write(this.tdoc,this.user._id,extending ? '比赛延时' : '赛程与题单',reason || '赛程与题单',summary(this.tdoc),summary(next));
             this.response.body = { ok:true };
         }
 
@@ -383,7 +385,7 @@ export function applyControl(ctx: Context, dependencies: {
                 this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
             if (manager) value.links.seats = contestBase(this.tdoc) + '/workstations';
             this.response.body = { ...value, manager, canGrant, jobs: grant?.roles,
-                schedule: configuration ? scheduleView(this.tdoc,this.user) : undefined, participation: grant && !configuration ? undefined : {
+                schedule: configuration || (!grant && manager) ? scheduleView(this.tdoc,this.user) : undefined, participation: grant && !configuration ? undefined : {
                 ...entryOf(this.tdoc),
                 sharedLimit: SystemModel.get('limit.by_user') ? null : Number(SystemModel.get('limit.add_record') || SystemModel.get('limit.submission')),
             } };

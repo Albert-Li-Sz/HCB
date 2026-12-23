@@ -19,6 +19,7 @@ switch (process.argv[2]) {
     await import('./pack.mjs')
     break
   case 'test':
+    run('go', ['test', 'main.go', 'main_test.go'], path.join(cwd, 'cli'))
     run('cargo', ['tree', '--locked', '--depth', '0'], cwd)
     check()
     nsh('test')

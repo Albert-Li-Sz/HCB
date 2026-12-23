@@ -1,5 +1,6 @@
 import {
   cleanup,
+  keymap,
   Picker,
   Clipboard,
   View,
@@ -12,9 +13,9 @@ import {
   WebView,
   type WebViewRef,
 } from 'nsh'
-import { Application, currentWindow } from 'nsh/desktop'
+import { Application, currentWindow, Window } from 'nsh/desktop'
 import { Contest } from 'hcb/contest'
-import { canQuitFromHome, menu, sharingScope, type SessionSummary } from './src/navigation'
+import { boardBounds, canQuitFromHome, menu, sharingScope, type SessionSummary } from './src/navigation'
 import { guardFor, originOf, panelNames, type Panel } from './src/internal'
 import logo from './src/brand.png'
 import { updates } from './src/updates'
@@ -68,9 +69,13 @@ function App() {
   const panel = signal<Panel | null>(null)
   const code = signal(''),
     extra = signal(''),
+    detached = signal(''),
+    detaching = signal(false),
+    boardFailure = signal(''),
     camera = signal(''),
     failure = signal('')
   const hide = () => {
+    if (panel()) frame?.postMessage(JSON.stringify({ seal, action: 'uncovered' }))
     panel.set(null)
     extra.set('')
     failure.set('')
@@ -100,6 +105,7 @@ function App() {
     if (kind === 'capture') camera.set(url)
     else extra.set(url)
     panel.set(kind)
+    frame?.postMessage(JSON.stringify({ seal, action: 'covered' }))
   }
   const fail = () => failure.set('这个页面暂时无法打开，请返回后重新尝试。')
   const selectedItem = () => (panel() === 'board' ? 'board' : panel() === 'capture' ? 'share' : selected())
@@ -109,12 +115,50 @@ function App() {
     locked = signal(false),
     revoked = signal(false)
   const items = computed(() => (revoked() ? [] : menu(exam())))
+  const boardWindow = () => Window.get('cc-ranking')
+  const focusBoard = () => {
+    if (!detached()) return false
+    boardWindow()?.focus()
+    return true
+  }
+  const snapBoard = (right: boolean) => {
+    const w = boardWindow()
+    const area = w?.state()?.display?.visibleBounds
+    if (area) w?.setBounds(boardBounds(area, right))
+  }
+  const closeBoard = () => {
+    detached.set('')
+    boardFailure.set('')
+  }
+  const boardAllowed = () => !locked() && !!base && items().some(i => i[0] === 'board')
+  async function detachBoard() {
+    if (!boardAllowed() || focusBoard() || loadingBoard) return
+    // The in-panel ticket has already been redeemed. Never reuse it in another WebView.
+    const stamp = serial
+    loadingBoard = true
+    detaching.set(true)
+    try {
+      const data = JSON.parse(await Contest.request('board', '{}'))
+      if (stamp !== serial || !boardAllowed()) return
+      const prefix = base + '/cc-board?connect=1#'
+      if (!data.url?.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(data.url.slice(prefix.length))) throw Error()
+      if (panel() === 'board') hide()
+      detached.set(data.url)
+    } catch {
+      if (stamp === serial && panel() === 'board') failure.set('无法打开独立窗口，请重试或返回答题。')
+    } finally {
+      detaching.set(false)
+      loadingBoard = false
+    }
+  }
+  keymap.bind({ 'mod+shift+b': () => void detachBoard() })
   const command = (action: string) => {
     if (locked() || !items().some((i) => i[0] === action)) return
-    if (panel() === 'board' && action === 'board') return
+    if (action === 'board' && (focusBoard() || panel() === 'board')) return
     hide()
     if (action === 'share' && camera()) {
       panel.set('capture')
+      frame?.postMessage(JSON.stringify({ seal, action: 'covered' }))
       return
     }
     frame?.postMessage(JSON.stringify({ seal, action }))
@@ -190,14 +234,30 @@ function App() {
       } else if (action === 'approval' && base && exam().stage === 'pending') {
         show('approval', base + '/cc?embedded=1')
         result = '{}'
+      } else if (action === 'rear') {
+        const sharing = exam().sharing
+        if (!base || revoked() || !sharing?.rear || !sharing.policyId || sharing.blocked ||
+            !['waiting', 'running'].includes(exam().stage || '') || JSON.parse(arg).policyId !== sharing.policyId)
+          throw Error()
+        const current = base
+        const reply = JSON.parse(await Contest.request('capture', JSON.stringify({ slot: 'rear', policyId: sharing.policyId })))
+        if (reply.error) result = JSON.stringify({ error: reply.error })
+        else {
+          const prefix = current + '/cc-camera#'
+          if (base !== current || revoked() || exam().sharing?.policyId !== sharing.policyId ||
+              !reply.url?.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(reply.url.slice(prefix.length))) throw Error()
+          result = JSON.stringify({ url: reply.url, expires: reply.expires })
+        }
       } else if (action === 'board' || action === 'capture') {
         const board = action === 'board'
         if (!base || revoked() || (board ? !items().some((i) => i[0] === 'board') : !exam().sharing))
           throw Error()
         if (!board && JSON.parse(arg).scope !== sharingScope(exam().sharing))
           throw Error('共享要求已更新，请刷新后重新确认')
-        if (!board && camera()) {
+        if (board && focusBoard()) result = '{}'
+        else if (!board && camera()) {
           panel.set('capture')
+          frame?.postMessage(JSON.stringify({ seal, action: 'covered' }))
           result = '{}'
         } else if (loadingBoard) {
           result = '{}'
@@ -230,13 +290,14 @@ function App() {
         }
         if (action === 'exit' || action === 'connect') {
           hide()
+          closeBoard()
           closeCapture()
           base = ''
           code.set('')
           exam.set({})
           revoked.set(false)
         }
-        if (action === 'closeCapture') closeCapture()
+        if (action === 'closeCapture' && JSON.parse(arg).slot !== 'rear') closeCapture()
         const current = base
         if (action === 'connect') connecting = true
         try {
@@ -258,6 +319,7 @@ function App() {
             // Bring the notice forward even when the contestant is looking at the scoreboard.
             if (e.stage !== 'ended' && sharingScope(e.sharing) !== sharingScope(exam().sharing)) {
               closeCapture()
+              closeBoard()
               if (panel() === 'board' && e.sharing) hide()
               else if (loadingBoard) serial++
             }
@@ -270,10 +332,15 @@ function App() {
             else if (action === 'enter' && camera() && (e.stage === 'waiting' || e.stage === 'running')) {
               captureFrame?.postMessage('cc-activate')
             }
-            if (panel() === 'board' && !e.can?.board) hide()
+            if (!e.can?.board) {
+              closeBoard()
+              if (panel() === 'board') hide()
+              else if (loadingBoard && detaching()) serial++
+            }
           }
           if (action === 'status' && e.status === 403) {
             revoked.set(true)
+            closeBoard()
             hide()
             closeCapture()
           }
@@ -303,6 +370,34 @@ function App() {
   const active = () => ['running', 'waiting', 'ended'].includes(exam().stage || '')
   return (
     <View style={{ flex: 1, backgroundColor: '#f4f5f7' }}>
+      <If when={!!detached()}>
+        <Window id="cc-ranking" title="HCB CC · 本场榜单" defaultSize={{ width: 680, height: 720 }}
+          minSize={{ width: 360, height: 280 }} restoreBounds closeOnPress closeOnEscape
+          onOpenChange={e => { if (!e.open) closeBoard() }}>
+          <View style={{ flex: 1, backgroundColor: '#fff' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, height: 40 }}>
+              <Text style={{ flex: 1, fontSize: 14, fontWeight: 600, numberOfLines: 1 }}>{exam().title || '本场榜单'}</Text>
+              <View role="button" focusable accessibilityLabel="靠左" class="hover:bg-muted" onPress={() => snapBoard(false)} style={{ padding: 6 }}>
+                <Text style={{ color: '#176eb0' }}>靠左</Text>
+              </View>
+              <View role="button" focusable accessibilityLabel="靠右" class="hover:bg-muted" onPress={() => snapBoard(true)} style={{ padding: 6 }}>
+                <Text style={{ color: '#176eb0' }}>靠右</Text>
+              </View>
+              <View role="button" focusable accessibilityLabel="收起榜单" class="hover:bg-muted" onPress={() => boardWindow()?.minimize()} style={{ padding: 6 }}>
+                <Text style={{ color: '#176eb0' }}>收起</Text>
+              </View>
+            </View>
+            <If when={!boardFailure()}>
+              <WebView testID="standalone-board" incognito zoomable allowOrigin={originOf(detached())} src={detached()}
+                injectedJavaScriptBeforeContentLoaded={guardFor(base, 'board')}
+                onError={() => boardFailure.set('榜单加载失败，请关闭窗口后重新打开。')}
+                onMessage={e => { if (e.data === 'blocked') boardFailure.set('此窗口只允许访问本场榜单。') }}
+                style={{ flex: 1 }} />
+            </If>
+            <If when={!!boardFailure()}><Text style={{ padding: 18 }}>{boardFailure()}</Text></If>
+          </View>
+        </Window>
+      </If>
       <View
         style={{
           height: 51,
@@ -438,6 +533,14 @@ function App() {
               <Text style={{ color: '#263442', fontSize: 14, fontWeight: 600 }}>
                 {panelNames[panel() || 'board']}
               </Text>
+              <If when={panel() === 'board'}>
+                <View testID="detach-board" role="button" focusable accessibilityLabel="独立看榜"
+                  class="hover:bg-muted" style={{ padding: 7 }} onPress={() => void detachBoard()}>
+                  <Text style={{ fontSize: 14, color: '#176eb0' }}>
+                    {detaching() ? '正在打开…' : '独立看榜　' + (platform.os === 'macos' ? '⌘' : 'Ctrl') + '+Shift+B'}
+                  </Text>
+                </View>
+              </If>
               <If when={panel() === 'approval'}>
                 <Text style={{ fontSize: 15, color: '#1166a7' }}>授权码　{code()}</Text>
                 <View

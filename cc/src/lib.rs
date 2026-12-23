@@ -1,5 +1,6 @@
 //! A contest-scoped transport. Browser cookies and site credentials never enter CC.
 mod attachment;
+mod commands;
 mod reader;
 mod runner;
 #[cfg(target_os = "linux")]
@@ -21,6 +22,7 @@ struct Session {
     base: String,
     proof: String,
     agent: Option<ureq::Agent>,
+    commands: Option<commands::Bridge>,
 }
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
@@ -86,6 +88,14 @@ fn preset() -> String {
 }
 
 fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
+    dispatch_for(action, data, None)
+}
+
+fn dispatch_for(
+    action: &str,
+    data: &str,
+    owner: Option<&std::sync::Weak<()>>,
+) -> Result<Value, &'static str> {
     let mut arg: Value = serde_json::from_str(data).map_err(|_| "请求内容无效")?;
     if action == "home" {
         return Ok(json!({"address":preset(),"version":env!("CARGO_PKG_VERSION")}));
@@ -109,6 +119,15 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
     }
     let mut lock = SESSION.lock().map_err(|_| "请重新启动 HCB CC")?;
     let session = lock.get_or_insert_with(Session::default);
+    if let Some(id) = owner {
+        if !session
+            .commands
+            .as_ref()
+            .is_some_and(|v| id.ptr_eq(&std::sync::Arc::downgrade(&v.active)))
+        {
+            return Err("CC 会话已变更，请重新核对比赛和队伍");
+        }
+    }
     if matches!(action, "connect" | "exit") {
         reader::clear();
     }
@@ -179,6 +198,7 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
             *session = Session {
                 base,
                 proof: String::new(),
+                commands: None,
                 agent: Some(
                     ureq::Agent::config_builder()
                         .max_redirects(0)
@@ -197,6 +217,7 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
         "enter" if !session.proof.is_empty() => {
             version::check(&session.base)?;
         }
+        "cliInfo" if owner.is_some() && !session.proof.is_empty() => {}
         "urgent" | "status" | "board" | "page" | "problem" | "submit" | "receipt" | "history"
         | "exit" | "messages" | "read" | "ask" | "print" | "printStatus" | "file" | "capture"
         | "closeCapture" | "ping" | "check" | "trial" | "trialPrint" | "trialResult"
@@ -232,6 +253,7 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
         .map_err(|_| "无法读取服务器回复，请检查站点是否安装新版 HCB 插件")?;
     if !status.is_success() || !reply.is_object() || reply.get("error").is_some() {
         if action == "status" && status.as_u16() == 403 {
+            session.commands = None;
             reader::clear();
         }
         let reason = reply["error"]
@@ -251,6 +273,16 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
             .ok_or("站点未返回有效授权")?
             .to_owned();
         reply["base"] = json!(session.base);
+    }
+    if matches!(action, "enter" | "status") {
+        if !matches!(reply["stage"].as_str(), Some("running" | "ended"))
+            || !(reply["cli"]["submit"] == true || reply["cli"]["print"] == true)
+        {
+            session.commands = None;
+        } else if session.commands.is_none() && reply["stage"] == "running" {
+            session.commands = commands::open().ok();
+        }
+        reply["commandReady"] = json!(session.commands.is_some());
     }
     if matches!(action, "capture" | "board") {
         let secret = reply["ticket"].take();

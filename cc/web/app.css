@@ -179,3 +179,12 @@ main[data-local] button.primary:hover,dialog.cc-updates button.primary:hover{bac
 .night .cc-connect{--blue:#87c6ff}
 @media(max-width:520px){.center .card:has(>.cc-connect){padding:22px 18px 10px}.cc-connect .actions{gap:8px}.cc-connect .actions button{padding:6px}}
 @media(max-width:340px){.cc-connect .actions{grid-template-columns:1fr}}
+#broadcast{position:fixed;right:14px;bottom:44px;z-index:42;width:min(340px,calc(100vw - 28px));max-height:45vh;overflow:auto;padding:13px 16px;background:white;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:6px;box-shadow:0 4px 18px #192e4b22;overflow-wrap:anywhere}
+#broadcast.public{bottom:auto;top:50px;width:min(460px,calc(100vw - 28px))}
+#broadcast p{white-space:pre-wrap;margin:6px 0}
+#broadcast .actions{justify-content:flex-end;margin-top:8px}
+@media(prefers-reduced-motion:no-preference){#broadcast:not([hidden]){animation:cc-in .16s ease-out}@keyframes cc-in{from{opacity:0;transform:translateY(5px)}}}
+#rear{flex-shrink:0;height:26px;padding:1px 8px;font-size:12px}
+.rear-code img{display:block;max-width:100%;max-height:40vh;margin:auto}
+#rear-dialog .actions{flex-wrap:wrap}
+.night #broadcast{background:#202d3b;color:#e5ecf4;border-color:#46596f}

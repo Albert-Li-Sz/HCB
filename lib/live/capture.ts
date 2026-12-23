@@ -151,6 +151,8 @@ export function captureProfile(settings: CaptureSettings) {
 // ---------------------------------------------------------------- Devices
 
 export interface CaptureDevice {
+    /** Dedicated CC monitor. Never participates in team-to-public-camera resolution. */
+    ccRearTeam?: number;
     _id: string;
     contestKey: string;
     /** Shown in the list; usually the seat. */

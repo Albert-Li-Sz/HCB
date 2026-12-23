@@ -165,6 +165,7 @@ export function createStore(
     offline = signal(false),
     busy = signal<Action | ''>('')
   const startTab = signal('')
+  const printSetup = signal(false)
   const area = signal<Area>('home'),
     filter = signal<Filter>('all'),
     query = signal('')
@@ -204,9 +205,9 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.8.1'
+      return shellInfo().version || '0.9.0-rc.1'
     } catch {
-      return '0.8.1'
+      return '0.9.0-rc.1'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
@@ -297,7 +298,7 @@ export function createStore(
     if (!available().length)
       return v.devices.some((p) => p.enabled)
         ? '已启用的打印机暂不可用，请检查系统队列。'
-        : '请先在打印机管理中选择设备用途并启用。'
+        : '请点「设备与座区」，选择设备用途并启用。'
     return stationPage() ? deviceBlock(d.data().activeRoles) : ''
   })
   const canResume = computed(() => !intakeBlock())
@@ -313,8 +314,8 @@ export function createStore(
     else void send('pause')
   }
   async function rescan() {
-    filter.set('all')
-    if (await send('refresh') && d.owner() && area() === 'devices' && !d.busy()) await d.refresh()
+    if (area() === 'devices') filter.set('all')
+    if (await send('refresh') && d.owner() && printPage(area()) && !d.busy()) await d.refresh()
   }
   function go(next: Area, by: Filter = 'all', tab = '') {
     if (!d.allowed(next)) { say('当前账号未获此岗位权限'); return }
@@ -335,6 +336,7 @@ export function createStore(
       query.set('')
       filter.set(next === 'documents' ? 'document' : next === 'receipts' ? 'receipt' : by)
       if (!d.visible(next)) d.station.set('')
+      printSetup.set(false)
       startTab.set(tab)
       area.set(next)
       error.set('')
@@ -654,6 +656,7 @@ export function createStore(
     open,
     go,
     startTab,
+    printSetup,
     send,
     ask,
     changeTheme,

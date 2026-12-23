@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { ZipReader, Uint8ArrayReader, TextWriter } from '@zip.js/zip.js';
 
 // Always run on a fresh preview contest so no previous saves affect the feature defaults.
@@ -27,10 +28,43 @@ export async function contestFeatures(browser, base) {
         const before = await state();
         const entry = page.getByLabel('参赛方式', { exact: true });
         assert.equal(await entry.inputValue(), 'web');
-        await entry.selectOption('cc');
+        for (const [label, mode, kind, phone] of [['首次小赛', 'web', 'training', false], ['标准机房赛', 'web', 'onsite', false],
+            ['线上监考', 'cc', 'online', true], ['校赛监考', 'cc', 'onsite', false]]) {
+            await button(label).click();
+            assert.equal(await entry.inputValue(), mode);
+            assert.equal(await picker.inputValue(), kind);
+            if (process.env.CC_REVIEW_DIR && label === '线上监考') {
+                await page.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, 'scenario.png'), animations: 'disabled' });
+                await page.setViewportSize({ width: 390, height: 844 });
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+                await page.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, 'scenario-narrow.png'), animations: 'disabled' });
+                await page.setViewportSize({ width: 1280, height: 720 });
+            }
+            assert.equal(await page.locator('[data-entry=rear]').isChecked(), phone);
+            if (mode === 'cc') {
+                assert.ok(await input('capture').isChecked() && await input('presence').isChecked());
+                assert.equal(await input('submit').isChecked(), false);
+            }
+        }
+        assert.equal((await state()).participation.mode, 'web');
+        await page.locator('[data-entry=cliSubmit]').check();
+        await page.locator('[data-entry=cliPrint]').check();
+        await button('恢复参赛方式').click();
+        assert.equal(await entry.inputValue(), 'web');
+        assert.equal(await page.locator('[data-entry=cliPrint]').isChecked(), false);
+        assert.equal(await picker.inputValue(), 'onsite');
+        await button('校赛监考').click();
+        await page.locator('[data-entry=cliSubmit]').check();
+        await page.locator('[data-entry=cliPrint]').check();
+        await button('恢复当前功能').click();
+        assert.equal(await entry.inputValue(), 'cc');
+        await page.locator('a[href="#work"]').first().click();
+        await page.locator('#control-draft').waitFor();
+        await page.locator('#control-draft').click();
+        assert.equal(await page.locator('[data-entry=cliPrint]').isChecked(), true);
         assert.equal(await page.getByLabel('编写代码', { exact: true }).count(), 0);
         await confirm('保存参赛方式', '确认保存');
-        assert.deepEqual((await state()).participation, { mode: 'cc', editor: 'internal', revision: 1 });
+        assert.deepEqual((await state()).participation, { mode: 'cc', editor: 'internal', revision: 1, cliSubmit: true, cliPrint: true });
         await picker.selectOption('online');
         assert.equal(await input('recording').isChecked(), false);
         await input('capture').uncheck();
@@ -47,7 +81,7 @@ export async function contestFeatures(browser, base) {
         await picker.selectOption(preset.id);
         await apply();
         const applied = await state();
-        assert.deepEqual(applied.participation, { mode: 'cc', editor: 'internal', revision: 1 });
+        assert.deepEqual(applied.participation, { mode: 'cc', editor: 'internal', revision: 1, cliSubmit: true, cliPrint: true });
         await entry.selectOption('web');
         await confirm('保存参赛方式', '确认保存');
         assert.ok(applied.contest.allowPrint && applied.balloons.enabled);
@@ -73,6 +107,16 @@ export async function contestFeatures(browser, base) {
         assert.equal((await context.request.get(base + '/live')).status(), 404);
         assert.equal(await page.locator('a[href$="/balloons"]').count(), 0);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        await page.goto(base + '/control#work');
+        const judge = page.locator('.control-probe').filter({ has: page.getByText('评测机', { exact: true }) });
+        await judge.getByText('1 / 2 在线', { exact: true }).waitFor();
+        if (!training.services.current.features.monitor) assert.equal(await judge.locator('a[href$="/monitor"]').count(), 0);
+        await page.route('**/control/checks*', async route => {
+            const response = await route.fetch();
+            await route.fulfill({ response, json: { ...await response.json(), judges: { online: 0, total: 0 } } });
+        }, { times: 1 });
+        await page.reload();
+        await judge.getByText(/0 \/ 0 在线.*检查评测机连接/).waitFor();
         await page.setViewportSize({ width: 1300, height: 880 });
         await page.goto(base + '/xcpcio-settings#manual-boards');
         await page.locator('#xp-add').click();

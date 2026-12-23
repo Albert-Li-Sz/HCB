@@ -9,7 +9,7 @@ import { toScriptJson } from './settings';
 import { captureProfile, isCaptureOnline, type CaptureDevice, type CaptureSettings } from './live/capture';
 import { relayEnabled, assertRecordingRelay } from './live/video-relay';
 
-type Slot = 'main';
+type Slot = 'main' | 'rear';
 interface Health { ack?: { ms: number; kbps: number }; screen: string; webcam: string; backlog: number; recording: boolean; recordIssue: boolean }
 interface Camera {
     health?: Health; audioOn?: boolean; recording?: boolean; finished?: boolean;
@@ -25,7 +25,7 @@ interface Helpers {
     codeBase: string;
     loadSettings(key: string, t: Tdoc): Promise<CaptureSettings & { relayMissing?: boolean }>;
     lookup(id: string): Promise<CaptureDevice | null>;
-    device(t: Tdoc, team: number): Promise<CaptureDevice>;
+    device(t: Tdoc, team: number, slot: Slot): Promise<CaptureDevice>;
     kick(key: string, device: string): void;
 }
 export type CCCamera = ReturnType<typeof ccCamera>;
@@ -60,7 +60,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         if (!enabled(t, 'capture') || (!settings.enabled && !settings.relayMissing)) return null;
         const recording = !settings.monitorOnly && (settings.recording.archive.enabled || settings.recording.clips.enabled);
         return {
-            webcam: settings.webcam, audio: settings.webcam && settings.webcamAudio,
+            rear: entryOf(t).rear === true, webcam: settings.webcam, audio: settings.webcam && settings.webcamAudio,
             archive: recording && settings.recording.archive.enabled, clips: recording && settings.recording.clips.enabled,
             recording, broadcast: !settings.monitorOnly && settings.allowBroadcast !== false,
             relay: relayEnabled(), blocked: !!settings.relayMissing || (recording && !relayEnabled()),
@@ -82,12 +82,21 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         const audioOn = rules.audio && webcamOn && !!row?.audioOn;
         const ready = !rules.blocked && screenOn && (!rules.webcam || webcamOn) && (!rules.audio || audioOn);
         const health = active && local.length ? row?.health : undefined;
-        return { ...rules, policyId, health, ready, screenOn, webcamOn, audioOn };
+        let rearState = '';
+        if (rules.rear && active) {
+            const rear = await cameras.findOne({ _id: grant + '/rear', consent: policyId, expires: { $gt: new Date() } });
+            const paired = rear?.device && connected(rear) && rear.streams?.includes('webcam') ? await hooks.lookup(rear.device) : null;
+            rearState = !rear ? 'idle' : rear.ticket ? 'pairing'
+                : paired && isCaptureOnline(paired, Date.now()) && paired.streams.includes('webcam') && rear.health?.webcam !== 'stalled'
+                    ? 'online' : connected(rear) && !rear.device ? 'preview' : 'offline';
+        }
+        return { ...rules, policyId, health, ready, screenOn, webcamOn, audioOn, rearState };
     }
     async function issue(t: Tdoc, grant: string, team: number, slot: Slot, active: boolean, policyId?: string) {
         const contest = hooks.key(t);
         const settings = await hooks.loadSettings(contest, t), rules = policy(t, settings);
         if (!rules || rules.blocked) return deny('本场未开放这一路采集，或视频中转未就绪');
+        if (slot === 'rear' && (!active || !rules.rear || !policyId)) return deny('请先在本场 CC 正式入场并确认后置监考');
         // Keep old clients compatible. New clients bind consent to the exact notice displayed.
         const consent = signature(rules);
         if (policyId !== undefined && policyId !== consent) return deny('共享要求已更新，请刷新后重新确认');
@@ -104,7 +113,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
     async function verify(t: Tdoc, camera: Camera, requireActive: boolean, part?: CCRecordingWindow) {
         const g = await grants.findOne({ _id: camera.grant, domain: t.domainId, tid: String(t.docId), team: camera.team,
             version: entryOf(t).revision, expires: { $gt: new Date() } });
-        if (camera.slot !== 'main' || !g || entryOf(t).mode !== 'cc' || !g.uid || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
+        if (!g || entryOf(t).mode !== 'cc' || !g.uid || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
         if (requireActive && !g.machine) return deny();
         const [status, machine, settings] = await Promise.all([
             ContestModel.getStatus(t.domainId, t.docId, camera.team),
@@ -120,6 +129,11 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         if (g.machine && (machine?.device !== camera.grant || machine.revision !== g.machine || machine.uid !== g.uid)) return deny();
         const rules = policy(t, settings);
         if (!rules || rules.blocked || camera.consent !== signature(rules)) return deny('采集权限已更新，请回到 CC 核对');
+        if (camera.slot === 'rear') {
+            if (part || !rules.rear || !g.machine) return deny();
+            return { active: true, settings, clock,
+                rules: { ...rules, rearOnly: true, webcam: true, audio: false, recording: false, archive: false, clips: false, broadcast: false } };
+        }
         return { active: !!g.machine, settings, rules, clock };
     }
     async function resolve(t: Tdoc, token: string, part?: CCRecordingWindow) {
@@ -133,7 +147,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
             if (!doc || doc.contestKey !== camera.contest) return deny();
             return { doc, team: camera.team };
         }
-        const doc = await hooks.device(t, camera.team);
+        const doc = await hooks.device(t, camera.team, camera.slot);
         const claimed = await cameras.updateOne({ _id: camera._id, channel: camera.channel }, { $set: { device: doc._id } });
         if (!claimed.matchedCount) return deny();
         return { doc, team: camera.team };
@@ -173,15 +187,16 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
             if (body.redeem === true) {
                 const camera = await cameras.findOne({ contest, ticket: hash, expires: { $gt: now } });
                 if (!camera) return deny();
-                if (!(await grants.findOne({ _id: camera.grant, ip: normalizeIp(this.request.ip) }))) return deny('请在答题电脑上开启共享');
+                if (camera.slot === 'main' && !(await grants.findOne({ _id: camera.grant, ip: normalizeIp(this.request.ip) }))) return deny('请在答题电脑上开启共享');
                 const { settings, rules, clock } = await verify(t, camera, false);
                 const channel = desktopSecret();
                 const linked = await cameras.updateOne({ _id: camera._id, ticket: hash, expires: { $gt: now } },
                     { $unset: { ticket: '' }, $set: { channel: desktopId(channel), recording: rules.recording,
                         expires: new Date(clock.end + (rules.recording ? ccUploadGraceMs : 0)), readyAt: now } });
                 if (!linked.matchedCount) return deny();
-                const { screen, webcam } = captureProfile(settings);
-                this.response.body = { channel, rules, screen, webcam };
+                const { screen, webcam } = captureProfile(camera.slot === 'rear' ? { ...settings, webcam: true, webcamAudio: false } : settings);
+                this.response.body = { channel, rules, screen, webcam,
+                    ...(camera.slot === 'rear' ? { team: '队伍编号 ' + camera.team } : {}) };
                 return;
             }
             // Reuse only this request's lookup. Recheck the contest and keep a conditional
@@ -195,7 +210,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
                 return;
             }
             const { active, rules, clock } = await verify(t, camera, false);
-            const allowed = rules.webcam ? ['screen', 'webcam'] : ['screen'];
+            const allowed = camera.slot === 'rear' ? ['webcam'] : rules.webcam ? ['screen', 'webcam'] : ['screen'];
             const streams = allowed.filter(k => Array.isArray(body.streams) && body.streams.includes(k));
             const flow = (k: string) => active && streams.includes(k) && typeof body.flow?.[k] === 'string'
                 && ['checking', 'sending', 'stalled'].includes(body.flow[k]) ? String(body.flow[k]) : '';

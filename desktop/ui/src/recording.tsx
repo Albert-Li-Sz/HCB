@@ -616,7 +616,9 @@ export function Recording(p: Props) {
         : enabled()
           ? '采集与录制'
           : '实时采集'
-    return mode + '   ·   ' + route
+    const next = !f.get('enabled') ? '先选择采集设备和用途' : relay()?.enabled && !relay()?.online
+      ? '先恢复中转连接' : enabled() ? '保存后在「试录」核对画面和回执' : '在监看页核对授权设备'
+    return mode + ' · ' + route + ' · ' + next
   })
   function save() {
     try {

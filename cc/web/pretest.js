@@ -3,7 +3,8 @@ import { createElement as h, useLayoutEffect, useMemo, useRef, useState } from '
 import { useSelector, useDispatch } from 'react-redux'
 import Panel from '@hydrooj/ui-default/components/scratchpad/PanelComponent'
 import DataInput from '@hydrooj/ui-default/components/scratchpad/DataInputComponent'
-import { compare } from '../src/compare'
+import { outputDiff } from '../src/compare'
+import { Output } from './output'
 import { post } from './scratchpad-adapter'
 
 const maxBytes = 1 << 20
@@ -33,13 +34,20 @@ export function Pretest() {
     })
   }, [visible])
   const row = rows?.[0]
+  const [trim, setTrim] = useState(false)
+  const [spaces, setSpaces] = useState(true)
+  const [from, setFrom] = useState(1)
+  const comparing = !!row && !outdated && !isRunning && row.input === input && !row.reason && !!expected
+  const diff = useMemo(() => outputDiff(row?.out || '', comparing ? expected : undefined, trim, from),
+    [row, expected, comparing, trim, from])
+  useLayoutEffect(() => { setFrom(1) }, [row, expected, trim])
   const verdict = useMemo(() => {
     if (isRunning) return message || '正在等待 Hydro…'
     if (outdated) return '代码或语言已修改，请重新运行'
     if (!row) return message ? '自测未完成' : ''
     if (row.input !== input) return '输入已修改，请重新运行'
-    return (row.reason || compare(row.out, expected || undefined)) + ' · ' + row.ms + ' ms' + (row.memory ? ' · ' + row.memory + ' KiB' : '')
-  }, [isRunning, row, input, expected, message, outdated])
+    return (row.reason ? row.reason + ' · ' : '') + row.ms + ' ms' + (row.memory ? ' · ' + row.memory + ' KiB' : '')
+  }, [isRunning, row, input, message, outdated])
   const diagnostic = useMemo(() => [message, row?.err].filter(Boolean).join('\n'), [message, row])
   if (!visible || (!supported && !isRunning)) return null
   const control = (key) => document.querySelector('[data-global-hotkey="' + key + '"]')?.click()
@@ -76,7 +84,8 @@ export function Pretest() {
     h(Panel, {
       title: h('div', { className: 'cc-testbar' },
         h('strong', null, 'Hydro 自测'),
-        h('span', { className: 'cc-verdict', role: 'status', title: verdict }, verdict),
+        h('span', { className: 'cc-verdict', role: 'status', title: verdict,
+          'aria-label': comparing ? diff.summary + ' · ' + verdict : undefined }, verdict),
         isRunning
           ? btn('停止等待', () => post('stop-test'))
           : btn('运行', () => control('f9'), { className: 'cc-run' }),
@@ -86,11 +95,15 @@ export function Pretest() {
       field('input', '输入', '输入测试数据'),
       field('expected', '标准输出', '可选，填入后自动对比'),
       h('div', { className: 'cc-outputs' },
-        h('span', null, '程序输出'),
+        h('span', { className: 'cc-output-title' }, '程序输出'),
         h('div', { className: 'cc-output', role: 'group', 'aria-label': '程序输出', tabIndex: 0 },
-          row && h('pre', { className: 'cc-stdout' }, row.out || '（无输出）'),
+          row && h(Output, { diff, from, setFrom, spaces, comparing, original: row.out || '' }),
           line > 0 && btn('跳到第 ' + line + ' 行', jump),
           !isRunning && diagnostic && h('pre', { className: 'cc-stderr' }, diagnostic),
+          row && h('div', { className: 'cc-diff-nav' },
+            btn('显示空白', () => setSpaces(!spaces), { 'aria-pressed': spaces }),
+            btn('忽略行尾空白', () => setTrim(!trim), { 'aria-pressed': trim }),
+          ),
           !row && !message && h('small', null, '代码和输入发往 Hydro 自测，不计入比赛成绩。标准输出仅在本机对比。'),
         ),
       ),

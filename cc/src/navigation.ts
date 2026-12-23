@@ -4,6 +4,8 @@ export type SessionSummary = {
   mediaIssue?: string
   sharing?: {
     policyId?: string
+    rear?: boolean
+    rearState?: string
     broadcast?: boolean
     archive?: boolean
     clips?: boolean
@@ -46,7 +48,7 @@ export function canQuitFromHome(state: {
 // expose the same flags without a policy id.
 export function sharingScope(p?: SessionSummary['sharing']) {
   if (!p) return ''
-  return JSON.stringify([p.policyId, !!p.webcam, !!p.audio, !!p.recording, !!p.archive,
+  return JSON.stringify([p.policyId, !!p.rear, !!p.webcam, !!p.audio, !!p.recording, !!p.archive,
     !!p.clips, !!p.broadcast, !!p.relay, !!p.blocked])
 }
 export function menu(e: SessionSummary) {
@@ -66,4 +68,14 @@ export function menu(e: SessionSummary) {
       e.sharing.blocked ? '中转不可用' : e.sharing.ready && !e.mediaIssue ? '共享正常' : '检查共享',
     ])
   return items
+}
+
+// Use display coordinates, including negative origins on a secondary monitor.
+export function boardBounds(area: { origin: { x: number; y: number }; size: { width: number; height: number } }, right: boolean) {
+  const { width, height } = area.size
+  const w = Math.min(width, Math.max(360, Math.floor(width / 2)))
+  return {
+    origin: { x: area.origin.x + (right ? width - w : 0), y: area.origin.y },
+    size: { width: w, height },
+  }
 }

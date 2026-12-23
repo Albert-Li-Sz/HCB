@@ -262,18 +262,20 @@ function renderAnnouncementList() {
         showMarkdown(content, row.text);
         const message = element('td'); message.append(content);
         if (row.delivery) {
-            const { confirmed, total, missing, version } = row.delivery;
+            const { confirmed, total, missing, version, delivered } = row.delivery;
             const list = element('details');
             list.dataset.id = row.id;
             list.open = expanded.has(row.id);
-            list.append(element('summary', `已确认 ${confirmed} / ${total} 队 · 待确认 ${missing.length} 队`));
+            list.append(element('summary', delivered === undefined ? `已确认 ${confirmed} / ${total} 队 · 待确认 ${missing.length} 队`
+                : 'CC 已送达 ' + delivered + ' / ' + total + ' 队 · 未送达 ' + missing.length + ' 队'));
             if (missing.length) {
                 const remind = element('button', '提醒未确认队伍', 'button');
                 remind.type = 'button';
                 remind.onclick = () => void send({ action: 'announcement-remind', id: row.id, version }, '已处理提醒，请核对确认名单。');
                 const names = element('p', missing.map(team => [team.seat, team.name].filter(Boolean).join(' ')).join('、'));
                 names.style.cssText = 'max-height:12rem;overflow:auto;overflow-wrap:anywhere';
-                list.append(names, remind);
+                list.append(names);
+                if (delivered === undefined) list.append(remind);
             }
             message.append(list);
         }

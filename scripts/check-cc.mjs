@@ -38,6 +38,7 @@ export async function verifyCC(browser, base) {
         window.operations = [];
         window.setupSharing = (settings) => Object.assign(summary, settings);
         const request = (op, arg) => {
+            if (op === 'rear') return { url: location.origin + prefix + '/cc-camera#' + 'a'.repeat(64) };
             if (op === 'ready') return { version: '0.2.0' };
             if (op === 'update') {
                 if (['stable', 'preview'].includes(arg.op)) channel = arg.op;
@@ -85,11 +86,12 @@ export async function verifyCC(browser, base) {
                     return { pending: true, code: 'COMPILING', text: '编译中' };
                 }
                 return { pending: false, code: 'AC', ms: 7,
-                    out: String(window.currentPretest.input.trim().split(/\s+/).reduce((n, v) => n + Number(v), 0)) };
+                    out: window.testStdout ?? String(window.currentPretest.input.trim().split(/\s+/).reduce((n, v) => n + Number(v), 0)) };
             }
             if (op === 'pick') return { name: 'review.cpp', text: 'print only' };
             if (op === 'submit') return { state: 'received', rid: 'b'.repeat(24) };
             if (op === 'printStatus') return { tasks: [] };
+            if (op === 'read' && arg.delivered) return { delivered: arg.ids };
             if (op === 'messages') return { items: window.nativeDesk?.items || [], unread: 0 };
             if (op === 'theme') return { css: window.hydroTheme };
             if (op === 'page' && ['messages', 'print'].includes(arg.view)) {
@@ -218,10 +220,10 @@ export async function verifyCC(browser, base) {
             },
         };
     });
-    const shot = async (name) => {
+    const shot = async (name, target = page) => {
         if (process.env.CC_REVIEW_DIR) {
             await page.evaluate(() => document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))));
-            await page.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, name + '.png'), animations: 'disabled' });
+            await target.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, name + '.png'), animations: 'disabled' });
         }
     };
     const click = (name) => page.getByRole('button', { name, exact: true }).click();
@@ -282,7 +284,7 @@ export async function verifyCC(browser, base) {
         await shot('practice');
         await click('返回');
         const register = (settings) => page.evaluate(data => window.setupSharing(data), settings);
-        const devices = { webcam: true, audio: true, recording: true, archive: true, relay: true };
+        const devices = { webcam: true, audio: true, rear: true, policyId: 'test-main', recording: true, archive: true, relay: true };
         await register({ sharing: devices, title: '校园程序设计竞赛', seat: '东楼 201 · A-17', revision: 0 });
         await page.getByLabel('比赛链接').fill(base + '/d/demo/contest/0123456789abcdef01234567');
         await click('连接比赛');
@@ -304,8 +306,26 @@ export async function verifyCC(browser, base) {
         assert.equal(await page.evaluate(() => window.operations.some(o => o.action === 'enter')), false);
         await register({ seat: 'A-17', takeover: false });
         await click('刷新');
+        await register({ notifications: [{ id: 'v1', announcement: true, topic: '全场', text: '模拟赛延长十分钟' }] });
         await click('确认入场');
         await frame.getByRole('link', { name: '打开 A' }).waitFor();
+        await page.locator('#rear').click();
+        await page.getByRole('button', { name: '生成配对码' }).click();
+        await page.getByAltText('本队后置机位一次性配对码').waitFor();
+        assert.equal(await page.locator('#rear-dialog').getByRole('img').evaluate(node => node.naturalWidth > 80), true);
+        await page.locator('#rear-dialog').getByText('返回').click();
+        const broadcast = page.locator('#broadcast');
+        await broadcast.getByText('模拟赛延长十分钟').waitFor();
+        await page.waitForFunction(() => window.operations.some(o => o.action === 'read' && o.delivered && o.ids[0] === 'v1'));
+        await broadcast.getByText('收起').click();
+        await nav('refresh');
+        await page.waitForFunction(() => document.getElementById('broadcast').hidden && document.getElementById('network').textContent === '已连接');
+        await frame.getByRole('link', { name: '打开 A' }).waitFor();
+        await register({ notifications: [{ id: 'v2', announcement: false, topic: 'A 题', text: '回复内容' }] });
+        await nav('refresh');
+        await broadcast.getByText(/收到 1 条回复/).waitFor();
+        assert.equal(await page.getByRole('dialog').count(), 0);
+        assert.equal(await page.evaluate(() => window.operations.filter(o => o.action === 'read' && o.ids[0] === 'v1').length), 1);
         assert.equal(await page.evaluate(() => window.operations.filter(o => o.action === 'enter').length), 1);
         await page.setViewportSize({ width: 1230, height: 740 });
         await page.reload();
@@ -333,7 +353,9 @@ export async function verifyCC(browser, base) {
         await frame.getByText('未提交', { exact: true }).first().click();
         await sidebar.getByLabel('A 题在线编程', { exact: false }).first().waitFor({ state: 'attached' });
         await nav('problems');
-        await frame.getByRole('link', { name: /Building/ }).press('Enter');
+        const building = frame.getByRole('link', { name: /Building/ });
+        await building.focus();
+        await page.keyboard.press('Enter');
         await sidebar.getByLabel('B 题在线编程', { exact: false }).first().waitFor({ state: 'attached' });
         await nav('problems');
         await frame.getByRole('link', { name: '递交' }).click();
@@ -410,6 +432,18 @@ export async function verifyCC(browser, base) {
         const input = sidebar.getByLabel('自测输入');
         const expected = sidebar.getByRole('textbox', { name: '标准输出' });
         const output = testPanel.getByRole('group', { name: '程序输出' });
+        const assertLines = async (states, dark = false) => {
+            const lines = await output.locator('.cc-diff-row').evaluateAll(nodes => nodes.map(node => {
+                const line = node.querySelector('.cc-stdout');
+                const mark = getComputedStyle(line, '::after');
+                return [node.textContent, mark.borderBottomWidth, mark.borderBottomWidth === '0px' ? '' : mark.borderBottomColor];
+            }));
+            const grey = dark ? 'rgb(129, 136, 146)' : 'rgb(191, 196, 202)';
+            const red = dark ? 'rgb(255, 170, 170)' : 'rgb(252, 165, 165)';
+            assert.deepEqual(lines, states.map(([text, match]) =>
+                match === undefined ? [text, '0px', ''] : match ? [text, '1px', grey] : [text, '2px', red]));
+            assert.doesNotMatch(await testPanel.innerText(), /首处不同|输出一致|行相同|应为|多了|少了|缺行|空行/);
+        };
         const assertColumns = async () => {
             const columns = await testPanel.locator('.cc-io > *').evaluateAll(nodes => nodes.map(node => {
                 const { x, y, width } = node.getBoundingClientRect();
@@ -446,22 +480,65 @@ export async function verifyCC(browser, base) {
         await input.fill('17 25');
         await page.keyboard.press('F9');
         await output.getByText('42', { exact: true }).waitFor();
-        await testPanel.getByText(/首处不同在第 1 行，第 2 列/).waitFor();
+        assert.equal(await testPanel.locator('.cc-verdict').innerText(), '7 ms');
+        await assertLines([['42', false]]);
+        await expected.fill('42 ');
+        await assertLines([['42', false]]);
+        const trim = testPanel.getByRole('button', { name: '忽略行尾空白' });
+        await trim.click();
+        await assertLines([['42', true]]);
+        await trim.click();
+        await expected.fill('42\n43');
+        await assertLines([['42', true], ['', false]]);
         await expected.fill('');
-        await testPanel.getByText('运行完成 · 7 ms').waitFor();
+        await assertLines([['42']]);
         await expected.fill('42');
-        await testPanel.getByText('输出一致 · 7 ms').waitFor();
+        await assertLines([['42', true]]);
         const runs = await page.evaluate(() => window.operations.filter(o => o.action === 'pretest'));
         assert.deepEqual(runs.map(r => [r.problem, r.lang, r.code, r.input]), [['A', 'cc', 'int draft;', '17 25']]);
         assert.equal(await page.evaluate(() => window.operations.filter(o => o.action === 'pretestResult').length), 2);
         assert.equal(await page.evaluate(() => window.operations.some(o => o.action === 'run')), false);
         assert.ok(!Object.hasOwn(runs[0], 'expected'));
         await shot('pretest');
+        const run = testPanel.getByRole('button', { name: '运行', exact: true });
+        const setCode = code => editor.evaluate((el, text) => el.ownerDocument.defaultView.editor.setValue(text), code);
+        await setCode('#include <iostream>\n#include <cstdlib>\nusing namespace std;\n\nint main() {\n    int a, b;\n    while (cin >> a >> b) {\n        cout << abs(a + b) << \'\\n\';\n    }\n}\n');
+        await input.fill('2 3\n6 -9\n17 25\n7 4');
+        await expected.fill('5\n-3\n42\n11');
+        await page.evaluate(() => { window.testStdout = '5\n3\n42\n11\n'; });
+        await run.click();
+        await output.locator('.cc-diff-row').nth(3).waitFor();
+        await assertLines([['5', true], ['3', false], ['42', true], ['11', true]]);
+        const rowHeights = await output.locator('.cc-diff-row').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
+        const lineHeight = await expected.evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+        assert.ok(rowHeights.every(height => Math.abs(height - lineHeight) < 0.1));
+        await shot('pretest-diff');
+        await shot('pretest-diff-panel', testPanel);
+        await output.getByRole('button', { name: '首处差异' }).click();
+        await assertLines([['3', false], ['42', true], ['11', true]]);
+        await expected.fill('5\n3\n\n11');
+        await assertLines([['5', true], ['3', true], ['42', false], ['11', true]]);
+        await page.evaluate(() => { window.testStdout = '5 \n\n3\t4\n11\n'; });
+        await expected.fill('5\n\n3\t4');
+        await run.click();
+        await output.locator('.cc-space').waitFor();
+        await assertLines([['5 ', false], ['', true], ['3\t4', true], ['11', false]]);
+        await trim.click();
+        await assertLines([['5 ', true], ['', true], ['3\t4', true], ['11', false]]);
+        await trim.click();
+        await page.evaluate(() => { delete window.testStdout; });
+        await setCode('int draft;');
+        await expected.fill('42');
+        await input.fill('17 25');
+        await run.click();
+        await output.getByText('42', { exact: true }).waitFor();
         await input.fill('23 2');
         await testPanel.getByText('输入已修改，请重新运行').waitFor();
+        await assertLines([['42']]);
         await input.fill('17 25');
         await testPanel.getByRole('button', { name: '运行', exact: true }).click();
-        await testPanel.getByText('输出一致 · 7 ms').waitFor();
+        await testPanel.getByText('7 ms', { exact: true }).waitFor();
+        await assertLines([['42', true]]);
         await testPanel.getByRole('separator').press('ArrowUp');
         await testPanel.getByRole('button', { name: '收起自测' }).click();
         await testPanel.waitFor({ state: 'hidden' });
@@ -518,7 +595,10 @@ export async function verifyCC(browser, base) {
         await editor.press('Alt+p');
         await testPanel.waitFor();
         assert.equal(await testPanel.locator('.cc-stdout').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+        await expected.fill('42\n43');
+        await assertLines([['42', true], ['', false]], true);
         await shot('work-night');
+        await expected.fill('42');
         await testPanel.getByRole('button', { name: '收起自测' }).click();
         await click('设置');
         await options.locator('[name=dark]').uncheck();
@@ -599,8 +679,10 @@ export async function verifyCC(browser, base) {
         await assertColumns();
         await testPanel.getByText('代码或语言已修改，请重新运行').waitFor();
         await output.getByText('42', { exact: true }).waitFor();
+        await assertLines([['42']]);
         await testPanel.getByRole('button', { name: '运行', exact: true }).click();
-        await testPanel.getByText('输出一致 · 7 ms').waitFor();
+        await testPanel.getByText('7 ms', { exact: true }).waitFor();
+        await assertLines([['42', true]]);
         await shot('pretest-narrow');
         assert.ok(await testPanel.evaluate(el => el.scrollWidth <= el.clientWidth));
         await testPanel.getByRole('button', { name: '收起自测' }).click();

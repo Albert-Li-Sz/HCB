@@ -481,9 +481,9 @@ export function workspace(
       if (
         owner() &&
         p !== 'events' &&
-        (!profile().contest || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
+        (!profile().contest || (printPage(p) && !background) || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
       ) {
-        const view = p === 'configuration' ? '?view=settings' : configurationPage(p) || ['workbench', 'floor', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
+        const view = p === 'configuration' ? '?view=settings' : printPage(p) || configurationPage(p) || ['workbench', 'floor', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
         const state = await get('control/data' + view)
         if (gen !== seq) return
         applyProfile(state)
@@ -524,7 +524,7 @@ export function workspace(
         }
         // Clearing updated unmounts the editor and its unsaved input. Keep it
         // only after a successful read on this page, never after access is lost.
-        if (temporary && updated() && (configurationPage(p) || ['devices', 'receipts', 'seats', 'director', 'desk', 'floor', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
+        if (temporary && updated() && (configurationPage(p) || ['devices', 'documents', 'jobs', 'receipts', 'seats', 'director', 'desk', 'floor', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
           error.set('同步中断，当前显示上次读取的数据，请刷新后核对。' + message)
           return
         }

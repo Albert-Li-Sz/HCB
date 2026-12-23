@@ -79,15 +79,19 @@ function renderFilters() {
 }
 
 /** Actions act on what the table shows: the ticked rows among the visible ones. */
+function linkDevices() {
+    return visibleDevices().filter(device => !device.rear && device.url);
+}
+
 function selectedVisible() {
-    return visibleDevices().filter((device) => state.selected.has(device.id));
+    return linkDevices().filter((device) => state.selected.has(device.id));
 }
 
 function renderActions() {
     const count = selectedVisible().length;
     deleteButton.textContent = count ? `删除 ${count} 台` : '删除';
     deleteButton.disabled = !count;
-    exportButton.disabled = !visibleDevices().length;
+    exportButton.disabled = !linkDevices().length;
 }
 
 /** The contest's on/off switch: off by default, so nothing is captured until a manager decides to. */
@@ -258,9 +262,11 @@ function renderSettings() {
 function renderTable() {
     const rows = visibleDevices();
     renderFilters();
-    const all = el('input', { type: 'checkbox', 'aria-label': '全选', checked: rows.length > 0 && rows.every((device) => state.selected.has(device.id)) });
+    const links = linkDevices();
+    const all = el('input', { type: 'checkbox', 'aria-label': '全选', disabled: !links.length,
+        checked: links.length > 0 && links.every((device) => state.selected.has(device.id)) });
     all.addEventListener('change', () => {
-        for (const device of rows) if (all.checked) state.selected.add(device.id); else state.selected.delete(device.id);
+        for (const device of links) if (all.checked) state.selected.add(device.id); else state.selected.delete(device.id);
         renderTable();
     });
     table.replaceChildren(
@@ -275,7 +281,7 @@ function renderTable() {
                 renderActions();
             });
             row.append(
-                el('td', { class: 'col-check' }, box),
+                el('td', { class: 'col-check' }, device.rear || !device.url ? null : box),
                 el('td', { class: 'manage-nowrap' }, device.seat || device.name,
                     device.seat && device.name !== device.seat ? el('span', { class: 'manage-dim', text: ` ${device.name}` }) : null),
                 el('td', {}, device.team ? device.team.name : el('span', { class: 'manage-dim', text: '—' }),
@@ -288,7 +294,8 @@ function renderTable() {
                     device.online && device.recordingStatus?.recordingError ? tag(device.recordingStatus.recordingError, 'manage-tag--bad') : null),
                 el('td', { class: 'manage-nowrap manage-small', text: formatTime(device.lastSeen) }),
                 el('td', { class: 'manage-small', text: device.client ? [device.client.ip, device.client.screen].filter(Boolean).join(' · ') : '—' }),
-                el('td', { class: 'col-actions manage-nowrap' },
+                device.rear || !device.url ? el('td', { class: 'manage-dim', text: device.rear ? '仅监看，在 CC 中配对' : '无采集链接' })
+                    : el('td', { class: 'col-actions manage-nowrap' },
                     el('button', { class: 'button', type: 'button', text: '复制链接', onclick: () => copyLink(device) }),
                     el('button', { class: 'button', type: 'button', text: '设置', onclick: () => deviceDialog(device) })),
             );
@@ -334,7 +341,7 @@ async function copyLink(device) {
 }
 
 function exportLinks() {
-    const lines = ['座位,名称,队伍,采集链接', ...visibleDevices().map((device) => [device.seat, device.name, device.team?.name || '', absolute(device.url)]
+    const lines = ['座位,名称,队伍,采集链接', ...linkDevices().map((device) => [device.seat, device.name, device.team?.name || '', absolute(device.url)]
         .map((value) => `"${String(value).replace(/"/g, '""')}"`).join(','))];
     const blob = new Blob([`\ufeff${lines.join('\n')}\n`], { type: 'text/csv;charset=utf-8' });
     const link = el('a', { href: URL.createObjectURL(blob), download: `${runtime.title}-采集链接${state.seat ? `-${state.seat}` : ''}.csv` });

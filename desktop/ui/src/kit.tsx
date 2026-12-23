@@ -1,4 +1,4 @@
-import { colorScheme, setTheme, Text, View, type JSX } from 'nsh'
+import { colorScheme, reduceMotion, setTheme, Text, View, type JSX } from 'nsh'
 import { Tooltip } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import { X } from 'nsh-icon-lucide'
@@ -48,7 +48,7 @@ export const mint = () => (dark() ? '#5AC7AD' : '#47B99E')
 export const warn = () => (dark() ? '#FDC67B' : '#9F550D')
 export const good = () => (dark() ? '#60D7AC' : '#0F805A')
 
-export const ease = { transitionProperty: 'background-color, opacity', transitionDuration: 120 } as const
+export const ease = { transitionProperty: 'background-color, opacity', get transitionDuration() { return reduceMotion() ? 0 : 120 } } as const
 export function hint(label: string, key = '', side: 'bottom' | 'right' = 'bottom') {
   return (
     <Tooltip placement={side}>

@@ -44,7 +44,13 @@ function report({ contest, board, capture, reactions, balloons, links, services 
         if (flags.board) item('观众榜单', board.publicAccess ? '公开访问已开启' : '公开访问未启用', board.publicAccess ? 'ok' : 'off', links.publicBoard || links.audience || '#access', '查看');
     }
     if (stage !== 2) {
-        if (flags.monitor) devices('评测机', judges, links.judges || links.monitor);
+        // A training contest still needs a judge when the monitor page is disabled.
+        const target = links.judges || (flags.monitor && links.monitor);
+        const remedy = target ? '请检查评测机连接' : '请联系技术组检查评测机连接';
+        const online = judges?.online;
+        item('评测机', !judges ? '暂时无法核实，请刷新或联系技术组' :
+            online + ' / ' + judges.total + ' 在线' + (!online ? ' · ' + remedy : ''),
+            online && online === judges.total ? 'ok' : 'warn', target, '检查');
         if (flags.print && contest.allowPrint) item('选手打印', printers == null ? null : printers + ' 台打印服务在线且可用', printers ? 'ok' : 'warn', links.printers || '#venue');
         else if (flags.print) off('选手打印', '#venue');
         if (flags.balloons && balloons.enabled) item('气球配送', '已启用 · ' + ({ hold: '封榜后暂缓', encourage: '封榜后鼓励发放', continue: '封榜后继续发放' })[balloons.afterFreeze], 'ok', links.balloons);
@@ -135,7 +141,9 @@ export function checks(data, reload) {
         if (!current) return;
         const rows = stage === full ? checklist(data, current) : report(data, current, stage).sort((a, b) => Number(b.state === 'warn') - Number(a.state === 'warn'));
         const count = rows.filter(r => r.state === 'warn').length;
-        summary.textContent = (count ? count + ' 项待核对' : '无待核对项') +
+        const next = rows.find(r => r.blocked) || rows.find(r => r.state === 'warn');
+        const step = next ? ' · 先核对' + next.name : '';
+        summary.textContent = (rows.length ? count ? count + ' 项待核对' : '无待核对项' : '当前阶段没有已启用的检查项目') + step +
             (stage === full ? ' · ' + current.report.counts.blocked + ' 项需处理 · ' + current.report.counts.unknown + ' 项未核实' : '') +
             ' · ' + formatTime(current.checkedAt);
         if (!count) pendingOnly = false;

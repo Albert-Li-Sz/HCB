@@ -689,7 +689,10 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         assert.equal((await request('/xcpcio-submit/info', agent)).contests[0].tid, String(ongoing));
         console.log('OK adding a first seat label for an already connected team does not force logout');
         await assign({host:'PC-NEW',room:'东楼',seat:'A02',login:'manual'});
-        assert.equal((await request('/hcb-agent', agent, { action: 'heartbeat' })).account,83);
+        const movedAgent = await request('/hcb-agent', agent, { action: 'heartbeat' });
+        assert.equal(movedAgent.account, 83);
+        assert.equal(movedAgent.seat, '东楼 · A · A02');
+        assert.equal(movedAgent.submit, true);
         assert.equal((await request('/xcpcio-submit/info', agent)).contests[0].tid,String(ongoing));
         assert.equal((await request(root+'machine',oldPC)).seat.seat,'A02');
         console.log('OK edits to labels and equivalent policy keep Agent and Submit active');

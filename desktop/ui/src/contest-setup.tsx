@@ -493,6 +493,33 @@ export function Awards(p: { f: Draft; division?: string }) {
   )
 }
 
+function Extension(p: { f: Draft }) {
+  const f = p.f, d = f.d
+  const schedule = () => d.data().schedule
+  const minutes = signal('10'), reason = signal('')
+  const end = () => new Date(Date.parse(schedule()?.endAt) + Number(minutes()) * 60000)
+  const valid = () => /^[1-9]\d*$/.test(minutes()) && Number.isFinite(+end())
+  const effect = () => valid() ? '全场延至 ' + localTime(end()) + '，封榜时刻保持不变，按结束时间解封的计划顺延。' : '请用正整数填写分钟数。'
+  const confirm = () => {
+    if (!valid() || !reason().trim()) return
+    const request = payload('schedule', { version: schedule().version, extendMinutes: Number(minutes()), _reason: reason().trim() })
+    d.question('确认延长比赛', effect() + '原因为' + reason().trim() + '。', () => {
+      void f.save('control', request, '已延时，请发送全场公告并核对选手倒计时。')
+    })
+  }
+  return (
+    <Panel>
+      <Line title="延长比赛" hint={effect()}>
+        <Field id="extend-minutes" hint="分钟数" width={90} value={minutes()} set={v => minutes.set(v)} />
+      </Line>
+      <Line title="延时原因" hint="写入操作记录">
+        <Field id="extend-reason" hint="例如 机房网络中断" width={192} value={reason()} set={v => reason.set(v)} />
+        <Btn id="extend-contest" label="延长比赛" primary disabled={d.busy() || !valid() || !reason().trim()} press={confirm} />
+      </Line>
+    </Panel>
+  )
+}
+
 function Schedule(p: { f: Draft }) {
   const f = p.f
   const value = () => f.d.data().schedule
@@ -504,7 +531,8 @@ function Schedule(p: { f: Draft }) {
         <Note warn text="请先升级 Hydro 插件，再读取赛程与题单。" />
       </If>
       <If when={!!value() && locked()}>
-        <Note text={value()?.locked} />
+        <If when={!!value()?.extension && !value()?.extension.blocked}><Extension f={f} /></If>
+        <Note text={value()?.extension?.blocked || value()?.locked} />
         <Panel>
           <Line title={f.get('title')} hint={scope()} />
           <Line title="本机时间" hint={f.get('beginAt') + ' 至 ' + f.get('endAt')} />
@@ -601,6 +629,9 @@ export function ContestSetup(p: Props) {
         Object.assign(patch, {
           mode: v.mode,
           revision: v.revision,
+          cliSubmit: !!v.cliSubmit,
+          cliPrint: !!v.cliPrint,
+          rear: !!v.rear,
           contact: v.contact,
           retention: v.retention,
           warmup: String(v.warmup ?? '').trim()
@@ -702,6 +733,9 @@ export function ContestSetup(p: Props) {
                 placeholder="可选"
                 hint="请使用本场之外的公开编程题。"
               />
+              <Flag f={f} path="cliSubmit" title="命令行交题" hint="允许通过 CC 的 submit 命令提交本地源码。图形界面仍只接受输入和粘贴。" />
+              <Flag f={f} path="rear" title="独立后置机位" hint="允许入场后用手机扫码。先开启画面采集，后置仅供实时监考。" />
+              <Flag f={f} path="cliPrint" title="命令行打印" hint="允许通过 CC 申请打印。还需要开启本场文档打印。" />
               <Entry f={f} path="retention" title="录像保留期限" placeholder="例如赛后 30 天" width={260} />
               <Entry
                 f={f}

@@ -20,6 +20,8 @@ type Stage = 'home' | 'pending' | 'confirm' | 'waiting' | 'running' | 'ended'
 type Sharing = {
   policyId?: string
   webcam: boolean
+  rear?: boolean
+  rearState?: string
   audio: boolean
   audioOn?: boolean
   archive?: boolean
@@ -63,6 +65,9 @@ type Exam = {
   stage: Stage
   can?: { board: boolean; desk: boolean; print: boolean }
   unread?: number
+  cli?: { submit: boolean; print: boolean }
+  commandReady?: boolean
+  notifications?: { id: string; announcement: boolean; corrected: boolean; topic: string; text: string }[]
   title?: string
   team?: string
   account?: string
@@ -605,11 +610,9 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       page.set(p)
     })
   }
-  function read(id: string) {
-    return run(async () => {
-      await call('read', { id })
-      await messages()
-    })
+  async function delivered(ids: string[]) {
+    if (!ids.length || revoked() || !exam().can?.desk) return
+    await call('read', { delivered: true, ids })
   }
   function ask() {
     return run(async () => {
@@ -752,7 +755,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     topic,
     unread,
     service,
-    read,
+    delivered,
     ask,
     print,
     previewPrint,

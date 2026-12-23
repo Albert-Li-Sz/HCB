@@ -139,20 +139,22 @@ export function deskSection(doc, packet, s, options) {
       if (m.important) {
         const badge = document.createElement('strong')
         badge.textContent = (m.corrected ? '公告更正 · ' + new Date(m.time).toLocaleTimeString() + ' 生效' : '重要公告') +
-          (m.unread ? ' · 待本队确认' : ' · 本队已确认')
+          ' · 全场可见'
         li.prepend(badge)
       }
-      if (m.claimed) li.append('已受理')
+      li.classList.add(m.announcement ? 'cc-public' : 'cc-private')
+      if (!m.announcement) {
+        const scope = document.createElement('strong')
+        scope.textContent = '本队提问 · ' + m.topic + (m.replies?.length ? ' · 工作人员已回复' : m.claimed ? ' · 已受理' : ' · 等待回复')
+        li.prepend(scope)
+        nodes.slice(1).forEach(reply => reply.classList.add('cc-answer'))
+      } else if (!m.important) li.prepend('全场公告 · ' + m.topic)
+
       if (m.problem) {
         const related = button('related', '查看 ' + m.problem + ' 题')
         related.dataset.thread = m.problem
         li.append(related)
       }
-      if (m.unread) {
-        const read = button('read', m.important ? '代表本队确认' : m.announcement ? '确认已读' : '标记已读', m.announcement)
-        read.dataset.thread = m.id
-        li.append(read)
-      } else if (m.announcement) li.append(' 已确认')
     })
   } else {
     const subject = compose?.querySelector('select[name=subject]')

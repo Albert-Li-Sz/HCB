@@ -178,7 +178,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         const value = (async () => {
             const settings = await loadSettings(contestKey);
             if (!settings.enabled || settings.monitorOnly || settings.allowBroadcast === false) return {};
-            const list: CaptureDevice[] = await devices.find({ contestKey }).project({ _id: 1, seat: 1, teamUid: 1 }).toArray();
+            const list: CaptureDevice[] = await devices.find({ contestKey, ccRearTeam: { $exists: false } }).project({ _id: 1, seat: 1, teamUid: 1 }).toArray();
             if (!list.length) return {};
             const seats = await teamSeats(tdoc);
             const teams = data.teams.map((team) => ({ teamId: team.team_id, uid: Number(team.team_id), seat: seats.get(Number(team.team_id)) || '' }));
@@ -194,6 +194,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         if (typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id)) throw new CaptureError('设备编号无效');
         const doc = await devices.findOne({ _id: id, contestKey });
         if (!doc) throw new CaptureError('设备不存在', 404);
+        if (doc.ccRearTeam != null) throw new CaptureError('请在本队 CC 中重新配对后置机位', 403);
         return doc;
     }
 
@@ -286,7 +287,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             if (settings.relayMissing) return '本场必须经过视频中转，请联系管理员恢复配置';
             if (!settings.enabled) return '本场比赛未启用画面采集';
             if (viewer === 'overlay' && (!featureEnabled(current, 'live') || settings.monitorOnly || settings.allowBroadcast === false)) return '当前只允许监考';
-            if (!streamAllowed(stream, viewer, settings, current, Date.now())) return boardSealed(current) ? '解除封榜前不提供屏幕画面' : '比赛结束前不提供屏幕画面';
+            if (doc.ccRearTeam != null && (viewer !== 'staff' || stream !== 'webcam' || !entryOf(current).rear)) return '后置机位仅供本场监考';
+            if (doc.ccRearTeam == null && !streamAllowed(stream, viewer, settings, current, Date.now())) return boardSealed(current) ? '解除封榜前不提供屏幕画面' : '比赛结束前不提供屏幕画面';
             if (!isCaptureOnline(doc, Date.now())) return '设备未在线';
             if (!doc.streams.includes(stream)) return stream === 'screen' ? '该设备没有在采集屏幕' : '该设备没有在采集摄像头';
             return true;
@@ -383,9 +385,9 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const ids = (this.payload(input).ids || []).map(String).filter((id: string) => /^[a-f\d]{24}$/i.test(id));
             if (!ids.length) throw new CaptureError('请选择采集设备');
             const contestKey = helpers.key(this.tdoc);
-            const owned = await devices.find({ contestKey, _id: { $in: ids } }).project({ _id: 1 }).toArray() as { _id: string }[];
+            const owned = await devices.find({ contestKey, ccRearTeam: { $exists: false }, _id: { $in: ids } }).project({ _id: 1 }).toArray() as { _id: string }[];
             const ownedIds = owned.map((item) => item._id);
-            const result = ownedIds.length ? await devices.deleteMany({ contestKey, _id: { $in: ownedIds } }) : { deletedCount: 0 };
+            const result = ownedIds.length ? await devices.deleteMany({ contestKey, ccRearTeam: { $exists: false }, _id: { $in: ownedIds } }) : { deletedCount: 0 };
             for (const id of ownedIds) relay.kickDevice(id, '采集设备已被删除', 4004, contestKey);
             mediaCache.delete(contestKey);
             this.response.body = { deleted: result.deletedCount };
@@ -500,7 +502,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 return;
             }
             const query = devices.find({ contestKey });
-            if (watch) query.project({ name: 1, seat: 1, teamUid: 1, lastSeen: 1, connection: 1, streams: 1 });
+            if (watch) query.project({ ccRearTeam: 1, name: 1, seat: 1, teamUid: 1, lastSeen: 1, connection: 1, streams: 1 });
             const [list, settings, { seats, teamName }, relayInfo] = await Promise.all([
                 query.toArray() as Promise<CaptureDevice[]>, config, roster(this.tdoc), watch ? undefined : status(),
             ]);
@@ -511,7 +513,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 // The native grid consumes just online sources. Never cache a roster across grants.
                 this.response.body = { devices: list.filter(doc => isCaptureOnline(doc, now)).sort(byLocation).map(doc => ({
                     id: doc._id, seat: doc.seat, online: true, streams: doc.streams,
-                    name: doc.teamUid !== null ? teamName(doc.teamUid) : bySeat.get(doc.seat.toLowerCase())?.name || doc.name,
+                    name: doc.ccRearTeam != null ? '后置机位 · ' + teamName(doc.ccRearTeam) : doc.teamUid !== null ? teamName(doc.teamUid) : bySeat.get(doc.seat.toLowerCase())?.name || doc.name,
                 })) };
                 return;
             }
@@ -521,11 +523,11 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 contest: { beginAt: this.tdoc.beginAt, endAt: this.tdoc.endAt },
                 teams,
                 devices: list.sort(byLocation).map((doc) => {
-                    const team = doc.teamUid !== null ? byUid.get(doc.teamUid) ?? { uid: doc.teamUid, name: teamName(doc.teamUid), seat: '' }
+                    const team = doc.ccRearTeam != null ? byUid.get(doc.ccRearTeam) : doc.teamUid !== null ? byUid.get(doc.teamUid) ?? { uid: doc.teamUid, name: teamName(doc.teamUid), seat: '' }
                         : bySeat.get(doc.seat.toLowerCase()) ?? null;
                     return {
                         id: doc._id, name: doc.name, seat: doc.seat, teamUid: doc.teamUid, team,
-                        url: this.request?.headers?.['x-hcb-desktop'] ? undefined : captureUrl(this.tdoc, doc),
+                        rear: doc.ccRearTeam != null, url: doc.ccRearTeam != null || this.request?.headers?.['x-hcb-desktop'] ? undefined : captureUrl(this.tdoc, doc),
                         online: isCaptureOnline(doc, now), streams: isCaptureOnline(doc, now) ? doc.streams : [], lastSeen: doc.lastSeen, client: doc.client, recordingStatus: doc.recordingStatus,
                     };
                 }),
@@ -545,7 +547,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             this.response.addHeader('Cache-Control', 'no-store');
             const tdoc = await ContestModel.get(this.domain._id, tid);
             const doc = tdoc && /^[a-f\d]{24}$/i.test(id) ? await devices.findOne({ _id: id, contestKey: helpers.key(tdoc) }) as CaptureDevice | null : null;
-            if (!tdoc || !doc || !captureSecretMatches(secret, doc.secret)) throw new NotFoundError('采集链接无效或已重新生成');
+            if (!tdoc || !doc || doc.ccRearTeam != null || !captureSecretMatches(secret, doc.secret)) throw new NotFoundError('采集链接无效或已重新生成');
             this.response.template = 'xcpcio_live_capture_device.html';
             this.response.body = {
                 codeBase: helpers.codeBase, title: `${doc.name} · 画面采集`,
@@ -557,6 +559,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     /** A capture page's socket: by its link (secret) or by the signed-in contestant. */
     abstract class DeviceConnectionHandler extends ConnectionHandler {
         deviceId = '';
+        rear = false;
         recordingContest?: Tdoc;
         recordingTeam: number | null = null;
         closingReason = 'offline';
@@ -581,12 +584,13 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             }
             if (!settings.enabled) throw new CaptureError('本场比赛尚未启用画面采集，启用后会自动连接', 403);
             this.deviceId = doc._id;
+            this.rear = doc.ccRearTeam != null;
             this.recordingContest = tdoc;
             this.recordingTeam = await recording.teamFor(tdoc, doc, true);
             if (this.closed) return;
             const connection = `${relay.instance}/${randomUUID()}`;
             const agent = String(this.request.headers['user-agent'] || '').slice(0, 200);
-            if (expectedTeam !== undefined && this.recordingTeam !== expectedTeam || !await this.stillValid(doc)) {
+            if (expectedTeam !== undefined && (doc.ccRearTeam ?? this.recordingTeam) !== expectedTeam || !await this.stillValid(doc)) {
                 throw new CaptureError('采集设备已改绑，请刷新后重试', 403);
             }
             const claimed = await devices.updateOne({ _id: doc._id, contestKey, teamUid: doc.teamUid, seat: doc.seat, secret: doc.secret }, {
@@ -596,7 +600,11 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             this.endpoint = {
                 contestKey, connection, relayId: settings.relayId,
                 sourceInfo: { title: tdoc.title, label: [...new Set([doc.seat, doc.name].filter(Boolean))].join(' · ') },
-                send: (message) => this.send(message),
+                send: (message) => {
+                    if (this.rear && ['test-start', 'clip-request', 'record-config'].includes(String(message.type))) return;
+                    if (this.rear && message.type === 'config') return; // policy changes revoke this channel
+                    this.send(message);
+                },
                 close: (code, reason) => this.close(code, reason),
             };
             if (this.closed) { await this.cleanup(); return; }
@@ -608,7 +616,9 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 return;
             }
             relay.devicesChanged(contestKey);
-            this.send({ type: 'config', name: doc.name, seat: doc.seat, ...captureProfile(settings),
+            this.send({ type: 'config', name: doc.name, seat: doc.seat, ...captureProfile(this.rear ? { ...settings, webcam: true, webcamAudio: false, monitorOnly: true,
+                    recording: { ...settings.recording, clips: { ...settings.recording.clips, enabled: false },
+                        archive: { ...settings.recording.archive, enabled: false } } } : settings),
                 viaRelay: relayEnabled(), stunPort, serverTime: Date.now(), beginAt: +tdoc.beginAt, endAt: +tdoc.endAt, deviceId: doc._id, teamUid: this.recordingTeam });
             if (this.recordingTeam !== null) await recording.resume(tdoc, doc, this.recordingTeam, settings);
             if (this.closed) { await this.cleanup(); return; }
@@ -633,6 +643,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 return;
             }
             if (['record-status', 'test-report', 'test-request'].includes(String(message?.type)) && message && this.recordingContest && this.endpoint) {
+                if (this.rear) return;
                 if (message.closed === true) this.closingReason = 'closed';
                 if (message.type === 'record-status' && !message.rid && !message.gap && !message.closed && Date.now() - this.lastMetrics < 1000) return;
                 this.lastMetrics = Date.now();
@@ -644,7 +655,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             }
             if (message?.type === 'status') {
                 const now = Date.now();
-                const streams = (Array.isArray(message.streams) ? message.streams : []).filter((stream): stream is CaptureStream => captureStreams.includes(stream as CaptureStream));
+                const streams = (Array.isArray(message.streams) ? message.streams : []).filter((stream): stream is CaptureStream => this.rear ? stream === 'webcam' : captureStreams.includes(stream as CaptureStream));
                 const screen = typeof message.screen === 'string' ? message.screen.slice(0, 40) : '';
                 const current = [...new Set(streams)].sort();
                 const key = `${current.join(',')}|${screen}`;
@@ -685,7 +696,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         async prepare(_domainId: string, tid: ObjectId, id: string, secret: string) {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             const doc = tdoc && /^[a-f\d]{24}$/i.test(id) ? await devices.findOne({ _id: id, contestKey: helpers.key(tdoc) }) as CaptureDevice | null : null;
-            if (!tdoc || !doc || !captureSecretMatches(secret, doc.secret)) throw new CaptureError('采集链接无效或已重新生成，请向管理员获取新的链接', 404);
+            if (!tdoc || !doc || doc.ccRearTeam != null || !captureSecretMatches(secret, doc.secret)) throw new CaptureError('采集链接无效或已重新生成，请向管理员获取新的链接', 404);
             const team = await recording.teamFor(tdoc, doc, true);
             if (team !== null && await currentMachine(ctx,tdoc,team)) throw new CaptureError('本队已绑定参赛电脑，请使用登录账号的采集窗口',403);
             this.secret = secret;
@@ -848,7 +859,18 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     const cc = ccCamera(ctx, {
         ...helpers, loadSettings, lookup: id => devices.findOne({ _id: id }),
         kick: (key, id) => relay.kickDevice(id, '本机共享授权已结束', 4004, key),
-        device: participantDevice,
+        async device(t, team, slot) {
+            if (slot === 'main') return participantDevice(t, team);
+            const contestKey = helpers.key(t);
+            const _id = participantDeviceId(contestKey + '/cc-rear', team);
+            const doc: CaptureDevice = { _id, contestKey, ccRearTeam: team, name: '后置机位 · ' + team,
+                seat: '', teamUid: null, secret: newCaptureSecret(), createdAt: new Date(), lastSeen: null,
+                connection: null, streams: [], client: null };
+            await devices.updateOne({ _id, contestKey, ccRearTeam: team }, { $setOnInsert: doc }, { upsert: true });
+            const current = await devices.findOne({ _id, contestKey, ccRearTeam: team });
+            if (!current) throw new CaptureError('未找到本队后置机位', 403);
+            return current;
+        },
     });
     class CCConnection extends DeviceConnectionHandler {
         noCheckPermView = true;
@@ -972,7 +994,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         return {
             available: true, enabled: settings.enabled, webcam: settings.webcam,
             screenOnAir: streamAllowed('screen', 'overlay', settings, tdoc, now),
-            devices: list.sort(byLocation).map((doc) => {
+            devices: list.filter(doc => doc.ccRearTeam == null).sort(byLocation).map((doc) => {
                 const uid = doc.teamUid ?? bySeat.get(doc.seat.toLowerCase()) ?? null;
                 const online = isCaptureOnline(doc, now);
                 return {

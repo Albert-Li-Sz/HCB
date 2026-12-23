@@ -17,14 +17,28 @@
 .cc-io>label,.cc-outputs{display:flex;flex-direction:column;min-height:0;min-width:0;margin:0;padding:0;color:inherit}
 .cc-io>label>div{flex:1;min-height:0}
 .cc-io>*+*{border-left:1px solid var(--border)}
-.cc-io span{font-size:12px;line-height:18px;padding:3px 9px;background:var(--tint);border-bottom:1px solid var(--border)}
+.cc-io>label>span,.cc-output-title{font-size:12px;line-height:18px;padding:3px 9px;background:var(--tint);border-bottom:1px solid var(--border)}
 .cc-pretest textarea.scratchpad__data-input,.cc-output{flex:1;display:block;width:100%;height:100%;min-height:0;padding:7px 9px;resize:none;background:var(--field);color:inherit;border:0;margin:0;overflow:auto;user-select:text;font:13px/1.55 var(--code-font-family);tab-size:4}
 .cc-io textarea:focus,.cc-output:focus-visible{outline:2px solid #69afe7;outline-offset:-2px}
 .cc-output pre,.cc-output small{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;color:inherit;background:transparent;margin:0;padding:0;user-select:text}
 .cc-output .cc-stderr{color:#b73d22}
 .cc-dark .cc-output .cc-stderr{color:#ffaf97}
 .cc-output button{border-color:var(--border)}
-.cc-output .cc-stdout{white-space:pre;overflow-wrap:normal}
-.cc-output .cc-stdout+.cc-stderr{margin-top:6px;border-top:1px solid var(--border);padding-top:6px}
-.cc-output .cc-summary,.cc-output small{font:12px/1.5 system-ui;opacity:.85}
+.cc-output .cc-stdout{position:relative;flex:1;white-space:pre;overflow-wrap:normal}
+.cc-output small{font:12px/1.5 system-ui;opacity:.85}
 @media(max-width:410px){.cc-testbar{gap:4px;padding:4px}.cc-testbar strong{font-size:12px}.cc-pretest button{padding-inline:4px}.cc-pretest{max-height:calc(100% - 115px)}}
+.cc-diff-nav{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:4px}
+.cc-diff-nav button{padding:0 4px;line-height:16px;font-size:11px;border:1px solid var(--border)}
+.cc-diff-nav svg{vertical-align:middle}
+.cc-diff-nav button[aria-pressed=true]{background:var(--bar);color:white}
+.cc-diff-lines{width:max-content;min-width:100%;--match:#bfc4ca;--mismatch:#fca5a5}
+.cc-dark .cc-diff-lines{--match:#818892;--mismatch:#ffaaaa}
+.cc-diff-row{display:flex}
+.cc-diff-row::before{content:attr(data-line);flex:none;width:var(--digits);margin-right:1ch;text-align:right;opacity:.6;user-select:none}
+/* Draw inside the line box so output and the standard-output textarea stay aligned. */
+.cc-diff-row[data-match] .cc-stdout::after{content:"";position:absolute;left:0;right:0;bottom:0;border-bottom:1px solid var(--match);pointer-events:none}
+.cc-diff-row[data-match=false] .cc-stdout::after{border-bottom:2px solid var(--mismatch)}
+.cc-space,.cc-tab{position:relative;font-weight:400}
+.cc-space::after,.cc-tab::after{position:absolute;left:0;bottom:12%;right:0;pointer-events:none;opacity:.85}
+.cc-space::after{content:"";border:1px solid currentColor;border-top:none;height:.28em}
+.cc-tab::after{content:"→";line-height:1}
