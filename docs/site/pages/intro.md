@@ -2,6 +2,8 @@
 
 HCB 把榜单、赛务和现场设备接入 Hydro。选手仍用原来的账号参赛，工作人员按比赛分配权限，用同一份成绩完成滚榜、颁奖和归档。
 
+[办一场训练赛](first-contest.md) · [准备机房](agent.md) · [准备线上赛](cc-setup.md) · [我是选手](cc.md)
+
 ## 从哪里开始
 
 先在运行 Hydro 的服务器上[安装 HCB Plugin](install.md)。网页和服务端随插件一起部署。只需要网页榜单、滚榜和成绩导出时，装到这里就够了。
@@ -9,6 +11,8 @@ HCB 把榜单、赛务和现场设备接入 Hydro。选手仍用原来的账号�
 已经装好了？跟着[办第一场比赛](first-contest.md)走一遍，从创建训练赛到检查观众看到的榜单。
 
 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 配套 HCB Plugin 2.7.1，修复 [Desktop 授权](desktop.md)时可能出现的 `CsrfTokenError`，加快 [Relay](relay.md) 重启后的监看画面恢复。提交回执、重要公告、封榜和奖牌的核对方法见[办赛工作台](operations.md#赛中核对)。需要同屏显示多个页面时，请看[大屏分区](screens.md#给一台大屏分区)。
+
+想试用预览版？[按四种办赛场景试用 0.9.0-rc.1](rc1.md)，从选择参赛方式走到核对赛果。
 
 ## 我需要安装什么
 

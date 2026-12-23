@@ -13,7 +13,7 @@ const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
 const groups = [
-    ['开始使用', ['intro', 'first-contest']],
+    ['开始使用', ['intro', 'first-contest', 'rc1']],
     ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
     ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
@@ -62,6 +62,7 @@ const keywords = {
     relay: '视频服务器 中转服务器 视频中转 部署中转',
     maintenance: '更新插件 插件升级 降级 删除插件',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
+    rc1: '0.9.0-rc.1 首次小赛 机房 校赛 线上监考 小票 后摄 问裁判 交代码 命令行 补打 复办',
     ranking: '排行榜 排名 奖牌 打星', judging: '取消比赛资格 取消参赛资格 恢复参赛资格 判罚',
     screens: '分屏 分区 单屏 双屏 三屏 四屏 竖屏 超宽屏 投影 ICPC Tools',
     printing: '打印机 小票机', seats: '分配权限 IP登录 机房 座位表',

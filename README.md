@@ -33,6 +33,8 @@ CC 可找回已入库提交的回执。中控、滚榜和直播统一奖牌名�
 
 [选手速查](docs/site/pages/cc.md) · [下载与机房部署](docs/site/pages/cc-setup.md) · [现场处置](docs/site/pages/cc-incident.md) · [独立媒体工作站方案](docs/next-generation/HCB-独立媒体工作站.md) · [V0.6.0-rc.1 验收记录](docs/next-generation/HCB-CC-V0.6.0-rc.1-验收.md)
 
+**[V0.9.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.1)**　先在测试站安装 HCB Plugin 2.8.0-rc.1，再按场景选用同版客户端和 Relay。[用两支测试队试办一场比赛](docs/site/pages/rc1.md)
+
 ## 我需要装什么
 
 **从 Hydro 插件开始。** 网页和服务端随插件一起安装。每场比赛选择网页参赛或 HCB CC 参赛。现场工作站按需要安装 Desktop，详见[多工作站办赛指南](docs/workstations.md)。
