@@ -1,67 +1,67 @@
 {
   "id": "org.hcb.contest-center",
-  "version": "0.9.0-rc.1",
-  "notes": "## 改进\n\n- 首个 V0.9 预览版配套 HCB Plugin 2.8.0-rc.1。请在测试赛先升级插件，再使用同版 Desktop、CC 和 Relay。稳定版继续使用 V0.8.1。\n- 网页提供首次小赛、标准机房赛、校赛监考和线上监考四种方案。选择方案先填入草稿，核对参赛方式与比赛功能后分别保存。\n- Desktop 可在「文档打印」里开启打印、接入主机、设置设备和座区、试打并接单。网页和 Desktop 支持给进行中的普通 ACM 比赛延时，保留原封榜时间并记录原因。\n- CC 继续使用 Hydro 题面和分栏编辑器，补全覆盖 C++、Java 和 Python。三栏自测用灰线标记相同的行，用淡红线标记不同的行，可显示空格和制表符。\n- CC 支持独立看榜、贴边和快捷键唤回。个人答复轻提醒，全场广播按版本弹出一次。设备送达与队员确认分别记录。\n- CC 随包附带 `submit` 和 `hcb-print`，复用当前入场会话，无需安装 Agent。命令行交题和打印默认关闭，主办方可分别开启。\n- 标准机房赛保留浏览器与 Agent 参赛。CC 场次可在入场后用手机扫码配对后置机位，仅供实时监考，不录音、不录像、不公开播出。\n\n## 问题修复\n\n- 修复训练赛关闭评测监控后，网页概览也看不到评测机状态的问题。\n- 修复打印主机接入失败后仍占用座区的问题。命令行打印返回对应的 Hydro 任务号，便于核对同名文件。\n- 修复切换设置页后参赛方式草稿丢失的问题。恢复比赛功能时保留单独编辑的参赛方式。",
+  "version": "0.9.0-rc.2",
+  "notes": "## 改进\n\n- 本轮配套 HCB Plugin 2.8.0-rc.2。请先在独立测试赛升级插件，再核对 Desktop、CC 和 Relay 的连接与录像。\n- 主办方可在普通 ACM 比赛开赛前整体顺延，赛中调整封榜并选择是否通知全场。正式入场后如需更换参赛入口，可先查看受影响的机位、在途提交和待上传录像。\n- 网页和 Desktop 加入「处理意外」。主办方可核对赛时已同步、待回报、失联的机位数和 CC 提交回执，直接进入相应操作。\n- Desktop 在「文档打印」接入本机后直接展开设备，试打后可就地核对纸张并开始接单。待处理文档与气球小票分开查看。\n- Desktop 将暂停全场新申请、暂停向指定电脑派单和暂停本机接单分开显示。新版打印服务会在试打前复核工作站、用途和纸张设置。\n- 裁判可以在暂缓公布的题目旁核对题面版本、发全场更正、按范围重测并恢复公布。送评前保存成绩快照，中断后可继续处理。\n- 监考设置支持只看屏幕、只录屏幕和按并发机位估算容量。可分别填写屏幕、正面和后置画面的监看路数、观看端数和码率。\n- 在成绩导出页核对 CC 回执、Hydro 计分流水、打印任务、录像覆盖和补传，登记现场问题及复测结果，按岗位权限保存报告。\n- CC 补全按 C++、Java、Python 的常见类型推荐成员，输入实参时提示当前参数。自测的标准输出与程序输出同步翻页，支持前后跳转差异并显示长行中的空格。\n- CC 可按原回执查收打印任务，终端可用 `hcb-print --status 打印回执号`。个人答复默认轻提醒，可在设置中改为弹出内容。\n- 新增带有 12 张实图的监考赛彩排指南。可用 `node scripts/build-pages.mjs --offline` 生成包含全文搜索的离线手册。\n- 试办时请分批入场，并在现场单独压测集中交题。本机 200 个模拟账号同时首次建连时出现过连接重置。每 100 毫秒放行 20 个账号后，两轮 200 并发交题的回执均核对通过，尚待真人实赛验证。\n\n## 问题修复\n\n- 修复普通 ACM 赛首次打开题目后，个人开题时间覆盖全场开始时间的问题。个人限时赛仍按各队时限判断。\n- 修复切换参赛入口后旧机位可能复用授权的问题。再次切回时需重新入场，命令行和后置机位权限默认关闭。\n- 修复报名人数增长后仍按原预计队数估算自动机位的问题。分批参赛时可保留手填的并发机位数。\n- 修复仅调整容量预算也可能影响采集配置的问题。估算不会启动监考或录制。\n- 修复自测无法区分未输出和输出一个空行的问题。相同行用灰线标出，不同行用淡红线标出。\n- 打印回执丢失后保留预览，查收时只发送回执号。重复请求不会产生第二份打印任务。赛后可按任务号和账号核对。\n- 修复切换页面或重连时个人答复可能提前消除未读提示的问题。查看消息不需要点确认。\n- 独立榜单可在加载失败后重新连接。移除外接显示器时，无法拖动的榜单窗口会回到可用屏幕。",
   "platforms": {
     "linux-aarch64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-aarch64.AppImage",
-      "sha256": "00b15771efc4ec6b25bc3c68ed1168f3ef06df59c494e1cfcfd185dd9ae5bd25",
-      "size": 29837832
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-aarch64.AppImage",
+      "sha256": "fceefcbe36d1cdf529ffa7906cb576d8ac9ae1fb0a228da9d9bee622a046c592",
+      "size": 29854216
     },
     "linux-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-aarch64.deb",
-      "sha256": "9c087e7ea656f0e33645d8b26c34da9635fcfeac31ae453629e931aeb92af7da",
-      "size": 23329962
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-aarch64.deb",
+      "sha256": "19ac6d70c9ab37d10899c4e6cb4f9a854f0eb219d6b8a37781f8348e396d5280",
+      "size": 23299238
     },
     "linux-aarch64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-aarch64.rpm",
-      "sha256": "a34eb4ee328974d09573a88212b724c369b09c2499110f30773c2099632255d6",
-      "size": 24913089
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-aarch64.rpm",
+      "sha256": "f895ae694be10b172ec252a162111211a35d8ffa84d5b5e6625b6000525136ab",
+      "size": 24926465
     },
     "linux-aarch64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-aarch64.tar.gz",
-      "sha256": "9dbc1feda67f8802d6ecb8fdca8e5d233f29419ecac7d8892a9008e0a6c4d2b6",
-      "size": 30393439
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-aarch64.tar.gz",
+      "sha256": "f21d75ffa103bd1179ebf2507b2672d8b093096963afa28e82b29f65ebae0272",
+      "size": 30414213
     },
     "linux-x86_64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-x86_64.AppImage",
-      "sha256": "b848d057a8ad4ed68e51f5041d5f8eaf8fcd9e99978dc8a3fbc45c41861b9c08",
-      "size": 32164344
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-x86_64.AppImage",
+      "sha256": "42c7a3aa5487885051cc6e045a0b6f9888d55e9e52018c443973b00347a688f8",
+      "size": 32184824
     },
     "linux-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-x86_64.deb",
-      "sha256": "4b95be5388100a0737e9ad5259c74690d19b3c75051fdf7d65a6eeaa39943659",
-      "size": 25293418
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-x86_64.deb",
+      "sha256": "b20b0b98cb7ccbb481d87cf33fdfa3e9f67e9f3233c25b6f44a85c0d340a9f88",
+      "size": 25299960
     },
     "linux-x86_64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-x86_64.rpm",
-      "sha256": "f1ba5ef38b695e2dd72fcbb34aace3dc7f293a80a07a59953641a5f3b26fe18c",
-      "size": 28142649
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-x86_64.rpm",
+      "sha256": "c62d3beabb3cf8bc4fbc33baecc98d5bade30207abdf35ad8be71b2d65fd9cdb",
+      "size": 28158237
     },
     "linux-x86_64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-linux-x86_64.tar.gz",
-      "sha256": "ac6124e7d88e2c6bba26da480404294fda112f5236059106a6928c5e3f0c2a7e",
-      "size": 32963035
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-linux-x86_64.tar.gz",
+      "sha256": "12e4223568f471507a89dbfc8a6e5c87439303ece82d49ecdfee049062f69e8c",
+      "size": 32979219
     },
     "macos-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-macos-aarch64.tar.gz",
-      "sha256": "b244ca04998439cb5ce75089a8bde1447f039fe77e981e700a885bcb01681d72",
-      "size": 26622789
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-macos-aarch64.tar.gz",
+      "sha256": "12be479efe132879bb28a5e071e65c7f07b0641857356a08d1e96a004171f979",
+      "size": 26634696
     },
     "macos-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-macos-x86_64.tar.gz",
-      "sha256": "7a498f289ebfa80fbbf95bd2ea57d0afb5bb58c89641328b566c40ad61e76056",
-      "size": 28756149
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-macos-x86_64.tar.gz",
+      "sha256": "b92028ecd7ba1ca91987dbe921b8a747c2d051f0da46e98a8192b890c41743e8",
+      "size": 28770854
     },
     "windows-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-windows-aarch64.zip",
-      "sha256": "ccc34c92d255a8934a92d31da6f15ed3789926ed5e89170dba639e644bc3c898",
-      "size": 34973244
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-windows-aarch64.zip",
+      "sha256": "fcef36b7174a9b3d5f1df0dbebfd7d7605b7dfbe201dd288779d1fdca401756f",
+      "size": 34989483
     },
     "windows-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/HCB-CC-0.9.0-rc.1-windows-x86_64.zip",
-      "sha256": "fbd11a2944d848f35ed89aa8b973c0925917322d37ce4feae44d3c779e551328",
-      "size": 37469996
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-CC-0.9.0-rc.2-windows-x86_64.zip",
+      "sha256": "6df39b427147de2cf4f8b356a157272b86d3fcd8666a895b9a8da12377d5582f",
+      "size": 37488404
     }
   }
 }

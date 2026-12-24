@@ -4,6 +4,8 @@ V0.8.1 支持按比赛选择 HCB CC 或网页参赛。选手可阅读[一页速�
 
 请从 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 下载对应架构的 CC 和机房安装脚本，先更新[配套插件](operations.md#安装稳定版)，再部署选手端。
 
+试办 [V0.9.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.2) 时，请按[预览版安装步骤](rc1.md#在测试站安装预览版)配套更新插件和客户端。RC1 预览版须先升级再重新入场。请勿在比赛期间批量换版。
+
 ## 准备服务器
 
 | 位置 | 配套版本 | 用途 |

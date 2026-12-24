@@ -2,14 +2,16 @@
 
 准备一道能评测的 A 题、两支测试队和一个管理员账号。用这场小赛核对交题、看榜和现场设备。使用 V0.8.1 稳定版的学校请看[办第一场比赛](first-contest.md)。
 
+下文按 RC2 操作，沿用 RC1 的演示图。涉及赛程调整、切换参赛方式、打印与录像时，请对照[监考赛彩排与赛后核对](rc2.md)。
+
 ## 在测试站安装预览版
 
-[V0.9.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.1) 配套 [HCB Plugin 2.8.0-rc.1](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/hydro-scoreboard-xcpcio-plus-2.8.0-rc.1.tgz)（[SHA-256 校验值](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/hydro-scoreboard-xcpcio-plus-2.8.0-rc.1.tgz.sha256)）。请先按照[安装前检查](install.md#安装前检查)核对环境。升级会重启 Hydro，请在独立测试站运行。首次安装时将命令中的 `upgrade` 换为 `install`。
+[V0.9.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.2) 配套 [HCB Plugin 2.8.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/hydro-scoreboard-xcpcio-plus-2.8.0-rc.2.tgz)（[SHA-256 校验值](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/hydro-scoreboard-xcpcio-plus-2.8.0-rc.2.tgz.sha256)）。请先按照[安装前检查](install.md#安装前检查)核对环境。升级会重启 Hydro，请在独立测试站运行。首次安装时将命令中的 `upgrade` 换为 `install`。
 
 ```bash
 curl -fsSL -o hcb.sh \
-  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.1/install.sh &&
-  bash hcb.sh upgrade --version v0.9.0-rc.1
+  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/install.sh &&
+  bash hcb.sh upgrade --version v0.9.0-rc.2
 ```
 
 确认插件版本后，再从同一发行页下载本场需要的 Desktop、CC 或 Relay。批量安装 CC 前，请先核对[系统架构和签名要求](cc-setup.md#选对安装包)，用一台比赛电脑完成入场检查。
@@ -25,7 +27,7 @@ curl -fsSL -o hcb.sh \
 | 校赛监考 | Hydro + Plugin + CC + Desktop | 只需录屏时关掉摄像头和麦克风。要留存录像时接上 [Relay](relay.md)，试录后回放 |
 | 线上监考 | Hydro + Plugin + CC + Desktop + Relay | 按要求开启屏幕、正面和手机后置机位。先拔掉一个外设，确认工作人员能辨认掉线来源 |
 
-选方案会填入草稿。先核对「选手参赛方式」，有变动时点「保存参赛方式」。在同页检查功能清单，点「应用到本场比赛」并确认。需要录像或公开直播时，另行核对授权。第一支队伍正式入场后，参赛方式会锁定。
+选方案会填入草稿。先核对「选手参赛方式」，有变动时点「保存参赛方式」。在同页检查功能清单，点「应用到本场比赛」并确认。需要录像或公开直播时，另行核对授权。正式入场后如全场确需改换入口，请先[预览受影响的机位、提交和录像](rc2.md#一台电脑坏了-还是全场都进不去)。
 
 ![选择线上监考后，页面列出下一步。这里还没有修改比赛。](../../images/manual/rc1-scenario.png)
 
@@ -49,7 +51,7 @@ curl -fsSL -o hcb.sh \
 两边看起来一样却出现淡红线时，打开「显示空白」检查空格和制表符。「复制原文」保留实际输出。「忽略行尾空白」只改变本机对比方式，正式评测仍按题目规则进行。自测不计分。补全只覆盖 C++、Java 和 Python，其他语言仍可按本站设置编辑和提交。
 
 - **想边写边看榜**　从榜单点「独立看榜」，用「靠左」「靠右」或拖动窗口调整位置。收起后用 `Ctrl+Shift+B` 唤回，macOS 用 `⌘+Shift+B`。
-- **想问裁判**　在「答疑与求助」选择题号或设备求助，写清问题。后台负责分派。个人答复只做轻提醒，在「公告与回复」继续看。全场广播会弹出一次，更正后重新提示，不需要点「确认收到」。采集范围变化会另请你确认。
+- **想问裁判**　在「答疑与求助」选择题号或设备求助，写清问题。后台负责分派。个人答复默认轻提醒，可在设置中改为弹窗，在「公告与回复」继续看。全场广播会弹出一次，更正后重新提示，不需要点「确认收到」。采集范围变化会另请你确认。
 
 ![在测试队的「公告与回复」中，设备求助和 A 题问题各有自己的回复状态。](../../images/manual/rc1-inbox.png)
 
@@ -64,7 +66,7 @@ curl -fsSL -o hcb.sh \
 | 确认身份 | `submit info` | 比赛、队伍、题号和已开放的命令 |
 | 交 A 题 | `submit A.cpp` | 先记下回执号，再看 Hydro 是否收到。文件名不含题号时用 `submit main.cpp --problem A`。语言有歧义时用 `--lang` 指定本站语言编号 |
 | 核对提交 | `submit status` | 查看本队可见的最近记录。回执丢失时用 `submit status 回执号` 查询原请求 |
-| 打印一份 | `submit print A.cpp` 或 `hcb-print A.cpp` | 两种命令任选一个。保留打印任务号，未收到答复时先在 CC 核对打印队列 |
+| 打印一份 | `submit print A.cpp` 或 `hcb-print A.cpp` | 两种命令任选一个。保留回执，未收到答复时用 `hcb-print --status 打印回执号` 查原申请 |
 
 一次指定一个非空 UTF-8 普通文件，最多 1 MiB。本站代码长度和打印字数上限仍然适用。没有命令行权限时可以继续在编辑器输入或粘贴代码，图形界面打印仍可选文件。
 
@@ -72,7 +74,7 @@ curl -fsSL -o hcb.sh \
 
 **打印机卡纸。** 在 Desktop 打开「文档打印」。首次接入时，在本页开启打印、接入本机，展开「设备与座区」核对设备、纸张和座位前缀，试打成功再开始接单。卡纸先暂停接单，按任务号核对系统队列和实际出纸，确认缺页后再决定是否补打。换班时把未交付的任务交给接手人。详见[现场打印](printing.md)。
 
-**断网需要延时。** 有编辑权限的主办方在网页选择「延长比赛」，或在 Desktop 的「赛程与题单」操作。填延长分钟数和原因，核对结束时间与受影响人数，确认后另发全场公告。封榜时间保持原值。若另一位管理员已修改赛程，先刷新核对。个人限时或题目自动恢复的场次需单独在 Hydro 核对。
+**断网需要延时。** 有编辑权限的主办方在网页选择「延长比赛」，或在 Desktop 的「赛程与题单」操作。填延长分钟数和原因，核对结束时间与受影响人数，按需勾选「同时发全场公告」，再[核对各队是否收到新时间](rc2.md#延时后-哪些队伍还没收到新时间)。单独确认封榜时间。若另一位管理员已修改赛程，先刷新核对。个人限时或题目自动恢复的场次需单独在 Hydro 核对。
 
 **录像缺了一路。** 在 Desktop 查清是屏幕、正面还是后置。先恢复缺失来源，再核对 [Relay](relay.md) 上的录像和缺段。主备默认人工切换，已指定 Relay 时不会静默改成直连。手机后置只监看，核对录像时仅统计获准录制的来源。详见[录像与回放](recording.md)。
 

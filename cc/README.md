@@ -8,13 +8,11 @@ HCB CC 是给选手使用的比赛客户端。主办方在 Hydro 里按场选择
 
 请从 [V0.8.1 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 下载 CC 和对应架构的机房脚本。提交后未收到回执时，先点「核对回执」。重要公告由一名队员代表本队确认，内容更正后请重新阅读并确认。[管理员处置](../docs/operations.md#主备中转)
 
-## V0.9.0-rc.1 预览版
+## V0.9.0-rc.2 预览版
 
-[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.1)，配套 HCB Plugin 2.8.0-rc.1。[试办指南](../docs/site/pages/rc1.md)说明三栏自测、独立看榜、答疑和手机后置机位。本地打包会用 Go 编译 `cli/main.go`，随 CC 附带 `bin/submit` 和 `bin/hcb-print`。只在本机 CC 入场开赛后使用，命令行交题和打印由主办方分别开启。安装时不改系统 PATH，避免覆盖机房 Agent 的同名命令。
+[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.2)，配套 HCB Plugin 2.8.0-rc.2。先看[两队试办指南](../docs/site/pages/rc1.md)，再按[监考赛彩排指南](../docs/site/pages/rc2.md)核对机位、交题、打印和录像。预览通道已更新，使用 RC1 的电脑请在重新入场前升级 CC。
 
-## V0.9.0-rc.2 本地彩排
-
-[RC2 彩排指南](../docs/site/pages/rc2.md)配套 Plugin 2.8.0-rc.2。未发布的本地包仍执行入场版本核验。正式试办前，请确认预览通道、插件与 CC 都已配套。
+CC 随包附带 `bin/submit` 和 `bin/hcb-print`，本地打包时由 Go 编译 `cli/main.go`。两项命令须由主办方分别开启，使用时须在本机 CC 入场并开赛。安装时不改系统 PATH，避免覆盖机房 Agent 的同名命令。
 
 - **写代码**　仅 C++、Java、Python 提供本地补全和参数提示，其他语言照常按 Hydro 配置提交。自测里，程序输出下的灰线表示该行一致，淡红线表示差异。支持显示空白、跨页定位和复制原文。
 - **看榜与提问**　「独立看榜」可贴边、唤回和在显示器移除后回到可用区域。切回题面继续写代码。个人回复默认轻提醒，可选择弹出，打开消息即可查看，无需手动确认。新增采集授权需本人核对。

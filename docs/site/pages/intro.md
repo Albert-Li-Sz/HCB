@@ -12,9 +12,9 @@ HCB 把榜单、赛务和现场设备接入 Hydro。选手仍用原来的账号�
 
 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 配套 HCB Plugin 2.7.1，修复 [Desktop 授权](desktop.md)时可能出现的 `CsrfTokenError`，加快 [Relay](relay.md) 重启后的监看画面恢复。提交回执、重要公告、封榜和奖牌的核对方法见[办赛工作台](operations.md#赛中核对)。需要同屏显示多个页面时，请看[大屏分区](screens.md#给一台大屏分区)。
 
-想试用预览版？[按四种办赛场景试用 0.9.0-rc.1](rc1.md)，从选择参赛方式走到核对赛果。
+想试用预览版？[用两支队伍试办 0.9.0-rc.2](rc1.md)，从选择参赛方式走到核对赛果。
 
-正在准备监考赛？[用 RC2 开发版做一次彩排](rc2.md)，看看 180 名选手要准备多少带宽，断线后怎样查回打印任务，赛后在哪里核对成绩和录像。
+正在准备监考赛？[用 RC2 做一次彩排](rc2.md)，看看 180 名选手要准备多少带宽，断线后怎样查回打印任务，赛后在哪里核对成绩和录像。机房不方便联网时，提前[下载离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-Handbook-0.9.0-rc.2.zip)，解压后打开 `index.html`。
 
 ## 我需要安装什么
 

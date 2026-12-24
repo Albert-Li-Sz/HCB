@@ -33,7 +33,7 @@ CC 可找回已入库提交的回执。中控、滚榜和直播统一奖牌名�
 
 [选手速查](docs/site/pages/cc.md) · [下载与机房部署](docs/site/pages/cc-setup.md) · [现场处置](docs/site/pages/cc-incident.md) · [独立媒体工作站方案](docs/next-generation/HCB-独立媒体工作站.md) · [V0.6.0-rc.1 验收记录](docs/next-generation/HCB-CC-V0.6.0-rc.1-验收.md)
 
-**[V0.9.0-rc.1 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.1)**　先在测试站安装 HCB Plugin 2.8.0-rc.1，再按场景选用同版客户端和 Relay。[用两支测试队试办一场比赛](docs/site/pages/rc1.md)
+**[V0.9.0-rc.2 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.2)**　先在测试站安装 HCB Plugin 2.8.0-rc.2，按场景选用同版 Desktop、CC 和 Relay。[用两支队伍试办](docs/site/pages/rc1.md) · [彩排监考赛与赛后核对](docs/site/pages/rc2.md) · [下载离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/HCB-Handbook-0.9.0-rc.2.zip)
 
 ## 我需要装什么
 
