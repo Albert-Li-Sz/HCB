@@ -179,3 +179,32 @@ func TestPrivatePipeAndExports(t *testing.T) {
 		t.Fatal("export corrupted")
 	}
 }
+
+func TestReconciliationExport(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if !exportPath.MatchString(contest + "results/export/reconcile") {
+		t.Fatal("missing report route")
+	}
+	save := func(content string) response {
+		r := httptest.NewRecorder()
+		r.Header().Set("Content-Type", "application/json; charset=utf-8")
+		r.WriteString(content)
+		reply := r.Result()
+		defer reply.Body.Close()
+		return saveExport(reply, "reconcile")
+	}
+	for _, bad := range []string{"{", "{}", "{\"error\":\"login\"}"} {
+		if save(bad).Error == "" {
+			t.Fatal("accepted invalid report")
+		}
+	}
+	if out := save("{\"contest\":\"0123456789abcdef01234567\",\"at\":123,\"grades\":{\"total\":3}}"); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	files, err := os.ReadDir(filepath.Join(home, "Downloads", "HCB"))
+	if err != nil || len(files) != 1 || !strings.HasSuffix(files[0].Name(), ".json") {
+		t.Fatal("unexpected report files", files, err)
+	}
+}

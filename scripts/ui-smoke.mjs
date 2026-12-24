@@ -37,7 +37,7 @@ const themed = [
     `${contest}/clarification-desk`, ...['recordings', 'settings', 'tests'].map((tab) => `${contest}/live/capture#${tab}`),
     `${contest}/reactions/manage`, `${contest}/reactions/manage/layouts`, `${contest}/reactions`,
     `${contest}/jury`,
-    `${contest}/results`, `${contest}/control`, ...['rules', 'awards', 'access', 'venue', 'jury', 'media', 'recording', 'screens', 'results', 'history'].map(key => `${contest}/control#${key}`),
+    `${contest}/results`, `${contest}/results#reconcile`, `${contest}/control`, ...['rules', 'awards', 'access', 'venue', 'jury', 'media', 'recording', 'screens', 'results', 'history'].map(key => `${contest}/control#${key}`),
     `${contest}/live/admin`, ...['controls', 'capture', 'scoreboard', 'ticker', 'teamSpotlight', 'contestInfo'].map(page => `${contest}/live/admin/${page}`),
 ];
 const plain = ['/xcpcio-screen', `${contest}/live-capture/me?as=1`, `${contest}/problems?as=1`, `${contest}/presence?phase=before`];
@@ -761,6 +761,10 @@ async function interactions(browser, base) {
         check(where, (await manage.getByRole('table', { name: '采集设备列表' }).locator('tbody tr').count()) >= 2, 'deleting the filtered device removed others');
         // Settings save as they change.
         await manage.locator('summary', { hasText: '采集设置' }).click();
+        const webcam = manage.getByLabel('采集摄像头', { exact: true });
+        if (!await webcam.isChecked()) {
+            await Promise.all([manage.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/live/capture') && r.ok()), webcam.check()]);
+        }
         const audio = manage.locator('label.checkbox', { hasText: '摄像头采集声音' }).locator('input');
         const before = await audio.isChecked();
         await audio.click();
@@ -1167,6 +1171,7 @@ async function runClientPages() {
         headless: true,
         args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen'],
     });
+    if (!mode || mode === 'rc2') await (await import('./rc2-check.mjs')).rc2Workflows(browser, base, { open, checkLayout });
     if (!mode || mode === 'relay-panel') await (await import('./check-relay-panel.mjs')).checkRelayPanel(browser);
     if (!mode || mode === 'cc') {
         await (await import('./check-cc.mjs')).verifyCC(browser, base);

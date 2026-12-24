@@ -42,3 +42,16 @@
 .cc-space::after,.cc-tab::after{position:absolute;left:0;bottom:12%;right:0;pointer-events:none;opacity:.85}
 .cc-space::after{content:"";border:1px solid currentColor;border-top:none;height:.28em}
 .cc-tab::after{content:"→";line-height:1}
+/* The overlay is read-only. Clicking always edits Hydro's underlying textarea. */
+.cc-standard{position:relative}
+.cc-standard:not(:focus-within) textarea.scratchpad__data-input{opacity:0}
+.cc-standard:focus-within .cc-standard-lines{visibility:hidden}
+.cc-standard-lines{position:absolute;inset:0;overflow:hidden;pointer-events:none;padding:7px 9px;font:13px/1.55 var(--code-font-family);tab-size:4}
+.cc-standard-lines .cc-stdout{font:inherit;white-space:pre;overflow-wrap:normal;color:inherit;background:transparent;margin:0;padding:0;flex:1;position:relative}
+.cc-standard-lines::after{content:"";display:block;height:6rem}
+.cc-output,.cc-standard-lines{overflow-anchor:none}
+.cc-diff-point{background:color-mix(in srgb,var(--mismatch) 40%,transparent);color:inherit}
+.cc-diff-point:empty{display:inline-block;width:1ch;height:1em;vertical-align:text-bottom}
+.cc-diff-jump{position:sticky;bottom:0;left:0;background:var(--field);padding-block:3px;z-index:1}
+.cc-diff-row::before{position:sticky;left:0;background:var(--field);opacity:1;z-index:1;color:var(--ink)}
+.cc-pretest:not(.cc-dark .cc-pretest) .cc-io{color:#000}

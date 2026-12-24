@@ -112,7 +112,7 @@ const dialog = $('#search');
 const query = $('#query');
 const results = $('#results');
 const statusLabel = $('#status');
-let entries;
+let entries = window.hcbOfflineSearch;
 let selected = 0;
 function select(index, scroll) {
     const items = results.children;

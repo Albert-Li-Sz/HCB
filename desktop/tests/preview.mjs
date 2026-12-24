@@ -66,8 +66,18 @@ try {
     printer: 'QA-Ticket',
     preference: { kind: 'receipt', enabled: true, receipt: { mode: 'escpos', width: 80 } },
   })
-  await call('refresh')
-  await call('sample', 'QA-Ticket')
+  const before = await call('refresh')
+  assert.ok(before.checkedSample)
+  const sheet = { host: before.host, stationId: before.stationId, name: 'QA-Ticket', receipt: true, mode: 'escpos', width: 80 }
+  // The print room has already confirmed 80 mm when another desk changes its assignment.
+  await post('printer', {
+    id, printer: sheet.name,
+    preference: { kind: 'receipt', enabled: true, receipt: { mode: 'escpos', width: 58 } },
+  })
+  await assert.rejects(call('sampleChecked', JSON.stringify(sheet)), /试打已取消/)
+  const after = await call('refresh')
+  assert.equal(after.devices.find(device => device.name === sheet.name).width, 58)
+  await call('sampleChecked', JSON.stringify({ ...sheet, width: 58 }))
   await call('resume')
   await eventually(async () => (await call('snapshot')).jobs.some((j) => j.state === 'done'))
   await eventually(async () => (await read()).stats.printed > 0)

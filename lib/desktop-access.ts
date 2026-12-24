@@ -10,9 +10,9 @@ export const shiftTime = 8 * 3600_000;
 // A workstation is never a general Hydro login. No wildcard access to /manage,
 // user credentials, print-worker pairing, arbitrary contests or the public API.
 const reads =
-    /^(?:qualification|workstations\/(?:seats|map|staff)|station|control\/(?:data|checks|history|divisions|copy|audit)|overview\/data|desktop-board|results(?:\/bundle|\/export\/(?:standings|awards|cdp|code|bundle))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
+    /^(?:qualification|workstations\/(?:seats|map|staff)|station|control\/(?:data|checks|history|divisions|copy|audit)|overview\/data|desktop-board|results(?:\/reconcile|\/bundle|\/export\/(?:standings|awards|cdp|code|bundle|reconcile))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:qualification|presence\/data|workstations\/(?:seats|map|staff)|station|control|control\/copy|results\/bundle|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:qualification|presence\/data|workstations\/(?:seats|map|staff)|station|control|control\/copy|results\/(?:bundle|reconcile)|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -50,7 +50,7 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
     return (method === 'GET' && reads.test(match[2])) || (method === 'POST' && writes.test(match[2]));
 }
 
-const controlSettings = ['schedule', 'divisions', 'features', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation'];
+const controlSettings = ['schedule', 'divisions', 'features', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation', 'emergency'];
 
 // A settings request is authorized independently of operational jobs. A contest
 // owner can configure recording without gaining access to a camera or replay.
@@ -78,9 +78,9 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
         case 'control':
             return op === 'unlock' || controlSettings.includes(op as string);
         case 'live/capture':
-            return (op === 'settings' || op === 'relay') && typeof body.payload === 'string';
+            return (op === 'settings' || op === 'relay' || op === 'capacity') && typeof body.payload === 'string';
         case 'jury':
-            return op === 'hold' || op === 'release';
+            return op === 'hold' || op === 'release' || op === 'review' || op === 'correction';
         case 'balloons/dispatch':
             return op === undefined && !!body.versions && !!body.tickets;
         case 'balloons': {
@@ -114,6 +114,7 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
         return Number.isSafeInteger(body.revision) && Number(body.revision) >= 0;
     if (resource === 'qualification') return ['disqualify', 'restore'].includes(body.action as string)
         && Number.isSafeInteger(body.revision) && Number.isSafeInteger(body.uid);
+    if (resource === 'results/reconcile') return body.action === 'report' && op === undefined;
     if (resource === 'results/bundle') return body.action === 'preview' && typeof body.source === 'string';
     if (resource === 'control/copy') return ['preview', 'apply'].includes(body.action as string);
     if (resource === 'workstations/staff') return Number.isSafeInteger(body.revision) && body.action === 'grant' && Number.isSafeInteger(body.uid) && Array.isArray(body.jobs);

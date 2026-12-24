@@ -213,7 +213,9 @@ function showRecordings(panel, state, data, query, reload) {
 export async function mountRecordingSettings(panel, captureBase) {
     panel.replaceChildren(el('p', { class: 'resolver-muted', text: '加载中…' }));
     try {
-        const [state, data] = await Promise.all([get({}, captureBase + '/data'), get({ view: 'settings' }, captureBase + '/recordings/data')]);
+        const state = await get({}, captureBase + '/data');
+        const data = state.settings.monitorOnly || state.allowRecordings === false
+            ? await post('capacity', {}, captureBase) : await get({ view: 'settings' }, captureBase + '/recordings/data');
         showSettings(panel, state, data, captureBase, (title, ...nodes) => el('section', { class: 'manage-group' }, el('h3', { text: title }), ...nodes));
     } catch (error) {
         panel.replaceChildren(el('p', { role: 'alert', text: error.message }), button('重试', () => mountRecordingSettings(panel, captureBase)));
@@ -222,22 +224,51 @@ export async function mountRecordingSettings(panel, captureBase) {
 
 function showSettings(panel, state, data, captureBase = runtime.base, settingsGroup = group, reload = () => mountRecordingSettings(panel, captureBase)) {
     const recording = structuredClone(state.settings.recording);
+    const venue = recording.planning.venue;
+    const watchOnly = state.settings.monitorOnly || state.allowRecordings === false;
     let savedRecording = structuredClone(recording);
     let versions = state.versions;
-    const message = status(), estimate = el('div', { role: 'status' });
+    const message = status(), estimate = el('div', { role: 'status', class: 'record-budget', 'aria-live': 'polite' });
     let pending = 0, revision = 0;
-    function displayPlan(info, measured = data.measured, measuredPeak = data.measuredPeak) {
+    function displayPlan(info, measured = data.measured, measuredPeak = data.measuredPeak, plan = data.venue, free = data.freeBytes) {
         const total = Object.values(info.sources).reduce((sum, n) => sum + n, 0);
         const pct = info.utilization;
         const utilization = el('span', { class: 'record-utilization' }, '峰值占上行 ',
             ratioMeter('峰值占上行', pct == null ? null : pct * 100, { tone: pct < .6 ? 'ok' : pct <= .8 ? 'warn' : 'bad' }),
             helpTip('峰值占上行', '预计峰值带宽除以赛场上行带宽。超过 100% 时可能出现上传积压。'));
-        estimate.replaceChildren(el('p', { text: data.stats.teams + ' 支队伍 · 比赛 ' + (data.stats.seconds / 3600).toFixed(1) + ' 小时 · ' + (info.real ? '按实际提交速度推算' : '按赛前提交数估计') }),
-            toolbar(el('strong', { text: '平均 ' + num(info.averageMbps) + ' Mbps' }), el('strong', { text: '峰值 ' + num(info.peakMbps) + ' Mbps' + (measuredPeak ? ' · 实测峰值系数 ' + num(measuredPeak) : '') }), utilization,
+        estimate.removeAttribute('aria-busy');
+        const details = '比赛 ' + (data.stats.seconds / 3600).toFixed(1) + ' 小时' +
+            (recording.clips.enabled ? ' · 提交片段' + (info.real ? '按实际提交速度推算' : '按每队提交数估算') : '');
+        estimate.replaceChildren(el('h3', { text: '录像用量' }), el('p', { text: details }),
+            toolbar(el('strong', { text: '录像平均 ' + num(info.averageMbps) + ' Mbps' }), el('strong', { text: '录像峰值 ' + num(info.peakMbps) + ' Mbps' + (measuredPeak ? ' · 实测峰值系数 ' + num(measuredPeak) : '') }), utilization,
                 el('strong', { text: '预计存储 ' + bytes(info.storageBytes) })),
-            Number.isFinite(data.freeBytes) ? el('p', { class: info.storageBytes > data.freeBytes ? 'manage-error' : '', text: '磁盘可用 ' + bytes(data.freeBytes) }) : document.createTextNode(''),
+            Number.isFinite(free) ? el('p', { class: (plan?.diskBytes ?? info.storageBytes) > free ? 'manage-error' : '', text: '磁盘可用 ' + bytes(free) }) : document.createTextNode(''),
             table(['来源', '预计用量', '占比', '码率'], Object.entries(info.sources).map(([key, n]) => [names[key], bytes(n), ratioMeter(names[key] + '存储占比', total ? n / total * 100 : null),
                 measured?.[key] ? num(measured[key]) + ' kbps · 按实测' : '按设置']), ''));
+        if (watchOnly) estimate.replaceChildren();
+        else if (!recording.archive.enabled && !recording.clips.enabled)
+            estimate.replaceChildren(el('p', { text: '全程留档和提交片段都已关闭，本次估算只含实时画面。' }));
+        if (!plan) return;
+        const summary = (plan.people ? '预计 ' + plan.people + ' 人 · ' : '') + plan.teams + ' 队' +
+            (plan.planned ? '（当前报名 ' + plan.registered + ' 队）' : '') + ' · ' + plan.stations + ' 台并发' +
+            (plan.auto ? '（按队伍数估算）' : '') + ' · 同时监看 ' + plan.sources + ' 路 · 每路 ' + plan.viewers + ' 个观看端';
+        const detailsBySource = (plan.feeds || []).filter(f => f.streams)
+            .map(f => f.name + ' ' + f.streams + ' 路 × ' + f.kbps + ' kbps').join('，');
+        const capacity = (label, ratio) => ratio == null ? null : el('span', { class: 'record-utilization' },
+            label, ratioMeter(label, ratio * 100, { tone: ratio > 1 ? 'bad' : ratio > .8 ? 'warn' : 'ok' }));
+        const network = toolbar(el('strong', { text: '建议上行 ' + num(plan.requiredMbps) + ' Mbps' }),
+            el('strong', { text: plan.relay ? 'Relay 出口 ' + num(plan.relayOutMbps) + ' Mbps' : '实时画面直连' }),
+            plan.diskBytes ? el('strong', { text: '建议可用空间 ' + bytes(plan.diskBytes) }) : null);
+        estimate.prepend(el('h3', { text: '准备多少带宽和空间' }), el('p', { text: summary }), network,
+            plan.utilization != null || plan.outputLoad != null ? toolbar(capacity('预计占用上行', plan.utilization),
+                capacity('占用 Relay 出口', plan.outputLoad)) : '',
+            el('p', { text: (detailsBySource ? detailsBySource + '。' : '') + '实时上行 ' + num(plan.liveMbps) + ' Mbps，加录像峰值后预留 ' + plan.reserve + '%。' +
+                (plan.diskBytes ? '空间另含 2 GiB 停写保护。' : '') +
+                (plan.rear ? '后置只供监考，不录制、不公开。' : '') }),
+            plan.warnings.length ? el('ul', { class: 'record-budget-checks' },
+                ...plan.warnings.map(text => el('li', { text }))) : '',
+            Number.isFinite(free) && plan.diskBytes > free ? el('p', { class: 'manage-error', text: '当前节点空间不足，请调整码率或更换节点再试录。' }) : '');
+        estimate.dataset.stations = String(plan.stations);
     }
     const warnOnLeave = (event) => event.preventDefault();
     function trackDraft() {
@@ -248,16 +279,32 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
         return dirty;
     }
     function changed() {
-        notify(message, trackDraft() ? '有未保存的录制设置' : '');
+        const dirty = trackDraft();
+        notify(message, dirty ? '有未保存的录制设置' : '');
+        const discard = form.querySelector('[data-recording-reload]');
+        discard.hidden = !dirty;
+        discard.textContent = '放弃修改';
         const index = ++revision;
+        estimate.setAttribute('aria-busy', 'true');
+        delete estimate.dataset.stations;
         clearTimeout(pending);
         pending = setTimeout(async () => {
-            try { const result = await post('estimate', { recording }, captureBase + '/recordings'); if (index === revision) displayPlan(result.estimate, result.measured, result.measuredPeak); }
-            catch (error) { if (index === revision) estimate.replaceChildren(el('p', { class: 'manage-error', text: error.message })); }
+            try {
+                const result = watchOnly
+                    ? await post('capacity', { recording: { planning: recording.planning } }, captureBase)
+                    : await post('estimate', { recording }, captureBase + '/recordings');
+                if (index === revision) displayPlan(result.estimate, result.measured, result.measuredPeak, result.venue, result.freeBytes);
+            }
+            catch (error) {
+                if (index !== revision) return;
+                estimate.removeAttribute('aria-busy');
+                estimate.replaceChildren(el('p', { class: 'manage-error', text: error.message }));
+            }
         }, 180);
     }
     const numberField = (label, obj, key, min, max, step = '1', nullable = false) => {
         const node = input({ type: 'number', value: obj[key] ?? '', min, max, step, required: !nullable });
+        if (key === 'teams' || key === 'stations') node.placeholder = key === 'teams' ? '按报名数' : '按队伍数';
         node.oninput = () => { obj[key] = nullable && node.value === '' ? null : node.valueAsNumber; changed(); };
         return field(label, node);
     };
@@ -302,7 +349,7 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
         const fields = settingsGroup === group ? [detailTable(rows, title)] : rows.map(([, control]) => control);
         return settingsGroup(title, ...fields, ...extra);
     }
-    form.append(settingsSection('提交片段', [
+    if (!watchOnly) form.append(settingsSection('提交片段', [
         ['录制', toggle('录制提交片段', recording.clips, 'enabled')],
         ['片段范围', toolbar(field('录制范围', scope), numberField('提交前 / 秒', recording.clips, 'beforeSeconds', 0, 120),
             numberField('通过后 / 秒', recording.clips, 'afterAcceptedSeconds', 0, 120), numberField('其他结果后 / 秒', recording.clips, 'afterOtherSeconds', 0, 120))],
@@ -311,14 +358,30 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
         ['录制', toggle('录制全程留档', recording.archive, 'enabled')],
         ['屏幕', qualityRow('archive', 'screen')], ['摄像头', qualityRow('archive', 'webcam')],
         ['上传', toggle('上传积压时自动降低画质', recording, 'autoDowngrade')],
-    ]), settingsSection('带宽与存储', [
+    ]));
+    const watch = (name, count, rate) => toolbar(numberField('同时监看' + name + '路数', venue, count, 0, 1000000, '1', true),
+        numberField('每路' + name + ' / kbps', venue, rate, 1, 100000, 'any'));
+    form.append(settingsSection('带宽与存储', [
+        ...(venue ? [
+            ['场地规模', toolbar(numberField('预计人数', venue, 'people', 1, 1000000, '1', true),
+                numberField('预计队数', venue, 'teams', 1, 1000000, '1', true),
+                numberField('并发机位', venue, 'stations', 1, 1000000, '1', true),
+                helpTip('并发机位', '队数取预计和已报名中的较大值。填预计队数后，提交片段预算取预估和实测中的较高值。并发机位按同时答题的电脑数，一队共用一台只计 1 台，留空按队伍数。'))],
+            ['监看屏幕', watch('屏幕', 'screens', 'screenKbps')],
+            ...(data.venue?.webcam ? [['正面画面', watch('正面', 'fronts', 'frontKbps')]] : []),
+            ...(data.venue?.rear ? [['后置画面', watch('后置', 'rears', 'rearKbps')]] : []),
+            ['画面分发', toolbar(numberField('每路观看端数', venue, 'viewers', 1, 10000),
+                numberField('Relay 出口 / Mbps', venue, 'relayOutMbps', .01, 1e6, 'any', true),
+                numberField('预留 / %', venue, 'reserve', 0, 100, 'any'),
+                helpTip('监看预算', '路数填正在看的不同来源，不看填 0。码率是预算，按现场测试调整。修改这些数字不会开启采集或调整编码器。'))],
+        ] : []),
         ['估算参数', toolbar(numberField('上行 / Mbps', recording.planning, 'uplinkMbps', .01, 1e6, 'any', true),
-            numberField('每队提交数', recording.planning, 'submissionsPerTeam', 0, 10000),
+            ...watchOnly ? [] : [numberField('每队提交数', recording.planning, 'submissionsPerTeam', 0, 10000),
             numberField('每队通过数', recording.planning, 'acceptedPerTeam', 0, 10000),
-            numberField('峰值系数', recording.planning, 'peakFactor', 1, 100, 'any'))],
+            numberField('峰值系数', recording.planning, 'peakFactor', 1, 100, 'any')])],
     ], estimate),
     el('div', { class: 'xc-savebar resolver-actions' },
-        el('button', { type: 'submit', class: 'button primary', text: '保存录制设置' }), message,
+        el('button', { type: 'submit', class: 'button primary', text: watchOnly ? '保存容量参数' : '保存录制设置' }), message,
         el('button', { type: 'button', class: 'button', text: '重新加载', 'data-recording-reload': '', hidden: true, onclick: () => {
             if (!confirm('重新加载会放弃未保存的录制设置，确认继续？')) return;
             window.removeEventListener('beforeunload', warnOnLeave);
@@ -340,6 +403,8 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
         const submit = form.querySelector('[type="submit"]');
         if (submit.disabled) return;
         submit.disabled = true;
+        const discard = form.querySelector('[data-recording-reload]');
+        discard.disabled = true;
         try {
             if (Object.keys(patch).length) {
                 const result = await post('settings', { settings: { recording: patch }, versions }, captureBase);
@@ -347,15 +412,18 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
                 form.dispatchEvent(new CustomEvent('xcpcio-recording-saved', { bubbles: true, detail: versions?.recording }));
                 state.settings = result.settings;
             }
-            form.querySelector('[data-recording-reload]').hidden = true;
-            submit.textContent = '保存录制设置';
+            submit.textContent = watchOnly ? '保存容量参数' : '保存录制设置';
             savedRecording = submitted;
-            notify(message, trackDraft() ? '仍有未保存的录制设置' : '录制设置已保存');
+            const dirty = trackDraft();
+            discard.hidden = !dirty;
+            discard.textContent = '放弃修改';
+            notify(message, dirty ? '仍有未保存的录制设置' : watchOnly ? '容量参数已保存' : '录制设置已保存');
         } catch (error) {
             notify(message, '保存失败，输入已保留。' + error.message, true);
             submit.textContent = '重试保存';
-            form.querySelector('[data-recording-reload]').hidden = false;
-        } finally { submit.disabled = false; }
+            discard.textContent = '重新加载';
+            discard.hidden = false;
+        } finally { submit.disabled = discard.disabled = false; }
     };
     panel.replaceChildren(form);
     return form;
@@ -461,8 +529,8 @@ export function installRecordingTabs(state, loadCapture) {
             }
             if (generation !== current || extra.hidden) return;
             if (!state.settings || state.loadFailed) throw Error('未能读取采集设置，请重试。');
-            if (state.allowRecordings === false) { location.hash = 'capture'; return; }
-            if (state.settings.monitorOnly && key !== 'recordings') {
+            if (state.allowRecordings === false && key !== 'settings') { location.hash = 'capture'; return; }
+            if (state.settings.monitorOnly && key === 'tests') {
                 extra.replaceChildren(el('p', { text: '仅监考模式已禁止录制。需要录像时请先在采集设置中解除，再单独授权。' })); return;
             }
             if (draft) {
@@ -470,7 +538,8 @@ export function installRecordingTabs(state, loadCapture) {
                 return;
             }
             const params = key === 'settings' ? { view: 'settings' } : key === 'recordings' ? { ...query, view: 'archive' } : {};
-            const values = await get(params, key === 'tests' ? tests : recordings + '/data');
+            const values = key === 'settings' && (state.allowRecordings === false || state.settings.monitorOnly)
+                ? await post('capacity', {}) : await get(params, key === 'tests' ? tests : recordings + '/data');
             if (generation !== current) return;
             if (key === 'recordings') showRecordings(extra, state, values, query, (filters) => { Object.assign(query, filters); return open(key); });
             else if (key === 'settings') settingsForm = showSettings(extra, state, values, runtime.base, group, () => open(key, true));
@@ -503,4 +572,5 @@ export function installRecordingTabs(state, loadCapture) {
         if (key === 'network') { const details = $('capture-network'); details.dispatchEvent(new Event('hcb:expand', { bubbles: true })); details.open = true; details.scrollIntoView({ block: 'start' }); } };
     window.addEventListener('hashchange', fromHash);
     fromHash();
+    return { hasDraft: () => settingsForm?.hasAttribute('data-dirty') };
 }

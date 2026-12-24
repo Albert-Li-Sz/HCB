@@ -1,6 +1,6 @@
 import { SubmitError } from './submit';
 
-export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; locked?: boolean; cliSubmit?: boolean; cliPrint?: boolean; rear?: boolean; warmup?: number; retention?: string; contact?: string };
+export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; epoch?: number; locked?: boolean; cliSubmit?: boolean; cliPrint?: boolean; rear?: boolean; warmup?: number; retention?: string; contact?: string };
 const fallback: Participation = { mode: 'web', editor: 'both', revision: 0 };
 export function entryOf(doc: unknown): Participation {
     const entry = (doc as { hcbEntry?: Participation } | null)?.hcbEntry || fallback;
@@ -41,6 +41,38 @@ export function entryMatch(doc: unknown) {
     return { 'hcbEntry.revision': revision || { $exists: false }, 'hcbEntry.locked': { $ne: true } };
 }
 
+// Only a whole-contest handover invalidates web seat bindings. Preserve bindings
+// for ordinary pre-contest edits and for contests created before this field existed.
+export function entryEpoch(doc: unknown) {
+    const { epoch } = entryOf(doc);
+    return epoch ? { epoch } : {};
+}
+
+export function currentEpoch(doc: unknown) {
+    return { epoch: entryOf(doc).epoch || { $exists: false } };
+}
+
+export function sameEntry(doc: unknown, credential: { epoch?: number }) {
+    return (entryOf(doc).epoch || 0) === (credential.epoch || 0);
+}
+
+export function emergencyEntry(current: Participation, mode: unknown, choices: Record<string, unknown> = {}): Participation {
+    if (!current.locked || (mode !== 'cc' && mode !== 'web') || mode === current.mode)
+        throw new SubmitError('参赛入口已变化，请重新核对切换目标', 409);
+    const revision = current.revision + 1;
+    // Never silently renew CLI, rear-camera or trial authorizations. Only carry
+    // forward organizer contact and retention notices, not an old consent.
+    const next: Participation = { mode, editor: mode === 'cc' ? 'internal' : 'both', revision, epoch: revision, locked: true,
+        ...(current.contact ? { contact: current.contact } : {}),
+        ...(current.retention ? { retention: current.retention } : {}) };
+    for (const key of ['cliSubmit', 'cliPrint', 'rear'] as const) {
+        if (choices[key] === undefined || choices[key] === false) continue;
+        if (mode !== 'cc' || choices[key] !== true) throw new SubmitError('请核对本次 CC 入场的命令行和后置机位设置');
+        next[key] = true;
+    }
+    return next;
+}
+
 export function contestantPath(path: string, tid: unknown) {
     const clean = path.split('?')[0].replace(/^\/d\/[^/]+/, '');
     const hit = /^\/contest\/([\da-f]{24})\/(problems?|file|print|api\/printing\/team|machine|agent|submit-client|presence\/beat|live-capture\/me|code)(?:\/|$)/i.exec(clean);
@@ -55,10 +87,17 @@ export function submissionKey(domain: string, tid: string, team: number, nonce: 
     return JSON.stringify([domain, tid, team, uid, nonce]);
 }
 
+// An old heartbeat must stop counting as soon as the public clock changes.
+// Personal limits are checked separately against the team's effective window.
+export const contestClock = (t: { beginAt: Date; endAt: Date }) => +t.beginAt + '/' + +t.endAt;
+
 export function entryStage(start: Date, end: Date, status: { startAt?: Date; endAt?: Date }, duration?: number, now = Date.now()) {
     const until = Math.min(+end, status.endAt ? +status.endAt : Infinity,
         duration && status.startAt ? +status.startAt + duration * 3600000 : Infinity);
-    const from = Math.max(+start, status.startAt ? +status.startAt : 0);
+    // Hydro records startAt on the first problem view even in a fixed-time ACM contest.
+    // Opening a problem must not shift the shared clock or discard the first recording.
+    // Still honor a future admission time and the start of an individual time limit.
+    const from = status.startAt && (duration || +status.startAt > now) ? Math.max(+start, +status.startAt) : +start;
     return { now, begin: from, end: until, stage: now >= until ? 'ended' : now < from ? 'waiting' : 'running' };
 }
 

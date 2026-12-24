@@ -542,7 +542,6 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     // 选手视角: Hydro's contest pages as one team sees them (team names as on the board, identities shown).
     applyPerspective(ctx, { teams: async (tdoc) => (await rawData(tdoc, true, true)).teams
         .map((team) => ({ uid: Number(team.team_id), name: team.name, school: team.organization || '' })).filter((team) => Number.isSafeInteger(team.uid)) });
-    applyJuryRoutes(ctx, { store: jury, loadData: (tdoc) => archiveData(tdoc, true, true, true), snapshot: results.snapshot });
     applyCcs(ctx, { loadSettings, loadData: rawData, qualification, loadJury: jury.load });
     applyManage(ctx, { machines: monitor.machines, links });
     applyPresence(ctx, links);
@@ -553,7 +552,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
         ? applyLive(ctx, { loadSettings, loadData: (tdoc, identity) => loadData(tdoc, false, identity, 'live'), capture: config.liveCapture !== false, publicVideos: reactions?.publicVideos, staffReplay: reactions?.staffReplay, captureStunPort: config.liveCaptureStunPort ?? 3478, links })
         : null;
     applyContestCenter(ctx, ccVenue.bind, jury.load, (h, t, json) => respond(h, t, false, json, 'contestant'), live?.cc);
-    applyClarificationDesk(ctx, { links, liveTicker: live?.announceOnTicker });
+    const desk = applyClarificationDesk(ctx, { links, liveTicker: live?.announceOnTicker });
+    applyJuryRoutes(ctx, { store: jury, correct: desk.correct, loadData: (tdoc) => archiveData(tdoc, true, true, true), snapshot: results.snapshot });
     const inspect = async (tdoc: Tdoc) => {
         const [data, state] = await Promise.all([loadData(tdoc, true, false, true), jury.load(tdoc)]);
         return { pending: data.submissions.filter(r => r.status === 'PENDING' || r.status === 'FROZEN').length,
@@ -564,7 +564,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
         loadAwardData: (tdoc, settings) => loadData(tdoc, true, false, false, settings),
         version: (settings) => settingsVersion.get(settings), loadSettings, updateSettings, reactions,
         inspect, health: tdoc => inspectContest(ctx, tdoc, { machines: monitor.machines, printers, snapshots: results.list, review: inspect, capture: live?.capture || undefined }),
-        balloons: balloons.control, capture: live?.capture ?? null, live: !!live,
+        balloons: balloons.control, capture: live?.capture ?? null, cc: live?.cc, announce: desk.correct, live: !!live,
     });
     ctx.Route('contest_xcpcio_plus_audience', '/contest/:tid/xcpcio-audience', AudienceBoardHandler, PERM.PERM_VIEW_CONTEST_SCOREBOARD);
     ctx.Route('contest_xcpcio_plus_public', '/contest/:tid/xcpcio-public', PublicBoardHandler);

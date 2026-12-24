@@ -51,7 +51,7 @@ func dispatch(ctx context.Context, dir string, req request) (station.View, error
 			return station.View{}, err
 		}
 		req.Action = "snapshot"
-	case "snapshot", "pair", "disconnect", "demo", "pause", "resume", "refresh", "sample", "stop", "stopForUpgrade":
+	case "snapshot", "pair", "disconnect", "demo", "pause", "resume", "refresh", "sample", "sampleChecked", "stop", "stopForUpgrade":
 	default:
 		return station.View{}, errors.New("未知工作台操作")
 	}

@@ -4,7 +4,7 @@ import { useSelector, useDispatch } from 'react-redux'
 import Panel from '@hydrooj/ui-default/components/scratchpad/PanelComponent'
 import DataInput from '@hydrooj/ui-default/components/scratchpad/DataInputComponent'
 import { outputDiff } from '../src/compare'
-import { Output } from './output'
+import { Output, OutputLines } from './output'
 import { post } from './scratchpad-adapter'
 
 const maxBytes = 1 << 20
@@ -40,7 +40,37 @@ export function Pretest() {
   const comparing = !!row && !outdated && !isRunning && row.input === input && !row.reason && !!expected
   const diff = useMemo(() => outputDiff(row?.out || '', comparing ? expected : undefined, trim, from),
     [row, expected, comparing, trim, from])
-  useLayoutEffect(() => { setFrom(1) }, [row, expected, trim])
+  useLayoutEffect(() => { setFrom(1) }, [row, expected, trim, comparing])
+  const [start, setStart] = useState(0)
+  const scroll = useRef(null), standard = useRef(null)
+  // The standard column remains a native Hydro input. When not editing,
+  // show the same output page and scroll it with the judge's raw output.
+  const mirror = () => {
+    const out = scroll.current, other = standard.current
+    if (!out) return
+    if (other) {
+      other.scrollTop = out.scrollTop
+      other.scrollLeft = out.scrollLeft
+    }
+    // Round to blocks so scrolling within the window does not rebuild the rows.
+    const ch = out.querySelector('.cc-diff-row')?.firstElementChild
+    const width = ch ? parseFloat(getComputedStyle(ch).fontSize) * 0.6 : 7.8
+    setStart(Math.max(0, Math.floor(out.scrollLeft / width / 96) - 1) * 96)
+  }
+  useLayoutEffect(() => {
+    const out = scroll.current, other = standard.current
+    if (!out) return
+    const left = other?.firstElementChild
+    const right = out.querySelector('.cc-diff-lines')
+    if (!right) return
+    right.style.minWidth = ''
+    if (left) {
+      left.style.minWidth = ''
+      const common = Math.max(left.scrollWidth, right.scrollWidth) + 'px'
+      left.style.minWidth = right.style.minWidth = common
+    }
+    mirror()
+  }, [comparing, diff, visible])
   const verdict = useMemo(() => {
     if (isRunning) return message || '正在等待 Hydro…'
     if (outdated) return '代码或语言已修改，请重新运行'
@@ -63,7 +93,22 @@ export function Pretest() {
   }
   const field = (key, name, placeholder) => h('label', null,
     h('span', null, name),
-    h(DataInput, { title: placeholder, value: key === 'input' ? input : expected, onChange: v => change(key, v) }),
+    h('div', { className: key === 'expected' && comparing ? 'cc-standard' : undefined,
+      onWheel: e => {
+        if (key !== 'expected' || !comparing || e.currentTarget.matches(':focus-within')) return
+        const out = scroll.current
+        if (out) out.scrollBy(e.deltaX, e.deltaY)
+      },
+      onFocus: e => {
+        if (key !== 'expected' || !comparing) return
+        const input = e.target
+        input.scrollTop = (from - 1) * parseFloat(getComputedStyle(input).lineHeight) + (scroll.current?.scrollTop || 0)
+        input.scrollLeft = scroll.current?.scrollLeft || 0
+      } },
+      h(DataInput, { title: placeholder, value: key === 'input' ? input : expected, onChange: v => change(key, v) }),
+      key === 'expected' && comparing && h('div', { ref: standard, 'aria-hidden': true, className: 'cc-standard-lines' },
+        h(OutputLines, { diff, spaces, start, comparing, standard: true })),
+    ),
   )
   return h('section', { className: 'cc-pretest', ref: pane, 'aria-label': 'Hydro 自测', style: { flexBasis: size + '%' } },
     h('div', {
@@ -96,8 +141,8 @@ export function Pretest() {
       field('expected', '标准输出', '可选，填入后自动对比'),
       h('div', { className: 'cc-outputs' },
         h('span', { className: 'cc-output-title' }, '程序输出'),
-        h('div', { className: 'cc-output', role: 'group', 'aria-label': '程序输出', tabIndex: 0 },
-          row && h(Output, { diff, from, setFrom, spaces, comparing, original: row.out || '' }),
+        h('div', { className: 'cc-output', ref: scroll, onScroll: mirror, role: 'group', 'aria-label': '程序输出', tabIndex: 0 },
+          row && h(Output, { diff, from, setFrom, spaces, comparing, original: row.out || '', start, mirror }),
           line > 0 && btn('跳到第 ' + line + ' 行', jump),
           !isRunning && diagnostic && h('pre', { className: 'cc-stderr' }, diagnostic),
           row && h('div', { className: 'cc-diff-nav' },

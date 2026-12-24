@@ -168,3 +168,4 @@ dialog button {position:sticky; top:0; left:0}
 .cc-desk .cc-private{border-inline-start-color:#92a1b0}
 .cc-desk .cc-answer{margin:10px 0 0 18px;padding:10px 14px;background:#2486cf0e;border-radius:6px}
 .cc-desk .cc-answer:before{content:'工作人员回复';display:block;font-weight:600;margin-bottom:6px}
+.cc-desk .cc-new-reply{display:inline-block;margin-right:8px;padding:1px 6px;border-radius:3px;background:#dbeafe;color:#000;font-size:12px}

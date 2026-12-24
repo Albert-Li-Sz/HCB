@@ -4,7 +4,8 @@ import { primaryRelay, relayEnabled } from './live/video-relay';
 import { checkRelay, routeHealth, type RelayAssignment } from './live/relay-plan';
 import { enabled } from './contest-features';
 import { relayFreeBytes } from './recording-store';
-import { estimateRecording, STORAGE_RESERVE_BYTES } from './recording';
+import { estimateVenue } from './venue-capacity';
+import { entryOf } from './contest-entry';
 import type { CaptureSettings } from './live/capture';
 import { screenOnline } from './screen-devices';
 import { seatOf } from './print';
@@ -105,10 +106,13 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
     };
     const policy = options && config && route && { enabled:config.enabled, recording:options.archive.enabled || options.clips.enabled,
         relay:route.relay, online:route.online, warning:route.warning, standby:route.standby, standbyOnline:route.standbyOnline };
-    const planned = config?.enabled && options && policy?.recording && roster
-        ? estimateRecording(options, { teams: roster.count, seconds: (tdoc.endAt.getTime() - tdoc.beginAt.getTime()) / 1000,
-            problems: tdoc.pids.length }, {}, config.webcam).storageBytes : null;
-    const capacity = planned === null ? null : { planned, free, low: free !== null && free < planned + STORAGE_RESERVE_BYTES };
+    const entry = entryOf(tdoc);
+    const budget = config?.enabled && options && policy && roster
+        ? estimateVenue(options, { teams: roster.count, seconds: (tdoc.endAt.getTime() - tdoc.beginAt.getTime()) / 1000,
+            problems: tdoc.pids.length }, { webcam: config.webcam, audio: config.webcamAudio, enabled: true,
+            rear: entry.mode === 'cc' && !!entry.rear, relay: policy.relay }) : null;
+    const capacity = budget ? { planned: budget.recording.storageBytes, required: budget.venue.diskBytes,
+        venue: budget.venue, free, low: free !== null && free < budget.venue.diskBytes } : null;
     return { checkedAt, policy, capacity, roster, judges, printers, capture, screens, recording,
         storage: tests?.storage ?? null, trial: tests?.trial ?? null, review, snapshots };
 }

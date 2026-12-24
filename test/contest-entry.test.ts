@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ccUploadAllowed, contestantPath, entryMatch, entryOf, entryStage, nextEntry, submissionKey } from '../lib/contest-entry';
+import { currentEpoch, emergencyEntry, entryEpoch, sameEntry, ccUploadAllowed, contestantPath, entryMatch, entryOf, entryStage, nextEntry, submissionKey } from '../lib/contest-entry';
 
 describe('HCB Contest Center entry', () => {
     const tid = '1234567890123456789abcde';
@@ -15,6 +15,30 @@ describe('HCB Contest Center entry', () => {
         expect(nextEntry(doc, { mode: 'web', revision: 1 }).cliSubmit).toBeUndefined();
         expect(() => nextEntry(doc, { mode: 'cc', revision: 1, cliSubmit: 'false' })).toThrow();
     });
+    it('rotates credentials for each emergency change and never renews a previous consent', () => {
+        const first = { ...nextEntry({}, { revision: 0, mode: 'cc', rear: true, cliSubmit: true, cliPrint: true, warmup: 20,
+            contact: '值班室', retention: '赛后两天' }), locked: true };
+        expect(sameEntry({ hcbEntry: first }, {})).toBe(true);
+        expect(currentEpoch({})).toEqual({ epoch: { $exists: false } });
+        expect(emergencyEntry(first, 'web')).toEqual({ mode: 'web', editor: 'both', locked: true, revision: 2, epoch: 2,
+            contact: '值班室', retention: '赛后两天' });
+        const second = emergencyEntry(first, 'web');
+        const third = emergencyEntry(second, 'cc');
+        const doc = { hcbEntry: third };
+        expect(entryEpoch(doc)).toEqual({ epoch: 3 });
+        expect(currentEpoch(doc)).toEqual({ epoch: 3 });
+        expect(sameEntry(doc, {})).toBe(false);
+        expect(sameEntry(doc, second)).toBe(false);
+        expect(sameEntry(doc, third)).toBe(true);
+        expect(third.cliSubmit || third.cliPrint || third.rear || third.warmup).toBeUndefined();
+        expect(emergencyEntry(second, 'cc', { cliPrint: true, cliSubmit: false, rear: true })).toEqual({ ...third, cliPrint: true, rear: true });
+        expect(() => emergencyEntry(first, 'web', { rear: true })).toThrow(/后置机位/);
+        expect(() => emergencyEntry(second, 'cc', { cliPrint: 'yes' })).toThrow(/命令行/);
+        expect(() => emergencyEntry(first, 'cc')).toThrow(/切换目标/);
+        expect(() => emergencyEntry(first, 'anything')).toThrow(/切换目标/);
+        expect(() => emergencyEntry({ ...first, locked: false }, 'web')).toThrow(/切换目标/);
+    });
+
     it('preserves Web for old contests and rejects stale or locked changes', () => {
         const old = { mode: 'web', editor: 'both', revision: 0 };
         expect(entryOf({})).toEqual(old);
@@ -51,6 +75,14 @@ describe('HCB Contest Center entry', () => {
         expect(window(3600199).stage).toBe('running');
         expect(window(3600200).stage).toBe('ended');
         expect(entryStage(new Date(10), new Date(100), { endAt: new Date(40) }, undefined, 40).stage).toBe('ended');
+    });
+
+    it('keeps a shared ACM clock and the first recording when a team opens its first problem', () => {
+        const clock = (at: number) => entryStage(new Date(1000), new Date(10000),
+            { startAt: new Date(4000) }, undefined, at);
+        expect(clock(3500)).toMatchObject({ stage: 'waiting', begin: 4000 });
+        expect(clock(5000)).toMatchObject({ stage: 'running', begin: 1000, end: 10000 });
+        expect(ccUploadAllowed(clock(10020), { kind: 'archive', start: 1500, end: 10000 }, 7000)).toBe(true);
     });
 
     it('scopes a receipt to one domain, contest team and account', () => {

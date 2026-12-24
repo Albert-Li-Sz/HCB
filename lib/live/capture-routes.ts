@@ -4,7 +4,7 @@ import { currentMachine, ownsMachine, isAgentWindow } from '../venue-routes';
 import { isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
 import { ccCamera } from '../cc-camera';
-import { entryOf } from '../contest-entry';
+import { entryOf, sameEntry } from '../contest-entry';
 /**
  * 画面采集 in Hydro: the management page, the capture page each contestant computer opens, and
  * the websockets that carry the WebRTC handshake (lib/live/capture.ts) for devices and viewers.
@@ -442,6 +442,18 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         }
 
         @param('payload', Types.String)
+        async postCapacity(_domainId: string, input: string) {
+            const payload = this.payload(input);
+            try {
+                if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new CaptureError('请核对估算参数');
+                this.response.body = await recording.capacity(this.tdoc, payload);
+            } catch (error) {
+                if (error instanceof CaptureError) throw error;
+                throw new CaptureError('暂时无法估算容量，请核对服务与采集参数');
+            }
+        }
+
+        @param('payload', Types.String)
         async postSettings(_domainId: string, input: string) {
             const payload = this.payload(input);
             if (isDesk(this, this.tdoc)) {
@@ -477,7 +489,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 const missing = relayTransport(doc?.relayRequired) === 'missing' || (doc?.relayId && !relayAvailable(selected));
                 const info = missing ? { enabled: true, online: false } : await relayStatus(selected);
                 this.response.body = {
-                    settings, versions: revisions(settings), networkCount: iceServers.length, presets: recordingPresets,
+                    settings, versions: revisions(settings), rear: !!entryOf(this.tdoc).rear, networkCount: iceServers.length, presets: recordingPresets,
                     relay: { selected, enabled: info.enabled, online: info.online, ended: now >= +this.tdoc.endAt,
                         plan: info.enabled ? await routeHealth(doc,info.online) : undefined,
                         nodes: relayNodes().filter(n => !n.disabled).map(({ id, name }) => ({ id, name })) },
@@ -519,7 +531,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             }
             this.response.body = {
                 relay: relayInfo,
-                allowRecordings: featureEnabled(this.tdoc, 'recording') || featureEnabled(this.tdoc, 'reactions'), settings, versions: revisions(settings), screenNow: streamAllowed('screen', 'overlay', settings, this.tdoc, now),
+                allowRecordings: featureEnabled(this.tdoc, 'recording') || featureEnabled(this.tdoc, 'reactions'),
+                allowArchive: featureEnabled(this.tdoc, 'recording'), rear: !!entryOf(this.tdoc).rear, settings, versions: revisions(settings), screenNow: streamAllowed('screen', 'overlay', settings, this.tdoc, now),
                 contest: { beginAt: this.tdoc.beginAt, endAt: this.tdoc.endAt },
                 teams,
                 devices: list.sort(byLocation).map((doc) => {
@@ -754,6 +767,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     async function contestantContext(handler: Handler | ConnectionHandler, tid: ObjectId) {
         const tdoc = await ContestModel.get(handler.domain._id, tid);
         if (!tdoc || tdoc.rule !== 'acm') throw new CaptureError('比赛不存在', 404);
+        if (entryOf(tdoc).mode === 'cc') throw new CaptureError('本场已改用 CC，请在客户端重新确认共享', 403);
         const teamUid = await participation(tdoc, handler.user._id);
         if (teamUid === null) throw new CaptureError('只有本场比赛的参赛选手可以开启画面采集，请先登录并报名比赛', 403);
         if (!await ownsMachine(ctx,handler,tdoc,teamUid)) throw new CaptureError('参赛电脑已变更，请在比赛页重新确认',403);
@@ -817,8 +831,10 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         }
 
         async stillValid(doc: CaptureDevice | null) {
-            return !!doc && await ownsMachine(ctx, this, this.tdoc, this.teamUid) && await participation(this.tdoc, this.user._id) === this.teamUid
-                && await recording.teamFor(this.tdoc, doc, true) === this.teamUid;
+            const current = await ContestModel.get(this.tdoc.domainId, this.tdoc.docId);
+            return !!doc && !!current && entryOf(current).mode === 'web' && sameEntry(current, entryOf(this.tdoc))
+                && await ownsMachine(ctx, this, current, this.teamUid) && await participation(current, this.user._id) === this.teamUid
+                && await recording.teamFor(current, doc, true) === this.teamUid;
         }
     }
 

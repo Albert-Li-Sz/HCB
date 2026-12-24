@@ -14,6 +14,10 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory dist/pages
 
 打开 [本地文档](http://127.0.0.1:8080/)。更改源文件后重新构建并刷新。全文搜索按需加载同源索引，使用本地 HTTP 服务即可。
 
+## 带进不通外网的机房
+
+在已装好依赖的仓库根目录运行 `node scripts/build-pages.mjs --offline`，把生成的 `dist/pages-offline/` 整个文件夹复制到工作人员电脑。双击 `index.html` 查阅全套手册，或直接打开 `rc2/index.html` 彩排。目录、全文搜索、图片放大和章节跳转均可离线使用。下载发行包和访问 GitHub 仍需网络。
+
 ## 更新内容
 
 - 正文放在 [pages](pages/) 中，第一行写一级标题，空一行写简介。二级标题会生成右侧目录和可直达的搜索结果。

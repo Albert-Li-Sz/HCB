@@ -23,7 +23,7 @@ import (
 	"unicode/utf8"
 )
 
-const help = "submit info | submit status [回执号] | submit A.cpp [--problem A] [--lang 语言] | submit print 文件 | hcb-print 文件"
+const help = "submit info | submit status [回执号] | submit A.cpp [--problem A] [--lang 语言] | submit print 文件 | hcb-print 文件 | hcb-print --status 打印回执号"
 
 var unavailable = errors.New("请先在本机 CC 入场，确认本场已开放命令行")
 var label = regexp.MustCompile("^[A-Z]+$")
@@ -33,11 +33,11 @@ type endpoint struct {
 	Port int
 }
 type response struct {
-	Error, Title, Team, Stage, State, Rid, Reason, Lang, TaskID string
-	Problems                                                    []string
-	Cli                                                         struct{ Submit, Print bool }
-	Records                                                     []struct{ Rid, Problem, Language, Text string }
-	Queued                                                      bool
+	Error, Title, Team, Stage, State, Rid, Reason, Lang, TaskID, TaskStatus string
+	Problems                                                                []string
+	Cli                                                                     struct{ Submit, Print bool }
+	Records                                                                 []struct{ Rid, Problem, Language, Text string }
+	Queued                                                                  bool
 }
 
 func endpointFile() string {
@@ -76,6 +76,14 @@ func parse(args []string) (map[string]string, error) {
 	}
 	printing := args[0] == "print"
 	if printing {
+		if len(args) == 3 && args[1] == "--status" {
+			if _, err := hex.DecodeString(args[2]); len(args[2]) != 32 || err != nil {
+				return nil, errors.New("无效的打印回执号")
+			}
+			req["action"] = "printStatus"
+			req["nonce"] = strings.ToLower(args[2])
+			return req, nil
+		}
 		if len(args) != 2 {
 			return nil, errors.New(help)
 		}
@@ -110,12 +118,12 @@ func parse(args []string) (map[string]string, error) {
 		if !label.MatchString(req["problem"]) {
 			return nil, errors.New("请用 --problem 指定题号，例如 --problem A")
 		}
-		nonce := make([]byte, 16)
-		if _, err := rand.Read(nonce); err != nil {
-			return nil, err
-		}
-		req["nonce"] = hex.EncodeToString(nonce)
 	}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	req["nonce"] = hex.EncodeToString(nonce)
 	info, err := os.Lstat(filename)
 	if err != nil {
 		return nil, err
@@ -200,6 +208,22 @@ func clean(s string) string {
 	}, s)
 }
 
+func printStatus(state string) string {
+	switch state {
+	case "pending":
+		return "等待打印"
+	case "printing", "processing":
+		return "正在打印"
+	case "printed", "done":
+		return "已打印"
+	case "failed":
+		return "打印失败，请联系打印员核对"
+	case "canceled":
+		return "已取消，请联系打印员核对"
+	}
+	return "状态待核对"
+}
+
 func run(args []string) error {
 	req, err := parse(args)
 	if err != nil {
@@ -217,6 +241,8 @@ func run(args []string) error {
 	}
 	if req["action"] == "submit" {
 		fmt.Println("核对本次提交请用 submit status", req["nonce"])
+	} else if req["action"] == "print" {
+		fmt.Println("核对本次打印请用 hcb-print --status", req["nonce"])
 	}
 	res, err := command(ep, req)
 	if err != nil {
@@ -237,11 +263,18 @@ func run(args []string) error {
 		for _, r := range res.Records {
 			fmt.Println(clean(r.Rid), clean(r.Problem), clean(r.Language), clean(r.Text))
 		}
-	case "print":
-		if !res.Queued {
-			return errors.New("请在 CC 核对打印队列")
+	case "print", "printStatus":
+		if !res.Queued || res.TaskID == "" {
+			if res.State == "unknown" {
+				return errors.New("本次未查到打印回执，请与打印员核对后再申请")
+			}
+			return errors.New("打印尚未确认，请按原回执查收，勿重复发送")
 		}
-		fmt.Println("已加入打印队列", clean(req["filename"]), clean(res.TaskID))
+		if req["action"] == "printStatus" {
+			fmt.Println("打印任务号", clean(res.TaskID), printStatus(res.TaskStatus))
+		} else {
+			fmt.Println("已加入打印队列", clean(req["filename"]), clean(res.TaskID))
+		}
 	default:
 		if res.State == "received" {
 			fmt.Println("Hydro 已收到", clean(req["problem"]), clean(res.Lang), clean(res.Rid))

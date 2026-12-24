@@ -55,6 +55,7 @@ type site struct {
 	jobs                        []engine.Job
 	fail                        string
 	guarded, legacy, onlyTicket bool
+	thermalOverride             *engine.Preference
 }
 
 func (h *site) count(path string) int { h.lock.Lock(); defer h.lock.Unlock(); return h.counts[path] }
@@ -96,6 +97,9 @@ func (h *site) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		receipt := engine.Preference{Enabled: true, Kind: "receipt"}
 		receipt.Receipt.Width = 80
 		receipt.Receipt.Mode = "escpos"
+		if h.thermalOverride != nil {
+			receipt = *h.thermalOverride
+		}
 		guard := 1
 		if h.legacy {
 			guard = 0
@@ -326,6 +330,63 @@ func TestAmbiguousStartAndDriverFailure(t *testing.T) {
 		})
 	}
 }
+func TestSampleUsesConfirmedStationAndPaper(t *testing.T) {
+	h := &site{}
+	f := setup(t, h)
+	v := f.station.Snapshot()
+	if !v.CheckedSample {
+		t.Fatal("missing checked sample capability")
+	}
+	selected := sampleSelection{StationID: v.StationID, Host: v.Host, Name: "thermal", Receipt: true, Width: 80, Mode: "escpos"}
+	try := func(p sampleSelection) error {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.station.Command(context.Background(), "sampleChecked", string(raw))
+	}
+	for _, field := range []string{"station", "host", "paper", "mode", "purpose"} {
+		stale := selected
+		switch field {
+		case "station":
+			stale.StationID = "old"
+		case "host":
+			stale.Host = "old.invalid"
+		case "paper":
+			stale.Width = 58
+		case "mode":
+			stale.Mode = "driver"
+		case "purpose":
+			stale.Receipt = false
+		}
+		if err := try(stale); err == nil || len(f.hw.calls) != 0 {
+			t.Fatalf("accepted stale %s", field)
+		}
+	}
+	// An administrator changes the same queue *after* the window showed
+	// the confirmation. Check both before and after the next worker poll.
+	changed := engine.Preference{Enabled: true, Kind: "receipt"}
+	changed.Receipt.Width, changed.Receipt.Mode = 58, "driver"
+	h.lock.Lock()
+	h.thermalOverride = &changed
+	h.lock.Unlock()
+	if err := try(selected); err == nil || len(f.hw.calls) != 0 {
+		t.Fatal("missed change at heartbeat")
+	}
+	f.station.Poll(context.Background())
+	if err := try(selected); err == nil || len(f.hw.calls) != 0 {
+		t.Fatal("used a stale confirmation after a poll")
+	}
+	selected.Width, selected.Mode = 58, "driver"
+	if err := try(selected); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.hw.calls["thermal"]
+	if len(calls) != 1 || calls[0].Receipt == nil || calls[0].Receipt.Width != 58 || calls[0].Receipt.Mode != "driver" || h.count("next") != 0 {
+		t.Fatal("expected one confirmed test receipt without starting intake")
+	}
+}
+
 func TestReceiptOnlyAndLocalTestPage(t *testing.T) {
 	h := &site{onlyTicket: true, jobs: []engine.Job{{ID: ticketID, Kind: "receipt", Printer: "thermal", Receipt: &engine.Receipt{Mode: "escpos"}}}}
 	f := setup(t, h)

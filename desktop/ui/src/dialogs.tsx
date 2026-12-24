@@ -35,7 +35,7 @@ function Palette(props: { s: Store }) {
       return i >= 0 ? mod + ((i + 1) % 10) : ''
     }
     if (s.d.visible('home')) add('首页', nav[0].icon, () => s.go('home'), shortcut('home'))
-    if (s.d.visible('devices')) add('打印机', Printer, () => s.go('devices'), shortcut('devices'))
+    if (s.d.visible('devices')) add('打印机', Printer, () => s.showPrinters(), shortcut('devices'))
     if (s.d.visible('jobs')) add('全部打印任务', History, () => s.go('jobs'), shortcut('jobs'))
     add('设置', nav[9].icon, () => s.go('settings'), shortcut('settings'))
     if (s.d.visible('devices'))
@@ -53,10 +53,10 @@ function Palette(props: { s: Store }) {
       add('如何接入打印工作站', CircleHelp, () => s.open('guide'))
       add('进入演练', Play, () => void s.send('demo'))
     } else if (s.d.visible('jobs')) {
-      add('查看待处理任务', History, () => s.go('jobs', 'pending'))
+      add(s.printReview() ? '查看全部任务' : '查看待处理任务', History, s.showPending)
       if (!s.view().paused) add('暂停接单', Pause, s.toggleIntake)
       else add('开始接单', Play, () => {
-        if (s.intakeBlock()) s.go('devices')
+        if (s.intakeBlock()) s.showPrinters()
         else s.toggleIntake()
       })
       if (s.view().demo) add('退出演练', Unplug, () => s.ask('disconnect'))
@@ -169,7 +169,7 @@ function Details(props: { s: Store }) {
         </Text>
         <If when={job()!.state === 'review'}>
           <Text class="text-primary" style={body}>
-            请先核对现场是否已出纸，再到打印机管理中核对处理，避免重复打印。
+            请先核对纸张和系统队列，再在打印页确认出纸状态，避免重复打印。
           </Text>
         </If>
         <View style={row}>
@@ -204,9 +204,18 @@ function Explain(props: { s: Store }) {
       case 'background':
         return '隐藏窗口会保留当前登录和打印服务。需要返回时，从应用菜单重新打开 HCB Desktop。'
       case 'guide':
-        return '1. 连接 Hydro，选择本场比赛。\n2. 在打印机管理中接入本机并分配设备。\n3. 核对设备后，在打印页面顶部点击「开始接单」。'
-      case 'sample':
-        return '即将向 ' + s.target() + ' 发送一张真实测试页。请确认设备、纸张和打印方向。'
+        return '1. 连接 Hydro，选择本场比赛。\n2. 在「文档打印」接入本机，展开「设备与座区」并试打。\n3. 核对设备后，在打印页面顶部点击「开始接单」。'
+      case 'sample': {
+        const printer = s.view().devices.find(p => p.name === s.target())
+        const paper = printer?.receipt ? '测试小票 · ' + printer.width + ' mm · ' + printer.mode.toUpperCase() : '文档测试页'
+        return [
+          [s.d.contest()?.title, s.view().name, s.target()].filter(Boolean).join(' · '),
+          paper + '，确认后会实际出纸。请核对设备、纸张和打印方向。',
+          s.sampleResult()?.printer === s.target() && s.sampleResult()?.state === 'review'
+            ? '上次试打结果未确认。请检查系统队列，确认仍需另一份后再试打。' : '',
+          !s.view().checkedSample ? '旧版打印服务仅按名称试打，请确认设备设置没有变化。' : '',
+        ].filter(Boolean).join('\n')
+      }
       case 'resume':
         return [
           s.intakeBlock() || '确认后会自动领取符合条件的任务并实际打印，包括当前排队的任务。',
@@ -233,7 +242,8 @@ function Explain(props: { s: Store }) {
     s.open('')
     if (action === 'background') window.hide()
     else if (action === 'install') void s.install()
-    else if (action === 'stop' || action === 'sample' || action === 'disconnect' || action === 'resume')
+    else if (action === 'sample') void s.confirmSample(arg)
+    else if (action === 'stop' || action === 'disconnect' || action === 'resume')
       void s.send(action, arg)
   }
   return (

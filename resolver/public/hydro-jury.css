@@ -1,4 +1,12 @@
 #jury #jury-status { margin-inline-start: .6em; }
+#jury .xcpcio-actions { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+#jury .xcpcio-actions .button { margin: 0; }
+#jury-treatment :is(input, textarea) { width: 100%; margin-block: .5rem; }
+#jury-treatment textarea.textbox { height: auto; min-height: 5.5rem; line-height: 1.5; resize: vertical; }
+#jury-treatment :is(p, .jury-notice), #jury .section__body > p { line-height: 1.55; margin-block: .35rem; }
+#jury-treatment .jury-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+#jury-treatment [role=status] { padding-inline: 1rem; }
+#jury-treatment[aria-busy] { cursor: progress; }
 #jury .jury-table { table-layout: auto; }
 #jury .jury-table td { white-space: normal; overflow-wrap: anywhere; }
 #jury .jury-table td:last-child .button { white-space: nowrap; }

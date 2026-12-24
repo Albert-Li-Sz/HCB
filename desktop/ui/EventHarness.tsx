@@ -98,6 +98,10 @@ const routes: RecordData = {
     {id:'target2',title:'保留题单',problems:5,beginAt:contest.beginAt}]},
   'control/audit':{ entries:[{id:'1',uid:82,at:contest.beginAt,device:'Desktop 2cdf',scope:'seats',action:'分配机位',status:200,outcome:'ok'}],
     scopes:{seats:'机房与机位',video:'录像与中转'},next:'' },
+  'results/reconcile': { contest: contest.id, at: Date.now(), teams: 128, ended: true, issues: [{ area: 'CC', team: 21, problem: '待查收，未绑定记录' }],
+    cc: { matched: 179, total: 180, recoverable: 0, rejected: 0, other: 2 }, grades: { total: 181, matched: 181, outside: 0 },
+    print: { total: 12, printed: 12, receipts: 9, matched: 9, other: 3, pending: [] }, recording: { missing: 1, tracks: [{ teamUid: 21, stream: 'screen', missingMs: 4500, restoredMs: 2500 }] },
+    activity: [], reports: [] },
   'results/bundle':{rights:{code:true,dq:true,recordings:false},labels:{code:'比赛源代码',dq:'取消资格的原因与处理人',recordings:'录像索引和完整性报告'},
     options:[{id:'current',name:'当前成绩'}]},
   'workstations/seats': {
@@ -271,7 +275,9 @@ const routes: RecordData = {
         archive: { enabled: false, screen: { preset: 'standard', height: 480, fps: 1, kbps: 100 }, webcam: null },
         clips: { enabled: true, scope: 'accepted', beforeSeconds: 20, afterAcceptedSeconds: 40, afterOtherSeconds: 10,
           screen: { preset: 'standard', height: 720, fps: 10, kbps: 1000 }, webcam: { preset: 'standard', height: 480, fps: 15, kbps: 500 } },
-        planning: { uplinkMbps: 1000, submissionsPerTeam: 40, acceptedPerTeam: 10, peakFactor: 3 },
+        planning: { uplinkMbps: 1000, submissionsPerTeam: 40, acceptedPerTeam: 10, peakFactor: 3,
+          venue: { people: 150, stations: 128, screens: 6, fronts: 4, rears: 0, viewers: 1, reserve: 20,
+            screenKbps: 1500, frontKbps: 600, rearKbps: 600, relayOutMbps: 1000 } },
       },
     },
     versions: { recording: 'original' }, networkCount: 1,
@@ -338,8 +344,12 @@ function TestApp() {
       return JSON.stringify({
         View: {
           ...blank(),
-          connected: paired, online: paired, paused, enabled: paired && !hostPaused,
+          checkedSample: true, connected: paired, online: paired, paused, enabled: paired && !hostPaused,
           stationId: paired ? 'here' : '', name: paired ? '本机' : '', host: 'example.invalid', prefixes: ['*'],
+          jobs: paired ? ['document', 'receipt'].map((kind, i) => ({
+            id: 'local-' + kind, title: i ? '小票复核' : '文档复核', kind, state: 'review', at: Date.now(),
+            printer: printers[i].name, detail: '请核对纸张',
+          })) : [],
           devices: printers.map((p, i) => ({
             name: p.name, status: 'idle', enabled: paired && !hostPaused && p.enabled, receipt: p.kind === 'receipt',
             width: p.receipt.width, mode: p.receipt.mode, queue: 0, isDefault: !i,
@@ -354,6 +364,14 @@ function TestApp() {
       if (p.path === '/hcb-desktop/contests?tid=' + copiedId)
         return JSON.stringify({ data: { contests: [{ ...contest, id: copiedId, title: '复赛' }] } })
       const key = (p.path || '').replace('/contest/' + contest.id + '/', '').replace('/contest/' + copiedId + '/', '').split('?')[0]
+      if (key === 'control/checks' && p.path.endsWith('?view=incident')) return JSON.stringify({ data: {
+        contest: contest.id, at: Date.parse(contest.beginAt) + 3600000, begin: Date.parse(contest.beginAt),
+        end: Date.parse(contest.endAt), mode: 'cc', stations: 60, synced: 58, waiting: 1, offline: 1,
+        received: 42, pending: 2, attention: [
+          { team: 17, offline: true, seen: Date.parse(contest.beginAt) + 3450000 },
+          { team: 44, offline: false, seen: Date.parse(contest.beginAt) + 3592000 },
+        ],
+      } })
       if (key === 'control/copy' && p.path.endsWith('?after=more')) return JSON.stringify({data:{
         targets:[{id:'target3',title:'另一场测试赛',problems:0,beginAt:contest.beginAt}], next:''}})
       if (action === 'desk.renderState')
@@ -364,7 +382,12 @@ function TestApp() {
       }
       if (p.path?.endsWith('?view=settings') && routes[key + '?view=settings'])
         return JSON.stringify({ data: routes[key + '?view=settings'] })
+      if (key === 'results/reconcile' && p.body?.action === 'report') {
+        routes[key].reports = [{ ...p.body, id: 'review1', version: 1 }]
+        return JSON.stringify({data: {saved:true}})
+      }
       if (action === 'desk.export') {
+        if (key === 'results/export/reconcile') return JSON.stringify({data:{path:'Downloads/HCB/核对报告.json'}})
         if (!p.path?.includes('results/export/bundle?board=all&source=preview-id')) return JSON.stringify({error:'归档来源错误'})
         return JSON.stringify({data:{path:'Downloads/HCB/备份.zip'}})
       }
@@ -394,6 +417,25 @@ function TestApp() {
         return JSON.stringify({error:'错误的授权'})
       if (key === 'workstations/map' && p.body && (p.body.mode!=='move' || p.body.revision!==3 || p.body.seat!=='B01'))
         return JSON.stringify({error:'错误的机位变更'})
+      if (key === 'control' && p.body?.operation === 'participation') {
+        const body = JSON.parse(p.body.payload)
+        if (body.mode !== 'cc' || body.revision !== 0) return JSON.stringify({ error: '参赛方式已变化' })
+        Object.assign(control.participation, { mode: body.mode, locked: true, canSwitch: true, revision: 1 })
+        return JSON.stringify({ data: { ok: true } })
+      }
+      if (key === 'control' && p.body?.operation === 'emergency') {
+        const body = JSON.parse(p.body.payload), entry = control.participation
+        if (body.mode === entry.mode || body.revision !== entry.revision) return JSON.stringify({ error: '入口已变化' })
+        const version = JSON.stringify([body.mode, body.revision, !!body.cliSubmit, !!body.cliPrint, !!body.rear])
+        if (body.preview) return JSON.stringify({ data: {
+          ...body, version, expires: Date.now() + 180000, attend: 128, machines: 115, agents: 3, cameras: 50, pending: 2, backlog: 5,
+        } })
+        if (!body._reason || !body.confirm || body.version !== version ||
+            (body.mode === 'cc' && (!body.cliPrint || !body.rear || body.cliSubmit)))
+          return JSON.stringify({ error: '请重新预览终端权限' })
+        Object.assign(entry, { mode: body.mode, revision: entry.revision + 1 })
+        return JSON.stringify({ data: { ok: true } })
+      }
       if (key === 'control' && p.body?.operation==='schedule') {
         const body = JSON.parse(p.body.payload)
         if (body.version !== control.schedule.version || body.pids.join(',') !== '3,2,1' || !body.open ||
@@ -426,6 +468,8 @@ function TestApp() {
       }
       if (key === 'live/capture/recordings' && p.body?.operation === 'estimate')
         return JSON.stringify({ data: { stats: { teams: 128, seconds: 18000 }, freeBytes: 214748364800,
+          venue: { people: 150, stations: 128, sources: 10, viewers: 1, reserve: 20, relay: true, liveMbps: 11.4,
+            requiredMbps: 182.88, relayOutMbps: 13.68, diskBytes: 130996502528, utilization: 0.18288, warnings: [] },
           estimate: { storageBytes: 107374182400, averageMbps: 47, peakMbps: 141, utilization: 0.141 } } })
       if (key === 'live/capture/tests' && p.body) {
         const input = JSON.parse(p.body.payload)

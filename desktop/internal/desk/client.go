@@ -45,7 +45,7 @@ type response struct {
 
 var domainPattern = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$`)
 var apiPath = regexp.MustCompile(`^/(?:contest/[0-9a-f]{24}/[a-zA-Z0-9_/-]+|hcb-desktop/contests)$`)
-var exportPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/results/export/(standings|awards|cdp|code|bundle)$`)
+var exportPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/results/export/(standings|awards|cdp|code|bundle|reconcile)$`)
 var stationPath = regexp.MustCompile(`^/contest/[0-9a-f]{24}/station$`)
 var stationID = regexp.MustCompile(`^[0-9a-f]{24}$`)
 var stationToken = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
@@ -246,7 +246,7 @@ const exportReserve = 256 << 20
 
 func exportLimit(kind string) int64 {
 	switch kind {
-	case "standings", "awards":
+	case "standings", "awards", "reconcile":
 		return 32 << 20
 	case "cdp":
 		return 512 << 20
@@ -267,11 +267,14 @@ func saveWithBudget(r *http.Response, kind string, left int64) response {
 		return tooLarge
 	}
 	ext := "csv"
+	if kind == "reconcile" {
+		ext = "json"
+	}
 	if kind == "code" || kind == "cdp" || kind == "bundle" {
 		ext = "zip"
 	}
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
-	if (ext == "zip" && !strings.Contains(ct, "application/zip")) || (ext == "csv" && !strings.Contains(ct, "text/csv")) {
+	if (ext == "json" && !strings.Contains(ct, "application/json")) || (ext == "zip" && !strings.Contains(ct, "application/zip")) || (ext == "csv" && !strings.Contains(ct, "text/csv")) {
 		return fail("导出格式异常，已取消保存", 0)
 	}
 	home, err := os.UserHomeDir()
@@ -330,6 +333,17 @@ func saveWithBudget(r *http.Response, kind string, left int64) response {
 	// archive as a completed delivery. Verify all entries before committing the download.
 	if kind == "bundle" && !completeBundle(f.Name()) {
 		return fail("归档未完整接收或校验失败，请重新下载", 0)
+	}
+	if kind == "reconcile" {
+		raw, err := os.ReadFile(f.Name())
+		var report struct {
+			Contest string
+			At      int64
+			Grades  *struct{ Total int }
+		}
+		if err != nil || json.Unmarshal(raw, &report) != nil || !stationID.MatchString(report.Contest) || report.At <= 0 || report.Grades == nil {
+			return fail("核对报告未完整接收，请重新下载", 0)
+		}
 	}
 	name := strings.TrimSuffix(f.Name(), ".part") + "." + ext
 	if err != nil || closed != nil || n == 0 || os.Rename(f.Name(), name) != nil {

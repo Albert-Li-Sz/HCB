@@ -1,4 +1,5 @@
 import { computed, signal, Text, View } from 'nsh'
+import { Reconciliation } from './reconciliation'
 import { guard, screenNumber } from './display'
 import { displays } from 'nsh/desktop'
 import { Btn, body, Chip, cut, fill, H2, Panel, row, Small } from './kit'
@@ -92,6 +93,7 @@ export function Ranking(props: Props) {
         </Table>
       </If>
       <If when={s.area() === 'exports'}>
+        <Reconciliation s={s} />
         <Note text="保存到下载目录的 HCB 文件夹。导出前请核对成绩版本和所选榜单。" />
         <Panel>
           <Each

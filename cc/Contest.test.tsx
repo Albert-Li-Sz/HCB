@@ -1,6 +1,7 @@
 import { test, expect } from 'nsh/test'
 import { permittedPaths } from './src/internal'
-import { boardBounds, canQuitFromHome, menu } from './src/navigation'
+import { boardBounds, canQuitFromHome, menu, recoverBoard } from './src/navigation'
+import { callHint, localHints } from './src/completion'
 import { compare, outputDiff } from './src/compare'
 import { createContest, duration, type Request } from './src/model'
 import { practice } from './src/practice'
@@ -26,9 +27,9 @@ test('every CC launch asks the native verifier and never treats a failed check a
     expect(JSON.parse(arg).address).toBe(address)
     attempts++
     if (attempts === 1) return JSON.stringify({ error: 'offline' })
-    return JSON.stringify({ current: true, channel: 'preview', latest: '0.9.0-rc.1', source: 'contest' })
+    return JSON.stringify({ current: true, channel: 'preview', latest: '0.9.0-rc.2', source: 'contest' })
   })
-  u.setInstalledVersion('0.9.0-rc.1')
+  u.setInstalledVersion('0.9.0-rc.2')
   const blocked = await u.run('startup', undefined, address)
   expect(!!blocked.error).toBe(true)
   const retry = await u.run('check', undefined, address)
@@ -186,8 +187,8 @@ test('the print preview is separate from the online editor and never sends autom
     if (action === 'printStatus') return '{"tasks":[]}'
     if (action === 'messages') return '{"items":[],"unread":0}'
     if (action === 'print' || action === 'submit' || action === 'ask') jobs.push(action + ':' + arg)
-    return '{}'
-  })
+    return action === 'print' ? '{"queued":true}' : '{}'
+  }, () => 'test-job')
   s.exam.set({ stage: 'confirm' })
   await s.enter()
   s.edit({ text: 'answer' })
@@ -196,7 +197,7 @@ test('the print preview is separate from the online editor and never sends autom
   expect(s.draft().text).toBe('answer')
   expect(jobs.length).toBe(0)
   await s.print()
-  expect(jobs[0]).toBe('print:{"code":"a separate file","filename":"check.cpp"}')
+  expect(jobs[0]).toBe('print:{"code":"a separate file","filename":"check.cpp","nonce":"test-job"}')
   expect(s.printCode()).toBe('')
   s.previewPrint('unsent')
   await s.service('messages')
@@ -208,6 +209,85 @@ test('the print preview is separate from the online editor and never sends autom
   await s.leave()
   expect(s.printCode()).toBe('')
   expect(s.draft().text).toBe('')
+})
+
+test('lost print reply keeps the preview, retries only by receipt number and forgets it on exit', async () => {
+  const requests: string[] = []
+  const s = createContest(async (action, body) => {
+    if (action === 'enter') return '{"stage":"running","problems":["A"],"can":{"print":true}}'
+    if (action === 'print' || (action === 'printStatus' && JSON.parse(body).nonce)) {
+      requests.push(action + ':' + body)
+      if (action === 'print') throw Error('timeout')
+      return '{"queued":true,"taskId":"print-1","taskStatus":"failed"}'
+    }
+    return '{"tasks":[]}'
+  }, () => 'job-1')
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  await s.service('print')
+  s.previewPrint('a1', 'A.java')
+  await s.print()
+  expect(s.printCode()).toBe('a1')
+  expect(s.pendingPrint()).toBe('job-1')
+  await s.print()
+  expect(requests.length).toBe(2)
+  expect(requests[1]).toBe('printStatus:{"nonce":"job-1"}')
+  expect(s.pendingPrint()).toBe('')
+  expect(s.printCode()).toBe('')
+  expect(s.notice().includes('print-1 · 打印失败，请联系打印员核对')).toBe(true)
+  s.previewPrint('a2', 'A.java')
+  await s.print()
+  await s.leave()
+  expect(s.pendingPrint()).toBe('')
+})
+
+test('local completion limits member lists to this receiver and ignores strings and comments', () => {
+  const suggest = (id: 'cpp' | 'python' | 'java', before: string, prefix = '') =>
+    localHints(id, before + prefix, before.length, prefix)
+  const vec = suggest('cpp', 'int pushWrong; std::vector<std::pair<int, int>> values;\nvalues.', 'pu')
+  expect(vec?.hints.has('push_back')).toBe(true)
+  expect(vec?.hints.has('pushWrong')).toBe(false)
+  expect(suggest('cpp', 'std::stack<int> s;\ns.', 'pu')?.hints.has('push_back')).toBe(false)
+  expect(suggest('cpp', 'std::', 'vec')?.namespace).toBe(true)
+  expect(suggest('cpp', 'std::string url="https://hydro"; url.', 'sub')?.hints.has('substr')).toBe(true)
+  expect(suggest('cpp', '/*\nint ignored;\n', 'ign')).toBe(null)
+  expect(suggest('cpp', '// hello\nint answer;\n', 'he')?.hints.has('hello')).toBe(false)
+  expect(suggest('python', 'scores = []\nscores.', 'app')?.hints.get('append')).toBe('list')
+  expect(suggest('python', 'counts = {}\ncounts.', 'get')?.hints.get('get')).toBe('dict')
+  expect(suggest('python', 'def count_paths(n):\n    return 0\n', 'cou')?.hints.get('count_paths')).toBe('count_paths(n)')
+  expect(suggest('python', 'message = """first\nsecond', 'sec')).toBe(null)
+  expect(suggest('python', 'value = 3 # ', 'va')).toBe(null)
+  expect(suggest('java', 'HashMap<String, Integer> links = new HashMap<>();\nlinks.', 'get')?.hints.has('getOrDefault')).toBe(true)
+  expect(suggest('java', 'System.out.', 'pri')?.hints.has('println')).toBe(true)
+  expect(suggest('java', 'int guess(){ return 2; }\nString s = "', 'gu')).toBe(null)
+  expect(suggest('java', 'obj.getName(); obj.', 'get')?.hints.has('getName')).toBe(true)
+  expect(suggest('java', 'int globalIndex; System.out.', 'glob')?.hints.size).toBe(0)
+})
+
+test('parameter hints follow the active call and ignore commas in comments, literals and nested arguments', () => {
+  const active = (id: 'cpp' | 'python' | 'java', text: string) => {
+    const value = callHint(id, text, text.length)
+    if (!value) return ''
+    const fn = value.signatures[value.activeSignature]
+    const [from, to] = fn.parameters[value.activeParameter].label
+    return fn.label.slice(from, to)
+  }
+  expect(active('cpp', 'std::lower_bound(v.begin(), v.end(), ')).toBe('value')
+  expect(active('cpp', 'int join(int a, int b) { return a+b; }\njoin(max(1,2), ')).toBe('int b')
+  expect(active('cpp', 'void scan(pair<int, int> bounds, int end);\nscan({0, 4}, ')).toBe('int end')
+  expect(active('cpp', 'std::vector<int> v; v.push_back(')).toBe('value')
+  expect(active('cpp', 'int join(')).toBe('')
+  expect(active('cpp', 'other::lower_bound(')).toBe('')
+  expect(active('cpp', 'sum(1, /* max(')).toBe('')
+  expect(active('java', 'Arrays.fill(a, 0, ')).toBe('toIndex')
+  expect(active('java', 'HashMap<String, Integer> c = new HashMap<>(); c.getOrDefault(",", ')).toBe('defaultValue')
+  expect(active('java', 'Math.max(1, 2)')).toBe('')
+  expect(active('java', 'System.out.println("Math.max(')).toBe('')
+  expect(active('python', 'range(1, len(["1,2", 2]), ')).toBe('step')
+  expect(active('python', 'def best(paths, limit):\n    pass\nbest(data[1,2], ')).toBe('limit')
+  expect(active('python', 'range(1, 2, 3, ')).toBe('')
+  expect(active('python', '# range(')).toBe('')
+  expect(active('python', 'len = 10\nval.other(')).toBe('')
 })
 
 test('custom output comparison skips omitted expectations and reports the first difference', () => {
@@ -226,6 +306,16 @@ test('custom output comparison skips omitted expectations and reports the first 
   expect(outputDiff('1\n\n','1').rows[1].note).toBe('多出这一行')
   expect(outputDiff('1','1\n2').rows[1].note).toBe('缺少这一行')
   expect(outputDiff('\n'.repeat(20000), '1').rows.length).toBe(60)
+  expect(outputDiff('', '\n').rows[0].note).toBe('缺少这一行')
+  expect(outputDiff('👋 1','👋 2').rows[0].offset).toBe(3)
+  expect(outputDiff('一二三','一二四').rows[0].column).toBe(3)
+  const right = 'a '.repeat(50000) + 'b'
+  const long = outputDiff(right, right.slice(0, -1))
+  expect(long.rows[0].column).toBe(100001)
+  const page = outputDiff('a\n0\nb\n1\nc', 'A\n0\nB\n1\nC', false, 3, 1)
+  expect(page.rows.length).toBe(1)
+  expect(page.previous).toBe(1)
+  expect(page.next).toBe(5)
 })
 
 test('Hydro pretest sends just the typed case, including empty stdin, even with Hydro samples', async () => {
@@ -562,6 +652,25 @@ test('deadline keeps unresolved receipts, never offers a late retry or invents a
   expect(s.confirmation()).toBe('')
 })
 
+test('a clock echo applies to the time already shown, not an incoming extension', async () => {
+  const echoes: number[] = []
+  const start = Date.now() - 60000
+  const s = createContest(async (op, raw) => {
+    if (op === 'status') {
+      const body = JSON.parse(raw)
+      expect(body.knownBegin).toBe(start)
+      echoes.push(body.knownEnd)
+      return JSON.stringify({ stage: 'running', begin: start, end: start + 240000, now: Date.now() })
+    }
+    return '{}'
+  })
+  s.exam.set({ stage: 'running', begin: start, end: start + 120000 })
+  await s.tick()
+  expect(s.exam().end).toBe(start + 240000)
+  await s.tick()
+  expect(echoes.join(',')).toBe([start + 120000, start + 240000].join(','))
+})
+
 test('offline at zero stops new attempts, preserves the draft and checks for an extension', async () => {
   let sent = 0
   const s = createContest(async (op) => {
@@ -592,4 +701,12 @@ test('detached scoreboard stays on the visible part of its monitor', () => {
   expect(right.origin.x + right.size.width).toBe(0)
   expect(right.origin.y).toBe(25)
   expect(right.size.height).toBe(875)
+  const main = { id: 'main', primary: true, visibleBounds: { origin: { x: 0, y: 28 }, size: { width: 1200, height: 752 } } }
+  const secondary = { id: 'other', visibleBounds: screen }
+  expect(recoverBoard(right, [main, secondary])).toBe(null)
+  expect(recoverBoard(right, [main])?.origin.x).toBe(600)
+  expect(recoverBoard(right, [])).toBe(null)
+  const outside = { ...right, origin: { x: 700, y: -1600 } }
+  expect(recoverBoard(outside, [main, secondary], 'other')?.origin.x).toBe(right.origin.x)
+  expect(recoverBoard({ ...right, origin: { x: -100, y: 120 } }, [main])).toBe(null)
 })

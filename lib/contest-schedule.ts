@@ -48,7 +48,11 @@ export function scheduleView(t: Tdoc, user: Handler['user']) {
     const extensionBlock = !canEditContest(user, t) ? '请联系有本场编辑权限的主办方。'
         : t.autoHide ? '本场会自动恢复题目，请在 Hydro 编辑比赛时一并调整恢复时间。'
             : t.duration ? '本场按个人限时，请在 Hydro 核对每位选手的计时。' : '';
-    return { ...values, locked, extension: live ? { blocked: extensionBlock, entrants: t.attend || 0 } : undefined, version: copyDigest([t.domainId, t.docId, values, t.assign, t.owner, t.maintainer, entryOf(t)]) };
+    const before = !staged && +t.beginAt > Date.now();
+    const freeze = !staged && +t.endAt > Date.now() && canEditContest(user, t) && !t.duration && !t.unlocked;
+    return { ...values, locked, entrants: t.attend || 0, freeze, frozen: ContestModel.isLocked(t),
+        delay: before && !extensionBlock, extension: live ? { blocked: extensionBlock, entrants: t.attend || 0 } : undefined,
+        version: copyDigest([t.domainId, t.docId, values, t.assign, t.owner, t.maintainer, t.unlocked, t.autoHide, entryOf(t)]) };
 }
 
 // Match Hydro's ContestModel.edit and DocumentModel.set before the conditional
@@ -63,24 +67,49 @@ export async function saveSchedule(ctx: Context, user: Handler['user'], t: Tdoc,
     if (!canEditContest(user, t)) throw Object.assign(Error('缺少本场比赛编辑权限'), { status: 403 });
     const before = scheduleView(t, user);
     if (patch.version !== before.version) throw new RevisionConflict('赛程或题单已变更，请先刷新核对');
-    if (patch.extendMinutes !== undefined) {
-        if (!before.extension || before.extension.blocked)
-            throw new RevisionConflict(before.extension?.blocked || '只可延长正在进行的比赛');
-        const minutes = patch.extendMinutes;
-        if (typeof minutes !== 'number' || !Number.isSafeInteger(minutes) || minutes < 1)
-            throw Error('请用正整数填写延长分钟数');
-        const endAt = new Date(+t.endAt + minutes * 60000);
-        if (!Number.isFinite(+endAt)) throw Error('超出可用日期范围');
-        const fields = { endAt };
+    const actions = ['extendMinutes', 'delayMinutes', 'freezeMinutes'].filter(k => patch[k] !== undefined);
+    if (actions.length) {
+        if (actions.length !== 1) throw Error('请分别核对每次赛程调整');
+        const delay = actions[0] === 'delayMinutes', freeze = actions[0] === 'freezeMinutes';
+        const minutes = patch[actions[0]];
+        if (typeof minutes !== 'number' || !Number.isSafeInteger(minutes) || minutes < (freeze ? 0 : 1))
+            throw Error(freeze ? '请填写封榜分钟数，取消封榜填 0' : '请用正整数填写分钟数');
+        const fields: Partial<Tdoc> = {};
+        if (freeze) {
+            if (!before.freeze) throw new RevisionConflict('本场不可调整封榜，请核对赛程');
+            const lockAt = minutes ? new Date(+t.endAt - minutes * 60000) : null;
+            if (lockAt && !(+lockAt > +t.beginAt && +lockAt < +t.endAt)) throw Error('封榜时刻须在比赛起止之间');
+            if (+(lockAt || 0) === +(t.lockAt || 0)) throw Error('封榜时间未变化');
+            if (before.frozen && (!lockAt || lockAt > t.lockAt!) && patch.confirmExposure !== true)
+                throw new RevisionConflict('调整将公开此前封榜的部分成绩，请核对后确认');
+            // Hydro stores a cleared freeze as null although Tdoc marks lockAt optional.
+            Object.assign(fields, { lockAt });
+        } else {
+            if (delay && !before.delay) throw new RevisionConflict('只能在开赛前整体顺延普通比赛');
+            if (!delay && (!before.extension || before.extension.blocked))
+                throw new RevisionConflict(before.extension?.blocked || '只可延长正在进行的比赛');
+            if (delay && await ContestModel.getMultiStatus(t.domainId, {
+                docId: t.docId, startAt: { $type: 'date' },
+            }).limit(1).hasNext()) throw new RevisionConflict('已有队伍计时，请核对赛程');
+            const offset = minutes * 60000;
+            fields.endAt = new Date(+t.endAt + offset);
+            if (!Number.isFinite(+fields.endAt)) throw Error('超出可用日期范围');
+            if (delay) {
+                fields.beginAt = new Date(+t.beginAt + offset);
+                if (t.lockAt) fields.lockAt = new Date(+t.lockAt + offset);
+            }
+        }
         await checkContestPatch(ctx, t, fields);
         const next = await ctx.db.collection('document').findOneAndUpdate({
             domainId: t.domainId, docType: DocumentModel.TYPE_CONTEST, docId: t.docId, rule: 'acm',
             beginAt: t.beginAt, endAt: t.endAt, lockAt: t.lockAt ?? null, pids: t.pids, owner: t.owner,
-            duration: t.duration ?? null, autoHide: { $ne: true }, hcbDraft: { $exists: false },
-            $and: [{ endAt: { $gt: new Date() } }],
+            duration: t.duration ?? null, autoHide: freeze ? t.autoHide ?? null : { $ne: true }, hcbDraft: { $exists: false },
+            unlocked: t.unlocked ?? null, maintainer: t.maintainer ?? null,
+            $and: [{ endAt: { $gt: new Date() } }, ...(delay ? [{ beginAt: { $gt: new Date() } }] : []),
+                ...(freeze && !before.frozen && t.lockAt && patch.confirmExposure !== true ? [{ lockAt: { $gt: new Date() } }] : [])],
         } as never, { $set: fields } as never, { returnDocument: 'after' });
-        if (!next) throw new RevisionConflict('赛程已更新或比赛已结束，请先刷新核对');
-        await ctx.parallel('contest/edit', next as Tdoc).catch(() => ctx.logger('hcb').warn('延时已保存，未能通知所有监听器'));
+        if (!next) throw new RevisionConflict('赛程已更新或比赛阶段变化，请先刷新核对');
+        await ctx.parallel('contest/edit', next as Tdoc).catch(() => ctx.logger('hcb').warn('赛程已保存，未能通知所有监听器'));
         ctx.broadcast('xcpcio/ccs-touch', t.domainId + '/' + t.docId);
         return next as Tdoc;
     }

@@ -33,11 +33,21 @@ export const presets: Record<SourceName, SourcePresets> = {
     archiveScreen: { low: [480, 0.5, 50], standard: [480, 1, 100], high: [720, 2, 250], archiveHd: [720, 24, 1200] },
     archiveWebcam: { low: [240, 1, 30], standard: [360, 2, 60], high: [480, 5, 150], archiveHd: [720, 24, 1200] },
 };
+export interface VenuePlan {
+    teams: number | null; stations: number | null; people: number | null;
+    screens: number | null; fronts: number | null; rears: number | null;
+    screenKbps: number; frontKbps: number; rearKbps: number; viewers: number;
+    reserve: number; relayOutMbps: number | null;
+}
+export const defaultVenuePlan = (): VenuePlan => ({
+    teams: null, stations: null, people: null, screens: null, fronts: null, rears: null, screenKbps: 1500,
+    frontKbps: 600, rearKbps: 600, viewers: 1, reserve: 20, relayOutMbps: null,
+});
 export interface RecordingSettings {
     clips: { enabled: boolean; scope: 'all' | 'accepted' | 'first'; beforeSeconds: number; afterAcceptedSeconds: number; afterOtherSeconds: number; screen: Quality; webcam: Quality | null };
     archive: { enabled: boolean; screen: Quality; webcam: Quality | null; segmentSeconds: 60 };
     autoDowngrade: boolean;
-    planning: { uplinkMbps: number | null; submissionsPerTeam: number; acceptedPerTeam: number; peakFactor: number };
+    planning: { uplinkMbps: number | null; submissionsPerTeam: number; acceptedPerTeam: number; peakFactor: number; venue: VenuePlan };
 }
 export function qualityPreset(source: SourceName, preset: Preset): Quality {
     const choices = presets[source];
@@ -50,7 +60,7 @@ export const defaultRecordingSettings = (): RecordingSettings => ({
     clips: { enabled: false, scope: 'all', beforeSeconds: 20, afterAcceptedSeconds: 40, afterOtherSeconds: 10, screen: qualityPreset('clipScreen', 'standard'), webcam: qualityPreset('clipWebcam', 'standard') },
     // Match normalizeRecording's field order so the first unrelated save keeps the recording revision stable.
     archive: { enabled: false, segmentSeconds: 60, screen: qualityPreset('archiveScreen', 'archiveHd'), webcam: qualityPreset('archiveWebcam', 'archiveHd') },
-    autoDowngrade: false, planning: { uplinkMbps: null, submissionsPerTeam: 40, acceptedPerTeam: 10, peakFactor: 3 },
+    autoDowngrade: false, planning: { uplinkMbps: null, submissionsPerTeam: 40, acceptedPerTeam: 10, peakFactor: 3, venue: defaultVenuePlan() },
 });
 const object = (raw: unknown): Record<string, any> => raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, any> : {};
 function numeric(raw: unknown, min: number, max: number, name: string) {
@@ -59,6 +69,30 @@ function numeric(raw: unknown, min: number, max: number, name: string) {
     return n;
 }
 const bool = (x: unknown, base: boolean) => typeof x === 'boolean' ? x : base;
+
+function readVenuePlan(raw: unknown, base: VenuePlan = defaultVenuePlan()): VenuePlan {
+    const next = { ...defaultVenuePlan(), ...base };
+    if (raw == null) return next;
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw new RecordingError('机房容量参数无效');
+    const fields = object(raw);
+    for (const key of ['teams', 'stations', 'people', 'screens', 'fronts', 'rears'] as const) {
+        if (fields[key] === undefined) continue;
+        if (fields[key] === null || fields[key] === '') { next[key] = null; continue; }
+        const count = numeric(fields[key], ['teams', 'stations', 'people'].includes(key) ? 1 : 0, 1000000, '人数、队伍数、机位数或画面路数');
+        if (!Number.isInteger(count)) throw new RecordingError('人数、队伍数、机位数和画面路数须为整数');
+        next[key] = count;
+    }
+    for (const key of ['screenKbps', 'frontKbps', 'rearKbps'] as const)
+        if (fields[key] !== undefined) next[key] = numeric(fields[key], 1, 100000, '单路码率');
+    if (fields.viewers !== undefined) {
+        next.viewers = numeric(fields.viewers, 1, 10000, '同源观看端数');
+        if (!Number.isInteger(next.viewers)) throw new RecordingError('同源观看端数须为整数');
+    }
+    if (fields.reserve !== undefined) next.reserve = numeric(fields.reserve, 0, 100, '预留百分比');
+    if (fields.relayOutMbps !== undefined) next.relayOutMbps = fields.relayOutMbps === null || fields.relayOutMbps === ''
+        ? null : numeric(fields.relayOutMbps, 0.01, 1000000, '中转出口带宽');
+    return next;
+}
 
 export function normalizeRecording(input: unknown, base: RecordingSettings, capture: { screenHeight: number; webcamHeight: number; webcam?: boolean }) {
     const raw = object(input), clips = object(raw.clips), archive = object(raw.archive), plan = object(raw.planning);
@@ -98,10 +132,16 @@ export function normalizeRecording(input: unknown, base: RecordingSettings, capt
             submissionsPerTeam: numeric(plan.submissionsPerTeam ?? base.planning.submissionsPerTeam, 0, 10000, '每队提交数'),
             acceptedPerTeam: numeric(plan.acceptedPerTeam ?? base.planning.acceptedPerTeam, 0, 10000, '每队通过数'),
             peakFactor: numeric(plan.peakFactor ?? base.planning.peakFactor, 1, 100, '峰值系数'),
+            venue: readVenuePlan(plan.venue, base.planning.venue),
         },
     };
     if (settings.planning.acceptedPerTeam > settings.planning.submissionsPerTeam) throw new RecordingError('通过数不能超过提交数');
     return settings;
+}
+// Only encoder/clip options travel to participant devices. Venue planning
+// changes must not restart streams or disclose organizer capacity figures.
+export function encoderSettings(settings: RecordingSettings) {
+    return { clips: settings.clips, archive: settings.archive, autoDowngrade: settings.autoDowngrade };
 }
 export const clipPriority = (status: number, first: boolean) => first && status === 1 ? 0 : status === 1 ? 1 : 2;
 export const inScope = (scope: RecordingSettings['clips']['scope'], priority: number) => priority <= ({ all: 2, accepted: 1, first: 0 })[scope];
@@ -122,7 +162,7 @@ export function missingIntervals(from: number, to: number, segments: { startAt: 
     return missing;
 }
 export type Measured = Partial<Record<SourceName, number>>;
-export interface PlanStats { teams: number; seconds: number; submissions?: number; accepted?: number; elapsed?: number; problems?: number }
+export interface PlanStats { teams: number; stations?: number; seconds: number; submissions?: number; accepted?: number; elapsed?: number; problems?: number }
 export function estimateRecording(s: RecordingSettings, stats: PlanStats, measured: Measured = {}, webcam = true) {
     const { teams, seconds } = stats;
     const elapsed = Math.min(seconds, stats.elapsed || 0);
@@ -132,7 +172,7 @@ export function estimateRecording(s: RecordingSettings, stats: PlanStats, measur
     const ac = s.clips.scope === 'first' ? Math.min(accepted, stats.problems ?? accepted) : accepted;
     const clipSeconds = s.clips.enabled ? ac * Math.min(120, s.clips.beforeSeconds + s.clips.afterAcceptedSeconds)
         + (s.clips.scope === 'all' ? Math.max(0, submissions - accepted) : 0) * Math.min(120, s.clips.beforeSeconds + s.clips.afterOtherSeconds) : 0;
-    const archiveSeconds = s.archive.enabled ? teams * seconds : 0;
+    const archiveSeconds = s.archive.enabled ? (stats.stations ?? teams) * seconds : 0;
     function bytes(key: SourceName, quality: Quality | null, duration: number) {
         return quality ? (measured[key] || quality.kbps) * 125 * duration : 0;
     }

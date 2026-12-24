@@ -5,6 +5,9 @@
 .capture-window .main { padding-block: 1rem; }
 
 /* Management page */
+.xcpcio-manage .capture-presets { margin-top: 12px; }
+.xcpcio-manage .capture-presets .manage-toolbar:last-child { margin-bottom: 0; }
+.xcpcio-manage .manage-toolbar[hidden] { display: none !important; }
 .xcpcio-manage .capture-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
 .xcpcio-manage .capture-preview { position: relative; border: 1px solid var(--manage-line); overflow: hidden; background: #000; }
 .xcpcio-manage .capture-preview video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }

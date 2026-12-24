@@ -66,6 +66,8 @@ export async function verifyCC(browser, base) {
                     languages: [
                         { key: 'cc', display: 'C++', ext: 'cpp' },
                         { key: 'py', display: 'Python', ext: 'py' },
+                        { key: 'java', display: 'Java', ext: 'java' },
+                        { key: 'c', display: 'C', ext: 'c' },
                     ],
                 };
             if (op === 'pdfPage' || (op === 'file' && arg.view)) {
@@ -88,11 +90,27 @@ export async function verifyCC(browser, base) {
                 return { pending: false, code: 'AC', ms: 7,
                     out: window.testStdout ?? String(window.currentPretest.input.trim().split(/\s+/).reduce((n, v) => n + Number(v), 0)) };
             }
-            if (op === 'pick') return { name: 'review.cpp', text: 'print only' };
+            if (op === 'pick') return { name: 'review.cpp', text: 'int sum(int a, int b) { return a + b; }' };
             if (op === 'submit') return { state: 'received', rid: 'b'.repeat(24) };
+            if (op === 'print') {
+                window.printNonce = arg.nonce;
+                return { error: '打印回执传输中断' };
+            }
+            if (op === 'printStatus' && arg.nonce)
+                return arg.nonce === window.printNonce ? { queued: true, taskId: 'abc123' } : { queued: false };
             if (op === 'printStatus') return { tasks: [] };
             if (op === 'read' && arg.delivered) return { delivered: arg.ids };
-            if (op === 'messages') return { items: window.nativeDesk?.items || [], unread: 0 };
+            if (op === 'read' && arg.opened) {
+                window.opened = [...new Set([...(window.opened || []), ...arg.ids])];
+                return { opened: arg.ids };
+            }
+            if (op === 'messages') {
+                const items = (window.nativeDesk?.items || [{ id: 'desk-1', announcement: false,
+                    claimed: false, topic: '设备求助', time: Date.now(), text: '鼠标故障',
+                    replies: ['技术员已出发，请继续答题。'], unread: true }]).map(item =>
+                    ({ ...item, unread: item.unread && !window.opened?.includes(item.id) }));
+                return { items, unread: items.filter(item => item.unread).length };
+            }
             if (op === 'theme') return { css: window.hydroTheme };
             if (op === 'page' && ['messages', 'print'].includes(arg.view)) {
                 const key = arg.view === 'print' ? 'printer' : arg.inbox ? 'inbox' : 'form';
@@ -148,10 +166,12 @@ export async function verifyCC(browser, base) {
                     languages: [
                         { key: 'cc', display: 'C++' },
                         { key: 'py', display: 'Python' },
+                        { key: 'java', display: 'Java' },
+                        { key: 'c', display: 'C', monaco: 'cpp' },
                     ],
                     html:
                         '<div class="main"><div class="section"><div name="submit_section"><form method="post">' +
-                        '<select name="lang"><option value="cc">C++</option><option value="py">Python</option></select>' +
+                        '<select name="lang"><option value="cc">C++</option><option value="py">Python</option><option value="java">Java</option><option value="c">C</option></select>' +
                         '<textarea name="code"></textarea><div class="row"><input type="file"></div>' +
                         '<input type="submit" value="递交"></form></div></div></div>',
                 };
@@ -324,6 +344,7 @@ export async function verifyCC(browser, base) {
         await register({ notifications: [{ id: 'v2', announcement: false, topic: 'A 题', text: '回复内容' }] });
         await nav('refresh');
         await broadcast.getByText(/收到 1 条回复/).waitFor();
+        assert.equal(await broadcast.getByText('回复内容').count(), 0);
         assert.equal(await page.getByRole('dialog').count(), 0);
         assert.equal(await page.evaluate(() => window.operations.filter(o => o.action === 'read' && o.ids[0] === 'v1').length), 1);
         assert.equal(await page.evaluate(() => window.operations.filter(o => o.action === 'enter').length), 1);
@@ -401,6 +422,60 @@ export async function verifyCC(browser, base) {
         await sidebar.locator('.suggest-widget.visible').getByText('numberCount', { exact: true }).first().waitFor();
         await page.keyboard.press('Tab');
         await value('int numberCount;\nnumberCount');
+        const typeMember = async (language, before, fragment, label) => {
+            await sidebar.locator('[name=lang]').selectOption(language);
+            await editor.evaluate((el, code) => {
+                const ed = el.ownerDocument.defaultView.editor;
+                ed.setValue(code);
+                ed.setPosition(ed.getModel().getPositionAt(code.length));
+                ed.focus();
+            }, before);
+            await page.keyboard.type(fragment);
+            const options = sidebar.locator('.suggest-widget.visible');
+            if (!label) {
+                await page.waitForTimeout(350);
+                assert.equal(await options.count(), 0);
+                return;
+            }
+            await options.getByText(label, { exact: true }).first().waitFor();
+            assert.equal(await options.getByText('pushWrong', { exact: true }).count(), 0);
+            await shot('member-' + language);
+            await page.keyboard.press('Tab');
+            await value(before + label);
+        };
+        await typeMember('cc', 'int pushWrong;\nstd::vector<int> scores;\nscores.', 'pus', 'push_back');
+        await typeMember('java', 'System.out.', 'printl', 'println');
+        await typeMember('py', 'answers = []\nanswers.', 'app', 'append');
+        await typeMember('c', '', 'vec', null);
+        const typeCall = async (language, before, fragment, expectedParam) => {
+            await sidebar.locator('[name=lang]').selectOption(language);
+            await editor.evaluate((el, code) => {
+                const ed = el.ownerDocument.defaultView.editor;
+                ed.setValue(code);
+                ed.setPosition(ed.getModel().getPositionAt(code.length));
+                ed.focus();
+            }, before);
+            await page.keyboard.type(fragment);
+            const hint = sidebar.locator('.parameter-hints-widget.visible .parameter.active');
+            if (expectedParam) {
+                await hint.waitFor({ timeout: 3500 });
+                assert.equal(await hint.textContent(), expectedParam);
+                await shot('parameters-' + language);
+                if (language === 'cc') await shot('parameters-detail', sidebar.locator('.monaco-editor').first());
+                await page.keyboard.press('Escape');
+                await hint.waitFor({ state: 'hidden' });
+            } else {
+                await page.waitForTimeout(380);
+                assert.equal(await hint.count(), 0);
+            }
+        };
+        await typeCall('cc', 'int add(int a, int b) { return a + b; }\nadd(1', ',', 'int b');
+        await typeCall('java', 'Arrays.binarySearch(a', ',', 'key');
+        await typeCall('py', 'range(1, 10', ',', 'step');
+        await typeCall('c', 'int add(int a, int b);\nadd', '(', '');
+        await typeCall('py', '# range', '(', '');
+        await sidebar.locator('[name=lang]').selectOption('cc');
+        await editor.evaluate(el => el.ownerDocument.defaultView.editor.focus());
         await page.keyboard.press('ControlOrMeta+a');
         await page.keyboard.press('Backspace');
         await value('');
@@ -526,6 +601,56 @@ export async function verifyCC(browser, base) {
         await trim.click();
         await assertLines([['5 ', true], ['', true], ['3\t4', true], ['11', false]]);
         await trim.click();
+        // Keep both columns on the same page. No text may enter the raw
+        // output through a whitespace decoration, even on very long lines.
+        const prefix = 'ab '.repeat(8400);
+        const many = Array.from({ length: 90 }, (_, i) => String(i + 1));
+        many[64] = prefix + '  1';
+        many[70] = 'oops';
+        const raw = many.join('\n');
+        await page.evaluate(out => { window.testStdout = out; }, raw);
+        many[64] = prefix + ' 1';
+        many[70] = '71';
+        await expected.fill(many.join('\n'));
+        await run.click();
+        await output.locator('[data-line="60"]').waitFor();
+        await output.getByRole('button', { name: '首处差异' }).click();
+        const standard = sidebar.locator('.cc-standard-lines');
+        await output.locator('[data-line="65"] .cc-diff-point').waitFor();
+        const positionsOf = async (selector) => selector.evaluate(el => {
+            const line = el.querySelector('[data-line="65"]');
+            const point = line.querySelector('.cc-diff-point').getBoundingClientRect();
+            const box = el.getBoundingClientRect();
+            return [Math.round(line.getBoundingClientRect().top), point.left - box.left, box.width, el.scrollLeft,
+                line.querySelectorAll('.cc-space').length, line.innerText.length];
+        });
+        const pos = await positionsOf(output);
+        const std = await positionsOf(standard);
+        assert.equal(pos[0], std[0]);
+        assert.ok(pos[1] > 10 && pos[1] < pos[2] && pos[3] > 100000, JSON.stringify({ pos, std }));
+        assert.equal(pos[3], std[3]);
+        assert.ok(pos[4] > 2 && pos[4] < 200, JSON.stringify(pos));
+        assert.equal(await output.locator('[data-line="65"]').textContent(), prefix + '  1');
+        assert.equal(await standard.locator('[data-line="65"]').textContent(), prefix + ' 1');
+        assert.equal(await output.locator('[data-line="65"] .cc-space').count() > 0, true);
+        await output.getByRole('button', { name: '下一处差异' }).click();
+        await standard.locator('[data-line="71"]').first().waitFor();
+        assert.equal(await standard.locator('.cc-diff-row').first().getAttribute('data-line'), '71');
+        await output.getByRole('button', { name: '上一处差异' }).click();
+        await output.locator('[data-line="65"]').waitFor();
+        assert.equal(await output.evaluate(el => {
+            const doc = el.ownerDocument, original = doc.execCommand;
+            let copied = '';
+            doc.execCommand = () => {
+                const transfer = new doc.defaultView.DataTransfer();
+                doc.dispatchEvent(new doc.defaultView.ClipboardEvent('copy', { clipboardData: transfer, cancelable: true }));
+                copied = transfer.getData('text/plain');
+                return true;
+            };
+            try { [...el.querySelectorAll('button')].find(b => b.textContent === '复制原文').click(); }
+            finally { doc.execCommand = original; }
+            return copied;
+        }), raw);
         await page.evaluate(() => { delete window.testStdout; });
         await setCode('int draft;');
         await expected.fill('42');
@@ -603,8 +728,21 @@ export async function verifyCC(browser, base) {
         await click('设置');
         await options.locator('[name=dark]').uncheck();
         await options.locator('[name=completion]').check();
+        assert.equal(await options.locator('[name=replyPopup]').isChecked(), false);
+        await options.locator('[name=replyPopup]').check();
         await options.locator('[name=run]').selectOption('f9');
         await click('应用设置');
+        await editor.evaluate(el => el.ownerDocument.defaultView.editor.focus());
+        await register({ notifications: [{ id: 'v3', announcement: false, topic: 'B 题', text: '请核对样例 <1>' }] });
+        await nav('refresh');
+        await broadcast.getByText('请核对样例 <1>').waitFor();
+        assert.equal(await editor.evaluate(el => el.ownerDocument.defaultView.editor.hasTextFocus()), true);
+        assert.equal(await broadcast.evaluate(el => el.classList.contains('public')), true);
+        await broadcast.getByText('收起').click();
+        await nav('refresh');
+        await value('int draft;');
+        assert.equal(await broadcast.isHidden(), true);
+        await register({ notifications: [] });
         const measure = performance.now();
         const requests = () => page.evaluate(() => window.operations.filter(o => o.view === 'submit').length);
         const initial = await requests();
@@ -783,8 +921,12 @@ export async function verifyCC(browser, base) {
         assert.equal(await sent(), 0);
         await deskClick('继续编辑');
         assert.equal(await frame.locator('#ask').inputValue(), '**键盘**');
-        await click('公告与回复');
+        assert.equal(await page.evaluate(() => window.operations.some(o => o.action === 'read' && o.opened)), false);
+        await page.getByRole('button', { name: '公告与回复 (1)' }).click();
         await frame.locator('.section--clarifications').waitFor();
+        await frame.getByText('技术员已出发，请继续答题。', { exact: false }).first().waitFor();
+        await page.waitForFunction(() => window.operations.some(o => o.action === 'read' && o.opened && o.ids.length === 1));
+        await page.getByRole('button', { name: '公告与回复', exact: true }).waitFor();
         assert.equal(await frame.locator('form, [data-desk=pick-print], a[href]').count(), 0);
         if (nativeDesk) await frame.getByText('鼠标故障').waitFor();
         await shot('inbox');
@@ -873,9 +1015,24 @@ export async function verifyCC(browser, base) {
         await deskClick('预览打印');
         assert.equal(await page.evaluate(() => window.operations.some((o) => o.action === 'print')), false);
         await deskClick('确认发送打印任务');
-        await page.waitForFunction(() => window.operations.some((o) => o.action === 'print' && o.code === 'print only'));
+        await page.waitForFunction(() => window.operations.some((o) => o.action === 'print' && o.code === 'int sum(int a, int b) { return a + b; }'));
         assert.equal(await page.evaluate(() => window.operations.filter((o) => o.action === 'submit').length), 2);
-        await page.getByText('打印任务已排队，请勿重复发送').waitFor();
+        await frame.getByRole('button', { name: '查收打印申请', exact: true }).waitFor();
+        assert.equal(await frame.locator('.print-page pre').textContent(), 'int sum(int a, int b) { return a + b; }');
+        assert.equal(await frame.getByRole('button', { name: '确认发送打印任务' }).count(), 0);
+        await deskClick('已和打印员核对');
+        const recovery = page.getByRole('dialog', { name: '结束本次打印核对' });
+        await recovery.getByRole('button', { name: '关闭' }).click();
+        await shot('print-lost-receipt');
+        await page.setViewportSize({ width: 830, height: 486 });
+        await shot('print-check', frame.locator('.print-page > .section').first());
+        await page.setViewportSize({ width: 1230, height: 740 });
+        await deskClick('查收打印申请');
+        await page.getByText('已查到打印任务 abc123，请勿重复发送').waitFor();
+        const copies = await page.evaluate(() => window.operations.filter(o => o.action === 'print' || (o.action === 'printStatus' && o.nonce)));
+        assert.equal(copies.length, 2);
+        assert.match(copies[0].nonce, /^[0-9a-f]{32}$/);
+        assert.deepEqual(copies[1], { action: 'printStatus', nonce: copies[0].nonce });
         await frame.locator('#print-code').waitFor();
         assert.equal(await frame.locator('#print-code').inputValue(), '');
         // The shell's existing heartbeat runs on the real clock (installed before

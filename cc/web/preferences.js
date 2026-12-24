@@ -4,6 +4,7 @@ export const prefs = {
   tab: 4,
   spaces: true,
   completion: true,
+  replyPopup: false,
   dark: false,
   run: 'f9',
   submit: 'f10',
@@ -41,6 +42,7 @@ export function settings(done) {
     ['run', '运行快捷键', keys],
     ['submit', '提交快捷键', keys],
     ['stay', '提交后留在当前题目'],
+    ['replyPopup', '弹出个人回复内容，保留到收起'],
   ]) {
     const row = document.createElement('label')
     row.textContent = label
@@ -179,6 +181,18 @@ export function compare(version) {
   first = null
   return ''
 }
+export function confirmPrintResolved(done) {
+  const d = dialog('结束本次打印核对')
+  const p = document.createElement('p')
+  p.textContent = '请先确认打印员已核对队列和出纸情况。结束核对会保留文本，不撤销已收到的任务，也不会自动重发。'
+  const btn = document.createElement('button')
+  btn.className = 'primary'
+  btn.textContent = '已核对，返回编辑'
+  btn.onclick = () => { d.close(); done() }
+  d.append(p, btn)
+  d.showModal()
+}
+
 export function confirmRestore(version, apply) {
   const d = dialog('恢复到在线编程')
   const p = document.createElement('p')

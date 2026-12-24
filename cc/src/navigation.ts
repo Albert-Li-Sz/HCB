@@ -79,3 +79,22 @@ export function boardBounds(area: { origin: { x: number; y: number }; size: { wi
     size: { width: w, height },
   }
 }
+
+type Frame = Parameters<typeof boardBounds>[0]
+type BoardScreen = { id: string; visibleBounds: Frame; primary?: boolean }
+
+// Preserve a manual placement as long as the title bar can still be dragged.
+// A newly attached monitor must not rearrange the contestant's existing work.
+export function recoverBoard(frame: Frame, screens: BoardScreen[], preferred?: string) {
+  if (!screens.length) return null
+  const { x, y } = frame.origin
+  const draggable = screens.some(({ visibleBounds: area }) => {
+    const a = area.origin
+    const width = Math.min(x + frame.size.width, a.x + area.size.width) - Math.max(x, a.x)
+    const height = Math.min(y + 36, a.y + area.size.height) - Math.max(y, a.y)
+    return width >= Math.min(144, frame.size.width) && height >= 20
+  })
+  if (draggable) return null
+  const home = screens.find(s => s.id === preferred) || screens.find(s => s.primary) || screens[0]
+  return boardBounds(home.visibleBounds, true)
+}

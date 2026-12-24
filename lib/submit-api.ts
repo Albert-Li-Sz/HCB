@@ -1,7 +1,7 @@
 import { autoAccount, venueKey } from './workstations';
 import { agentSession, loginVenue } from './agent-session';
 import { enabled } from './contest-features';
-import { entryOf } from './contest-entry';
+import { currentEpoch, entryOf, sameEntry } from './contest-entry';
 import type { Context, ContestStatusDoc, Handler as HydroHandler, Tdoc } from 'hydrooj';
 import type { ContestPrintHandler } from 'hydrooj/src/handler/contest';
 import type { ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
@@ -20,7 +20,7 @@ const downloadPath = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/co
 export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loadJury: (tdoc: Tdoc) => Promise<JuryState | null>,
     onEntry?: (ctx: Context, tdoc: Tdoc) => Promise<void>) {
     const { ContestModel, DocumentModel, Handler, NotFoundError, ObjectId, PERM, PRIV, ProblemModel, RecordModel, SettingModel, SystemModel, UserModel } = host;
-    const scoped = new WeakMap<object, {tid:string; team:number}>();
+    const scoped = new WeakMap<object, {tid:string; team:number; epoch?:number}>();
     async function participantContests(handler: HydroHandler): Promise<Entry[]> {
         const domain = handler.domain._id, uid = handler.user._id, now = new Date();
         const contests = await ContestModel.getMulti(domain, { beginAt: { $lte: now }, endAt: { $gt: now }, rule: { $ne: 'homework' } }).toArray();
@@ -30,7 +30,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
         for (const tdoc of contests) {
             if (entryOf(tdoc).mode === 'cc' || !enabled(tdoc, 'submit')) continue;
             const binding = scoped.get(handler);
-            if (binding && binding.tid !== String(tdoc.docId)) continue;
+            if (binding && (binding.tid !== String(tdoc.docId) || !sameEntry(tdoc, binding))) continue;
             if (!binding) {
                 // The old IP client cannot represent a device once the venue or an active seat exists.
                 const key = domain + '/' + String(tdoc.docId);
@@ -71,7 +71,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                 const account = await UserModel.getById(this.domain._id,auth.uid);
                 if (!account) throw new SubmitError('账号不可用',403);
                 this.user = await account.private();
-                scoped.set(this, {tid:auth.tid,team:auth.team});
+                scoped.set(this, {tid:auth.tid,team:auth.team,epoch:auth.epoch});
             } else {
                 const tid = String(this.request.headers['x-hcb-contest'] || '');
                 const venue = /^[a-f0-9]{24}$/.test(tid) && await loginVenue(ctx, venueKey(this.domain._id, tid), ip);
@@ -82,11 +82,11 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                     if (!actor || !uid || !contest || this.request.headers.cookie || this.request.headers.authorization
                         || actor.own(contest) || actor.role === 'root' || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM))
                         throw new SubmitError('当前机位不可自动登录，请执行 submit login',403);
-                    const active = await ctx.db.collection('hcb.machines').findOne({ key: venue._id, uid, ip });
+                    const active = await ctx.db.collection('hcb.machines').findOne({ key: venue._id, uid, ip, ...currentEpoch(contest) });
                     if (!active?.device)
                         throw new SubmitError('请先使用本机浏览器进入比赛，换机后请确认接替',403);
                     this.user = await actor.private();
-                    scoped.set(this, { tid, team: active.team });
+                    scoped.set(this, { tid, team: active.team, epoch: active.epoch });
                 } else {
                     const binding = await bindings.findOne<IpLoginDoc>({ _id: ip } as never, { projection: { uid: 1 } });
                     requireIpLogin(ip, this.session.ipLoggedIn, this.user._id, binding?.uid, this.request.headers);

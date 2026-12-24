@@ -1,5 +1,6 @@
 import { computed, signal, View } from 'nsh'
 import { Btn, fill, H2, Panel, row, Small } from './kit'
+import { Switch } from './preferences'
 import { Field, Line, Note, Pick, type Props } from './parts'
 import {
   Actions,
@@ -493,29 +494,137 @@ export function Awards(p: { f: Draft; division?: string }) {
   )
 }
 
-function Extension(p: { f: Draft }) {
+function EntryEmergency(p: { f: Draft }) {
+  const d = p.f.d
+  const entry = () => d.data().participation
+  const mode = () => entry()?.mode === 'cc' ? 'web' : 'cc'
+  const target = () => mode() === 'cc' ? 'HCB CC' : '浏览器'
+  const preview = signal<RecordData | null>(null), reason = signal('')
+  const submit = signal(false), print = signal(false), rear = signal(false)
+  const options = () => mode() === 'cc' ? { cliSubmit: submit(), cliPrint: print(), rear: rear() } : {}
+  const extra = () => {
+    const names = [submit() && '终端交题', print() && '终端打印', rear() && '后置机位'].filter(Boolean)
+    return mode() !== 'cc' ? '' : names.length ? '本次额外允许' + names.join('、') + '。' : '终端交题、终端打印和后置机位均关闭。'
+  }
+  const current = () => preview()?.revision === entry()?.revision && preview()?.mode === mode()
+    && Object.entries(options()).every(([key, value]) => !!preview()?.[key] === value)
+  const bound = () => '报名 ' + preview()?.attend + ' 队，已绑定 ' + preview()?.machines + ' 台，Agent 授权 ' +
+    preview()?.agents + ' 个，CC 共享机位 ' + preview()?.cameras + ' 个。'
+  const risks = () => '待核对回执 ' + preview()?.pending + ' 份，待上传画面 ' + preview()?.backlog +
+    ' 个机位。切换可能中断上传。请先保存代码、核对回执，未确认的提交请勿重复发送。'
+  const inspect = () => {
+    preview.set(null)
+    void d.perform(async () => {
+      const info = await d.post('control', payload('emergency', { mode: mode(), revision: entry()?.revision, ...options(), preview: true }))
+      if (!info.version || info.mode !== mode()) throw Error('请刷新后重新预览')
+      preview.set(info)
+    }, '', false)
+  }
+  const confirm = () => {
+    const info = preview()
+    if (!info || !current() || !reason().trim()) return
+    const request = payload('emergency', { mode: info.mode, ...options(), revision: info.revision, expires: info.expires,
+      version: info.version, confirm: true, _reason: reason().trim() })
+    const name = target()
+    d.question('确认全场改用' + name, bound() + risks() + extra() + '确认已通知全场保存代码，安排重新入场与监考。原因是' + reason().trim() + '。', () => {
+      preview.set(null)
+      void d.perform(async () => {
+        const result = await d.post('control', request)
+        if (!result.ok || result.warning) throw Error(result.warning || '请刷新核对当前入口')
+        reason.set('')
+        submit.set(false)
+        print.set(false)
+        rear.set(false)
+      }, '已切换到' + name + '，请核对首队重新入场、交题和共享。')
+    })
+  }
+  return (
+    <View style={{ gap: 10 }}>
+      <Panel>
+        <If when={mode() === 'cc'}>
+          <Line title="本次允许终端交题" hint="默认关闭。允许选手从本机文件提交代码">
+            <Switch id="entry-submit" name="终端交题" value={submit()} press={() => submit.set(!submit())} />
+          </Line>
+          <Line title="本次允许终端打印" hint="本场还需开启打印服务">
+            <Switch id="entry-print" name="终端打印" value={print()} press={() => print.set(!print())} />
+          </Line>
+          <Line title="本次允许后置机位" hint="本场还需开启画面采集，后置仅供实时监考">
+            <Switch id="entry-rear" name="后置机位" value={rear()} press={() => rear.set(!rear())} />
+          </Line>
+        </If>
+        <Line title={'全场无法入场时可改用' + target()} hint="单队故障请先换机。预览不会改变本场设置。">
+          <Btn id="entry-preview" label={current() ? '重新预览' : '预览全场切换'} press={inspect} disabled={d.busy()} />
+        </Line>
+      </Panel>
+      <If when={current()}>
+        <Note text={bound() + risks()} warn={!!preview()?.pending || !!preview()?.backlog} />
+        <Panel>
+          <Line title="保留队伍、座位、已有提交和成绩，计时继续。旧授权失效，切回也须重新入场。"
+            hint={mode() === 'cc' ? '需安装 CC，重新登录并确认共享。' + extra()
+              : '请退出 CC 并打开比赛网页。CC 监考中断，使用 Agent 的队伍需重新登录。'} />
+          <Line title="切换原因" hint="写入操作记录">
+            <Field id="entry-reason" hint="例如 机房网络故障" width={200} value={reason()} set={v => reason.set(v)} />
+            <Btn id="entry-confirm" label={'切换到' + target()} disabled={d.busy() || !reason().trim()} press={confirm} />
+          </Line>
+        </Panel>
+      </If>
+    </View>
+  )
+}
+
+function ClockAdjustment(p: { f: Draft; kind: 'delay' | 'extend' | 'freeze' }) {
   const f = p.f, d = f.d
   const schedule = () => d.data().schedule
-  const minutes = signal('10'), reason = signal('')
-  const end = () => new Date(Date.parse(schedule()?.endAt) + Number(minutes()) * 60000)
-  const valid = () => /^[1-9]\d*$/.test(minutes()) && Number.isFinite(+end())
-  const effect = () => valid() ? '全场延至 ' + localTime(end()) + '，封榜时刻保持不变，按结束时间解封的计划顺延。' : '请用正整数填写分钟数。'
+  const delay = p.kind === 'delay', freeze = p.kind === 'freeze'
+  const title = delay ? '整体顺延' : freeze ? '调整封榜' : '延长比赛'
+  const minutes = signal(freeze ? '30' : '10'), reason = signal(''), notify = signal(false), warning = signal('')
+  const offset = () => Number(minutes()) * 60000
+  const start = () => Date.parse(schedule()?.beginAt)
+  const end = () => Date.parse(schedule()?.endAt)
+  const lock = () => Date.parse(schedule()?.lockAt)
+  const next = () => freeze ? (offset() ? end() - offset() : 0) : delay ? lock() + offset() : lock()
+  const valid = () => (freeze ? /^(0|[1-9]\d*)$/ : /^[1-9]\d*$/).test(minutes()) &&
+    Number.isFinite(+new Date(end() + offset())) && (!freeze || !next() || next() > start())
+  const exposing = () => freeze && schedule()?.frozen && (!next() || next() > lock())
+  const effect = () => {
+    if (!valid()) return freeze ? '请填写少于全场时长的分钟数，取消封榜填 0。' : '请用正整数填写分钟数。'
+    const when = next() ? '封榜 ' + localTime(new Date(next())) : '不封榜'
+    const change = freeze ? '最后几分钟封榜，取消填 0。调整后' + when
+      : delay ? '开赛 ' + localTime(new Date(start() + offset())) + '，结束 ' + localTime(new Date(end() + offset())) + '，' + when
+      : '截止时间延至 ' + localTime(new Date(end() + offset())) + '，封榜时刻不变，按结束时间解封的计划顺延'
+    return '影响 ' + (schedule()?.entrants ?? schedule()?.extension?.entrants ?? 0) + ' 队。' + change + '。' +
+      (exposing() ? '部分已封榜的成绩将立即公开。' : freeze && next() && next() < Date.now() ? '立即封榜，已经公开的成绩无法收回。' : '')
+  }
   const confirm = () => {
-    if (!valid() || !reason().trim()) return
-    const request = payload('schedule', { version: schedule().version, extendMinutes: Number(minutes()), _reason: reason().trim() })
-    d.question('确认延长比赛', effect() + '原因为' + reason().trim() + '。', () => {
-      void f.save('control', request, '已延时，请发送全场公告并核对选手倒计时。')
+    if (!valid() || !reason().trim() || f.base()) return
+    const announce = notify() && !!schedule()?.canAnnounce
+    const request = payload('schedule', { version: schedule().version, [p.kind + 'Minutes']: Number(minutes()),
+      announce, confirmExposure: !!exposing(), _reason: reason().trim() })
+    d.question('确认' + title, effect() + '内部原因是' + reason().trim() + '。' +
+      (announce ? '将公告新时间。' : '需另行通知全场。'), () => {
+      void d.perform(async () => {
+        const result = await d.post('control', request)
+        warning.set(result.warning || '')
+        reason.set('')
+        notify.set(false)
+      }, '赛程已调整。请核对倒计时，人工通知离线机位。')
     })
   }
   return (
     <Panel>
-      <Line title="延长比赛" hint={effect()}>
-        <Field id="extend-minutes" hint="分钟数" width={90} value={minutes()} set={v => minutes.set(v)} />
+      <Line title={title} hint={effect()} warn={!!exposing()}>
+        <Field id={p.kind + '-minutes'} hint="分钟数" width={90} value={minutes()} set={v => minutes.set(v)} />
       </Line>
-      <Line title="延时原因" hint="写入操作记录">
-        <Field id="extend-reason" hint="例如 机房网络中断" width={192} value={reason()} set={v => reason.set(v)} />
-        <Btn id="extend-contest" label="延长比赛" primary disabled={d.busy() || !valid() || !reason().trim()} press={confirm} />
+      <If when={!!schedule()?.canAnnounce}>
+        <Line title="同步全场公告" hint="只发布开赛、结束与封榜安排，内部原因不公开">
+          <Switch id={p.kind + '-notify'} name="同步全场公告" value={notify()} press={() => notify.set(!notify())} />
+        </Line>
+      </If>
+      <Line title="调整原因" hint={f.base() ? '先处理未保存的设置' : '写入操作记录'}>
+        <Field id={p.kind + '-reason'} hint="填写原因" width={185} value={reason()} set={v => reason.set(v)} />
+        <Btn id={p.kind + '-contest'} label={title} primary disabled={d.busy() || !!f.base() || !valid() || !reason().trim()} press={confirm} />
       </Line>
+      <If when={!!warning()}><Note text={warning()} warn /></If>
     </Panel>
   )
 }
@@ -531,7 +640,9 @@ function Schedule(p: { f: Draft }) {
         <Note warn text="请先升级 Hydro 插件，再读取赛程与题单。" />
       </If>
       <If when={!!value() && locked()}>
-        <If when={!!value()?.extension && !value()?.extension.blocked}><Extension f={f} /></If>
+        <If when={!!value()?.extension && !value()?.extension.blocked}><ClockAdjustment f={f} kind="extend" /></If>
+        <If when={!!value()?.delay}><ClockAdjustment f={f} kind="delay" /></If>
+        <If when={!!value()?.freeze}><ClockAdjustment f={f} kind="freeze" /></If>
         <Note text={value()?.extension?.blocked || value()?.locked} />
         <Panel>
           <Line title={f.get('title')} hint={scope()} />
@@ -715,6 +826,9 @@ export function ContestSetup(p: Props) {
                 : '请升级 HCB Plugin 后设置参赛方式。'
             }
           />
+        </If>
+        <If when={locked() && !!data().participation?.canSwitch}>
+          <EntryEmergency f={f} />
         </If>
         <If when={tab() === 'participation' && !locked()}>
           <Panel>

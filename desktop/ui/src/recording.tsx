@@ -55,6 +55,13 @@ export function capturePatch(changed: RecordData, current: RecordData, archive: 
 
 function Capture(p: { f: Draft }) {
   const f = p.f
+  function screenProfile(archive: boolean) {
+    const r = f.get('recording')
+    f.change({
+      enabled: true, webcam: false, webcamAudio: false, monitorOnly: !archive, allowBroadcast: false, screenDuringContest: false,
+      recording: { ...r, clips: { ...r.clips, enabled: false }, archive: { ...r.archive, enabled: archive } },
+    })
+  }
   function restrict(on: boolean) {
     const r = f.get('recording')
     if (!on) {
@@ -71,6 +78,13 @@ function Capture(p: { f: Draft }) {
   return (
     <View style={{ gap: 12 }}>
       <Panel>
+        <Line title="仅使用屏幕" hint={'关闭正面摄像头、麦克风、提交片段和公开直播。保存后生效。' +
+          (f.d.data().rear ? '独立后置机位仍按参赛设置监考。' : '')}>
+          <Btn id="screen-watch" label="只看屏幕" press={() => screenProfile(false)} disabled={f.d.busy()} />
+          <If when={f.d.feature('recording')}>
+            <Btn id="screen-record" label="只录屏幕" press={() => screenProfile(true)} disabled={f.d.busy()} />
+          </If>
+        </Line>
         <Flag f={f} path="enabled" title="启用本场采集" hint="选手确认并授予系统权限后开始采集。" />
         <Flag f={f} path="prompt" title="网页参赛时提示采集" />
         <Flag
@@ -99,7 +113,7 @@ function Capture(p: { f: Draft }) {
       </Panel>
       <H2>摄像头与声音</H2>
       <Panel>
-        <Flag f={f} path="webcam" title="采集摄像头" />
+        <Flag f={f} path="webcam" title="采集摄像头" change={on => f.change(on ? { webcam: true } : { webcam: false, webcamAudio: false })} />
         <If when={!!f.get('webcam')}>
           <Flag f={f} path="webcamAudio" title="同时采集麦克风" hint="麦克风音频随摄像头画面传输。" />
           <Choice
@@ -215,6 +229,9 @@ function Capacity(p: { f: Draft }) {
   const result = signal<RecordData | null>(null)
   const current = () => (result()?.source === f.value() ? result() : null)
   const usage = () => current()?.estimate
+  const venue = () => current()?.venue
+  const watchOnly = () => !!f.get('monitorOnly') || (!d.feature('recording') && !d.feature('reactions'))
+  const utilization = () => venue() ? venue().utilization : usage()?.utilization
   function estimate() {
     const source = f.value()
     const { screenHeight, webcamHeight, webcam } = source
@@ -229,10 +246,10 @@ function Capacity(p: { f: Draft }) {
     void d.perform(
       async () => {
         const plan = await d.post(
-          endpoint + '/recordings',
-          payload('estimate', {
+          watchOnly() ? endpoint : endpoint + '/recordings',
+          payload(watchOnly() ? 'capacity' : 'estimate', {
             recording,
-            profile: { screenHeight, webcamHeight, webcam },
+            profile: { screenHeight, webcamHeight, webcam, enabled: source.enabled, webcamAudio: source.webcamAudio, monitorOnly: source.monitorOnly },
           }),
         )
         result.set({ ...plan, source })
@@ -244,7 +261,7 @@ function Capacity(p: { f: Draft }) {
   return (
     <View style={{ gap: 12 }}>
       <Panel>
-        <Line title="按当前设置估算" hint="使用本场人数和时长。按当前画质预估，估算不会开启采集或录像。">
+        <Line title="按当前设置估算" hint="按并发电脑和实际监看路数计算。估算不会启用摄像头、录制或公开画面。">
           <Btn
             id="estimate"
             label={d.busy() ? '正在估算…' : '估算容量'}
@@ -255,41 +272,85 @@ function Capacity(p: { f: Draft }) {
       </Panel>
       <If when={!!usage()}>
         <H2>
-          {String(current()?.stats.teams) +
+          {(venue()?.planned ? '预计 ' : '') + String(venue()?.teams ?? current()?.stats.teams) +
             ' 队 · ' +
             (current()?.stats.seconds / 3600).toFixed(1) +
             ' 小时' +
             (usage()?.real ? ' · 含实际提交' : ' · 赛前预估')}
         </H2>
+        <If when={!!venue()}>
+          <Stats items={[
+            ['并发机位', String(venue()?.stations) + ' 台'],
+            ['同时监看', String(venue()?.sources) + ' 路'],
+            ['建议上行', rate(venue()?.requiredMbps)],
+            ['Relay 出口', venue()?.relay ? rate(venue()?.relayOutMbps) : '实时直连'],
+          ]} />
+          <Note text={(venue()?.people ? '预计 ' + venue()?.people + ' 人。' : '') +
+            (venue()?.planned ? '当前报名 ' + venue()?.registered + ' 队。' : '') +
+            '每路 ' + venue()?.viewers + ' 个观看端，实时上行 ' + rate(venue()?.liveMbps) +
+            '。预算已预留 ' + venue()?.reserve + '%。' + (venue()?.diskBytes ? '建议磁盘可用 ' + size(venue()?.diskBytes) + '，含 2 GiB 停写保护。' : '') +
+            (venue()?.rear ? '独立后置只计监看流量，不录像。' : '')} />
+          <Each of={(venue()?.warnings || []) as string[]} key={v => v}>{v => <Note text={v()} warn />}</Each>
+        </If>
         <Stats
           items={[
             ['预计占用', size(usage()?.storageBytes)],
             ['Relay 可用', size(current()?.freeBytes)],
-            ['平均上行', rate(usage()?.averageMbps)],
-            ['峰值上行', rate(usage()?.peakMbps)],
+            ['录像平均', rate(usage()?.averageMbps)],
+            ['录像峰值', rate(usage()?.peakMbps)],
           ]}
         />
         <If when={usage()?.storageBytes === 0}>
           <Note text="没有启用的录像通道，预计不产生录像文件。" />
         </If>
-        <If when={current()?.freeBytes != null && current()?.freeBytes < usage()?.storageBytes}>
+        <If when={current()?.freeBytes != null && current()?.freeBytes < (venue()?.diskBytes ?? usage()?.storageBytes)}>
           <Note warn text="当前节点可用空间不足，请调整画质或更换节点。" />
         </If>
-        <If when={usage()?.utilization != null}>
+        <If when={utilization() != null}>
           <Note
-            warn={usage()?.utilization >= 0.8}
+            warn={utilization() >= 0.8}
             text={
-              '峰值约占上行带宽的 ' +
-              (usage()?.utilization * 100).toFixed(1) +
+              '预计占上行带宽的 ' +
+              (utilization() * 100).toFixed(1) +
               '%。' +
-              (usage()?.utilization >= 0.8 ? '建议降低画质或提高可用带宽。' : '')
+              (utilization() >= 0.8 ? '建议降低画质或提高可用带宽。' : '')
             }
           />
         </If>
       </If>
-      <H2>估算参数</H2>
+      <H2>场地与监看</H2>
       <Panel>
+        <If when={!!f.get('recording.planning.venue')}>
+          <Entry f={f} path="recording.planning.venue.people" title="预计人数" hint="只作记录，一队共用一台电脑按 1 个机位算。" placeholder="可留空" />
+          <Entry f={f} path="recording.planning.venue.teams" title="预计队数" hint="队数取预计与已报名中的较大值。填写后，提交片段预算取预估与实测中的较大值。" placeholder="按报名数" />
+          <Entry f={f} path="recording.planning.venue.stations" title="并发机位" hint="同时答题的电脑数，留空按队伍数。" placeholder="按队伍数" />
+        </If>
         <Entry f={f} path="recording.planning.uplinkMbps" title="场地上行带宽（Mbps）" placeholder="可留空" />
+        <If when={!!f.get('recording.planning.venue')}>
+          <Entry f={f} path="recording.planning.venue.relayOutMbps" title="Relay 出口带宽（Mbps）" placeholder="可留空" />
+          <Entry f={f} path="recording.planning.venue.viewers" title="每路观看端数" hint="同一路画面同时发给几台监看或导播设备。" />
+          <Entry f={f} path="recording.planning.venue.reserve" title="带宽和空间预留（%）" />
+        </If>
+      </Panel>
+      <If when={!!f.get('recording.planning.venue')}>
+        <H2>实时画面</H2>
+        <Note text="填写同时监看的不同来源数，不看填 0。各路码率用于预算，请按现场试测调整。此处不改变采集授权。" />
+        <Panel>
+          <Entry f={f} path="recording.planning.venue.screens" title="同时监看屏幕路数" placeholder="待核对" />
+          <Entry f={f} path="recording.planning.venue.screenKbps" title="每路屏幕（kbps）" />
+          <If when={!!f.get('webcam')}>
+            <Entry f={f} path="recording.planning.venue.fronts" title="同时监看正面路数" placeholder="待核对" />
+            <Entry f={f} path="recording.planning.venue.frontKbps" title="每路正面（kbps）" />
+          </If>
+          <If when={!!d.data().rear}>
+            <Entry f={f} path="recording.planning.venue.rears" title="同时监看后置路数" hint="仅在 CC 需要独立后置时计入。" placeholder="待核对" />
+            <Entry f={f} path="recording.planning.venue.rearKbps" title="每路后置（kbps）" />
+          </If>
+        </Panel>
+      </If>
+      <If when={!watchOnly()}>
+      <H2>录像估算参数</H2>
+      <Panel>
         <Entry f={f} path="recording.planning.submissionsPerTeam" title="预计每队提交次数" />
         <Entry f={f} path="recording.planning.acceptedPerTeam" title="预计每队通过次数" />
         <Entry
@@ -300,6 +361,7 @@ function Capacity(p: { f: Draft }) {
         />
         <Flag f={f} path="recording.autoDowngrade" title="带宽不足时自动降低录制画质" />
       </Panel>
+      </If>
     </View>
   )
 }
@@ -700,13 +762,13 @@ export function Recording(p: Props) {
           <If when={tab() === 'clips'}>
             <Track f={f} kind="clips" />
           </If>
-          <If when={['trial', 'capacity'].includes(tab()) && !canRecord()}>
+          <If when={tab() === 'trial' && !canRecord()}>
             <Note text="请先在比赛配置中开启全程录制或 Reaction。" />
             <View style={row}>
               <Btn label="比赛配置" press={() => s.go('configuration')} />
             </View>
           </If>
-          <If when={tab() === 'capacity' && canRecord()}>
+          <If when={tab() === 'capacity'}>
             <Capacity f={f} />
           </If>
           <If when={tab() === 'trial' && canRecord()}>

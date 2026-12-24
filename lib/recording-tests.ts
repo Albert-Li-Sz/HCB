@@ -1,7 +1,7 @@
 import { assertRecordingRelay, contestRelay, primaryRelay, relayRequest } from './live/video-relay';
 import { randomUUID } from 'node:crypto';
 import type { Context } from 'hydrooj';
-import { gradeTest, qualityPreset, reportedVideoCodec, RecordingError, type Measured, type RecordingSettings, type SourceName } from './recording';
+import { encoderSettings, gradeTest, qualityPreset, reportedVideoCodec, RecordingError, type Measured, type RecordingSettings, type SourceName } from './recording';
 import type { RecordingStore } from './recording-store';
 
 const sources: SourceName[] = ['clipScreen', 'clipWebcam', 'archiveScreen', 'archiveWebcam'];
@@ -49,7 +49,7 @@ export function recordingTests(ctx: Context, store: RecordingStore, send: (devic
         if (await tests.findOne({ contestKey, endedAt: null, targets: { $in: targets } })) throw new RecordingError('选中设备已有测试正在运行', 409);
         const startedAt = Date.now();
         const _id = randomUUID();
-        const payload = { testId: _id, kind, durationSeconds, intervalSeconds, mode, peakFactor: settings.planning.peakFactor, recording: settings };
+        const payload = { testId: _id, kind, durationSeconds, intervalSeconds, mode, peakFactor: settings.planning.peakFactor, recording: encoderSettings(settings) };
         try {
             await tests.insertOne({ _id, contestKey, relayId, settings, startedAt, deadline: startedAt + durationSeconds * 1000 + 45000, endedAt: null, targets, devices: {}, ...(initiator ? { initiator } : {}), ...payload });
         } catch (error) {

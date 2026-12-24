@@ -21,6 +21,35 @@
     </div>
     <footer class="section__footer results-actions"><a class="button" href="control#results">返回工作台</a><a class="button" href="{{ contestUrl }}">返回比赛</a></footer>
   </section>
+  <section class="section visible" id="reconcile" data-section-view="reconcile" data-base="{{ base }}/reconcile">
+    <div class="section__header"><h2 class="section__title">赛后核对</h2></div>
+    <div class="section__body">
+      <p>按本场当前记录核对，切换成绩快照不会改变这里的数据。赛中仅供排查，结束后请重新核对。</p>
+      <div class="results-actions">
+        <button type="button" class="button primary" id="reconcile-refresh">重新核对</button>
+        <button type="button" class="button" id="reconcile-download" disabled>下载核对报告</button>
+        <button type="button" class="button" id="reconcile-new" hidden>登记问题</button>
+      </div>
+      <p role="status" id="reconcile-state"></p>
+      <div id="reconcile-content"></div>
+      <form hidden id="reconcile-issue" class="results-form">
+        <h3>现场问题与复测</h3>
+        <p>按岗位记录反馈，避免填写密码、选手姓名或直播地址。仅本场管理人员可见，下载的报告会包含这些文字。</p>
+        <div class="results-actions">
+          <label>反馈来源<select class="select" name="source">{% for name in ['选手','裁判','技术组','主办方'] %}<option>{{ name }}</option>{% endfor %}</select></label>
+          <label>严重程度<select class="select" name="severity">{% for name in ['影响操作','阻断','建议'] %}<option>{{ name }}</option>{% endfor %}</select></label>
+          <label>负责人<input class="textbox" required maxlength="50" name="owner"></label>
+        </div>
+        <label>问题简述<input class="textbox" required maxlength="100" name="title"></label>
+        <label>影响范围<input class="textbox" required maxlength="200" name="impact" placeholder="涉及的机位、队伍数和时段"></label>
+        <label>复现步骤<textarea class="textbox" rows="3" required maxlength="1000" name="reproduce"></textarea></label>
+        <label>复测结果<textarea class="textbox" rows="2" maxlength="500" name="retest"></textarea></label>
+        <label class="checkbox"><input type="checkbox" name="closed">复测通过，关闭问题</label>
+        <p role="alert" id="issue-error"></p>
+        <div class="results-actions"><button class="button primary" type="submit">保存问题</button><button class="button" type="button" id="issue-cancel">取消编辑</button></div>
+      </form>
+    </div>
+  </section>
   <section class="section visible" id="snapshot" data-section-view="snapshot">
     <div class="section__header"><h2 class="section__title">新建快照</h2></div>
     <div class="section__body">
@@ -161,9 +190,11 @@
   <nav class="section side visible" aria-label="成绩管理分类" data-section-nav><ul class="menu">
     <li class="menu__item"><a class="menu__link" href="#standings">成绩与比较</a></li>
     <li class="menu__item"><a class="menu__link" href="#snapshot">新建快照</a></li>
+    <li class="menu__item"><a class="menu__link" href="#reconcile">赛后核对</a></li>
   </ul></nav>
 </aside>
 </div>
 <script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
 <script type="module" src="{{ codeBase }}/js/hydro-results.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-reconcile.js"></script>
 {% endblock %}

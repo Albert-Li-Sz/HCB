@@ -17,6 +17,8 @@ export const verdictChoices: [number, string, string][] = [
 
 export interface ProblemHold {
     id: string;
+    /** Content revision only. No statement or test data is sent to the workstation. */
+    statement?: string;
     /** Hydro problem id. */
     pid: number;
     /** Seconds from the contest start; submissions from then on are held. 0: the whole problem. */

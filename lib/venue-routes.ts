@@ -18,10 +18,11 @@ import { editLayout, floorPlan, layoutAfterEdit } from './venue-layout';
 import { resolverCodeBase } from './resolver-data';
 import { normalizeIp, validIp } from './onsite';
 import { enabled } from './contest-features';
-import { entryOf } from './contest-entry';
+import { currentEpoch, entryEpoch, entryOf, sameEntry } from './contest-entry';
 import pkg from '../package.json';
 
 interface Machine {
+    epoch?: number;
     _id: string;
     key: string;
     device: string;
@@ -35,6 +36,7 @@ interface Machine {
     previousIp?: string;
 }
 export interface AgentSession {
+    epoch?: number;
     _id: string;
     domain: string;
     tid: string;
@@ -55,7 +57,7 @@ declare module 'hydrooj' {
     interface Collections {
         'hcb.machines': Machine;
         'hcb.agents': AgentSession;
-        'hcb.seat.codes': { _id: string; key: string; uid: number; expires: Date };
+        'hcb.seat.codes': { epoch?: number; _id: string; key: string; uid: number; expires: Date };
     }
 }
 const idFormat = /^[0-9a-f]{24}$/;
@@ -82,7 +84,7 @@ async function teamOf(t: Tdoc, uid: number) {
         ?.uid;
 }
 export async function currentMachine(ctx: Context, t: Tdoc, team: number) {
-    return ctx.db.collection('hcb.machines').findOne({ _id: machineKey(venueKey(t.domainId, String(t.docId)), team) });
+    return ctx.db.collection('hcb.machines').findOne({ _id: machineKey(venueKey(t.domainId, String(t.docId)), team), ...currentEpoch(t) });
 }
 export async function ownsMachine(ctx: Context, h: Handler | ConnectionHandler, t: Tdoc, team: number) {
     const window = windows.get(h);
@@ -92,6 +94,7 @@ export async function ownsMachine(ctx: Context, h: Handler | ConnectionHandler, 
             .collection('hcb.agents')
             .findOne({
                 _id: window.auth._id,
+                ...currentEpoch(t),
                 capture: window.window,
                 expires: { $gt: new Date() },
                 windowSeen: { $gte: new Date(Date.now() - 60000) },
@@ -145,8 +148,9 @@ export function applyVenue(ctx: Context) {
             uid = h.user._id,
             ip = normalizeIp(h.request.ip);
         const old = await machines.findOne({ _id });
-        if (old?.device === device && old.uid === uid) return old;
-        const row = { _id, key, device, team, uid, ip, updatedAt: new Date(), revision: 1 };
+        if (old && (old.epoch || 0) > (entryOf(t).epoch || 0)) throw conflict();
+        if (old?.device === device && old.uid === uid && sameEntry(t, old)) return old;
+        const row = { _id, key, device, team, uid, ip, ...entryEpoch(t), updatedAt: new Date(), revision: 1 };
         if (!old) {
             try {
                 await machines.insertOne(row);
@@ -154,15 +158,15 @@ export function applyVenue(ctx: Context) {
             } catch (e) {
                 if ((e as { code?: number }).code !== 11000) throw e;
             }
-            const other = await machines.findOne({ _id, device, uid });
+            const other = await machines.findOne({ _id, device, uid, ...currentEpoch(t) });
             if (!other) throw conflict();
             return other;
         }
-        if (old.device !== device && expected !== old.revision) throw conflict();
+        if (sameEntry(t, old) && old.device !== device && expected !== old.revision) throw conflict();
         const next = await machines.findOneAndUpdate(
             { _id, revision: old.revision },
             {
-                $set: { device, uid, ip, updatedAt: new Date(), previousIp: old.ip },
+                $set: { device, uid, ip, ...entryEpoch(t), updatedAt: new Date(), previousIp: old.ip },
                 $inc: { revision: 1 },
                 $unset: { host: '', agentSeen: '' },
             },
@@ -196,7 +200,7 @@ export function applyVenue(ctx: Context) {
             const window = desktopId(rawWindow);
             const record = await agents.findOne({ domain, tid, capture: window, windowSeen: { $gte: new Date(Date.now() - 60000) } });
             const auth = record && (await agentById(ctx, record._id, domain, normalizeIp(h.request.ip)));
-            if (!auth?.uid || auth.ip !== normalizeIp(h.request.ip) || !auth.team) throw conflict();
+            if (!auth?.uid || !sameEntry(t, auth) || auth.ip !== normalizeIp(h.request.ip) || !auth.team) throw conflict();
             const actor = await UserModel.getById(domain, auth.uid);
             if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE) || (await teamOf(t, auth.uid)) !== auth.team) throw conflict();
             h.user = await actor.private();
@@ -297,6 +301,7 @@ export function applyVenue(ctx: Context) {
                 await this.limitRate('hcb_machine_code', 60, 8, '{{user}}');
                 const result = await codes.findOneAndDelete({
                     _id: desktopId(String(code).trim()),
+                    ...currentEpoch(t),
                     key: venueKey(t.domainId, String(t.docId)),
                     uid: this.user._id,
                     expires: { $gt: new Date() },
@@ -331,7 +336,7 @@ export function applyVenue(ctx: Context) {
         if (doc.policy !== next.policy) {
             // A manually logged-in team may not yet have an entry in the seating chart.
             const known = new Set([...doc.seats, ...next.seats].map(s => s.uid));
-            const active = await machines.find({ key: doc._id, device: { $ne: '' } }, { projection: {uid: 1} }).toArray();
+            const active = await machines.find({ key: doc._id, device: { $ne: '' }, ...currentEpoch(t) }, { projection: {uid: 1} }).toArray();
             for (const m of active) if (!known.has(m.uid)) affected.push(m.uid);
         }
         if (!affected.length) return;
@@ -345,20 +350,25 @@ export function applyVenue(ctx: Context) {
         const filter = { $or: [{ uid: { $in: affected } }, { team: { $in: [...new Set(teams.values())] } }] };
         // A missing row would permit automatic first login. Keep a revoked revision
         // so both browsers and Agent must go through a fresh machine confirmation.
-        await machines.updateMany({ key, ...filter }, {
-            $inc: { revision: 1 }, $set: { device: '', updatedAt }, $unset: { host: '', agentSeen: '' },
+        // Revoke an older row in the current epoch too. Otherwise a later
+        // $setOnInsert would silently leave the new seat unprotected. Never
+        // overwrite a machine or a grant created by a more recent handover.
+        const epoch = entryOf(t).epoch;
+        const prior = epoch ? { $or: [{ epoch: { $exists: false } }, { epoch: { $lte: epoch } }] } : currentEpoch(t);
+        await machines.updateMany({ key, $and: [filter, prior] }, {
+            $inc: { revision: 1 }, $set: { device: '', updatedAt, ...entryEpoch(t) }, $unset: { host: '', agentSeen: '' },
         });
         if (reassigned.length) await machines.bulkWrite(reassigned.map(({ uid, ip }) => {
             const team = teams.get(uid)!;
             return { updateOne: {
                 filter: { _id: machineKey(key, team) },
-                update: { $setOnInsert: { key, uid, ip, team, revision: 1, device: '', updatedAt } },
+                update: { $setOnInsert: { key, uid, ip, team, ...entryEpoch(t), revision: 1, device: '', updatedAt } },
                 upsert: true,
             } };
         }));
         await Promise.all([
-            agents.deleteMany({ domain: doc.domain, tid: doc.tid, ...filter }),
-            codes.deleteMany({ key, uid: { $in: affected } }),
+            agents.deleteMany({ domain: doc.domain, tid: doc.tid, $and: [filter, prior] }),
+            codes.deleteMany({ key, uid: { $in: affected }, ...prior }),
         ]);
     }
     class VenueHandler extends Handler {
@@ -498,7 +508,7 @@ export function applyVenue(ctx: Context) {
                 }
             } else if (input.action === 'code' && doc.seats.some((s) => s.uid === uid)) {
                 const code = desktopCode();
-                await codes.insertOne({ _id: desktopId(code), uid, key: doc._id, expires: new Date(Date.now() + 600000) });
+                await codes.insertOne({ _id: desktopId(code), ...entryEpoch(this.contest), uid, key: doc._id, expires: new Date(Date.now() + 600000) });
                 this.response.body = { code };
                 return;
             } else throw new ValidationError('action');
@@ -537,10 +547,12 @@ export function applyVenue(ctx: Context) {
             if (action === 'start') {
                 await this.limitRate('hcb_agent', 60, 600);
                 if (!idFormat.test(tid)) throw new ValidationError('tid', '请用 --tid 指定比赛编号');
-                if (entryOf(await ContestModel.get(domain, new ObjectId(tid))).mode === 'cc')
+                const t = await ContestModel.get(domain, new ObjectId(tid));
+                if (!t || t.rule !== 'acm' || entryOf(t).mode === 'cc')
                     throw new ForbiddenError('本场请使用 HCB CC 参赛');
                 const code = desktopCode();
                 await agents.insertOne({
+                    ...entryEpoch(t),
                     _id,
                     domain,
                     tid,
@@ -564,7 +576,7 @@ export function applyVenue(ctx: Context) {
                 if (!['heartbeat', 'poll', 'window', 'close'].includes(action) || (tid && tid !== grant.tid)) throw conflict();
                 const key = venueKey(domain, grant.tid);
                 const t = await ContestModel.get(domain, new ObjectId(grant.tid));
-                if (!t || entryOf(t).mode === 'cc' || !grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
+                if (!t || entryOf(t).mode === 'cc' || !sameEntry(t, grant) || !grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
                     throw conflict();
                 if (action === 'close') {
                     await agents.updateOne({ _id }, { $unset: { capture: '', ticket: '', until: '', windowSeen: '' } });
@@ -649,6 +661,8 @@ export function applyVenue(ctx: Context) {
                 { returnDocument: 'after' },
             );
             if (!record || !(await agentById(ctx, record._id, domain, ip))) throw conflict();
+            const contest = await ContestModel.get(domain, new ObjectId(record.tid));
+            if (!contest || entryOf(contest).mode !== 'web' || !sameEntry(contest, record)) throw conflict();
             const path = base(domain, record.tid) + '/live-capture/me';
             this.context.cookies.set('hcb_agent_window', secret, {
                 signed: false,
@@ -695,6 +709,7 @@ export function applyVenue(ctx: Context) {
                     domain: t.domainId,
                     tid: String(t.docId),
                     code: String(code).trim(),
+                    ...currentEpoch(t),
                     ip: normalizeIp(this.request.ip),
                     expires: { $gt: new Date() },
                 },

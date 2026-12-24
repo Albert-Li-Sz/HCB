@@ -74,23 +74,27 @@ export function deskSection(doc, packet, s, options) {
       '<label for="print-code">打印内容</label><textarea class="textbox" spellcheck="false" autocomplete="off" id="print-code" placeholder="直接粘贴代码，或选择 UTF-8 文本文件。最多 65535 个字符。"></textarea><pre hidden></pre><div class="cc-buttons"><span class="supplementary" id="print-meta"></span></div>'
     const area = body.querySelector('textarea')
     area.textContent = '\n' + s.printCode()
-    const confirm = options.confirm
+    const receipt = s.pendingPrint()
+    const confirm = options.confirm || !!receipt
     const pre = body.querySelector('pre')
     if (confirm) {
       pre.hidden = false
       pick.hidden = clear.hidden = area.hidden = true
-      body.querySelector('label').textContent = '请核对打印内容，确认后会加入本场打印队列。'
+      body.querySelector('label').textContent = receipt ?
+        '打印回执 ' + receipt + '。查收只核对任务号，不会重发。仍无结果请联系打印员。' :
+        '请核对打印内容，确认后会加入本场打印队列。'
       pre.textContent = '\n' + s.printCode()
     }
     const queue = button(
-      confirm ? 'confirm-print' : 'queue-print',
-      confirm ? '确认发送打印任务' : '预览打印',
+      receipt ? 'lookup-print' : confirm ? 'confirm-print' : 'queue-print',
+      receipt ? '查收打印申请' : confirm ? '确认发送打印任务' : '预览打印',
       true,
     )
     queue.disabled = !s.printCode().trim()
     body.querySelector('#print-meta').textContent = options.meta
     pick.parentElement.append(queue)
-    if (confirm) pick.parentElement.append(button('cancel-print', '返回修改'))
+    if (receipt) pick.parentElement.append(button('resolve-print', '已和打印员核对'))
+    else if (confirm) pick.parentElement.append(button('cancel-print', '返回修改'))
     const tasks = document.createElement('div')
     tasks.className = 'section side'
     tasks.innerHTML =
@@ -143,6 +147,14 @@ export function deskSection(doc, packet, s, options) {
         li.prepend(badge)
       }
       li.classList.add(m.announcement ? 'cc-public' : 'cc-private')
+      if (m.unread) {
+        const target = nodes.at(-1) || li
+        target.dataset.ccNotice = m.id
+        const badge = document.createElement('strong')
+        badge.className = 'cc-new-reply'
+        badge.textContent = m.announcement ? '新公告' : '新回复'
+        target.prepend(badge)
+      }
       if (!m.announcement) {
         const scope = document.createElement('strong')
         scope.textContent = '本队提问 · ' + m.topic + (m.replies?.length ? ' · 工作人员已回复' : m.claimed ? ' · 已受理' : ' · 等待回复')
@@ -215,6 +227,16 @@ export function attachDesk() {
   const control = (id) => document.querySelector('[data-desk="' + id + '"]')
   const area = byId('ask') || byId('print-code')
   const preview = byId('preview')
+  const visible = new Map()
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting, intersectionRect } of entries) {
+      if (!target.dataset.ccNotice) continue
+      const id = target.dataset.ccNotice
+      if (isIntersecting && intersectionRect.height > 0) visible.set(id, target)
+      else visible.delete(id)
+    }
+  })
+  for (const item of document.querySelectorAll('[data-cc-notice]')) observer.observe(item)
   const enlarge = (e) => {
     if (!e.isTrusted || (e.type === 'keydown' && !['Enter', ' '].includes(e.key))) return
     const img = e.target.closest('img[role=button]')
@@ -272,7 +294,16 @@ export function attachDesk() {
   })
   window.addEventListener('message', (e) => {
     if (e.source !== parent || !e.data) return
-    const { markdown, meta, restore, tasks } = e.data
+    const { markdown, meta, restore, tasks, checkInbox, opened } = e.data
+    if (checkInbox && visible.size && !document.hidden) post('visible-replies', [...visible.keys()].slice(0, 10))
+    if (Array.isArray(opened)) for (const id of opened) {
+      const item = visible.get(id)
+      if (!item) continue
+      observer.unobserve(item)
+      item.querySelector('.cc-new-reply')?.remove()
+      delete item.dataset.ccNotice
+      visible.delete(id)
+    }
     if (typeof markdown === 'string' && preview) {
       preview.innerHTML = markdown
       area.hidden = true

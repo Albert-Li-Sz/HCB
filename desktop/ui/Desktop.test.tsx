@@ -63,6 +63,57 @@ test('an old pairing can scan local queues but never trial print for another con
   expect(s.localStation()).toBe(true)
 })
 
+test('a sample confirmation stays with its printer and a lost response never retries on rescan', async () => {
+  const device = { name: 'A4', status: 'idle', enabled: true, receipt: false, mode: '', width: 0, queue: 0, virtual: false }
+  let attempts = 0
+  const v = { ...blank(), connected: true, stationId: 'here', online: true, enabled: true, devices: [device] }
+  const s = createStore(async action => {
+    if (action === 'sample') {
+      attempts++
+      return JSON.stringify({ View: v, Error: '试打结果未返回' })
+    }
+    return JSON.stringify({ View: v })
+  })
+  await s.send('snapshot')
+  s.ask('sample', 'A4')
+  s.view.set({ ...v, stationId: 'other' })
+  expect(await s.confirmSample('A4')).toBe(false)
+  s.view.set(v)
+  s.ask('sample', 'A4')
+  s.view.set({ ...v, devices: [{ ...device, receipt: true, width: 58 }] })
+  expect(await s.confirmSample('A4')).toBe(false)
+  expect(attempts).toBe(0)
+  s.view.set(v)
+  s.ask('sample', 'A4')
+  expect(await s.confirmSample('A4')).toBe(false)
+  expect(s.sampleResult()?.state).toBe('review')
+  await s.rescan()
+  expect(attempts).toBe(1)
+  expect(s.sampleResult()?.state).toBe('review')
+  expect(await s.confirmSample('A4')).toBe(false)
+  expect(attempts).toBe(1)
+  s.dismissSample()
+  expect(s.sampleResult()).toBe(null)
+})
+
+test('the worker checks the station, queue, purpose and paper shown by the window before printing', async () => {
+  const device = { name: 'A · 03', status: 'idle', enabled: true, receipt: true, mode: 'driver', width: 58, queue: 0, virtual: false }
+  const v = { ...blank(), checkedSample: true, host: 'lab.example', connected: true, stationId: 'here', online: true, enabled: true, devices: [device] }
+  const requests: string[] = []
+  const s = createStore(async (action, arg) => {
+    if (action !== 'snapshot') requests.push(action + ' ' + arg)
+    return JSON.stringify({ View: v })
+  })
+  await s.send('snapshot')
+  s.ask('sample', device.name)
+  expect(await s.confirmSample(device.name)).toBe(true)
+  expect(requests.length).toBe(1)
+  expect(requests[0]).toBe('sampleChecked ' + JSON.stringify({
+    host: v.host, stationId: 'here', name: device.name, receipt: true, width: 58, mode: 'driver',
+  }))
+  expect(s.sampleResult()?.state).toBe('queued')
+})
+
 test('an intake confirmation cannot resume a stale station, revoked role, scan failure or host hold', async () => {
   let starts = 0
   let station = { id: 'here', paused: false }
@@ -451,6 +502,42 @@ for (const [width, height] of [
   [1200, 790],
   [820, 620],
 ]) {
+  test('trial, paper check, intake, queue and printer settings stay in document printing ' + width, async () => {
+    const app = await open('./EventHarness.tsx', { width, height })
+    const click = async (id: string) => {
+      await app.waitFor('id:' + id)
+      await app.press('id:' + id)
+    }
+    await click('event-' + 'a'.repeat(24))
+    await click('nav-onsite')
+    await click('page-documents')
+    await click('station-connect')
+    await app.waitFor('id:scan')
+    await click('sample-A4 · 西区')
+    await click('confirm')
+    await app.waitFor('id:sample-resume')
+    expect(app.shows('id:take-paper1')).toBe(true)
+    await click('sample-resume')
+    await click('cancel')
+    await app.waitFor('id:sample-resume')
+    await click('sample-resume')
+    await click('confirm')
+    await app.waitFor('暂停接单')
+    expect(app.shows('id:sample-resume')).toBe(false)
+    await click('manage-printers')
+    expect(app.shows('id:scan')).toBe(false)
+    await click('print-status')
+    await app.waitFor('id:scan')
+    expect(app.shows('id:take-paper1')).toBe(true)
+    await click('pending-jobs')
+    await app.waitFor('本机待处理')
+    expect(app.shows('id:job-local-document')).toBe(true)
+    expect(app.shows('id:job-local-receipt')).toBe(false)
+    expect(app.shows('id:take-paper1')).toBe(true)
+    await click('pending-jobs')
+    await app.waitFor('任务记录')
+    expect(app.shows('id:take-paper1')).toBe(true)
+  })
   test('paused local intake is actionable across the contest workspace ' + width, async () => {
     const app = await open('./EventHarness.tsx', { width, height })
     const click = async (id: string) => {
@@ -496,13 +583,18 @@ for (const [width, height] of [
     await click('local-disable-Thermal')
     await app.waitFor('就绪  ·  队列 0')
     await click('purpose-Thermal')
+    expect(app.shows('本机 · 本机')).toBe(false)
+    await app.waitFor('暂停派单')
     await click('host-pause')
+    await app.waitFor('暂停向这台主机派单')
     await click('do-action')
     await app.waitFor('id:resume-host')
+    await app.waitFor('本机也暂停了接单。先点「恢复派单」，再点「开始接单」。')
     await click('page-documents')
     await app.waitFor('id:take-paper2')
     expect(app.shows('id:toggle')).toBe(true)
     await click('resume-host')
+    await app.waitFor('恢复向这台主机派单')
     await click('cancel-action')
     await click('resume-host')
     await click('do-action')
@@ -636,6 +728,21 @@ test('staff choose a contest, rank, step a rehearsal, review awards and cancel a
   await click('nav-ranking')
   await app.waitFor('云帆')
   await click('page-exports')
+  await click('reconcile-check')
+  await app.waitFor('— · 待查收，未绑定记录')
+  await click('reconcile-tab-media')
+  await app.waitFor('缺失 4.5 秒 · 补回 2.5 秒')
+  await click('reconcile-tab-reports')
+  await click('reconcile-new')
+  await app.type('id:set-title', '临时掉线')
+  await app.type('id:set-owner', '技术组')
+  await app.type('id:set-impact', '一队')
+  await app.type('id:issue-reproduce', '切换网络')
+  await click('reconcile-save')
+  await app.waitFor('id:reconcile-edit-review1')
+  await click('save-reconcile')
+  await click('do-action')
+  await app.waitFor('已保存到 Downloads/HCB/核对报告.json')
   await click('save-cdp')
   await click('cancel-action')
   await click('page-resolver')
@@ -1032,6 +1139,31 @@ for (const width of [820, 1200]) {
     await click('do-action')
     await app.waitFor('id:page-recording')
   })
+  test('restore CC after an emergency with only the permissions just previewed on ' + width, async () => {
+    const { app, click } = await openSettingsDesk()
+    await click('nav-events')
+    await click('page-configuration')
+    await click('config-participation')
+    await click('set-mode-cc')
+    await click('settings-save')
+    await click('do-action')
+    await click('entry-preview')
+    await app.type('id:entry-reason', '临时机房故障')
+    await click('entry-confirm')
+    await app.waitFor('确认全场改用浏览器')
+    await click('do-action')
+    await click('entry-print')
+    await click('entry-preview')
+    await app.waitFor('id:entry-confirm')
+    await click('entry-rear')
+    expect(app.shows('id:entry-confirm')).toBe(false)
+    await click('entry-preview')
+    await app.type('id:entry-reason', '恢复监考')
+    await click('entry-confirm')
+    await app.waitFor('确认全场改用HCB CC')
+    await click('do-action')
+    await app.waitFor('已切换到HCB CC，请核对首队重新入场、交题和共享。')
+  })
   test('recording, planning, trial and publication on ' + width, async () => {
     const { app, click } = await openSettingsDesk()
     await click('nav-watch')
@@ -1042,6 +1174,8 @@ for (const width of [820, 1200]) {
     await click('rec-capacity')
     await click('estimate')
     await app.waitFor('100.0 GB')
+    await app.waitFor('182.9 Mbps')
+    await app.waitFor('13.7 Mbps')
     await click('settings-save')
     await app.waitFor('确认本场采集范围')
     await click('do-action')
@@ -1153,6 +1287,16 @@ for (const width of [820,1200]) {
     await click('do-action')
     await app.waitFor('已恢复参赛资格')
     await app.waitFor('没有符合条件的队伍')
+  })
+  test('incident view shows the clock and affected teams, then opens the exact time controls at ' + width, async () => {
+    const { app, click } = await manage()
+    await click('incident-toggle')
+    await app.waitFor('58 / 60 台已同步 · 1 台待回报 · 1 台失联')
+    await app.waitFor('队伍 17 · 失联')
+    await click('incident-refresh')
+    await app.waitFor('队伍 44 · 待回报')
+    await click('incident-time')
+    await app.waitFor('id:set-pids')
   })
   test('preflight opens the exact schedule and standby tabs, and opening a copy requires explicit confirmation at '+width, async () => {
     const { app, click } = await manage()

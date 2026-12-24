@@ -17,6 +17,8 @@ export const contestFields = {
 };
 const labels: Record<string, string> = {
     ...featureNames, kind: '比赛类型',
+    mode: '参赛入口', revision: '配置版本', cliSubmit: '终端交题', cliPrint: '终端打印', rear: '后置机位',
+    machines: '切换时已绑定机位', agents: '有效 Agent 授权', cameras: '已配对机位', backlog: '待上传机位', pending: '待核对回执',
     ...Object.fromEntries(Object.entries(contestFields).map(([key, field]) => [key, field.label])),
     ccpcBoard: '题号显示规则', medals: '奖牌数量', medalBasis: '奖牌名额', medalBase: '奖牌比例分母', medalRounding: '名额取整',
     medalFixed: '固定名额', medalRanking: '奖牌排名依据', medalSameScore: '奖牌并列同奖', unofficialMedals: '打星参与奖牌',

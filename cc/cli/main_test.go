@@ -26,13 +26,13 @@ func TestTerminalRequests(t *testing.T) {
 	if err != nil || other["problem"] != "B" || other["lang"] != "cc.cc17" || other["nonce"] == submit["nonce"] {
 		t.Fatal(other, err)
 	}
-	for action, args := range map[string][]string{"cliInfo": {"info"}, "history": {"status"}, "receipt": {"status", submit["nonce"]}, "print": {"print", name}} {
+	for action, args := range map[string][]string{"cliInfo": {"info"}, "history": {"status"}, "receipt": {"status", submit["nonce"]}, "print": {"print", name}, "printStatus": {"print", "--status", submit["nonce"]}} {
 		r, err := parse(args)
-		if err != nil || r["action"] != action || (action == "print" && (r["filename"] != "a.CPP" || r["code"] != text)) {
+		if err != nil || r["action"] != action || (action == "print" && (r["filename"] != "a.CPP" || r["code"] != text || len(r["nonce"]) != 32)) || (action == "printStatus" && (r["code"] != "" || r["nonce"] != submit["nonce"])) {
 			t.Fatal(r, err)
 		}
 	}
-	for _, args := range [][]string{{}, {"info", "x"}, {"status", "x"}, {"print"}, {name, "--problem", "1"}, {name, "--url", "example"}, {"print", dir}} {
+	for _, args := range [][]string{{}, {"info", "x"}, {"status", "x"}, {"print"}, {"print", "--status"}, {"print", "--status", "wrong"}, {"print", "--status", strings.Repeat("z", 32)}, {name, "--problem", "1"}, {name, "--url", "example"}, {"print", dir}} {
 		if _, err := parse(args); err == nil {
 			t.Fatal(args)
 		}
@@ -44,6 +44,12 @@ func TestTerminalRequests(t *testing.T) {
 		if _, err := parse([]string{name}); err == nil {
 			t.Fatal("invalid text")
 		}
+	}
+}
+
+func TestPrintStatus(t *testing.T) {
+	if printStatus("failed") != "打印失败，请联系打印员核对" || printStatus("printed") != "已打印" || printStatus("unknown") != "状态待核对" {
+		t.Fatal("a receipt is not proof that a page has printed")
 	}
 }
 

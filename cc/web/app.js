@@ -1,7 +1,7 @@
-import { prefs, settings, splitter, compare, confirmRestore, forgetRecords } from './preferences'
+import { prefs, settings, splitter, compare, confirmRestore, confirmPrintResolved, forgetRecords } from './preferences'
 import { mountBook, stopBook } from './pdf'
 import { rearControl } from './rear'
-import { createContest, time } from '../src/model'
+import { createContest, printLabel, time } from '../src/model'
 import { sharingScope } from '../src/navigation'
 import { updateDialog } from './updates'
 import { checks } from './checks'
@@ -123,13 +123,15 @@ function notify() {
     clearTimeout(hideReplies)
     const broadcasts = fresh.filter(m => m.announcement)
     const personal = fresh.filter(m => !m.announcement)
+    const popup = !!personal.length && prefs.replyPopup
     if (box.hidden || !box.classList.contains('public')) box.replaceChildren()
-    box.classList.toggle('public', !!broadcasts.length || !!box.childElementCount)
+    box.classList.toggle('public', !!broadcasts.length || popup || !!box.childElementCount)
     box.querySelector('.actions')?.remove()
     const content = broadcasts.map(m => item('<b>' + (m.corrected ? '公告更正' : '全场公告') +
       ' · ' + x(m.topic) + '</b>' + para(m.text))).join('')
     box.insertAdjacentHTML('beforeend', content +
-      (personal.length ? '<b>' + x(personal[0].topic) + ' · 收到 ' + personal.length + ' 条回复</b>' : '') +
+      (popup ? personal.map(m => item('<b>本队回复 · ' + x(m.topic) + '</b>' + para(m.text))).join('') :
+        personal.length ? '<b>' + x(personal[0].topic) + ' · 收到 ' + personal.length + ' 条回复</b>' : '') +
       actions(button('inbox', '查看消息'), button('close-broadcast', '收起')))
     box.hidden = false
     if (!box.classList.contains('public')) hideReplies = setTimeout(() => { box.hidden = true }, 7500)
@@ -155,8 +157,11 @@ function notify() {
   }
   deliver()
 }
+const inboxTitle = () => '公告与回复' + (s.unread() ? ' (' + s.unread() + ')' : '')
 function info() {
   syncConsent()
+  const tab = document.querySelector('.mail [data-do=inbox]')
+  if (tab) textIfChanged(tab, inboxTitle())
   syncRear()
   notify()
   const e = s.exam(),
@@ -410,17 +415,7 @@ function tasks() {
             ' · ' +
             time(t.time) +
             ' · ' +
-            x(
-              {
-                pending: '等待打印',
-                processing: '正在打印',
-                printing: '正在打印',
-                done: '已打印',
-                printed: '已打印',
-                failed: '打印失败',
-                canceled: '已取消',
-              }[t.status] || t.status,
-            ),
+            x(printLabel(t.status)),
         ),
       )
       .join('') || para('暂无打印任务')
@@ -457,7 +452,7 @@ function services() {
     ? head(
         '<b>答疑与求助</b>',
         running() ? button('compose', '写问题', '', !inbox ? 'sel' : '') : '',
-        button('inbox', '公告与回复' + (s.unread() ? ' (' + s.unread() + ')' : ''), '', inbox ? 'sel' : ''),
+        button('inbox', inboxTitle(), '', inbox ? 'sel' : ''),
         inbox ? button('inbox', '刷新', '', 'push') : '<span class="push"></span>',
         back(),
       )
@@ -468,7 +463,21 @@ function services() {
   return '<section class="mail">' + tabs + panel + '</section>'
 }
 const queueKey = () => JSON.stringify(s.tasks().map((t) => [t.id, t.status, t.title]))
-const inboxKey = () => JSON.stringify(s.inbox().map((m) => [m.id, m.unread, m.claimed]))
+const inboxKey = () => JSON.stringify(s.inbox().map((m) => [m.id, m.claimed]))
+let checkingInbox = false, retryOpened = 0
+function inboxVisible() {
+  return !checkingInbox && Date.now() >= retryOpened && !covered && !document.hidden && !s.busy() &&
+    !s.revoked() && !document.querySelector('dialog[open]') && s.page() === 'messages' && messageMode === 'inbox'
+}
+async function opened(ids, mark) {
+  if (!inboxVisible() || !Array.isArray(ids) || !ids.length || ids.length > 10) return
+  checkingInbox = true
+  try {
+    const versions = await s.opened(ids)
+    if (versions) mark?.(versions)
+  } catch { retryOpened = Date.now() + 12000 }
+  finally { checkingInbox = false }
+}
 function mountService(node, page) {
   const mail = page === 'messages'
   const inbox = mail && messageMode === 'inbox'
@@ -479,12 +488,16 @@ function mountService(node, page) {
     if (mail) {
       if (inbox) {
         if (action === 'related' && labels().includes(value)) void go('question', value)
+        if (action === 'visible-replies' && node === $('hydro'))
+          void opened(value, ids => node.isConnected && post({ opened: ids }))
         return
       }
       if (action === 'topic' && ['', 'technical', ...labels()].includes(value)) s.topic.set(value)
       if (action === 'ask' && typeof value === 'string' && value.length <= 4000) s.askText.set(value)
       if (action === 'preview') post({ markdown: richText(s.askText()) || para('还没有内容可预览') })
       if (action === 'send-message' && s.askText().trim()) void go('send-message')
+    } else if (s.pendingPrint()) {
+      if (action === 'lookup-print' || action === 'resolve-print') void go(action)
     } else if (printConfirm) {
       if (action === 'confirm-print') void go('queue-print')
       if (action === 'cancel-print') void go('cancel-print')
@@ -1218,7 +1231,19 @@ async function go(a, b = '') {
     } else if (a === 'print' && can.print) {
       printConfirm = false
       await s.service('print')
-    } else if (a === 'clear-print' && s.page() === 'print') {
+    } else if (a === 'lookup-print' && s.pendingPrint() && can.print && s.page() === 'print') {
+      await s.print()
+    } else if (a === 'resolve-print' && s.pendingPrint() && can.print && s.page() === 'print') {
+      const sent = s.pendingPrint()
+      confirmPrintResolved(() => {
+        if (s.revoked() || s.page() !== 'print' || s.pendingPrint() !== sent || s.busy()) return
+        s.pendingPrint.set('')
+        s.error.set('')
+        printConfirm = false
+        render()
+      })
+      return
+    } else if (a === 'clear-print' && s.page() === 'print' && !s.pendingPrint()) {
       s.printCode.set('')
       s.printName.set('')
     } else if (a === 'cancel-print') {
@@ -1368,6 +1393,19 @@ setInterval(async () => {
     s.notice.set('倒计时已结束，正在核对比赛时间与提交记录。')
   } else if (!cutoff) stoppedAt = 0
   info()
+  if (s.page() === 'messages' && inboxVisible() && s.inbox().some(m => m.unread)) {
+    const pane = $('hydro')
+    if (pane?.dataset.loaded === 'messages' && pane.dataset.inbox)
+      pane.contentWindow.postMessage({ checkInbox: true }, '*')
+    else if ($('messages')) {
+      const items = [...$('messages').querySelectorAll(':scope > .item')]
+      const ids = s.inbox().filter((m, i) => {
+        const rect = items[i]?.getBoundingClientRect()
+        return m.unread && rect && rect.top < innerHeight && rect.bottom > 0
+      }).map(m => m.id)
+      if (ids.length) void opened(ids.slice(0, 10))
+    }
+  }
   if (
     !reached &&
     ++n %

@@ -462,18 +462,108 @@ function Questions(props: Props) {
     </View>
   )
 }
+function JuryTreatment(p: { s: Props['s']; hold: RecordData; close: () => void }) {
+  const d = p.s.d
+  const message = signal(''), reason = signal(''), mode = signal('all')
+  const preview = signal<RecordData | null>(null)
+  const h = () => p.hold
+  const status = () => h().batch ? ' · 已处理 ' + h().batch.sent + '/' + h().batch.total + ' 份，跳过 ' + h().batch.skipped + ' 份' : ''
+  const current = () => h().current?.version || ''
+  const revised = () => h().statement && current() !== h().statement
+  const waiting = () => '仍在评测 ' + (h().waiting || 0) + ' 份' + status() +
+    (d.data().frozen ? '。恢复后仍按封榜规则显示。' : '。核对送评和成绩后再恢复公布。')
+  const publish = () => {
+    const text = message().trim()
+    if (!text || !current() || text.length > 1000) return
+    const request = payload('correction', { id: h().id, version: current(), confirm: true, text })
+    d.question('发布 ' + h().label + ' 题全场更正', '所有队伍都会收到提醒。题面 ' + current() + '。\n' + text, () => {
+      void d.perform(async () => {
+        const result = await d.post('jury', request)
+        if (result.ok) message.set('')
+        if (result.warning) throw Error('公告已发布。' + result.warning)
+      }, '已发布全场更正，请核对重测范围。')
+    })
+  }
+  const inspect = () => {
+    preview.set(null)
+    const id = h().id
+    void d.perform(async () => {
+      const info = await d.post('jury', payload('review', { id, mode: mode(), preview: true }))
+      if (info.version && id === h().id) {
+        mode.set(info.mode)
+        preview.set(info)
+      }
+    }, '', false)
+  }
+  const scope = () => (preview()?.resuming ? '接续上次批次，剩余 ' : '重测 ') + preview()?.count +
+    ' 份，涉及 ' + preview()?.accounts + ' 个账号，其中 ' + preview()?.accepted + ' 份已通过。' +
+    '本范围仍有 ' + preview()?.waiting + ' 份在评测。'
+  const confirm = () => {
+    const info = preview()
+    if (!info?.count || !reason().trim()) return
+    const request = payload('review', { mode: info.mode, id: h().id, version: info.version,
+      through: info.through, confirm: true, reason: reason().trim() })
+    d.question('确认重测 ' + h().label + ' 题', scope() +
+      (info.resuming ? '沿用原快照和名单。' : '送评前保存成绩快照。') + '暂缓仍生效。原因是' + reason().trim() + '。', () => {
+      preview.set(null)
+      void d.perform(async () => {
+        await d.post('jury', request)
+        reason.set('')
+      }, '已处理重测批次，请核对队列与操作记录。')
+    })
+  }
+  return (
+    <View style={{ gap: 12 }}>
+      <Panel>
+        <Line title={h().label + ' 题 · ' + (revised() ? '题面已更新 ' : '当前题面 ') + (current() || '暂无法核对')}
+          hint={'请出题人在 Hydro 修订后刷新核对。' + waiting()}>
+          <Btn label="刷新核对" disabled={d.busy()} press={() => { preview.set(null); void d.refresh() }} />
+          <Btn label="收起" disabled={d.busy()} press={p.close} />
+        </Line>
+        <If when={!!d.data().canPublish && !!current()}>
+          <MessageEditor id="jury-correction" value={message()} set={v => message.set(v)} submit={publish} disabled={d.busy()} />
+        </If>
+        <If when={!d.data().canPublish}>
+          <Line title="请联系答疑与公告负责人发布更正" />
+        </If>
+      </Panel>
+      <If when={!!d.data().canReview}>
+        <Panel>
+          <Line title="仅处理本题暂缓范围内的已评测记录" hint="跳过取消、仍在评测与预览后新增的提交。续办时沿用原名单。">
+            <If when={!h().batch || h().batch.done}>
+              <Pick id="jury-scope" title="重测范围" value={mode()} set={v => { mode.set(v); preview.set(null) }}
+                items={[{ id: 'all', name: '全部已评测' }, { id: 'failed', name: '仅未通过' }, { id: 'accepted', name: '仅已通过' }]} />
+            </If>
+            <Btn id="jury-inspect" label={h().batch && !h().batch.done ? '预览剩余提交' : '预览重测范围'}
+              press={inspect} disabled={d.busy()} />
+          </Line>
+          <If when={!!preview()}>
+            <Line title={scope()}>
+              <Field id="jury-why" hint="重测原因" width={175} value={reason()} set={v => reason.set(v)} />
+              <Btn id="jury-queue" label={preview()?.resuming ? '继续送评' : '保存快照并重测'} primary press={confirm}
+                disabled={d.busy() || !reason().trim() || !preview()?.count} />
+            </Line>
+          </If>
+        </Panel>
+      </If>
+      <If when={!d.data().canReview}><Note text="批量重测需要 Hydro 题目重测权限。" /></If>
+    </View>
+  )
+}
+
 function Jury(props: Props) {
   const s = props.s
   const d = s.d,
     v = d.data,
     reason = signal(''),
     pid = signal(''),
-    since = signal('0')
+    since = signal('0'), treating = signal('')
   function change(hold?: RecordData) {
     if (!reason().trim()) return
     const problem = rows(v().problems).find(row => String(row.pid) === pid())
     const sentence = hold ? '解除 ' + hold.label + ' 题的暂缓' : '暂缓公布 ' + problem?.label + ' 题'
-    const impact = hold ? '恢复本题的公开判定，仍按其他暂缓和封榜规则显示。'
+    const impact = hold ? '仍有 ' + (hold.waiting || 0) + ' 份在评测。' + (hold.batch && !hold.batch.done ? '重测中断，建议先续办。' : '') +
+      '仅解除本条暂缓，继续遵守其他暂缓和封榜规则。'
       : '从开赛后第 ' + since() + ' 秒起对所有队伍隐藏本题的公开判定。提交和评测继续。'
     d.question(
       sentence,
@@ -517,9 +607,15 @@ function Jury(props: Props) {
       <Panel>
         <Each of={rows(v().holds)} key={(v) => v.id}>
           {(h) => (
-            <Line title={h().label + ' 题 · ' + h().reason} hint={h().operator + ' · ' + clock(h().at)}>
-              <Btn label="解除暂缓" disabled={!reason().trim()} press={() => change(h())} />
-            </Line>
+            <View style={{ gap: 10 }}>
+              <Line title={h().label + ' 题 · ' + h().reason} hint={h().operator + ' · ' + clock(h().at) + ' · 第 ' + h().since + ' 秒起'}>
+                <Btn id={'jury-treat-' + h().id} label="更正与重测" disabled={d.busy()} press={() => treating.set(h().id)} />
+                <Btn label="解除暂缓" disabled={d.busy() || !reason().trim()} press={() => change(h())} />
+              </Line>
+              <If when={treating() === h().id}>
+                <JuryTreatment s={s} hold={h()} close={() => treating.set('')} />
+              </If>
+            </View>
           )}
         </Each>
       </Panel>

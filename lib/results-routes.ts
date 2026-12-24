@@ -1,6 +1,7 @@
 import { deskGrant, isDesk } from './workstations';
 import { bundleItems, chooseAccess, contestBundle, sensitiveNames, type BundleAccess } from './contest-bundle';
 import { auditBundleScope } from './audit-routes';
+import { contestReconciliation, ReportError } from './reconciliation-routes';
 import { bundleMedia } from './bundle-media';
 import { enabled } from './contest-features';
 import { randomUUID } from 'node:crypto';
@@ -95,6 +96,7 @@ export function applyResults(ctx: Context, dependencies: {
     loadProblems?: (tdoc: Tdoc) => Promise<ResultsData['problems']>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
 }) {
+    const reconcile = contestReconciliation(ctx);
     const store = new ResultsStore(ctx.db);
     const previews = ctx.db.collection('hcb.bundle.previews');
     const contests = ctx.db.collection('document');
@@ -222,6 +224,18 @@ export function applyResults(ctx: Context, dependencies: {
                     && (enabled(this.tdoc, 'recording') || enabled(this.tdoc, 'reactions')),
             };
         }
+        protected reconciliationAccess() {
+            const t = this.tdoc;
+            const desktop = isDesk(this, t);
+            if (!enabled(t, 'results') || (desktop && !isDesk(this, t, 'exports'))) throw new ForbiddenError();
+            const manager = this.rights().dq;
+            return {
+                reports: manager && (!desktop || isDesk(this, t, 'control')),
+                print: enabled(t, 'print') && (desktop ? isDesk(this, t, 'documents') : manager),
+                recording: enabled(t, 'capture') && enabled(t, 'recording') && (desktop ? isDesk(this, t, 'replay') : manager),
+                presence: desktop ? isDesk(this, t, 'presence') : manager,
+            };
+        }
         protected recipient() {
             return { domain: this.tdoc.domainId, tid: String(this.tdoc.docId), uid: this.user._id, station: deskGrant(this)?.grant || '' };
         }
@@ -275,6 +289,22 @@ export function applyResults(ctx: Context, dependencies: {
             const id = resultKey(scopeFor(this.tdoc), `manual-${randomUUID()}`);
             await capture(this.tdoc, id, 'manual', { label, operator: this.user._id });
             this.response.redirect = `${baseFor(this.tdoc)}/results?${new URLSearchParams({ saved: '1', before: id })}`;
+        }
+    }
+
+    class ReconciliationHandler extends ResultsHandler {
+        override async get() {
+            this.response.body = await reconcile.read(this.tdoc, this.reconciliationAccess());
+        }
+        override async post() {
+            if (!this.reconciliationAccess().reports || this.request.body.action !== 'report') throw new ForbiddenError();
+            try {
+                this.response.body = await reconcile.report(this.tdoc, this.user._id, this.request.body);
+            } catch (error) {
+                if (!(error instanceof ReportError)) throw error;
+                this.response.status = error.status;
+                this.response.body = { error: error.message };
+            }
         }
     }
 
@@ -371,6 +401,12 @@ export function applyResults(ctx: Context, dependencies: {
         @param('mode', Types.String, true)
         async get(_domainId: string, format = '', board = 'all', source = 'current', mode = 'all') {
             if (format === 'bundle') return this.bundle(source);
+            if (format === 'reconcile') {
+                this.response.body = await reconcile.read(this.tdoc, this.reconciliationAccess());
+                this.response.type = 'application/json';
+                this.response.disposition = 'attachment; filename="HCB-' + this.tdoc.docId + '-reconcile.json"';
+                return;
+            }
             if (format !== 'standings' && format !== 'awards' && format !== 'cdp' && format !== 'code') throw new NotFoundError('未知的成绩导出格式');
             if (format === 'code') {
                 if (!this.canArchive()) throw new ForbiddenError('没有本场比赛代码下载权限');
@@ -407,6 +443,7 @@ export function applyResults(ctx: Context, dependencies: {
 
     ctx.Route('contest_hcb_desktop_board', '/contest/:tid/desktop-board', DesktopBoardHandler);
     ctx.Route('contest_xcpcio_results', '/contest/:tid/results', ResultsHandler);
+    ctx.Route('hcb_reconcile', '/contest/:tid/results/reconcile', ReconciliationHandler);
     ctx.Route('hcb_bundle', '/contest/:tid/results/bundle', BundleHandler);
     ctx.Route('contest_xcpcio_results_export', '/contest/:tid/results/export/:format', ResultsExportHandler);
     ctx.i18n.load('zh', { contest_xcpcio_results: '成绩快照与导出' });

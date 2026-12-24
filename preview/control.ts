@@ -2,7 +2,7 @@ import type { Tdoc } from 'hydrooj';
 import { preflight } from '../lib/preflight';
 import { auditFilter, auditScopes } from '../lib/operation-audit';
 import { featureState, namedPreset, parseProfile, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
-import { entryOf, nextEntry } from '../lib/contest-entry';
+import { emergencyEntry, entryOf, nextEntry } from '../lib/contest-entry';
 import { changesBetween, checkRevision, contestFields, editReason, revisions } from '../lib/contest-ops';
 import { timeZone } from '../lib/time-zone';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -31,6 +31,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
     const custom: NamedPreset[] = [];
     let profile: ProfileDocument | undefined;
     let participation = entryOf(null);
+    let outage = { ...nextEntry({}, { mode: 'cc', revision: 0, cliSubmit: true }), locked: true, canSwitch: true };
     let nextId = 1;
     const values = () => ({
         participation,
@@ -40,8 +41,9 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         feature_preset: { presets: custom.map(p => p.name + ' ' + p.revision).join('、') },
     });
 
+    const previewStart = Date.now();
     function times(phase: string) {
-        const now = Date.now();
+        const now = previewStart;
         const hour = 3600_000;
         const at = { before: now + hour, running: now - 2 * hour, frozen: now - 4.5 * hour, sealed: now - 6 * hour, ended: now - 6 * hour }[phase] ?? now - 2 * hour;
         return { beginAt: new Date(at), endAt: new Date(at + 5 * hour), lockAt: new Date(at + 4 * hour), unlocked: phase === 'ended' || unlocked };
@@ -53,7 +55,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         const contest = times(phase);
         return {
             services: featureState(profile, custom, true), participation,
-            manager: true, canGrant: true, fields: contestFields, canVerdict: true, systemAdmin: true,
+            manager: true, canGrant: true, canInspectIncidents: true, fields: contestFields, canVerdict: true, systemAdmin: true,
             versions: Object.fromEntries(Object.entries(values()).map(([key, value]) => [key, revisions(value)])),
             contest: { title: demo().contest.contest_name, ...contest, phase: contestPhase(contest, Date.now()), allowPrint },
             preset: presetOf(settings, balloons), presets: presetIds.map((id) => ({ id, name: presets[id].name, changes: presetChanges(id, settings, balloons) })),
@@ -92,9 +94,16 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         return { input, operation: String(operation), payload: JSON.parse(raw || '{}') as Record<string, unknown> };
     }
 
+    // A dedicated preview clock keeps time changes out of the other demo pages.
+    const clocks = ['before', 'frozen', 'running'].map(phase => {
+        const { lockAt, ...bounds } = times(phase);
+        return { phase, revision: 1, ...bounds, lockAt: lockAt as Date | null };
+    });
     const handle = async (request: IncomingMessage, response: ServerResponse, url: URL) => {
         const phase = url.searchParams.get('phase') || 'running';
-        const query = url.searchParams.get('phase') ? `?phase=${phase}` : '';
+        const drill = url.searchParams.get('drill') === 'entry';
+        const clock = url.searchParams.get('drill') === 'clock' ? clocks.find(c => c.phase === phase) : undefined;
+        const query = drill ? '?drill=entry' : clock ? `?drill=clock&phase=${phase}` : url.searchParams.get('phase') ? `?phase=${phase}` : '';
         if (url.pathname === `${base}/control` && request.method === 'GET') {
             response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(env.render('xcpcio_control.html', {
                 codeBase, tdoc: { title: demo().contest.contest_name },
@@ -102,7 +111,16 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             }));
             return true;
         }
-        if (url.pathname === `${base}/control/data`) return json(response, state(phase));
+        if (url.pathname === `${base}/control/data`) {
+            const source = state(phase);
+            if (!clock) return json(response, drill ? { ...source, participation: outage } : source);
+            const phaseNow = contestPhase(clock, Date.now());
+            return json(response, {
+                ...source, contest: { ...source.contest, ...clock, phase: phaseNow },
+                schedule: { ...clock, version: String(clock.revision), entrants: 60, canAnnounce: true, freeze: true,
+                    frozen: phaseNow === 'frozen', delay: phaseNow === 'before', extension: phaseNow === 'before' ? undefined : { entrants: 60 } },
+            });
+        }
         if (url.pathname === base + '/control/history') return json(response, { entries });
         if (url.pathname === base + '/control/audit') {
             const filter = auditFilter(Object.fromEntries(url.searchParams));
@@ -132,6 +150,21 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             }});
         }
         if (url.pathname === base + '/control/checks') {
+            if (url.searchParams.get('view') === 'incident') {
+                const timing = clock || times(phase);
+                const mode = (drill ? outage : participation).mode;
+                const active = mode === 'cc';
+                return json(response, {
+                    at: Date.now(), begin: +timing.beginAt, end: +timing.endAt, mode,
+                    lock: timing.unlocked || !timing.lockAt ? null : +timing.lockAt,
+                    pending: active ? 2 : 0, received: active ? 216 : 0, stations: active ? 113 : 0,
+                    synced: active ? 110 : 0, waiting: active ? 1 : 0, offline: active ? 2 : 0,
+                    attention: active ? [
+                        {team: 13, seen: Date.now() - 150000, offline: true}, {team: 35, seen: Date.now() - 75000, offline: true},
+                        {team: 36, seen: Date.now() - 9000, offline: false},
+                    ] : [],
+                });
+            }
             const health = {
             checkedAt: Date.now(), roster: { count: demo().teams.length, missing: 1 },
             judges: { total: 2, online: 1 }, printers: 1, capture: { total: 3, online: 2 }, screens: { total: 2, online: 2 },
@@ -154,6 +187,39 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         if (request.method !== 'POST' || url.pathname !== `${base}/control`) return false;
         try {
             const { operation, payload: { _reason, _versions, ...payload } } = await operate(request);
+            if (operation === 'schedule' && clock) {
+                if (!_reason || payload.version !== String(clock.revision)) throw Error('请刷新赛程并填写调整原因');
+                if (payload.freezeMinutes !== undefined) {
+                    const lockAt = payload.freezeMinutes ? new Date(+clock.endAt - Number(payload.freezeMinutes) * 60000) : null;
+                    if (lockAt && !(+lockAt > +clock.beginAt && +lockAt < +clock.endAt)) throw Error('封榜时间超出赛程');
+                    if (contestPhase(clock, Date.now()) === 'frozen' && (!lockAt || +lockAt > +clock.lockAt!) && !payload.confirmExposure)
+                        throw Error('请先核对提前公开的成绩范围');
+                    clock.lockAt = lockAt;
+                } else {
+                    const offset = Number(payload.delayMinutes || payload.extendMinutes) * 60000;
+                    if (!(offset > 0 && Number.isFinite(+new Date(+clock.endAt + offset)))) throw Error('请填写有效分钟数');
+                    if (payload.delayMinutes) {
+                        clock.beginAt = new Date(+clock.beginAt + offset);
+                        if (clock.lockAt) clock.lockAt = new Date(+clock.lockAt + offset);
+                    }
+                    clock.endAt = new Date(+clock.endAt + offset);
+                }
+                clock.revision++;
+                return json(response, { ok: true, warning: '预览赛程已更新，未发送真实公告。' });
+            }
+            if (operation === 'emergency' && drill) {
+                const next = emergencyEntry(outage, payload.mode, payload);
+                if (payload.revision !== outage.revision) throw Error('入口已变化，请刷新');
+                const choices = { cliSubmit: !!next.cliSubmit, cliPrint: !!next.cliPrint, rear: !!next.rear };
+                const version = 'drill-' + outage.revision + JSON.stringify(choices);
+                if (payload.preview === true) return json(response, {
+                    version, ...choices, revision: outage.revision, mode: next.mode, attend: 120, machines: 113, agents: 0,
+                    pending: 2, backlog: 3, cameras: outage.mode === 'cc' ? 110 : 0, expires: Date.now() + 180000,
+                });
+                if (!_reason || !payload.confirm || payload.version !== version) throw Error('请重新预览并填写切换原因');
+                outage = { ...next, locked: true, canSwitch: true };
+                return json(response, { ok: true, mode: outage.mode, revision: outage.revision });
+            }
             const before = structuredClone(values());
             const modulesChanged = (operation === 'preset' ? ['board', 'balloons'] : operation === 'features' ? ['balloons', 'print', 'features'] : [operation]) as (keyof typeof before)[];
             for (const key of modulesChanged) if (before[key]) checkRevision(before[key], (_versions as Record<string, unknown>)?.[key]);

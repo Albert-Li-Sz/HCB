@@ -8,10 +8,10 @@ export function toggleHost(s: Props['s'], host: RecordData) {
   const effect = !host.paused
     ? '停止向这台主机分发新任务，已出纸的任务仍可回报。'
     : local && s.view().paused
-      ? '本机仍处于暂停状态。恢复主机后，请再点「开始接单」。'
-      : '如果这台电脑已开始接单，恢复后可能立即自动打印排队中的任务。'
-  s.d.question(host.paused ? '恢复主机接单' : '暂停主机接单', host.name + ' · ' + effect, async () => {
-    const message = host.paused ? '已解除主机暂停' : '已暂停主机接单'
+      ? '恢复派单后，本机仍暂停接单。准备好后再点「开始接单」。'
+      : '如果这台电脑已开始接单，恢复派单后可能立即打印排队中的任务。'
+  s.d.question(host.paused ? '恢复向这台主机派单' : '暂停向这台主机派单', host.name + ' · ' + effect, async () => {
+    const message = host.paused ? '已恢复向这台主机派单' : '已暂停向这台主机派单'
     const ok = await s.d.act('station', {
       action: 'configure', id: host.id, revision: host.revision, paused: !host.paused,
     }, message)
@@ -65,7 +65,7 @@ export function StationPanel(props: Props) {
   // The worker reports its queues as paused to Hydro until local intake resumes.
   // Check both states before offering a transfer, once per kind, not per row.
   function transferBlock(kind: string) {
-    if (s.hostPaused()) return '请先恢复主机接单'
+    if (s.hostPaused()) return '请先恢复派单'
     if (!ready() || s.intakeBlock()) return '请先核对本机接单状态'
     if (s.view().paused) return '请先开始接单'
     const ticket = kind === 'receipts'
@@ -86,7 +86,8 @@ export function StationPanel(props: Props) {
   const title = () => name().trim() || d.user() + ' · 打印工作站'
   async function connect() {
     if (s.view().connected && !s.view().revoked && !(await s.send('disconnect'))) return
-    await d.perform(async () => {
+    const owner = d.owner(), page = s.area()
+    const paired = await d.perform(async () => {
       const info = await d.post('station', { action: 'connect', name: title(), prefixes: area() })
       if (!info.code || !(await s.send('pair', info.code))) {
         const message = info.code ? s.error() : '未收到有效的打印授权，请刷新后重新接入。'
@@ -97,6 +98,8 @@ export function StationPanel(props: Props) {
         throw Error(message || '未能接入，请检查本机打印服务后重试。')
       }
     }, '设备默认暂停。请设置用途并试打。')
+    if (paired && owner === d.owner() && page === s.area() && (page === 'documents' || page === 'receipts'))
+      s.showPrinters()
   }
   const apply = (printer: RecordData, change: RecordData) => {
     const preference = { ...printer, ...change }
@@ -149,6 +152,7 @@ export function StationPanel(props: Props) {
           hint={!canPrint() && !d.manager() ? '请联系本场管理员开启文档打印。'
             : !ready() ? '接入本机后设置打印机和座区。'
             : !s.available().length ? '选择设备用途并试打，确认出纸后开始接单。'
+            : s.view().paused ? '本机尚未接单。请先核对设备与座区，确认试打结果。'
             : '交接前先暂停接单，核对在印任务与待处理记录。'}>
           <If when={d.manager()}>
             <Btn id="print-service" label={d.busy() ? '正在处理…' : canPrint() ? '暂停新申请' : '开启文档打印'}
@@ -489,7 +493,7 @@ function TicketDispatch(props: Props) {
             <Table
               hint="搜索打印机或工作站"
               items={rows(config().printers)}
-              empty="请先在打印机管理中设置一台 58 mm 或 80 mm 小票机。"
+              empty="请展开「设备与座区」，设置一台 58 mm 或 80 mm 小票机。"
             >
               {(p) => (
                 <Line
@@ -684,11 +688,12 @@ function Fleet(props: Props) {
         {(h) => (
           <View class="bg-card border border-border" style={{ borderRadius: 9 }}>
             <Line
-              title={h().name + (h().mine ? ' · 本机' : '')}
+              title={h().name + (h().mine && h().name !== '本机' ? ' · 本机' : '')}
               hint={[
                 h().host,
                 h().enabled ? (h().online ? '在线' : '离线') : '已断开',
-                h().paused ? '主机已暂停' : h().id === s.view().stationId && s.view().paused ? '本机已暂停' : '',
+                h().paused ? '已暂停派单' : '',
+                h().id === s.view().stationId && s.view().paused ? '本机暂停接单' : '',
                 h().prefixes?.includes('*') ? '所有座位' : h().prefixes?.join('、') || '未划分座区',
                 rows(h().printers).length + ' 台设备',
               ]
@@ -715,7 +720,7 @@ function Fleet(props: Props) {
                 <If when={h().enabled}>
                   <Btn
                     id="host-pause"
-                    label={h().paused ? '恢复主机接单' : '暂停主机接单'}
+                    label={h().paused ? '恢复派单' : '暂停派单'}
                     disabled={blocked()}
                     press={() => toggleHost(s, h())}
                   />

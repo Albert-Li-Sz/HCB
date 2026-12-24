@@ -1,5 +1,6 @@
 // Quick settings save through their owning modules. The recording editor shares its explicit save
 // action with the capture page so staff can review both sources and their combined bandwidth.
+import { incidentPanel } from './hydro-incident.js';
 import { copyPanel } from './hydro-control-copy.js';
 import { checks, historyPanel, auditPanel, stageOf } from './hydro-control-review.js';
 import { venueClock } from './venue-time.js';
@@ -75,7 +76,8 @@ async function save(operation, payload, message = '已保存') {
     savebar.hidden = false;
     notify(status, '保存中…');
     try {
-        await post(operation, { ...payload, _versions: data.versions });
+        const result = await post(operation, { ...payload, _versions: data.versions });
+        if (result.warning) message = result.warning;
         if (operation === 'features' || operation === 'feature_preset') featureDraft = null;
         if (operation === 'participation') entryDraft = null;
         await load(message);
@@ -134,9 +136,89 @@ const row = (...children) => el('div', { class: 'control-row' }, ...children);
 
 const action = (text, onclick, primary = false) => el('button', { class: primary ? 'button primary' : 'button', type: 'button', text, onclick });
 
+function entryEmergency(entry) {
+    if (!entry.canSwitch) return note('本场入口已锁定。单队电脑故障请在机位分配中处理。');
+    const mode = entry.mode === 'cc' ? 'web' : 'cc';
+    const target = mode === 'cc' ? 'HCB CC' : '浏览器';
+    const names = { cliSubmit: '终端交题', cliPrint: '终端打印', rear: '后置机位' };
+    const choices = {};
+    const extras = mode === 'cc' ? el('details', {},
+        el('summary', { text: '重新选择 CC 权限（默认全关）' }),
+        note('仅为本次重新入场选择。打印和画面采集需已启用相应功能，后置只供实时监看。'),
+        row(...Object.entries(names).map(([key, value]) => {
+            choices[key] = el('input', { type: 'checkbox' });
+            return el('label', {}, choices[key], ' 本次允许' + value);
+        }))) : null;
+    const button = action('预览全场切换', async () => {
+        button.disabled = true;
+        button.textContent = '正在核对机位与回执…';
+        const reason = el('input', { required: true, class: 'textbox', maxlength: 160, placeholder: '例如 机房网络故障，CC 暂时无法入场' });
+        const acknowledged = el('input', { required: true, type: 'checkbox' });
+        const scope = el('p', { role: 'status' });
+        const selected = Object.fromEntries(Object.entries(choices).map(([key, value]) => [key, value.checked]));
+        const allowed = Object.keys(selected).filter(key => selected[key]).map(key => names[key]);
+        const risk = el('p', { class: 'entry-warning' });
+        const refresh = action('重新预览', async () => {
+            refresh.disabled = true;
+            try { await preview(); } catch (error) { risk.textContent = error.message; }
+            finally { refresh.disabled = false; }
+        });
+        let impact;
+        async function preview() {
+            impact = null;
+            acknowledged.checked = false;
+            const p = await post('emergency', { mode, revision: entry.revision, ...selected, preview: true });
+            if (!p.version || p.mode !== mode || Object.keys(selected).some(key => p[key] !== selected[key]))
+                throw Error('请刷新后重新预览入口');
+            impact = p;
+            scope.textContent = '全场报名 ' + p.attend + ' 队，已绑定 ' + p.machines + ' 台。' +
+                (p.agents ? 'Agent 授权 ' + p.agents + ' 个。' : '') + (p.cameras ? 'CC 共享机位 ' + p.cameras + ' 个。' : '');
+            risk.classList.toggle('entry-warning', !!(p.pending || p.backlog));
+            risk.textContent = '待核对回执 ' + p.pending + ' 份，待上传画面 ' + p.backlog + ' 个机位。' +
+                (p.pending || p.backlog ? '请先核对提交和录像。马上切换可能中断上传，未确认的提交请勿重复发送。' : '请先通知选手在本机保存代码。');
+        }
+        try {
+            await preview();
+            openDialog({
+                title: '全场改用' + target + '参赛', confirm: '确认切换到' + target, extra: [refresh],
+                body: [el('div', { class: 'contest-impact' }, scope, risk,
+                    note('队伍、座位、已有提交和成绩保留，计时继续。旧机位授权失效，切回也须重新入场。'),
+                    note(mode === 'cc' ? '请确认选手已安装 CC。需重新登录并确认共享。' +
+                        (allowed.length ? '本次额外允许' + allowed.join('、') + '。' : '终端交题、终端打印和后置机位均关闭。')
+                        : '请选手退出 CC 并打开比赛网页。CC 监考随之中断，使用 Agent 的队伍需重新登录。'),
+                    el('label', {}, '切换原因（记入操作记录）', reason),
+                    el('label', { class: 'impact-check' }, acknowledged, '已通知全场保存代码，已安排重新入场与监考'))],
+                submit: async () => {
+                    if (!impact || !reason.value.trim() || !acknowledged.checked) throw Error('请重新核对影响，填写原因并确认');
+                    const p = impact;
+                    refresh.disabled = true;
+                    try {
+                        const result = await post('emergency', { mode, ...selected, revision: p.revision, version: p.version,
+                            expires: p.expires, _reason: reason.value.trim(), confirm: true });
+                        if (!result.ok) throw Error('请刷新核对当前入口');
+                        await load(result.warning || '已改用' + target + '。请核对首队重新入场、交题和共享。');
+                    } catch (err) {
+                        impact = null;
+                        acknowledged.checked = false;
+                        throw Error(err.message + '。请重新预览，若入口已变更请刷新页面。');
+                    } finally { refresh.disabled = false; }
+                },
+            });
+        } catch (error) {
+            savebar.hidden = reload.hidden = false;
+            notify(status, error.message, true);
+        } finally {
+            button.disabled = false;
+            button.textContent = '预览全场切换';
+        }
+    });
+    return el('footer', { class: 'section__footer control-links' },
+        note('入口已锁定。单队故障请换机，全场无法入场时可改用' + target + '。'), extras, button);
+}
+
 function entryPanel(entry) {
     if (!entry) return null;
-    const locked = entry.locked || data.contest.phase === 'ended';
+    const locked = entry.locked || ['ended', 'sealed'].includes(data.contest.phase);
     if (locked || entryDraft?.revision !== entry.revision) entryDraft = null;
     const editing = entryDraft || entry;
     let { mode } = editing;
@@ -218,7 +300,7 @@ function entryPanel(entry) {
     }
     update();
     return group('选手参赛方式', row(modeChoice, preview), explanation, settings, limits, reminder, url,
-        locked ? note('本场入口已锁定。管理员仍可在机位分配中调整登录方式。')
+        locked ? entryEmergency(entry)
             : el('footer', { class: 'section__footer control-links' }, confirm, restoreEntry, note('只保存参赛方式，下方比赛功能需单独应用。')));
 }
 
@@ -326,6 +408,7 @@ function featurePanel({ services, contest, balloons, participation }) {
     }, true);
     refresh();
     const entry = entryPanel(participation);
+    if (entry) entry.id = 'control-entry';
     const suggest = () => {
         if (!entry || participation.locked || contest.phase === 'ended') return null;
         const mode = entry.querySelector('select');
@@ -418,26 +501,46 @@ const clock = venueClock(runtime.timeZone, {});
 const datedClock = venueClock(runtime.timeZone, { month: 'numeric', day: 'numeric' });
 const shortTime = (value, withDate) => withDate ? datedClock(value) : clock(value);
 
-function extendContest(schedule) {
-    const minutes = el('input', { class: 'textbox', type: 'number', min: 1, step: 1, value: 10, required: true });
-    const reason = el('input', { class: 'textbox', required: true, maxlength: 160, placeholder: '例如 机房网络中断' });
+function adjustClock(schedule, key) {
+    const delay = key === 'delayMinutes', freeze = key === 'freezeMinutes';
+    const name = delay ? '整体顺延' : freeze ? '调整封榜' : '延长比赛';
+    const minutes = el('input', { class: 'textbox', type: 'number', min: freeze ? 0 : 1, step: 1, value: freeze ? 30 : 10, required: true });
+    const reason = el('input', { class: 'textbox', required: true, maxlength: 160, placeholder: '只写入操作记录，不随公告发布' });
     const preview = el('p', { role: 'status' });
+    const ack = el('input', { type: 'checkbox' });
+    const risk = el('label', { class: 'manage-error impact-check' }, ack, '我已核对将提前公开的成绩范围');
+    const announce = el('input', { type: 'checkbox' });
     const update = () => {
-        const end = Date.parse(schedule.endAt) + minutes.valueAsNumber * 60000;
-        preview.textContent = minutes.validity.valid && Number.isFinite(end)
-            ? '所有队伍的截止时间将从 ' + formatTime(schedule.endAt) + ' 改为 ' + formatTime(end) + '。封榜时刻不变，按结束时间计算的解封相应顺延。'
-            : '请用正整数填写分钟数。';
+        const start = Date.parse(schedule.beginAt), end = Date.parse(schedule.endAt);
+        const offset = minutes.valueAsNumber * 60000;
+        const lock = Date.parse(schedule.lockAt);
+        const next = freeze ? (offset ? end - offset : null) : delay ? lock + offset : lock;
+        const exposing = freeze && schedule.frozen && (!next || next > lock);
+        ack.checked = false;
+        risk.hidden = !exposing;
+        ack.required = exposing;
+        const when = next ? '封榜 ' + formatTime(next) : '不封榜';
+        const valid = minutes.validity.valid && Number.isFinite(+new Date(end + offset)) && (!freeze || !next || next > start);
+        const change = delay ? '开赛 ' + formatTime(start + offset) + '，结束 ' + formatTime(end + offset) + '，' + when
+            : freeze ? '原安排为' + (lock ? formatTime(lock) + ' 封榜' : '不封榜') + '，调整后' + when
+            : '截止时间从 ' + formatTime(end) + ' 延至 ' + formatTime(end + offset) + '。封榜时刻不变，按结束时间解封的计划顺延';
+        preview.textContent = valid ? '影响已报名的 ' + schedule.entrants + ' 队。' + change + '。' +
+            (exposing ? '部分原来封榜的成绩将立即公开。' : freeze && next && next < Date.now() ? '将立即封榜，已经展示过的成绩无法收回。' : '')
+            : freeze ? '封榜时长应小于比赛时长，填 0 取消封榜。' : '请用正整数填写分钟数。';
     };
     minutes.oninput = update;
     update();
-    openDialog({ title: '延长比赛时间', confirm: '确认延时', body: [
-        el('label', { class: 'control-field' }, '延长分钟数', minutes), preview,
-        el('label', { class: 'control-field' }, '延时原因（写入操作记录）', reason),
-        note('保存后请通知全场，并核对选手倒计时。'),
+    openDialog({ title: name, confirm: '确认' + name, body: [el('div', { class: 'contest-impact' },
+        el('label', { class: 'control-field' }, freeze ? '最后几分钟封榜（0 表示取消）' : delay ? '顺延分钟数' : '延长分钟数', minutes),
+        preview, risk, el('label', { class: 'control-field' }, '调整原因', reason),
+        schedule.canAnnounce ? el('label', { class: 'impact-check' }, announce, '同时发全场公告，仅公布开赛、结束和封榜安排')
+            : note('请联系答疑与公告负责人通知全场。'),
+        note('请为离线机位安排现场通知。调整后核对选手倒计时与榜单。')),
     ], submit: () => {
-        if (!reason.value.trim()) throw Error('请填写延时原因');
-        return save('schedule', { version: schedule.version, extendMinutes: minutes.valueAsNumber, _reason: reason.value.trim() },
-            '已延时。请发送全场公告并核对倒计时。');
+        if (!reason.value.trim()) throw Error('请填写调整原因');
+        return save('schedule', { version: schedule.version, [key]: minutes.valueAsNumber, _reason: reason.value.trim(),
+            confirmExposure: ack.checked, announce: announce.checked },
+        '赛程已保存。' + (announce.checked ? '已发公告，请人工通知离线机位。' : '请通知全场并核对倒计时。'));
     } });
 }
 
@@ -458,7 +561,9 @@ function contestBlock() {
             text: (data.board.unfreezePolicy === 'scheduled' ? '定时解封 ' : '开始检查解封条件 ') + shortTime(new Date(contest.endAt).getTime() + data.board.autoUnfreezeMinutes * 60_000, false),
             title: formatTime(new Date(contest.endAt).getTime() + data.board.autoUnfreezeMinutes * 60_000),
         }) : null,
-        data.schedule?.extension && !data.schedule.extension.blocked ? action('延长比赛', () => extendContest(data.schedule)) : null,
+        data.schedule?.delay ? action('整体顺延', () => adjustClock(data.schedule, 'delayMinutes')) : null,
+        data.schedule?.extension && !data.schedule.extension.blocked ? action('延长比赛', () => adjustClock(data.schedule, 'extendMinutes')) : null,
+        data.schedule?.freeze ? action('调整封榜', () => adjustClock(data.schedule, 'freezeMinutes')) : null,
         data.schedule?.extension?.blocked ? link('在 Hydro 核对赛程', data.links.edit) : null,
         unlock);
 }
@@ -647,7 +752,31 @@ function render() {
         if (a.hash === '#' + key) a.setAttribute('aria-current', 'page');
         else a.removeAttribute('aria-current');
     }
-    $('control-phase').replaceChildren(contestBlock());
+    const phase = $('control-phase');
+    const reopen = !$('control-incident')?.hidden && phase.dataset.key === key;
+    const incident = incidentPanel(data, () => load(), () => {
+        const focusEntry = () => {
+            const entry = $('control-entry');
+            if (!entry || phase.dataset.key !== 'features') return;
+            entry.dispatchEvent(new Event('hcb:expand'));
+            const target = entry.querySelector('select:enabled, footer button:enabled') || entry.querySelector('[readonly]');
+            target?.focus({ preventScroll: true });
+            (target || entry).scrollIntoView({ block: 'center' });
+        };
+        if (key === 'features') {
+            incident.toggle(false);
+            focusEntry();
+        }
+        else {
+            addEventListener('hashchange', () => requestAnimationFrame(focusEntry), { once: true });
+            location.hash = 'features';
+        }
+    });
+    const header = contestBlock();
+    header.append(incident.button);
+    phase.dataset.key = key;
+    phase.replaceChildren(header, incident.panel);
+    if (reopen) incident.toggle(true);
     const { kinds } = data.services;
     const profile = featureProfile(data);
     showDraft();

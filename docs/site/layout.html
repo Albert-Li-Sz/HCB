@@ -10,13 +10,13 @@
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('hcb-docs-theme')||'auto'}catch{}</script>
   {{aliases}}
   <link rel="stylesheet" href="{{base}}site.css">
-  <script defer src="{{base}}site.js"></script>
+  {{searchScript}}<script defer src="{{base}}site.js"></script>
 </head>
 <body data-base="{{base}}" data-page="{{id}}">
   <a class="skip" href="#article">跳至正文</a>
   <header class="mobile">
     <button data-menu aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">{{icon:menu}}</button>
-    <a class="brand" href="{{base}}"><img src="{{base}}images/hcb.png" alt="">HCB 文档</a>
+    <a class="brand" href="{{base}}{{indexFile}}"><img src="{{base}}images/hcb.png" alt="">HCB 文档</a>
     <button data-search aria-label="搜索文档">{{icon:search}}</button>
   </header>
   <div class="layout">
@@ -24,7 +24,7 @@
     <div class="shade"></div>
     <aside id="sidebar" aria-label="手册导航">
       <div class="bar">
-        <a class="brand" href="{{base}}"><img src="{{base}}images/hcb.png" alt="">HCB 文档</a>
+        <a class="brand" href="{{base}}{{indexFile}}"><img src="{{base}}images/hcb.png" alt="">HCB 文档</a>
         <button data-panel aria-label="收起侧栏" title="收起侧栏">{{icon:panel}}</button>
         <button data-menu aria-label="关闭导航">{{icon:x}}</button>
       </div>
@@ -33,10 +33,10 @@
         <summary><span class="book">{{icon:book}}</span><span>HCB 办赛手册<small>V{{version}}</small></span>{{icon:down}}</summary>
         <div>
           <a href="{{repo}}/releases/tag/v{{version}}">下载 V{{version}} 稳定版{{icon:arrow}}</a>
-          <a href="{{base}}rc1/">试用 V0.9.0-rc.1 预览版{{icon:next}}</a>
-          <a href="{{base}}operations/">办赛工作台{{icon:next}}</a>
+          <a href="{{base}}rc1/{{indexFile}}">试用 V0.9.0-rc.1 预览版{{icon:next}}</a>
+          <a href="{{base}}operations/{{indexFile}}">办赛工作台{{icon:next}}</a>
           <a href="{{repo}}/releases">更新日志{{icon:arrow}}</a>
-          <a href="{{base}}ccs/">CCS API 文档{{icon:next}}</a>
+          <a href="{{base}}ccs/{{indexFile}}">CCS API 文档{{icon:next}}</a>
         </div>
       </details>
       <nav aria-label="全部文档">

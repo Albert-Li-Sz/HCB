@@ -1,3 +1,4 @@
+import { ccActivity } from './cc-activity';
 import { ccReceipts } from './cc-receipts';
 import { enabled } from './contest-features';
 import * as Hydro from 'hydrooj';
@@ -6,7 +7,7 @@ import {
     type Context, type Tdoc,
 } from 'hydrooj';
 import type { ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
-import { entryOf, entryStage, objectIdPattern, submissionKey } from './contest-entry';
+import { contestClock, entryOf, entryStage, objectIdPattern, submissionKey } from './contest-entry';
 import { ccPath, guardContestEntries, lockEntry } from './cc-guard';
 import { desktopCode, desktopSecret, desktopId, requestTime, isSecret } from './desktop-access';
 import { type JuryState, heldProblems } from './jury';
@@ -32,7 +33,7 @@ interface Grant {
     media?: string; gap?: { from: number; to?: number; issue: string };
     _id: string; domain: string; tid: string; ip: string; version: number; expires: Date;
     boardTicket?: string; boardUntil?: Date;
-    lastSeen?: Date; code?: string; uid?: number; team?: number; machine?: number; venue?: number; automatic?: boolean;
+    clockEcho?: string; lastSeen?: Date; code?: string; uid?: number; team?: number; machine?: number; venue?: number; automatic?: boolean;
 }
 declare module 'hydrooj' {
     interface Collections { 'hcb.cc.grants': Grant }
@@ -51,6 +52,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             h.UiContext.hcbContestCenter = ccPath(t);
     });
     const grants = ctx.db.collection('hcb.cc.grants');
+    const note = ccActivity(ctx);
     const receiptStore = ccReceipts(ctx);
     const { receipts } = receiptStore;
     let submit: ProblemSubmitHandler;
@@ -222,7 +224,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             }
             await this.limitRate('hcb_cc_commands', 10, 90, _id);
             if (action === 'exit') {
-                await grants.deleteOne({ _id });
+                const exited = await grants.deleteOne({ _id });
+                if (exited.deletedCount && grant.machine && grant.team) await note(t, grant.team, 'exit');
                 await camera?.close(_id);
                 await ctx.db.collection('hcb.machines').updateOne({ key, device: _id }, { $inc: { revision: 1 }, $set: { device: '', updatedAt: new Date() } });
                 this.response.body = { exited: true };
@@ -251,6 +254,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 await this.limitRate('hcb_cc_help', 60, 3, _id);
                 const now = Date.now();
                 await grants.updateOne({ _id, machine: grant.machine }, { $set: { help: now, lastSeen: new Date(now) } });
+                await note(t, team, 'help');
                 this.response.body = { at: now };
                 return;
             }
@@ -343,18 +347,24 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     return;
                 }
                 if (action !== 'enter' || clock.stage === 'ended') return reject('请先确认队伍，比赛结束后不能重新入场');
-                if (body.revision !== (current?.revision ?? 0) || (current?.device && body.takeover !== true)) throw stale();
-                const sharing = await camera?.inspect(t, _id, false);
-                if (!current?.revision && sharing && (!sharing.ready || sharing.blocked))
-                    throw new SubmitError('请先完成本场要求的共享预览', 409);
-                joining = !!sharing?.ready;
-                await lockEntry(ctx, t);
-                const active = await bind(this, t, team, body.revision, _id);
-                if (current?.device && current.device !== _id) await camera?.close(current.device);
-                const result = await grants.updateOne({ _id, machine: { $exists: false } }, {
-                    $set: { lastSeen: new Date(), machine: active.revision, ...(current?.device ? { replacement: Date.now() } : {}), expires: new Date(+t.endAt + 3600000) },
-                });
-                if (!result.matchedCount) throw stale();
+                try {
+                    if (body.revision !== (current?.revision ?? 0) || (current?.device && body.takeover !== true)) throw stale();
+                    const sharing = await camera?.inspect(t, _id, false);
+                    if (!current?.revision && sharing && (!sharing.ready || sharing.blocked))
+                        throw new SubmitError('请先完成本场要求的共享预览', 409);
+                    joining = !!sharing?.ready;
+                    await lockEntry(ctx, t);
+                    const active = await bind(this, t, team, body.revision, _id);
+                    if (current?.device && current.device !== _id) await camera?.close(current.device);
+                    const result = await grants.updateOne({ _id, machine: { $exists: false } }, {
+                        $set: { lastSeen: new Date(), machine: active.revision, ...(current?.device ? { replacement: Date.now() } : {}), expires: new Date(+t.endAt + 3600000) },
+                    });
+                    if (!result.matchedCount) throw stale();
+                } catch (err) {
+                    await note(t, team, 'failed');
+                    throw err;
+                }
+                await note(t, team, current?.device ? 'replacement' : 'enter');
             }
             const running = clock.stage === 'running' && ContestModel.isOngoing(t, status);
             const cli = { submit: entry.cliSubmit === true && this.user.hasPerm(PERM.PERM_SUBMIT_PROBLEM),
@@ -366,7 +376,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                         cli, problems: running ? t.pids.map((_, i) => alphabeticId(i)) : [] };
                     return;
                 }
-                if (action === 'print' ? !cli.print : !cli.submit || !['history', 'receipt', 'submit'].includes(action))
+                if (action === 'print' || action === 'printStatus' ? !cli.print : !cli.submit || !['history', 'receipt', 'submit'].includes(action))
                     return reject('本场未授权此命令');
             }
             if (action === 'status' || action === 'enter') {
@@ -395,20 +405,30 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 if (grant.machine && running && +grant.expires < +t.endAt + 3600000)
                     await grants.updateOne({ _id, machine: grant.machine, expires: { $gt: new Date() } },
                         { $max: { expires: new Date(+t.endAt + 3600000) } });
+                // Compare the previous on-screen clock, never the response being sent.
+                // This is diagnostic only and cannot grant access, extend time or mark a notice read.
+                const clockEcho = action === 'status' && body.knownBegin === clock.begin && body.knownEnd === clock.end
+                    ? contestClock(t) : '';
+                if (running && grant.machine && grant.lastSeen && Date.now() - +grant.lastSeen > 45000)
+                    await note(t, team, 'return', '心跳恢复', +grant.lastSeen);
                 const changed = (grant.signal || '') !== signal;
                 if (changed || (grant.media || '') !== media) {
                     const now = Date.now();
                     const gap = signal ? { from: grant.gap && !grant.gap.to ? grant.gap.from : now, issue: signal }
                         : grant.gap && !grant.gap.to ? { ...grant.gap, to: now } : grant.gap;
-                    await grants.updateOne({ _id }, { $set: { lastSeen: new Date(), signal, media,
+                    const update = await grants.updateOne({ _id, signal: grant.signal ?? { $exists: false } }, { $set: { lastSeen: new Date(), clockEcho, signal, media,
                         ...(changed ? { changed: now } : {}), ...(gap ? { gap } : {}) },
                         ...(changed && grant.gap && !grant.gap.to && !signal && gap
                             ? { $push: { gaps: { $each: [gap], $slice: -24 } } } : {}) });
-                } else if (grant.machine) await grants.updateOne({ _id }, { $set: { lastSeen: new Date() } });
+                    if (update.matchedCount && changed && clock.stage !== 'ended') {
+                        if (signal) await note(t, team, 'gap', signal);
+                        else if (grant.gap && !grant.gap.to) await note(t, team, 'recovered', grant.gap.issue, grant.gap.from);
+                    }
+                } else if (grant.machine) await grants.updateOne({ _id, machine: grant.machine }, { $set: { lastSeen: new Date(), clockEcho } });
                 this.response.body = { ...clock, ...detail, title: t.title, account: this.user.uname, team: status.displayName || this.user.uname,
                     sharing, mediaIssue: signal,
                     seat, can, cli, summary, unread: inbox?.unread || 0,
-                    notifications: inbox?.items.filter(m => m.unread).slice(0, 10).map(m => ({
+                    notifications: inbox?.items.filter(m => m.unread && !m.delivered).slice(0, 10).map(m => ({
                         id: m.id, announcement: m.announcement, corrected: m.corrected, topic: m.topic,
                         text: (m.announcement ? m.text : m.replies.at(-1) || '').slice(0, 320),
                     })),

@@ -1,5 +1,7 @@
 import {
   cleanup,
+  effect,
+  untracked,
   keymap,
   Picker,
   Clipboard,
@@ -13,9 +15,9 @@ import {
   WebView,
   type WebViewRef,
 } from 'nsh'
-import { Application, currentWindow, Window } from 'nsh/desktop'
+import { Application, currentWindow, displays, Window } from 'nsh/desktop'
 import { Contest } from 'hcb/contest'
-import { boardBounds, canQuitFromHome, menu, sharingScope, type SessionSummary } from './src/navigation'
+import { boardBounds, canQuitFromHome, menu, recoverBoard, sharingScope, type SessionSummary } from './src/navigation'
 import { guardFor, originOf, panelNames, type Panel } from './src/internal'
 import logo from './src/brand.png'
 import { updates } from './src/updates'
@@ -116,36 +118,56 @@ function App() {
     revoked = signal(false)
   const items = computed(() => (revoked() ? [] : menu(exam())))
   const boardWindow = () => Window.get('cc-ranking')
+  const ensureBoardVisible = () => {
+    const w = boardWindow(), state = w?.state()
+    if (!w || !state || state.mode !== 'normal' || state.minimized) return
+    const next = recoverBoard(state.bounds, displays(), win.state()?.display?.id)
+    if (next) w.setBounds(next)
+  }
+  effect(() => {
+    if (!detached() || !displays().length) return
+    // Observe display changes only. Do not fight a user dragging the window.
+    const token = setTimeout(() => untracked(ensureBoardVisible), 100)
+    cleanup(() => clearTimeout(token))
+  })
   const focusBoard = () => {
     if (!detached()) return false
-    boardWindow()?.focus()
+    const w = boardWindow()
+    if (w?.state()?.minimized) w.restore()
+    ensureBoardVisible()
+    w?.focus()
     return true
   }
   const snapBoard = (right: boolean) => {
     const w = boardWindow()
-    const area = w?.state()?.display?.visibleBounds
-    if (area) w?.setBounds(boardBounds(area, right))
+    const area = w?.state()?.display?.visibleBounds || win.state()?.display?.visibleBounds
+    if (!w || !area) return
+    if (w.state()?.mode === 'maximized') w.setMode('normal')
+    w.setBounds(boardBounds(area, right))
   }
   const closeBoard = () => {
     detached.set('')
     boardFailure.set('')
   }
   const boardAllowed = () => !locked() && !!base && items().some(i => i[0] === 'board')
-  async function detachBoard() {
-    if (!boardAllowed() || focusBoard() || loadingBoard) return
+  async function detachBoard(retry = false) {
+    if (!boardAllowed() || loadingBoard || (retry ? !detached() : focusBoard())) return
+    const previous = detached()
     // The in-panel ticket has already been redeemed. Never reuse it in another WebView.
     const stamp = serial
     loadingBoard = true
     detaching.set(true)
     try {
       const data = JSON.parse(await Contest.request('board', '{}'))
-      if (stamp !== serial || !boardAllowed()) return
+      if (stamp !== serial || !boardAllowed() || detached() !== previous) return
       const prefix = base + '/cc-board?connect=1#'
       if (!data.url?.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(data.url.slice(prefix.length))) throw Error()
       if (panel() === 'board') hide()
       detached.set(data.url)
+      boardFailure.set('')
     } catch {
       if (stamp === serial && panel() === 'board') failure.set('无法打开独立窗口，请重试或返回答题。')
+      else if (retry && detached() === previous) boardFailure.set('暂时无法重新连接，请检查网络或联系裁判。')
     } finally {
       detaching.set(false)
       loadingBoard = false
@@ -383,18 +405,27 @@ function App() {
               <View role="button" focusable accessibilityLabel="靠右" class="hover:bg-muted" onPress={() => snapBoard(true)} style={{ padding: 6 }}>
                 <Text style={{ color: '#176eb0' }}>靠右</Text>
               </View>
-              <View role="button" focusable accessibilityLabel="收起榜单" class="hover:bg-muted" onPress={() => boardWindow()?.minimize()} style={{ padding: 6 }}>
+              <View role="button" focusable accessibilityLabel="收起榜单" class="hover:bg-muted" onPress={() => { boardWindow()?.minimize(); win.focus() }} style={{ padding: 6 }}>
                 <Text style={{ color: '#176eb0' }}>收起</Text>
               </View>
             </View>
             <If when={!boardFailure()}>
               <WebView testID="standalone-board" incognito zoomable allowOrigin={originOf(detached())} src={detached()}
                 injectedJavaScriptBeforeContentLoaded={guardFor(base, 'board')}
-                onError={() => boardFailure.set('榜单加载失败，请关闭窗口后重新打开。')}
+                onError={() => boardFailure.set('榜单加载失败，请检查网络后重试。')}
                 onMessage={e => { if (e.data === 'blocked') boardFailure.set('此窗口只允许访问本场榜单。') }}
                 style={{ flex: 1 }} />
             </If>
-            <If when={!!boardFailure()}><Text style={{ padding: 18 }}>{boardFailure()}</Text></If>
+            <If when={!!boardFailure()}>
+              <View style={{ padding: 18, gap: 12, alignItems: 'flex-start' }}>
+                <Text>{boardFailure()}</Text>
+                <View role="button" focusable testID="retry-board" accessibilityLabel="重新连接榜单"
+                  accessibilityState={{ disabled: detaching() }} class="hover:bg-muted focus-visible:ring-2"
+                  onPress={() => void detachBoard(true)} style={{ padding: 8 }}>
+                  <Text style={{ color: '#176eb0' }}>{detaching() ? '正在连接…' : '重新连接榜单'}</Text>
+                </View>
+              </View>
+            </If>
           </View>
         </Window>
       </If>
@@ -474,7 +505,7 @@ function App() {
                   role="button"
                   testID={item()[0]}
                   focusable
-                  accessibilityLabel={item()[1]}
+                  accessibilityLabel={item()[0] === 'board' && detached() ? '唤回榜单' : item()[1]}
                   accessibilityState={{ disabled: locked() }}
                   class="hover:bg-muted focus-visible:ring-2"
                   onPress={() => command(item()[0])}
@@ -494,7 +525,7 @@ function App() {
                       color: selectedItem() === item()[0] ? '#0865a9' : '#304355',
                     }}
                   >
-                    {item()[1]}
+                    {item()[0] === 'board' && detached() ? '唤回榜单' : item()[1]}
                   </Text>
                 </View>
               )}

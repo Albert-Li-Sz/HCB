@@ -87,6 +87,8 @@ export function createCapturePreview(env: Environment, options: {
 
     function operate(name: string, payload: any) {
         switch (name) {
+        case 'capacity': return recording.plan(normalizeCaptureSettings({ recording: payload.recording,
+            monitorOnly: settings.monitorOnly }, settings).recording);
         case 'create': {
             const item = normalizeDeviceInput(payload);
             if (item.seat && [...devices.values()].some((device) => device.seat === item.seat)) throw new CaptureError(`座位 ${item.seat} 已有采集设备`);

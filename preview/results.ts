@@ -19,6 +19,7 @@ export function createResultsPreview(env: Environment, version: string, db = pre
     const store = new ResultsStore(db);
     const previews = new Map<string, { snapshot:string; access:BundleAccess; expires:number }>();
     let id = 0;
+    const feedback = new Map<string, Record<string, unknown>>();
 
     function current(data: BoardData, settings: BoardSettings): ResultsData {
         const beginAt = data.contest.start_time * 1000;
@@ -35,6 +36,43 @@ export function createResultsPreview(env: Environment, version: string, db = pre
     }
 
     async function handle(request: IncomingMessage, response: ServerResponse, url: URL, data: BoardData, settings: BoardSettings) {
+        if (url.pathname === base + '/reconcile') {
+            const send = (data: object, status = 200) => {
+                response.writeHead(status, { 'Content-Type':'application/json','Cache-Control':'no-store' }).end(JSON.stringify(data));
+                return true;
+            };
+            if (request.method === 'POST') {
+                let body = '';
+                for await (const chunk of request) {
+                    body += chunk;
+                    if (body.length > 10000) return send({}, 400);
+                }
+                const fields = JSON.parse(body);
+                const id = fields.id || randomUUID(), old = feedback.get(id);
+                if (fields.action !== 'report' || !fields.title?.trim() || (fields.closed && !fields.retest?.trim())
+                    || (fields.id && (!old || old.version !== fields.version))) return send({}, 400);
+                if (feedback.size >= 100 && !old) feedback.delete([...feedback.keys()][0]);
+                feedback.set(id, { ...fields, id, version: Number(old?.version || 0) + 1, at: Date.now() });
+                return send({ saved: true, id });
+            }
+            const now = current(data, settings);
+            const total = data.submissions.length;
+            return send({ at: Date.now(), contest: 'demo', teams: data.teams.length, ended: true, frozen: false, holds: 0,
+                cc: { total, matched: total - 1, pending: 1, recoverable: 1, rejected: 0, other: 0 },
+                grades: { total, matched: total, waiting: 0, outside: 0 },
+                issues: [{ area: 'CC', team: 2, pid: 100, at: now.endAt - 89000, problem: '已入库，等待 CC 查收' }],
+                print: { total: 8, printed: 8, receipts: 6, matched: 6, other: 2, pending: [] }, reports: [...feedback.values()].reverse(),
+                recording: { checkedUntil: now.endAt, missing: 1, tracks: data.teams.map((t, i) => ({
+                    teamUid: Number(t.team_id), stream: 'screen', firstStart: now.beginAt, lastEnd: now.endAt, restoredMs: i ? 0 : 5000,
+                    missingMs: i ? 0 : 8500, gaps: i ? [] : [{ from: now.beginAt + 55000, to: now.beginAt + 63500 }],
+                })) },
+                activity: [{ team: 1, counts: { enter: 1, gap: 1, recovered: 1, exit: 1 }, recent: [
+                    { at: now.beginAt - 10000, kind: 'enter' }, { at: now.beginAt + 55000, kind: 'gap', detail: '屏幕中断' },
+                    { at: now.beginAt + 68500, kind: 'recovered', detail: '屏幕中断', duration: 13500 },
+                    { at: now.endAt + 5000, kind: 'exit' },
+                ] }],
+            });
+        }
         if (url.pathname !== base && !url.pathname.startsWith(`${base}/export/`) && url.pathname !== base+'/bundle') return false;
         const now = current(data, settings);
         const legacy = 'demo-manual-snapshot';

@@ -1,6 +1,8 @@
 import { isDesk, deskGrant } from './workstations';
 import { applyAudit } from './audit-routes';
-import { saveSchedule, scheduleView } from './contest-schedule';
+import type { CCCamera } from './cc-camera';
+import { handover, incidentStatus } from './entry-handover';
+import { canEditContest, saveSchedule, scheduleView } from './contest-schedule';
 import { applyContestCopy } from './copy-routes';
 import { changeDivision } from './desktop-divisions';
 import type { RosterTeam } from './roster';
@@ -10,7 +12,7 @@ import { entryMatch, entryOf, nextEntry } from './contest-entry';
 import { checkRevision, contestFields, contestHistory, editReason, revisions } from './contest-ops';
 import type { ReviewState, inspectContest } from './contest-health';
 import { preflight } from './preflight';
-import { timeZone } from './time-zone';
+import { formatShortDateTime, timeZone, zoneLabel } from './time-zone';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -33,6 +35,8 @@ class ControlError extends Error {
  * screens and 解除封榜 on one page, each saved through its own module.
  */
 export function applyControl(ctx: Context, dependencies: {
+    cc?: Pick<CCCamera, 'close'>;
+    announce?: (t: Tdoc, pid: number, text: string, ip: string, id: ObjectId) => Promise<{ warning?: string }>;
     roster: (tdoc: Tdoc) => Promise<RosterTeam[]>;
     loadAwardData: (tdoc: Tdoc, settings: BoardSettings) => Promise<BoardData>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
@@ -127,6 +131,11 @@ export function applyControl(ctx: Context, dependencies: {
             this.tdoc = tdoc;
         }
 
+        get canAnnounce() {
+            return !!dependencies.announce && serviceEnabled(this.tdoc, 'desk') &&
+                (!isDesk(this, this.tdoc) || isDesk(this, this.tdoc, 'desk'));
+        }
+
         payload(input: string): Record<string, unknown> {
             try {
                 const value = JSON.parse(input);
@@ -157,15 +166,38 @@ export function applyControl(ctx: Context, dependencies: {
 
     class ControlHandler extends ControlBase {
         @param('payload', Types.String)
+        async postEmergency(_domainId: string, input: string) {
+            const { patch, reason } = this.input(input, '');
+            this.response.body = await handover(ctx, this.tdoc, this.user, patch, reason, dependencies.cc);
+        }
+
+        @param('payload', Types.String)
         async postSchedule(_domainId: string, input: string) {
             const { patch, reason } = this.input(input, '');
-            const extending = patch.extendMinutes !== undefined;
-            if (extending && !reason) throw new ControlError('请填写本次延时原因');
+            const action = patch.extendMinutes !== undefined ? '比赛延时' : patch.delayMinutes !== undefined ? '整体顺延'
+                : patch.freezeMinutes !== undefined ? '调整封榜' : '';
+            if (action && !reason) throw new ControlError('请填写本次赛程调整原因');
+            if (patch.announce && (!action || !this.canAnnounce)) throw new ControlError('请联系本场答疑与公告负责人', 403);
             const next = await saveSchedule(ctx,this.user,this.tdoc,patch);
             const summary = (t:Tdoc) => ({title:t.title,beginAt:t.beginAt,endAt:t.endAt,lockAt:t.lockAt || null,
                 pids:t.pids,restricted:!!t.assign?.length});
-            await history.write(this.tdoc,this.user._id,extending ? '比赛延时' : '赛程与题单',reason || '赛程与题单',summary(this.tdoc),summary(next));
-            this.response.body = { ok:true };
+            await history.write(this.tdoc,this.user._id,action || '赛程与题单',reason || '赛程与题单',summary(this.tdoc),summary(next));
+            const warnings: string[] = [];
+            if (patch.freezeMinutes !== undefined) {
+                try { await ContestModel.recalcStatus(next.domainId, next.docId); }
+                catch { warnings.push('封榜设置已保存，Hydro 榜单重算未完成。请在比赛管理中重新统计。'); }
+            }
+            if (patch.announce === true && dependencies.announce) {
+                // Never include the operator's private audit reason in a public message.
+                const message = action + '。开赛 ' + formatShortDateTime(next.beginAt) + '，结束 ' + formatShortDateTime(next.endAt)
+                    + (next.lockAt ? '，封榜 ' + formatShortDateTime(next.lockAt) : '，不封榜') + '（' + zoneLabel() + '）。请核对倒计时。';
+                try {
+                    const result = await dependencies.announce(next, 0, message, this.request.ip, new ObjectId());
+                    if (result.warning) warnings.push(result.warning);
+                } catch { warnings.push('赛程已保存，公告发送结果未知。请到答疑台核对，勿重复调整时间。'); }
+            }
+            if (warnings.length) await history.write(next, this.user._id, action + ' · 待核对', warnings.join(' '), {}, {}, true);
+            this.response.body = { ok: true, notified: patch.announce === true && !warnings.length, warning: warnings.join(' ') };
         }
 
         @param('payload', Types.String)
@@ -343,6 +375,12 @@ export function applyControl(ctx: Context, dependencies: {
         notUsage = true;
         async get() {
             const t = this.tdoc;
+            if (this.request.query?.view === 'incident') {
+                if (!canEditContest(this.user, t) || (deskGrant(this) && !isDesk(this, t, 'control')))
+                    throw new ControlError('请联系本场现场控制负责人核对机位和提交回执', 403);
+                this.response.body = await incidentStatus(ctx, t, !deskGrant(this) || isDesk(this, t, 'presence'));
+                return;
+            }
             if (this.request.query?.view !== 'full') {
                 this.response.body = await dependencies.health(t);
                 return;
@@ -385,8 +423,9 @@ export function applyControl(ctx: Context, dependencies: {
                 this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
             if (manager) value.links.seats = contestBase(this.tdoc) + '/workstations';
             this.response.body = { ...value, manager, canGrant, jobs: grant?.roles,
-                schedule: configuration || (!grant && manager) ? scheduleView(this.tdoc,this.user) : undefined, participation: grant && !configuration ? undefined : {
-                ...entryOf(this.tdoc),
+                canInspectIncidents: canEditContest(this.user, this.tdoc) && (!grant || isDesk(this, this.tdoc, 'control')),
+                schedule: configuration || (!grant && manager) ? { ...scheduleView(this.tdoc,this.user), canAnnounce: this.canAnnounce } : undefined, participation: grant && !configuration ? undefined : {
+                ...entryOf(this.tdoc), canSwitch: canEditContest(this.user, this.tdoc) && Date.now() < +this.tdoc.endAt,
                 sharedLimit: SystemModel.get('limit.by_user') ? null : Number(SystemModel.get('limit.add_record') || SystemModel.get('limit.submission')),
             } };
         }

@@ -1,6 +1,6 @@
 import { isDesk } from './workstations';
 import { enabled } from './contest-features';
-import { entryOf } from './contest-entry';
+import { currentEpoch, entryOf } from './contest-entry';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ContestModel, Context, ForbiddenError, Handler, NotFoundError, ObjectId, param, PERM, PRIV, Tdoc, Types, UserModel } from 'hydrooj';
@@ -165,7 +165,7 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
             loadSeats(ctx.db, uids, tdoc, venueRead.then(doc => doc?.seats ?? [])),
             records.find({ contest: contestKey(tdoc) }).toArray(),
             venueRead,
-            ctx.db.collection('hcb.machines').find({ key: contestKey(tdoc) }).toArray(),
+            ctx.db.collection('hcb.machines').find({ key: contestKey(tdoc), ...currentEpoch(tdoc) }).toArray(),
             cc.mode === 'cc' ? ctx.db.collection('hcb.cc.grants').find({
                 domain: tdoc.domainId, tid: String(tdoc.docId), version: cc.revision,
                 team: { $exists: true }, expires: { $gt: new Date() },

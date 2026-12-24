@@ -77,6 +77,7 @@ export const ctx = {
         editor.updateOptions({
           fontSize: p.size, lineHeight: Math.round(p.size * 1.55),
           quickSuggestions: { other: p.completion, comments: false, strings: false },
+          parameterHints: { enabled: !!p.completion, cycle: true },
         })
         editor.getModel()?.updateOptions({ tabSize: p.tab, indentSize: p.tab, insertSpaces: p.spaces })
         monaco.editor.setTheme(p.dark ? 'vs-dark' : 'vs')

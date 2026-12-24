@@ -5,7 +5,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { deleteRelayFiles, mediaLink, recordingTransfer, relayEnabled, relayRequest, sealRecording, uploadGrant } from '../lib/live/video-relay';
 import { deviceRecording, type CaptureDevice, type CaptureSettings } from '../lib/live/capture';
-import { clipPriority, clipWindow, estimateRecording, gradeTest, inScope, missingIntervals, normalizeRecording, presets, readRange, uploadedRecordingQuality } from '../lib/recording';
+import { estimateVenue } from '../lib/venue-capacity';
+import { clipPriority, clipWindow, gradeTest, inScope, missingIntervals, normalizeRecording, presets, readRange, uploadedRecordingQuality } from '../lib/recording';
 
 interface Sample { createdAt?: number; id: string; kind: string; stream: string; teamUid: number; startAt: number; endAt: number; bytes: number; mime: string; file: Buffer; path?: string; testId?: string; quality?: ReturnType<typeof uploadedRecordingQuality> }
 export function recordingPreview(base: string, config: () => CaptureSettings, contest: {title: string; beginAt: Date; endAt: Date},
@@ -97,7 +98,8 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
     }
     function plan(settings = config().recording) {
         const stats = { teams: teams().length, seconds: (+contest.endAt - +contest.beginAt) / 1000, elapsed: 0 };
-        return { stats, measured: {}, estimate: estimateRecording(settings, stats, {}, config().webcam) };
+        const forecast = estimateVenue(settings, stats, { webcam: config().webcam, rear: false, relay: true, enabled: config().enabled });
+        return { stats, measured: {}, estimate: forecast.recording, venue: forecast.venue, presets };
     }
     async function handle(req: IncomingMessage, res: ServerResponse, u: URL, readBody: (r: IncomingMessage) => Promise<any>, device?: CaptureDevice) {
         const url = u.pathname;
@@ -192,5 +194,5 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
             return json({ error: '未知操作' }, 400);
         } catch (error) { return json({ error: (error as Error).message }, 400); }
     }
-    return { handle, message, uidOf, activeTeams, judged };
+    return { handle, message, uidOf, activeTeams, judged, plan };
 }

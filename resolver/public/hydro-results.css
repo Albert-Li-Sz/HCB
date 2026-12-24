@@ -78,3 +78,21 @@
 
 .results #results-export-source { flex-basis: 100%; line-height: 1.5; overflow-wrap: anywhere; }
 .results .results-actions:has([aria-disabled="true"]) #results-export-source { font-weight: bold; }
+
+#reconcile .section__body { line-height: 1.6; overflow-wrap: anywhere; }
+#reconcile :is(p, .results-table, .select) { margin-block: .5rem .75rem; }
+#reconcile .results-table { max-height: 26rem; }
+#reconcile .results-table :is(th, td) { line-height: 1.5; }
+#reconcile td:last-child { white-space: normal; min-width: 10rem; }
+#reconcile .results-table td { max-width: 24rem; overflow-wrap: anywhere; }
+#reconcile details { border-top: 1px solid #8884; padding-block: .75rem; }
+#reconcile summary { font-weight: 600; cursor: pointer; }
+#reconcile .select { max-width: 16rem; }
+#reconcile-issue { border-top: 1px solid #8884; margin-top: 1rem; padding-block: 1rem; }
+#reconcile-issue label { display: block; margin-bottom: .75rem; }
+#reconcile-issue > label { max-width: none; }
+#reconcile-issue :is(textarea, .textbox) { font: inherit; }
+#reconcile-issue textarea { resize: vertical; height: auto; min-height: 5rem; }
+#reconcile-issue .checkbox { display: flex; align-items: center; gap: .5rem; }
+#reconcile-issue input[type=checkbox] { margin: 0; }
+#issue-error { font-weight: bold; }

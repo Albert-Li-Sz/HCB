@@ -2,6 +2,8 @@
 // No worker, cross-model completion, file access or external language service.
 import 'monaco-editor/editor/contrib/suggest/browser/suggestController'
 import 'monaco-editor/editor/contrib/snippet/browser/snippetController2'
+import 'monaco-editor/editor/contrib/parameterHints/browser/parameterHints'
+import { callHint, localHints } from '../src/completion'
 import { languages } from 'monaco-editor/editor/editor.api'
 
 const kind = languages.CompletionItemKind
@@ -37,58 +39,66 @@ async function dictionary(id) {
 }
 
 export function registerCompletion(editor) {
-  const provider = languages.registerCompletionItemProvider(['cpp', 'java', 'python'], {
+  const enabled = (model) => {
+    if (editor.getModel() !== model || !window.ccKeys?.completion) return false
+    const id = model.getLanguageId()
+    if (!Object.hasOwn(library, id)) return false
+    const selection = document.querySelector('select[name=lang]')?.value
+    const current = window.LANGS?.[selection]
+    // Hydro may also use the C++ grammar for C syntax highlighting.
+    return !!current && !(id === 'cpp' && (current.ext === 'c' || /^c(?:\.|$)/.test(selection)))
+  }
+  const around = (model, position) => {
+    const offset = model.getOffsetAt(position)
+    const begin = model.getPositionAt(Math.max(0, offset - 32768))
+    const end = model.getPositionAt(offset + 8192)
+    const text = model.getValueInRange({ startLineNumber: begin.lineNumber, startColumn: begin.column,
+      endLineNumber: end.lineNumber, endColumn: end.column })
+    return { text, offset: offset - model.getOffsetAt(begin) }
+  }
+  const parameters = languages.registerSignatureHelpProvider(Object.keys(library), {
+    signatureHelpTriggerCharacters: ['(', ','],
+    signatureHelpRetriggerCharacters: [')', ']', '}'],
+    provideSignatureHelp(model, position, cancel) {
+      if (cancel.isCancellationRequested || !enabled(model)) return
+      const { text, offset } = around(model, position)
+      const value = callHint(model.getLanguageId(), text, offset)
+      if (value) return { value, dispose() {} }
+    },
+  })
+  const provider = languages.registerCompletionItemProvider(Object.keys(library), {
     triggerCharacters: ['.', ':'],
     async provideCompletionItems(model, position, context, cancel) {
-      if (editor.getModel() !== model || !window.ccKeys?.completion) return
+      if (!enabled(model)) return
       const id = model.getLanguageId()
-      if (!Object.hasOwn(library, id)) return
+      const version = model.getVersionId()
       const word = model.getWordUntilPosition(position)
-      const before = model.getLineContent(position.lineNumber).slice(0, word.startColumn - 1).slice(-4096)
-      if ((id === 'python' ? /#/ : /\/\//).test(before) || /(?:^|[^\\])(?:\"[^\"\\]*|'[^'\\]*)$/.test(before)) return
-      const member = before.endsWith('.') || before.endsWith('->')
-      const namespace = id === 'cpp' && before.endsWith('std::')
+      const { text, offset } = around(model, position)
+      const cursor = offset - word.word.length
+      if (cursor < 0 || word.word.length > 80) return
+      if (context.triggerCharacter === ':' && (id !== 'cpp' || text.slice(cursor - 2, cursor) !== '::')) return
+      const local = localHints(id, text, cursor, word.word)
+      if (!local) return
       if (!dictionaries.has(id)) dictionaries.set(id, dictionary(id))
       const items = await dictionaries.get(id)
-      if (cancel.isCancellationRequested || model.isDisposed() || editor.getModel() !== model) return
+      if (cancel.isCancellationRequested || model.isDisposed() || editor.getModel() !== model ||
+        model.getVersionId() !== version || !window.ccKeys?.completion) return
       const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
-        startColumn: word.startColumn, endColumn: word.endColumn }
-      // Keep the scan bounded for large pasted sources, even on very long lines.
-      const offset = model.getOffsetAt(position)
-      const begin = model.getPositionAt(Math.max(0, offset - 32768))
-      const end = model.getPositionAt(offset + 8192)
-      const text = model.getValueInRange({ startLineNumber: begin.lineNumber, startColumn: begin.column,
-        endLineNumber: end.lineNumber, endColumn: end.column })
+        startColumn: word.startColumn, endColumn: model.getWordAtPosition(position)?.endColumn ?? word.endColumn }
+      const { namespace, member, hints } = local
+      const suggestions = []
+      for (const [label, detail] of hints) {
+        if (!member && items.has(label)) continue
+        suggestions.push({ label, insertText: label, range, kind: member ? kind.Method :
+          detail === '当前代码' ? kind.Variable : kind.Function, detail, sortText: '0' + label })
+      }
       const prefix = word.word.toLowerCase()
-      const matches = (label) => label.toLowerCase().startsWith(prefix)
-      const names = new Set()
-      const signatures = new Map()
-      for (const match of text.matchAll(/\b(?:def|void|int|long|float|double|auto|bool|boolean|String|string|char)\s+(\w{1,80})\s*\(([^()\n]{0,120})\)/g)) {
-        signatures.set(match[1], match[1] + '(' + match[2] + ')')
-      }
-      for (const match of text.matchAll(/\b[a-zA-Z_]\w{1,79}\b/g)) {
-        const label = match[0]
-        if (label !== word.word && !items.has(label) && matches(label)) names.add(label)
-        if (names.size >= 128) break
-      }
-      const suggestions = Array.from(namespace ? [] : names, label => ({
-        label, insertText: label, range, kind: signatures.has(label) ? kind.Function : kind.Variable,
-        detail: signatures.get(label) || '当前代码', sortText: '1' + label,
-      }))
-      const members = {
-        cpp: 'size empty clear begin end first second push_back pop_back emplace_back find insert erase front back reserve resize',
-        java: 'add get set put size clear contains containsKey length charAt substring append nextInt nextLine println print',
-        python: 'append extend pop items keys values add remove split join strip sort reverse count index',
-      }
-      const favorites = new Set(member ? members[id].split(' ') : [])
-      if (member) for (const label of favorites) if (matches(label) && !names.has(label))
-        suggestions.push({ label, insertText: label, range, kind: kind.Method, detail: '常用成员', sortText: '0' + label })
-      for (const item of items.values()) {
-        if (!matches(item.label) || (namespace && item.kind !== kind.Function) || member) continue
+      if (!member) for (const item of items.values()) {
+        if (!item.label.toLowerCase().startsWith(prefix) || (namespace && item.kind !== kind.Function)) continue
         suggestions.push({ ...item, range, sortText: '2' + item.label })
       }
       return { suggestions }
     },
   })
-  editor.onDidDispose(() => provider.dispose())
+  editor.onDidDispose(() => { provider.dispose(); parameters.dispose() })
 }

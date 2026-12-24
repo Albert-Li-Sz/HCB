@@ -16,6 +16,7 @@ $('back-link').href = runtime.contestUrl;
 const status = el('p', { class: 'resolver-muted', role: 'status', hidden: true });
 const switchBox = el('div', { class: 'capture-switch', role: 'status' });
 const settingsBox = el('div');
+const quickBox = el('div', { class: 'capture-presets' });
 const table = el('table', { class: 'data-table', 'aria-label': '采集设备列表' });
 // The status counts are the filter: each says how many devices it shows.
 const filters = el('div', { class: 'manage-segments', role: 'group', 'aria-label': '按状态筛选' });
@@ -28,7 +29,7 @@ const exportButton = el('button', { class: 'button', type: 'button', text: '导�
 $('manage-root').replaceChildren(
     ...window.isSecureContext ? [] : [el('p', { class: 'manage-alert manage-alert--error', role: 'alert',
         text: '当前地址不是 HTTPS，选手机无法采集。请用 HTTPS 打开比赛后再分发链接。' })],
-    mediaSection('采集开关', [switchBox]),
+    mediaSection('采集开关', [switchBox, quickBox]),
     mediaSection('设备列表', [
         el('div', { class: 'manage-toolbar' },
             el('button', { class: 'button primary', type: 'button', text: '按座位添加', onclick: () => createFromSeats() }),
@@ -190,7 +191,7 @@ function renderSwitch() {
 /** Settings apply as they change; the text box of servers when it loses focus. */
 let unsavedCapture = false;
 window.addEventListener('beforeunload', event => { if (unsavedCapture) event.preventDefault(); });
-function renderSettings() {
+function renderSettings(message = '', preset = false) {
     let versions = state.versions;
     let failed;
     const retry = el('button', { type: 'button', class: 'button', text: '重试保存', hidden: true, onclick: () => save(failed) });
@@ -199,10 +200,14 @@ function renderSettings() {
         await load();
         if (!state.loadFailed) { unsavedCapture = false; renderSettings(); }
     } });
-    const saved = el('span', { class: 'resolver-muted manage-small', role: 'status' });
+    const saved = el('span', { class: 'resolver-muted manage-small', role: 'status', text: message });
+    const feedback = el('div', { class: 'manage-toolbar', hidden: !message }, saved, retry, reload);
     const save = async (patch) => {
+        const quick = 'enabled' in patch;
+        (quick ? quickBox : settingsBox).append(feedback);
+        feedback.hidden = false;
         unsavedCapture = true;
-        settingsBox.inert = true;
+        quickBox.inert = settingsBox.inert = true;
         retry.hidden = reload.hidden = true;
         saved.textContent = '正在保存…';
         saved.classList.remove('manage-error');
@@ -211,8 +216,11 @@ function renderSettings() {
             state.versions = versions = result.versions;
             unsavedCapture = false;
             state.settings = result.settings;
-            if ('monitorOnly' in patch || 'allowBroadcast' in patch) renderSettings();
-            saved.textContent = '已保存';
+            if (quick) {
+                const active = patch.monitorOnly ? '只看屏幕' : '只录屏幕';
+                renderSettings('已应用「' + active + '」。请让选手核对共享范围，并检查机位画面。', true);
+            } else if ('monitorOnly' in patch || 'allowBroadcast' in patch || 'webcam' in patch) renderSettings('已保存');
+            else saved.textContent = '已保存';
             await load();
         } catch (error) {
             failed = patch;
@@ -220,17 +228,34 @@ function renderSettings() {
             saved.classList.add('manage-error');
             retry.hidden = reload.hidden = false;
         } finally {
-            settingsBox.inert = false;
+            quickBox.inert = settingsBox.inert = false;
+            for (const button of quickBox.querySelectorAll('.capture-profile')) {
+                button.disabled = unsavedCapture;
+                if (quick && !unsavedCapture && !document.activeElement?.closest('dialog') && button.textContent === (patch.monitorOnly ? '只看屏幕' : '只录屏幕'))
+                    button.focus({ preventScroll: true });
+            }
             for (const input of settingsBox.querySelectorAll('input,select,textarea')) input.disabled = unsavedCapture && !(input === ice && failed?.iceServers !== undefined);
         }
+    };
+    const checkDraft = () => {
+        if (!recordingTabs.hasDraft()) return true;
+        saved.textContent = '录制设置还有未保存的修改。请先保存或放弃修改，再切换采集方案。';
+        saved.classList.add('manage-error');
+        feedback.hidden = false;
+        return false;
     };
     const box = (key, label) => {
         const node = el('input', { type: 'checkbox', checked: state.settings[key] });
         node.addEventListener('change', () => {
+            if (key === 'monitorOnly' && !checkDraft()) {
+                settingsBox.append(feedback);
+                node.checked = !node.checked;
+                return;
+            }
             if (key === 'monitorOnly' && node.checked && !confirm('切换为仅监考会立即停止公开画面、全程录像和 Reaction 采集。退出后需重新授权。')) {
                 node.checked = false; return;
             }
-            save({ [key]: node.checked });
+            save(key === 'webcam' && !node.checked ? { webcam: false, webcamAudio: false } : { [key]: node.checked });
         });
         return el('label', { class: 'checkbox' }, node, label);
     };
@@ -242,10 +267,31 @@ function renderSettings() {
     const ice = el('textarea', { class: 'textbox', rows: 3, placeholder: 'stun:192.168.1.10:3478\nturn:192.168.1.10:3478 用户名 密码', spellcheck: 'false' });
     ice.value = state.settings.iceServers.map((server) => [server.urls[0], server.username, server.credential].filter(Boolean).join(' ')).join('\n');
     ice.addEventListener('change', () => save({ iceServers: ice.value }));
+    const screenProfile = (archive) => el('button', { type: 'button', class: 'button capture-profile', text: archive ? '只录屏幕' : '只看屏幕',
+        onclick: () => {
+            if (!checkDraft()) {
+                quickBox.append(feedback);
+                return;
+            }
+            const changes = archive
+                ? '启用全程屏幕录像，关闭正面摄像头、麦克风、提交片段和公开直播。需有可用 Relay。'
+                : '启用屏幕监考，关闭正面摄像头、麦克风、录像、提交片段和公开直播。';
+            const rear = state.rear ? '本场仍要求独立后置机位，仅用于监考。' : '';
+            if (!confirm(changes + rear + '选手需重新核对共享范围。确认应用到本场？')) return;
+            save({ enabled: true, monitorOnly: !archive, webcam: false, webcamAudio: false,
+                allowBroadcast: false, screenDuringContest: false, recording: { clips: { enabled: false }, archive: { enabled: archive } } });
+        } });
+    quickBox.replaceChildren(
+        el('div', { class: 'manage-toolbar', role: 'group', 'aria-label': '快速设置' },
+            screenProfile(false), ...(state.allowArchive ? [screenProfile(true)] : []),
+            el('a', { class: 'button', href: '#settings', text: '估算带宽与空间' })),
+        ...(state.rear ? [el('p', { text: '独立后置监考仍按参赛设置执行。' })] : []),
+        ...(preset ? [feedback] : []),
+    );
     settingsBox.replaceChildren(
         detailTable([
             ['监考', box('monitorOnly', '仅监考，不录像、不公开直播')],
-            ['采集选项', box('prompt', '选手进入比赛时提示开启'), box('webcam', '采集摄像头'), box('webcamAudio', '摄像头采集声音'),
+            ['采集选项', box('prompt', '选手进入比赛时提示开启'), box('webcam', '采集摄像头'), ...(state.settings.webcam ? [box('webcamAudio', '摄像头采集声音')] : []),
                 ...(state.settings.monitorOnly ? [] : [box('allowBroadcast', '允许导播台和 OBS 使用采集画面')]),
                 ...(state.settings.monitorOnly || state.settings.allowBroadcast === false ? [] : [box('screenDuringContest', '比赛中直播可用屏幕（选手能看到直播时请关闭）')])],
             fieldCells('屏幕', choice('screenHeight', [[720, '720p'], [1080, '1080p']])),
@@ -255,7 +301,7 @@ function renderSettings() {
             fieldCells('STUN / TURN（每行一个）', ice),
         ], '采集设置'),
         el('a', { class: 'button', href: 'https://github.com/Albert-Li-Sz/HCB/blob/main/docs/usage.md#部署和验证-stun', target: '_blank', rel: 'noopener noreferrer', text: 'STUN 部署教程' }),
-        saved, retry, reload,
+        ...(!preset ? [feedback] : []),
     );
 }
 
@@ -312,13 +358,19 @@ async function load() {
     try {
         const data = await get();
         if (current !== requestNumber) return;
+        const wasArchive = state.allowArchive, wasRear = state.rear;
         state.allowRecordings = data.allowRecordings !== false;
-        for (const k of ['recordings', 'tests', 'settings']) {
+        state.allowArchive = data.allowArchive !== false && state.allowRecordings;
+        state.rear = !!data.rear;
+        const capacityTab = $('record-tab-settings');
+        if (capacityTab) capacityTab.textContent = state.allowRecordings && !data.settings.monitorOnly ? '录制设置' : '容量估算';
+        for (const k of ['recordings', 'tests']) {
             const item = $('record-tab-' + k);
             if (item) item.parentElement.hidden = !state.allowRecordings;
         }
         Object.assign(state, { relay: data.relay, devices: data.devices, teams: data.teams, screenNow: data.screenNow, contest: data.contest });
-        const fresh = !state.settings || data.settings.monitorOnly !== state.settings.monitorOnly
+        const fresh = !state.settings || wasArchive !== state.allowArchive || wasRear !== state.rear
+            || data.settings.monitorOnly !== state.settings.monitorOnly
             || data.settings.allowBroadcast !== state.settings.allowBroadcast;
         state.settings = data.settings;
         state.versions = data.versions;
@@ -410,11 +462,16 @@ function removeSelected() {
 }
 
 const refresh = () => {
-    if (loading || document.hidden || document.querySelector('dialog[open]') ||
+    if (loading || unsavedCapture || document.hidden || document.querySelector('dialog[open]') ||
         table.contains(document.activeElement) || switchBox.contains(document.activeElement)) return;
     load();
 };
 // A tab coming back reloads at once instead of waiting for the next poll.
 document.addEventListener('visibilitychange', refresh);
-installRecordingTabs(state, load);
+const recordingTabs = installRecordingTabs(state, load);
+$('record-panel').addEventListener('xcpcio-recording-saved', () => {
+    // Quick presets update recording flags too. Follow the operator's own
+    // revision from this tab without accepting an unrelated remote overwrite.
+    if (!unsavedCapture) queueMicrotask(() => renderSettings());
+});
 setInterval(refresh, 20000);

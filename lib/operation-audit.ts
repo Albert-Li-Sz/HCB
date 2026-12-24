@@ -99,13 +99,15 @@ const actions: Record<string, string> = {
     codeFile: '归档代码',
     standings: '导出成绩',
     bundle: '一键归档',
+    reconcile: '下载核对报告',
+    report: '更新赛后问题',
 };
 const areas: [RegExp, AuditScope, string][] = [
     [/^control(?:\/copy)?$|^xcpcio-settings$/, 'setup', '比赛设置'],
     [/^workstations(?:\/(?:seats|staff|map|data))?$/, 'seats', '机位配置'],
     [/^presence\/data$/, 'seats', '机位监控'],
     [/^qualification$/, 'qualification', '参赛资格'],
-    [/^results(?:\/export\/(?:code|awards|standings|cdp|bundle))?$/, 'results', '成绩快照'],
+    [/^results(?:\/reconcile|\/export\/(?:code|awards|standings|cdp|bundle|reconcile))?$/, 'results', '成绩快照'],
     [/^live\/capture(?:\/(?:recordings|tests))?$/, 'video', '采集与录像'],
     [/^station$/, 'service', '打印'],
     [/^balloons(?:\/dispatch)?$/, 'service', '气球'],

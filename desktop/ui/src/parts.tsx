@@ -7,12 +7,13 @@ import type { RecordData } from './workspace'
 export type Props = { s: Store }
 export function PageScroll(p: Props & { padding: number; children: JSX.Element }) {
   let scroll: ScrollRef | undefined
-  let previous = p.s.area()
+  let previous = p.s.area(), focus = p.s.printFocus()
   // The page body is shared across tabs. Preserve the reading position on a data refresh.
   effect(() => {
     const current = p.s.area()
-    if (current !== previous) scroll?.scrollTo({ y: 0, animated: false })
+    if (current !== previous || focus !== p.s.printFocus()) scroll?.scrollTo({ y: 0, animated: false })
     previous = current
+    focus = p.s.printFocus()
   })
   return (
     <Scroll ref={(node) => { scroll = node }} style={{ flex: 1 }} contentStyle={{ padding: p.padding }}>
@@ -111,14 +112,15 @@ export function MessageEditor(p: {
   submit: () => void
   disabled: boolean
 }) {
-  const notice = () => p.id === 'notice' || p.id === 'correction'
+  const notice = () => p.id === 'notice' || p.id === 'correction' || p.id === 'jury-correction'
+  const limit = () => p.id === 'jury-correction' ? 1000 : 2000
   const prompt = () => (notice() ? '公告内容 · 全场可见' : '私下回复 · 仅此队可见')
   return (
     <View style={{ padding: 14, gap: 10 }}>
       <View style={row}>
         <H2>{prompt()}</H2>
         <View style={fill} />
-        <Small>{'Markdown   ' + p.value.length + ' / 2000'}</Small>
+        <Small>{'Markdown   ' + p.value.length + ' / ' + limit()}</Small>
       </View>
       <View
         class="bg-card border border-border focus-within:border-primary"
@@ -132,28 +134,28 @@ export function MessageEditor(p: {
           autoCorrect={false}
           readonly={p.disabled}
           accessibilityLabel={prompt()}
-          maxLength={2001}
+          maxLength={limit() + 1}
           placeholder="支持 **加粗**、列表、引用和代码块，按回车换行"
           class="text-foreground"
           style={{ height: 96, fontSize: 14, lineHeight: 21 }}
           onChange={(e) => p.set(e.value)}
         />
       </View>
-      <If when={!!p.value.trim() && p.value.length <= 2000}>
+      <If when={!!p.value.trim() && p.value.length <= limit()}>
         <View testID={p.id + '-preview'} class="bg-muted" style={{ gap: 6, borderRadius: 7, padding: 12 }}>
           <Small>实时预览</Small>
           <Markdown text={p.value.trim()} />
         </View>
       </If>
       <View style={{ ...row, justifyContent: 'flex-end' }}>
-        <If when={p.value.length > 2000}>
-          <Small>内容超过 2000 字，请缩短后再发送</Small>
+        <If when={p.value.length > limit()}>
+          <Small>{'内容超过 ' + limit() + ' 字，请缩短后再发送'}</Small>
         </If>
         <Btn
           id={p.id + '-send'}
           primary
-          disabled={p.disabled || !p.value.trim() || p.value.length > 2000}
-          label={p.id === 'correction' ? '保存更正' : notice() ? '发布公告' : '发送回复'}
+          disabled={p.disabled || !p.value.trim() || p.value.length > limit()}
+          label={p.id === 'jury-correction' ? '发布全场更正' : p.id === 'correction' ? '保存更正' : notice() ? '发布公告' : '发送回复'}
           press={p.submit}
         />
       </View>

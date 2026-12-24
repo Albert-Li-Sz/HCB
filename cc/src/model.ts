@@ -15,6 +15,16 @@ type Message = {
   claimed: boolean
   unread: boolean
 }
+const taskLabels: Record<string, string> = {
+  pending: '等待打印',
+  processing: '正在打印',
+  printing: '正在打印',
+  done: '已打印',
+  printed: '已打印',
+  failed: '打印失败',
+  canceled: '已取消',
+}
+export const printLabel = (state: string) => taskLabels[state] || '状态待核对'
 type Task = { id: string; title: string; status: string; time: number }
 type Stage = 'home' | 'pending' | 'confirm' | 'waiting' | 'running' | 'ended'
 type Sharing = {
@@ -261,7 +271,8 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   const askText = signal(''),
     topic = signal(''),
     printCode = signal(''),
-    printName = signal('')
+    printName = signal(''),
+    pendingPrint = signal('')
   const unread = computed(() => exam().unread || 0)
   const filePath = signal(''),
     viewChanged = signal(''),
@@ -393,17 +404,13 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     if (!['pending', 'confirm', 'waiting', 'running', 'ended'].includes(next.stage))
       throw Error('无法识别比赛状态，请核对插件版本')
     const session = epoch
+    if (!next.can?.print) clearPrint()
+    if (!next.can?.desk) inbox.set([])
     if (
       (page() === 'share' && !next.sharing) ||
       (page() === 'print' && !next.can?.print) ||
       (page() === 'messages' && !next.can?.desk)
     ) {
-      if (!next.can?.print) {
-        tasks.set([])
-        printCode.set('')
-        printName.set('')
-      }
-      if (!next.can?.desk) inbox.set([])
       page.set('work')
     }
     if (next.review && next.review.at !== exam().review?.at)
@@ -453,7 +460,8 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     }
   }
   async function status() {
-    await applyExam(await call<Exam>('status'))
+    const current = exam()
+    await applyExam(await call<Exam>('status', { inboxBadges: true, knownBegin: current.begin, knownEnd: current.end }))
   }
   function connect(manual = false) {
     return run(async () => {
@@ -573,17 +581,21 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     updateVerdicts(result.records)
     refreshResultsAt = Date.now() + (result.records.some((r) => r.pending) ? 3000 : 60000)
   }
+  function clearPrint() {
+    tasks.set([])
+    printCode.set('')
+    printName.set('')
+    pendingPrint.set('')
+  }
   function clearServices() {
     confirmation.set('')
     resetBook()
     bookPages.clear()
     scrolls.clear()
     inbox.set([])
-    tasks.set([])
+    clearPrint()
     askText.set('')
     topic.set('')
-    printCode.set('')
-    printName.set('')
     filePath.set('')
     viewChanged.set('')
     latestResults.set([])
@@ -591,7 +603,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     refreshResultsAt = 0
   }
   async function messages() {
-    const m = await call<{ items: Message[]; unread: number }>('messages')
+    const m = await call<{ items: Message[]; unread: number }>('messages', { inboxBadges: true })
     inbox.set(m.items)
     exam.set({ ...exam(), unread: m.unread })
   }
@@ -614,6 +626,27 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     if (!ids.length || revoked() || !exam().can?.desk) return
     await call('read', { delivered: true, ids })
   }
+  // A visible reply clears its own badge, never a newer correction or another
+  // team's notification. This is separate from legacy human confirmation.
+  async function opened(ids: string[]) {
+    if (page() !== 'messages' || revoked() || !exam().can?.desk) return
+    const visible = inbox().filter(m => m.unread && ids.includes(m.id)).slice(0, 10).map(m => m.id)
+    if (!visible.length) return
+    const result = await call<{ opened?: string[] }>('read', { opened: true, ids: visible })
+    if (revoked() || !exam().can?.desk || !result.opened?.length) return
+    const opened = new Set(result.opened)
+    let count = 0
+    const next = inbox().map(m => {
+      if (!m.unread || !opened.has(m.id)) return m
+      count++
+      return { ...m, unread: false }
+    })
+    if (count) batch(() => {
+      inbox.set(next)
+      exam.set({ ...exam(), unread: Math.max(0, unread() - count) })
+    })
+    return result.opened
+  }
   function ask() {
     return run(async () => {
       if (stage() !== 'running' || revoked() || !exam().can?.desk) return
@@ -626,6 +659,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   }
   function previewPrint(code: string, name = '', editing = false) {
     if (page() !== 'print' || stage() !== 'running' || revoked() || !exam().can?.print) return
+    if (pendingPrint()) throw Error('请先查收上一份打印申请')
     if ((!editing && !code.trim()) || /[\u0000\ufffd]/.test(code))
       throw Error('请选择非空 UTF-8 文本文件或粘贴代码')
     if (code.length > 65535) throw Error('打印内容不能超过 65535 个字符')
@@ -638,10 +672,20 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       if (page() !== 'print' || stage() !== 'running' || revoked() || !exam().can?.print) return
       const code = printCode()
       if (!code.trim()) return
-      await call('print', { code, filename: printName() })
+      // Keep only the request number beside the user's existing preview.
+      // After a timeout this button can query the number, never resend text.
+      const checking = pendingPrint()
+      const id = checking || nonce()
+      pendingPrint.set(id)
+      const receipt = await call<{ queued?: boolean; taskId?: string; taskStatus?: string }>(
+        checking ? 'printStatus' : 'print', checking ? { nonce: id } : { code, filename: printName(), nonce: id })
+      if (!receipt.queued) throw Error('尚未查到打印任务，请核对队列或联系打印员，勿重复发送。')
+      pendingPrint.set('')
       printName.set('')
       printCode.set('')
-      notice.set('打印任务已排队，请勿重复发送')
+      const state = receipt.taskStatus ? ' · ' + printLabel(receipt.taskStatus) : ''
+      const help = receipt.taskStatus === 'failed' || receipt.taskStatus === 'canceled' ? '，请联系打印员核对' : '，请勿重复发送'
+      notice.set(receipt.taskId ? '已查到打印任务 ' + receipt.taskId + state + help : '打印任务已排队，请勿重复发送')
       await queue()
     })
   }
@@ -756,11 +800,13 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     unread,
     service,
     delivered,
+    opened,
     ask,
     print,
     previewPrint,
     printCode,
     printName,
+    pendingPrint,
     file,
     execute,
     filePath,

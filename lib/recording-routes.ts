@@ -1,3 +1,6 @@
+import { entryOf } from './contest-entry';
+import { enabled as featureEnabled } from './contest-features';
+import { estimateVenue } from './venue-capacity';
 import { recordingIntegrity } from './recording-integrity';
 import { SubmitError } from './submit';
 import { currentMachine } from './venue-routes';
@@ -8,7 +11,7 @@ import { recordingTransfer, relayEnabled, uploadGrant } from './live/video-relay
 import { CAPTURE_ONLINE_MS, captureSecretMatches, deviceRecording, isCaptureOnline, normalizeCaptureSettings, type CaptureDevice, type CaptureSettings } from './live/capture';
 import type { CaptureHelpers } from './live/capture-routes';
 import {
-    clipPriority, clipWindow, estimateRecording, inScope, normalizeRecording, presets, uploadedRecordingQuality, RecordingError,
+    clipPriority, clipWindow, encoderSettings, inScope, normalizeRecording, presets, uploadedRecordingQuality, RecordingError,
     teamStorageLimit, type Measured, type SourceName, type StreamName,
 } from './recording';
 import { RecordingStore, serveRecordingMedia, type Clip, type Segment } from './recording-store';
@@ -292,10 +295,28 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
                 const values = Object.values(report.devices as Record<string, { bitrates?: Measured }>).map((d) => d.bitrates?.[source]).filter((x): x is number => !!x && Number.isFinite(x));
                 if (values.length) measured[source] = values.reduce((sum, n) => sum + n, 0) / values.length;
             }
-            if (!measuredPeak && report.kind === 'venue' && report.summary?.peakFactor >= 1 && JSON.stringify(settings) === JSON.stringify(recording)) measuredPeak = report.summary.peakFactor;
+            if (!measuredPeak && report.kind === 'venue' && report.summary?.peakFactor >= 1 && JSON.stringify(encoderSettings(settings)) === JSON.stringify(encoderSettings(recording))) measuredPeak = report.summary.peakFactor;
         }
         const effective = measuredPeak ? { ...recording, planning: { ...recording.planning, peakFactor: measuredPeak } } : recording;
-        return { stats, measured, measuredPeak, estimate: estimateRecording(effective, stats, measured, capture.webcam) };
+        const entry = entryOf(tdoc);
+        const forecast = estimateVenue(effective, stats, {
+            webcam: capture.webcam, audio: capture.webcamAudio, rear: entry.mode === 'cc' && !!entry.rear,
+            enabled: capture.enabled && featureEnabled(tdoc, 'capture'), relay: relayEnabled(),
+        }, measured);
+        return { stats, measured, measuredPeak, estimate: forecast.recording, venue: forecast.venue };
+    }
+
+    // A capacity estimate never grants a preview, start, storage or playback capability.
+    async function capacity(tdoc: Tdoc, body: { recording?: unknown; profile?: Partial<CaptureSettings> }) {
+        const capture = await hooks.loadSettings(hooks.key(tdoc));
+        const p = body.profile || {};
+        const draft = normalizeCaptureSettings({ webcam: p.webcam, webcamAudio: p.webcamAudio, enabled: p.enabled,
+            screenHeight: p.screenHeight, webcamHeight: p.webcamHeight, monitorOnly: p.monitorOnly ?? capture.monitorOnly,
+            recording: body.recording }, capture);
+        if (!featureEnabled(tdoc, 'recording')) draft.recording.archive.enabled = false;
+        if (!featureEnabled(tdoc, 'reactions')) draft.recording.clips.enabled = false;
+        const [result, freeBytes] = await Promise.all([plan(tdoc, draft), store.freeBytes(capture.relayId)]);
+        return { ...result, freeBytes, presets };
     }
     async function usage(contestKey: string) {
         const summary = (collection: any, match: Record<string, unknown>, kind: unknown) => collection.aggregate([
@@ -412,7 +433,8 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const { recording, profile } = this.input();
             // A draft may change camera availability and capture height together
             // with the recording quality. Never persist anything during estimation.
-            const draft = profile ? normalizeCaptureSettings({ webcam: profile.webcam, screenHeight: profile.screenHeight,
+            const draft = profile ? normalizeCaptureSettings({ webcam: profile.webcam, enabled: profile.enabled,
+                webcamAudio: profile.webcamAudio, screenHeight: profile.screenHeight,
                 webcamHeight: profile.webcamHeight, monitorOnly: false, recording }, capture) : capture;
             const [result, freeBytes] = await Promise.all([plan(this.tdoc, draft, profile ? undefined : recording),
                 isDesk(this, this.tdoc) ? store.freeBytes(capture.relayId) : undefined]);
@@ -520,5 +542,5 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
     });
     ctx.on('contest/del', (domain: string, tid: ObjectId) => store.deleteContest(`${domain}/${tid}`));
     ctx.on('domain/delete', (domain: string) => store.deleteContest(new RegExp('^' + domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/')));
-    return { teamFor, resume, disconnect, message };
+    return { teamFor, resume, disconnect, message, capacity };
 }

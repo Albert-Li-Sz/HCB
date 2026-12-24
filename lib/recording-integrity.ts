@@ -73,6 +73,7 @@ export function recordingIntegrity(teamUids: number[], segments: Receipt[], gaps
             uncovered.push({ teamUid, stream, ...range, reason });
         }
         return { teamUid, stream, count: receipts.length, bytes, lastReceipt: lastReceipt || null,
+            firstStart: coverage[0]?.from ?? null, lastEnd: coverage.at(-1)?.to ?? null,
             missingCount: missing.length, missingMs: duration(missing), restoredMs: duration(restored), restored };
     });
     return { integrity, gaps: uncovered, checkedUntil, ended: window.now >= window.to };

@@ -122,6 +122,25 @@
 }
 .xcpcio-control .control-row { align-items: baseline; margin-bottom: .6rem; }
 .xcpcio-control .control-links .button, .xcpcio-control .control-status .button { margin: 0; }
+.xcpcio-control .incident-panel:not([hidden]) { display: grid; gap: 12px; margin-top: 14px; }
+.xcpcio-control .incident-panel > * { min-width: 0; overflow-wrap: anywhere; }
+.xcpcio-control .incident-panel p { margin: 0 0 6px; line-height: 1.65; }
+.xcpcio-control .incident-panel p:last-child { margin: 0; }
+.xcpcio-control .incident-status { display: grid; gap: 6px; line-height: 1.6; }
+.xcpcio-control .incident-status p { margin: 0; }
+.xcpcio-control .incident-panel summary { cursor: pointer; font-weight: 600; color: #247bb5; }
+.theme--dark .xcpcio-control .incident-panel summary { color: #90caf9; }
+.xcpcio-control .incident-panel ul {
+    max-height: 11rem; overflow: auto; padding-left: 1.5rem; margin: 4px 0; list-style-type: disc;
+    line-height: 1.65; font-size: .9rem; font-variant-numeric: tabular-nums;
+}
+.xcpcio-control .incident-panel .xcpcio-detail-table th { width: 9em; font-weight: 600; white-space: normal; }
+.xcpcio-control .incident-panel .xcpcio-detail-table td { font-size: .9rem; }
+@media (max-width: 600px) {
+    .xcpcio-control .incident-panel .xcpcio-detail-table :is(tr, th, td) { display: block; width: auto; }
+    .xcpcio-control .incident-panel .xcpcio-detail-table th { padding-bottom: 0; }
+    .xcpcio-control .incident-panel .xcpcio-detail-table td { border-top: 0; }
+}
 .xcpcio-control .control-field { display: grid; gap: .25rem; max-width: 100%; }
 .xcpcio-control .control-row:has(.control-preset-picker) { align-items: end; }
 .xcpcio-control #control-preview { line-height: 2.2rem; }
@@ -301,3 +320,13 @@
 @media (max-width: 599px) {
     .xcpcio-control .control-stages .button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
+
+/* Hydro form hints can otherwise pull a following paragraph over a long warning. */
+.xcpcio-control .contest-impact { display: grid; gap: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.xcpcio-control .contest-impact > :is(p, label) { margin: 0; min-width: 0; line-height: inherit; }
+.xcpcio-control .contest-impact .help-text { margin: 0; font-size: 14px; }
+.xcpcio-control .contest-impact .textbox { margin: 4px 0 0; width: 100%; }
+.xcpcio-control .contest-impact .impact-check:not([hidden]) { display: flex; align-items: baseline; gap: 8px; }
+.xcpcio-control .contest-impact .impact-check input { width: auto; margin: 0; flex: none; }
+.xcpcio-control .contest-impact .entry-warning { background: #fff7e0; border-left: 3px solid #d49324; padding: 8px 12px; color: #000; }
+.theme--dark .xcpcio-control .contest-impact .entry-warning { background: #403722; color: #f4e2b2; }

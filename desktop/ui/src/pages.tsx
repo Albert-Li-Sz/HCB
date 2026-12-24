@@ -1,3 +1,4 @@
+import { Incident } from './incident'
 import { ContestSetup, Publication } from './contest-setup'
 import { Recording } from './recording'
 import { copyText } from './clipboard'
@@ -401,6 +402,7 @@ function Summary(props: Props) {
           <Btn primary icon={Settings2} label="现场控制" press={() => s.go('control')} />
         </If>
       </Head>
+      <If when={compact() || s.area() === 'alerts'}><Incident s={s} /></If>
       <If when={compact()}>
         <Stats
           items={[
@@ -523,6 +525,7 @@ function Control(props: Props) {
           <Btn label="比赛配置" press={() => s.go('configuration')} />
         </If>
       </Head>
+      <Incident s={s} />
       <Panel>
         <Line
           title="榜单解封"

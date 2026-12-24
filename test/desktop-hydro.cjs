@@ -4,30 +4,7 @@ const { randomUUID, randomBytes } = require('node:crypto');
 const assert = require('node:assert/strict');
 
 module.exports = async function desktopTrial(ctx, workspaceTrial) {
-    if (!/^hcb_review_[a-f0-9]{32}$/.test(ctx.db.db.databaseName) || ctx.db.db.databaseName !== process.env.TRIAL_DB)
-        throw Error('Wrong test database');
-    // The CLI has a WebService, but deliberately skips the worker's domain,
-    // session and user layers. Register those same layers on its existing server.
-    const cli = process.env.HYDRO_CLI;
-    delete process.env.HYDRO_CLI;
-    try {
-        await require('hydrooj/src/service/server').apply({
-            plugin() {},
-            i18n: ctx.i18n,
-            inject: (_, init) =>
-                init(
-                    new Proxy(ctx, {
-                        get(target, key) {
-                            if (key === 'on') return (name, hook) => ctx.on(name, hook, true);
-                            if (key === 'oauth') return { providers: {} };
-                            return target[key];
-                        },
-                    }),
-                ),
-        });
-    } finally {
-        process.env.HYDRO_CLI = cli;
-    }
+    await require('./hydro-http.cjs')(ctx);
     const { ensureDesktopIndexes } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/desktop-routes.ts');
     await ensureDesktopIndexes(ctx);
     for (const name of ['grants', 'lenses', 'confirmations']) {
@@ -113,6 +90,11 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
                 const value = response.headers.get('set-cookie');
                 assert.match(value, /HttpOnly/i);
                 mediaCookie = value.split(';')[0];
+            }
+            if (endpoint.includes('results/export/reconcile')) {
+                assert.match(response.headers.get('content-type'), /^application\/json/);
+                assert.match(response.headers.get('content-disposition'), /-reconcile\.json/);
+                return response.json();
             }
             if (endpoint.includes('results/export/')) {
                 assert.match(response.headers.get('content-type'), /^(text\/csv|application\/zip)/);
@@ -248,6 +230,12 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         const plan = await request(capturePath + '/recordings', app, save('estimate', { recording: draft, profile: { webcam: false } }));
         assert.ok(plan.estimate.storageBytes > 0);
         assert.equal(plan.estimate.sources.archiveWebcam, 0);
+        const budget = await request(capturePath, app, save('capacity', { recording: { planning: {
+            venue: { stations: 40, screens: 10, fronts: 0, rears: 0, viewers: 2, screenKbps: 900 } } }, profile: { webcam: false } }));
+        assert.equal(budget.venue.stations, 40);
+        assert.equal(budget.venue.liveMbps, 18);
+        assert.equal(budget.venue.rear, false);
+        assert.equal(budget.venue.webcam, false);
         assert.equal((await captureSettings()).settings.recording.archive.enabled, false);
         assert.deepEqual((await request(capturePath + '/tests')).devices, []);
         await request(capturePath, app, save('settings', { settings: { recording: draft }, versions: raw.versions }), 503);
@@ -323,6 +311,8 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
             assert.deepEqual((await request(list, session)).contests[0].jobs.sort(), ['board', 'documents', 'watch']);
             await request(path + 'control/checks', session, undefined, 403);
             await request(path + 'desktop-board', session);
+            await request(path + 'results/reconcile', session, undefined, 403);
+            await request(path + 'results/export/reconcile', session, undefined, 403);
             assert.deepEqual(Object.keys(await request(path + 'live/capture/data', session)), ['devices']);
             await request(path + 'live/capture/data?view=settings', session, undefined, 403);
             await request(path + 'live/capture/tests', session, undefined, 403);
@@ -942,6 +932,16 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         await request(session + '/rename',app,{revision:beforeRename,label:'旧名称'},409);
         const currentRevision = (await request(session + '/playback?desktop=1', actor)).playback.revision;
         assert.equal((await request(session + '/delete', helperDesk, { revision: currentRevision })).deleted, true);
+        await request(venues, browser, { action: 'grant', uid, jobs: ['exports'], revision: (await request(venues, browser)).revision });
+        for (const url of ['results/reconcile', 'results/export/reconcile']) {
+            const snapshot = await request(path + url, helperDesk);
+            assert.equal(snapshot.print, null);
+            assert.equal(snapshot.activity, null);
+            assert.equal(snapshot.recording, null);
+            assert.equal(snapshot.reports, null);
+            assert.equal(snapshot.contest, String(tid));
+        }
+        await request(path + 'results/reconcile', helperDesk, { action: 'report' }, 403);
         assert.equal(await bound(), '');
         await request(path + 'screens', browser, { config: JSON.stringify({ items: { resolver: { sessionId: id } } }) }, 409);
         assert.equal(await bound(), '');

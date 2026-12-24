@@ -25,3 +25,11 @@
 .record-utilization, .record-key { display: inline-flex; align-items: center; gap: .4em; }
 .record-key::before { content: ''; width: 1.2rem; height: .5rem; background: #257f70; }
 .record-key--gap::before { background: repeating-linear-gradient(135deg, #b88745 0 2px, transparent 2px 5px); }
+.record-budget { margin-top: 16px; line-height: 1.65; }
+.record-budget h3 { margin: 18px 0 6px; font-size: 16px; font-weight: 600; }
+.record-budget p { margin: 6px 0; }
+.record-budget[aria-busy=true] { opacity: .65; }
+.record-budget .record-toolbar { gap: 6px 24px; margin: 8px 0; align-items: center; }
+.record-budget .record-toolbar strong { font-size: 16px; }
+.record-budget-checks { margin: 12px 0; padding: 8px 12px 8px 28px; list-style: disc; background: #fff7e0; border-left: 3px solid #d49324; color: #000; }
+.theme--dark .record-budget-checks { color: #f4e2b2; background: #403722; }

@@ -177,7 +177,7 @@ export function IntakeBar(props: { s: Store }) {
         <View style={row}>
           <H2>本机接单</H2>
           <Chip
-            label={s.hostPaused() ? '主机已暂停' : s.view().paused ? '已暂停' : s.status()}
+            label={s.hostPaused() ? '已暂停派单' : s.view().paused ? '已暂停' : s.status()}
             amber={s.hostPaused() || s.view().paused || !!s.intakeBlock()}
             ok={!s.intakeBlock() && !s.view().paused}
           />
@@ -187,15 +187,16 @@ export function IntakeBar(props: { s: Store }) {
       <If when={s.view().demo}>
         <Btn ghost id="exit-demo" label="退出演练" press={() => s.ask('disconnect')} />
       </If>
-      <If when={s.wanted().length > 0 && s.area() !== 'jobs'}>
-        <Btn id="pending-jobs" label={'待处理 ' + s.wanted().length} press={() => s.go('jobs', 'pending')} />
+      <If when={(s.printReview() || s.pendingHere().length > 0) && s.area() !== 'jobs'}>
+        <Btn id="pending-jobs" label={s.printReview() ? '全部记录' : '待处理 ' + s.pendingHere().length}
+          disabled={s.d.busy() || !!s.busy()} press={s.showPending} />
       </If>
       <If when={s.area() !== 'devices'}>
         <Btn id="manage-printers" label={s.printSetup() ? '收起设备设置' : '设备与座区'}
-          disabled={s.d.busy() || !!s.busy()} press={() => s.printSetup.set(!s.printSetup())} />
+          disabled={s.d.busy() || !!s.busy()} press={() => s.showPrinters(!s.printSetup())} />
       </If>
       <If when={s.hostPaused()}>
-        <Btn id="resume-host" label="恢复主机接单" primary
+        <Btn id="resume-host" label="恢复派单" primary
           disabled={s.d.loading() || s.d.busy() || !!s.busy() || !!s.d.error()}
           press={() => toggleHost(s, s.d.data().station)} />
       </If>
@@ -290,7 +291,8 @@ export function Devices(props: { s: Store }) {
     if (s.d.owner() && s.d.loading()) return '正在核对本场打印工作站…'
     if (!s.localStation()) return '当前配对与本场工作站不匹配。核对原工作站的任务后，在下方切换接入。'
     if (!v.online) return '系统队列已识别，正在等待工作站恢复连接。'
-    if (!v.enabled) return '工作站已停用，请检查比赛功能和主机接单设置。'
+    if (s.hostPaused()) return '已暂停向本机派单，恢复派单后才能试打。'
+    if (!v.enabled) return '工作站已停用，请检查比赛功能和派单设置。'
     if (v.paused) return '选择设备用途后再开始接单。暂停期间试打仍会实际出纸。'
     return '点击「设置用途」分配文档或小票设备。试打会实际出纸。'
   })
@@ -366,20 +368,30 @@ export function Devices(props: { s: Store }) {
               <Btn
                 id={'sample-' + d().name}
                 icon={FileText}
-                label={s.view().demo ? '模拟试打' : '试打'}
-                disabled={
-                  !s.localStation() ||
-                  !s.view().enabled ||
-                  !s.view().online ||
-                  !!s.view().scanError ||
-                  s.hostPaused() ||
-                  s.offline() ||
-                  !usable(d()) ||
-                  !!s.busy()
-                }
+                label={s.sampleResult()?.printer === d().name && s.sampleResult()?.state === 'sending'
+                  ? '试打中…' : s.view().demo ? '模拟试打' : '试打'}
+                disabled={!s.canSample(d().name) || !!s.busy() || s.d.busy()}
                 press={() => s.ask('sample', d().name)}
               />
             </View>
+            <If when={s.sampleResult()?.printer === d().name && s.sampleResult()?.state !== 'sending'}>
+              <View style={{ ...row, paddingHorizontal: 16, paddingBottom: 12 }}>
+                <View style={{ ...fill, gap: 4 }}>
+                  <Small>{s.sampleResult()?.state === 'review'
+                    ? (s.sampleResult()?.issue || '尚未确认试打结果，请先查系统队列和出纸情况。') + ' 重新扫描不会补打。'
+                    : s.view().demo ? '模拟试打完成，未实际出纸。'
+                      : '测试页已送入系统队列，请核对出纸、方向和纸张。'}</Small>
+                </View>
+                <If when={s.sampleResult()?.state === 'queued' && s.view().paused && s.canSample(d().name)}>
+                  <Btn id="sample-resume" label={s.view().demo ? '模拟接单' : '已核对，开始接单'}
+                    disabled={s.toggleBlocked()} primary press={s.toggleIntake} />
+                </If>
+                <If when={s.sampleResult()?.state === 'review'}>
+                  <Btn id="sample-rescan" label="重新扫描" disabled={!!s.busy() || s.offline()} press={() => void s.rescan()} />
+                </If>
+                <Btn id="sample-dismiss" label="收起提示" ghost press={s.dismissSample} />
+              </View>
+            </If>
             <If when={editing() === d().name && local().has(d().name)}>
               <View style={{ paddingHorizontal: 14, paddingBottom: 14 }}>
                 <PrinterPurpose s={s} host={s.d.data().station} printer={local().get(d().name)} local />
@@ -402,7 +414,7 @@ export function Jobs(props: { s: Store }) {
   return (
     <View style={{ gap: 16 }}>
       <View style={row}>
-        <H2>任务记录</H2>
+        <H2>{s.printReview() ? '本机待处理' : '任务记录'}</H2>
         <View style={fill}>
           <Small>{'匹配 ' + s.rows().length + ' 条  ·  最近 100 条'}</Small>
         </View>
@@ -427,7 +439,7 @@ export function Jobs(props: { s: Store }) {
       <JobList
         s={s}
         list={s.rows()}
-        empty={s.query() ? '没有匹配的任务' : s.filter() === 'pending' ? '当前没有待处理任务' : '暂无任务'}
+        empty={s.query() ? '没有匹配的任务' : s.printReview() || s.filter() === 'pending' ? '当前没有待处理任务' : '暂无任务'}
       />
     </View>
   )

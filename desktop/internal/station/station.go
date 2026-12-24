@@ -3,6 +3,7 @@ package station
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -35,25 +36,43 @@ type Device struct {
 	Virtual   bool   `json:"virtual"`
 	IsDefault bool   `json:"isDefault,omitempty"`
 }
+
+// The local service may outlive a window. Match both the selected station
+// and the paper settings shown in the confirmation, even if a poll intervened.
+type sampleSelection struct {
+	StationID string `json:"stationId"`
+	Host      string `json:"host"`
+	Name      string `json:"name"`
+	Receipt   bool   `json:"receipt"`
+	Width     int    `json:"width"`
+	Mode      string `json:"mode"`
+}
+
+func (s *Station) selection(name string, p engine.Preference) sampleSelection {
+	return sampleSelection{StationID: s.view.StationID, Host: s.view.Host, Name: name,
+		Receipt: p.Kind == "receipt", Width: p.Receipt.Width, Mode: p.Receipt.Mode}
+}
+
 type View struct {
-	Worker    string   `json:"worker"`
-	Name      string   `json:"name"`
-	Host      string   `json:"host"`
-	StationID string   `json:"stationId,omitempty"`
-	Revoked   bool     `json:"revoked,omitempty"`
-	Connected bool     `json:"connected"`
-	Online    bool     `json:"online"`
-	Enabled   bool     `json:"enabled"`
-	Paused    bool     `json:"paused"`
-	Demo      bool     `json:"demo"`
-	Notice    string   `json:"notice"`
-	ScanError string   `json:"scanError,omitempty"`
-	PlainHTTP bool     `json:"plainHttp,omitempty"`
-	LastBeat  int64    `json:"lastBeat"`
-	Prefixes  []string `json:"prefixes"`
-	Contests  int      `json:"contests"`
-	Devices   []Device `json:"devices"`
-	Jobs      []Record `json:"jobs"`
+	CheckedSample bool     `json:"checkedSample"`
+	Worker        string   `json:"worker"`
+	Name          string   `json:"name"`
+	Host          string   `json:"host"`
+	StationID     string   `json:"stationId,omitempty"`
+	Revoked       bool     `json:"revoked,omitempty"`
+	Connected     bool     `json:"connected"`
+	Online        bool     `json:"online"`
+	Enabled       bool     `json:"enabled"`
+	Paused        bool     `json:"paused"`
+	Demo          bool     `json:"demo"`
+	Notice        string   `json:"notice"`
+	ScanError     string   `json:"scanError,omitempty"`
+	PlainHTTP     bool     `json:"plainHttp,omitempty"`
+	LastBeat      int64    `json:"lastBeat"`
+	Prefixes      []string `json:"prefixes"`
+	Contests      int      `json:"contests"`
+	Devices       []Device `json:"devices"`
+	Jobs          []Record `json:"jobs"`
 }
 
 // Polls and operator commands are serialized. Read-only snapshots remain
@@ -117,6 +136,7 @@ func (s *Station) attach(h *hydro) {
 func (s *Station) publish() {
 	v := s.view
 	v.Worker = Version
+	v.CheckedSample = true
 	v.Revoked = s.revoked
 	if !v.Demo {
 		v.Devices = []Device{}
@@ -173,6 +193,13 @@ func (s *Station) handleError(err error) {
 	s.view.Notice = err.Error()
 	s.view.Online = false
 }
+func (s *Station) acceptHeartbeat(r heart) {
+	s.prefs = r
+	s.view.Name, s.view.Enabled, s.view.Prefixes, s.view.Contests = r.Name, r.Enabled, r.Prefixes, len(r.Contests)
+	s.view.Online = true
+	s.view.LastBeat = time.Now().UnixMilli()
+}
+
 func (s *Station) cycle(ctx context.Context, allowClaim bool) error {
 	if time.Now().After(s.nextScan) {
 		ps, err := s.hw.List()
@@ -208,10 +235,7 @@ func (s *Station) cycle(ctx context.Context, allowClaim bool) error {
 	if err != nil {
 		return err
 	}
-	s.prefs = r
-	s.view.Name, s.view.Enabled, s.view.Prefixes, s.view.Contests = r.Name, r.Enabled, r.Prefixes, len(r.Contests)
-	s.view.Online = true
-	s.view.LastBeat = time.Now().UnixMilli()
+	s.acceptHeartbeat(r)
 	// Results are retried while intake is paused, and before taking more work.
 	if err = s.recover(ctx); err != nil {
 		return err
@@ -442,20 +466,35 @@ func (s *Station) Command(ctx context.Context, cmd, arg string) error {
 		s.view.Paused = cmd == "pause"
 	case "refresh":
 		s.nextScan = time.Time{}
-	case "sample":
+	case "sample", "sampleChecked":
 		if s.remote == nil || s.revoked {
 			return errors.New("请先连接工作站")
 		}
 		if s.view.ScanError != "" {
 			return errors.New(s.view.ScanError)
 		}
+		var selected sampleSelection
+		if cmd == "sampleChecked" {
+			if json.Unmarshal([]byte(arg), &selected) != nil || selected.Name == "" ||
+				selected.StationID != s.view.StationID || selected.Host != s.view.Host {
+				return errors.New("试打已取消，请重新核对工作站")
+			}
+			arg = selected.Name
+		} else {
+			// An older window sends only a queue name.
+			selected = s.selection(arg, s.prefs.Preferences[arg])
+		}
 		prefs, err := s.remote.beat(ctx, s.printers, s.view.Paused)
 		if err != nil {
 			return err
 		}
+		s.acceptHeartbeat(prefs)
 		p := prefs.Preferences[arg]
 		if !prefs.Enabled || !p.Enabled {
 			return errors.New("此设备尚未启用")
+		}
+		if s.selection(arg, p) != selected {
+			return errors.New("试打已取消，设备用途或纸张设置已变化，请重新扫描后确认")
 		}
 		job := engine.Sample()
 		if p.Kind == "receipt" {

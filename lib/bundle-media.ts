@@ -18,19 +18,46 @@ export function recordingReference(s: IndexEntry) {
     }
 }
 
-/** Process bounded groups of teams using the contest/team indexes. Never download media bytes. */
-export async function* bundleMedia(ctx: Context, contestKey: string, source: ResultsData, cutoff: number) {
+export async function* recordingReports(ctx: Context, contestKey: string, teams: number[], from: number, to: number, cutoff: number) {
     const db = (name: string): any => ctx.db.collection(name as never);
     const config = await db('xcpcio.live.capture.config').findOne({ _id: contestKey }, { projection: { settings: 1 } });
     const capture = readCaptureSettings(config?.settings);
     const archive = capture.recording.archive;
     const window: Parameters<typeof recordingIntegrity>[3] = {
-        from: source.beginAt,
-        to: source.endAt,
+        from,
+        to,
         now: cutoff,
         segmentSeconds: archive.segmentSeconds,
         expected: !archive.enabled ? [] : capture.webcam && archive.webcam ? ['screen', 'webcam'] : ['screen'],
     };
+    const groupSize = 12;
+    const batch = (i: number) => ({ contestKey, teamUid: { $in: teams.slice(i, i + groupSize) } });
+    for (let i = 0; i < teams.length; i += groupSize) {
+        const filter = batch(i);
+        const [segments, gaps] = await Promise.all([
+            db('xcpcio.recording.segments')
+                .find(
+                    { ...filter, kind: 'archive', deleting: { $ne: true }, createdAt: { $lte: cutoff } },
+                    { projection: { _id: 0, teamUid: 1, stream: 1, kind: 1, startAt: 1, endAt: 1, bytes: 1, createdAt: 1 } },
+                )
+                .toArray(),
+            db('xcpcio.recording.gaps')
+                .find({ ...filter, from: { $lt: cutoff } }, { projection: { _id: 0, teamUid: 1, stream: 1, from: 1, to: 1 } })
+                .toArray(),
+        ]);
+        const report = recordingIntegrity(
+            teams.slice(i, i + groupSize),
+            segments,
+            gaps.map((g: object) => ({ ...g, reason: 'reported' })),
+            window,
+        );
+        yield report;
+    }
+}
+
+/** Process bounded groups of teams using the contest/team indexes. Never download media bytes. */
+export async function* bundleMedia(ctx: Context, contestKey: string, source: ResultsData, cutoff: number) {
+    const db = (name: string): any => ctx.db.collection(name as never);
     const teams = [...new Set(source.data.teams.map((t) => Number(t.team_id)).filter(Number.isSafeInteger))];
     const summary = {
         cutoff,
@@ -69,25 +96,7 @@ export async function* bundleMedia(ctx: Context, contestKey: string, source: Res
         if (block) yield Buffer.from(block);
     }
     async function* reports() {
-        for (let i = 0; i < teams.length; i += groupSize) {
-            const filter = batch(i);
-            const [segments, gaps] = await Promise.all([
-                db('xcpcio.recording.segments')
-                    .find(
-                        { ...filter, kind: 'archive', deleting: { $ne: true }, createdAt: { $lte: cutoff } },
-                        { projection: { _id: 0, teamUid: 1, stream: 1, kind: 1, startAt: 1, endAt: 1, bytes: 1, createdAt: 1 } },
-                    )
-                    .toArray(),
-                db('xcpcio.recording.gaps')
-                    .find({ ...filter, from: { $lt: cutoff } }, { projection: { _id: 0, teamUid: 1, stream: 1, from: 1, to: 1 } })
-                    .toArray(),
-            ]);
-            const report = recordingIntegrity(
-                teams.slice(i, i + groupSize),
-                segments,
-                gaps.map((g: object) => ({ ...g, reason: 'reported' })),
-                window,
-            );
+        for await (const report of recordingReports(ctx, contestKey, teams, source.beginAt, source.endAt, cutoff)) {
             summary.missingIntervals += report.gaps.length;
             for (const g of report.gaps) summary.missingMs += g.to - g.from;
             yield Buffer.from(JSON.stringify(report) + '\n');

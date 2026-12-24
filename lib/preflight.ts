@@ -37,6 +37,7 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
         ['存储读写', 'trial'],
         ['全场试录', 'trial'],
         ['录像空间', 'capacity'],
+        ['并发与带宽', 'capacity'],
     ]);
     const add = (title: string, page: string, detail: string, state: Readiness = 'ok') => {
         items.push({ title, page, detail, state, section: sections.get(title) });
@@ -140,6 +141,14 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
                 policy.recording ? '尚未启用采集，录像不会开始' : '尚未启用采集',
                 policy.recording ? 'blocked' : 'off',
             );
+        const venue = capacity?.venue;
+        if (venue && !ended) {
+            const short = (venue.utilization || 0) > 1 || (venue.outputLoad || 0) > 1;
+            add('并发与带宽', 'recording', venue.stations + ' 台 · 监看 ' + venue.sources +
+                ' 路 · 建议上行 ' + venue.requiredMbps.toFixed(1) + ' Mbps' +
+                (venue.relay ? ' · Relay 出口 ' + venue.relayOutMbps.toFixed(1) + ' Mbps' : '') +
+                (venue.warnings[0] ? ' · ' + venue.warnings[0] : ''), short ? 'blocked' : venue.warnings.length ? 'attention' : 'ok');
+        }
         if (policy.relay) {
             add(
                 '当前中转',
@@ -193,6 +202,7 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
                         'recording',
                         '预计 ' +
                             (capacity.planned / 2 ** 30).toFixed(1) +
+                            ' GiB · 含预留 ' + ((capacity.required ?? capacity.planned) / 2 ** 30).toFixed(1) +
                             ' GiB · 可用 ' +
                             (capacity.free / 2 ** 30).toFixed(1) +
                             ' GiB',

@@ -47,6 +47,7 @@ export interface Snapshot {
   name: string
   host: string
   worker?: string
+  checkedSample?: boolean
   stationId?: string
   revoked?: boolean
   connected: boolean
@@ -76,7 +77,7 @@ export const blank = (): Snapshot => ({
   devices: [],
   jobs: [],
 })
-export type Transport = (action: Action | 'inspectPair', arg: string) => Promise<string>
+export type Transport = (action: Action | 'inspectPair' | 'sampleChecked', arg: string) => Promise<string>
 export type Popup =
   | 'background'
   | 'guide'
@@ -166,6 +167,9 @@ export function createStore(
     busy = signal<Action | ''>('')
   const startTab = signal('')
   const printSetup = signal(false)
+  const printReview = signal(false)
+  const printFocus = signal(0)
+  const sample = signal<{ printer: string; context: string; state: 'sending' | 'queued' | 'review'; issue?: string } | null>(null)
   const area = signal<Area>('home'),
     filter = signal<Filter>('all'),
     query = signal('')
@@ -205,13 +209,15 @@ export function createStore(
     transfer = signal('')
   const version = (() => {
     try {
-      return shellInfo().version || '0.9.0-rc.1'
+      return shellInfo().version || '0.9.0-rc.2'
     } catch {
-      return '0.9.0-rc.1'
+      return '0.9.0-rc.2'
     }
   })()
   const wanted = computed(() => view().jobs.filter(pending))
-  const rows = computed(() => subset(view().jobs, filter(), query()))
+  const printKind = () => area() === 'documents' ? 'document' : area() === 'receipts' ? 'receipt' : ''
+  const pendingHere = computed(() => printKind() ? wanted().filter(job => job.kind === printKind()) : wanted())
+  const rows = computed(() => subset(printReview() ? pendingHere() : view().jobs, filter(), query()))
   const available = computed(() => view().devices.filter(usable))
   const status = computed(() => {
     const v = view()
@@ -288,8 +294,8 @@ export function createStore(
       if (d.error()) return '本场打印状态未同步，请刷新后重试。'
       if (!localStation()) return '本机尚未接入当前比赛，请核对原工作站后切换接入。'
       if (hostPaused()) return v.paused
-        ? '本机也已暂停。先恢复主机，再点「开始接单」。'
-        : '本机接单已开启，恢复主机后可能立即打印。'
+        ? '本机也暂停了接单。先点「恢复派单」，再点「开始接单」。'
+        : '本机已开启接单，恢复派单后可能立即打印。'
       if (d.data().activeRoles?.length === 0) return '本场未开启已授权的打印功能。'
     }
     if (!v.online) return '正在等待 Hydro 连接恢复。'
@@ -317,6 +323,39 @@ export function createStore(
     if (area() === 'devices') filter.set('all')
     if (await send('refresh') && d.owner() && printPage(area()) && !d.busy()) await d.refresh()
   }
+  // Keep the current queue mounted. Explicit navigation to the full manager is still available.
+  function showPrinters(expand = true) {
+    if (!printKind() && area() !== 'jobs') return go('devices')
+    if (d.busy() || busy()) return say('请等待当前操作完成')
+    batch(() => {
+      printReview.set(false)
+      printSetup.set(expand)
+      if (expand) printFocus.set(printFocus() + 1)
+    })
+  }
+  function showPending() {
+    if (!printKind()) return go('jobs', 'pending')
+    if (d.busy() || busy()) return say('请等待当前操作完成')
+    batch(() => {
+      printReview.set(!printReview())
+      query.set('')
+      printFocus.set(printFocus() + 1)
+    })
+  }
+  const sampleKey = (name: string) => {
+    const v = view(), device = v.devices.find(p => p.name === name)
+    return JSON.stringify([d.owner(), v.stationId, v.host, v.demo, name, device?.receipt, device?.width, device?.mode])
+  }
+  function canSample(printer: string) {
+    const v = view()
+    return localStation() && v.enabled && v.online && !v.scanError && !hostPaused() && !offline() &&
+      v.devices.some(p => p.name === printer && usable(p) &&
+        (v.demo || !d.owner() || d.allowed(p.receipt ? 'receipts' : 'documents')))
+  }
+  const sampleResult = computed(() => {
+    const result = sample()
+    return result && result.context === sampleKey(result.printer) && localStation() ? result : null
+  })
   function go(next: Area, by: Filter = 'all', tab = '') {
     if (!d.allowed(next)) { say('当前账号未获此岗位权限'); return }
     if (d.busy()) {
@@ -337,6 +376,8 @@ export function createStore(
       filter.set(next === 'documents' ? 'document' : next === 'receipts' ? 'receipt' : by)
       if (!d.visible(next)) d.station.set('')
       printSetup.set(false)
+      printReview.set(false)
+      sample.set(null)
       startTab.set(tab)
       area.set(next)
       error.set('')
@@ -349,8 +390,8 @@ export function createStore(
       error.set(intakeBlock() || '接单状态已变化，请重新确认。')
       return false
     }
-    if (action === 'sample' && !localStation()) {
-      error.set('请确认本机已接入当前比赛后再试打。')
+    if (action === 'sample' && !canSample(arg)) {
+      error.set('请核对当前比赛、接单主机和打印机状态后再试打。')
       return false
     }
     const poll = action === 'snapshot'
@@ -362,6 +403,8 @@ export function createStore(
     }
     if (action === 'pair') void setPairing('')
     const previous = view()
+    const test = action === 'sample' ? { printer: arg, context: sampleKey(arg) } : null
+    if (test) sample.set({ ...test, state: 'sending' })
     const id = ++revision
     try {
       // Home, the tray and the command palette also offer resume. Recheck the
@@ -371,8 +414,8 @@ export function createStore(
         try {
           const { station, activeRoles } = await d.get('station')
           if (!previous.stationId || station?.id !== previous.stationId || owner !== d.owner() || !d.allowed('jobs'))
-            throw Error('本机未接入当前比赛，请到打印机管理核对。')
-          if (station.paused) throw Error('主机已暂停，请先在打印机管理中恢复主机接单。')
+            throw Error('本机未接入当前比赛，请在打印页核对工作站。')
+          if (station.paused) throw Error('已暂停向本机派单，请在打印页点「恢复派单」。')
           const blocked = deviceBlock(activeRoles)
           if (blocked) throw Error(blocked)
         } catch (e) {
@@ -380,11 +423,20 @@ export function createStore(
           return false
         }
       }
-      const response = await transport(action, action === 'resume' ? '' : arg)
+      // The print service can refresh its own settings between UI snapshots.
+      // Older running services and the offline demo still take a plain queue name.
+      const printer = test && previous.checkedSample && !previous.demo && previous.devices.find(p => p.name === arg)
+      const response = printer
+        ? await transport('sampleChecked', JSON.stringify({
+          host: previous.host, stationId: previous.stationId, name: printer.name,
+          receipt: printer.receipt, width: printer.width, mode: printer.mode,
+        }))
+        : await transport(action, action === 'resume' ? '' : arg)
       if (id !== revision) return false
       if (poll && response === lastResponse && !offline()) return true
       const reply = JSON.parse(response) as { View?: Snapshot; Error?: string }
       if (reply.Error) {
+        if (test) sample.set({ ...test, state: 'review', issue: reply.Error })
         if (poll || action === 'restart' || action === 'boot' || !reply.View) offline.set(true)
         if (!poll) error.set(reply.Error)
         return false
@@ -394,6 +446,8 @@ export function createStore(
       offline.set(false)
       lastResponse = response
       view.set(next)
+      if (test && sampleResult()?.state === 'sending') sample.set({ ...test, state: 'queued' })
+      if (action === 'resume' || !next.connected || next.revoked || previous.stationId !== next.stationId) sample.set(null)
       if (!d.user() && (previous.connected !== next.connected || previous.demo !== next.demo)) go('home')
       if (action === 'stopForUpgrade' || action === 'stop') suspended = true
       if (action === 'restart') suspended = false
@@ -407,7 +461,8 @@ export function createStore(
         resume: '开始接单',
         refresh: next.demo ? '设备状态已刷新' : '系统已识别 ' + next.devices.length + ' 台打印机',
         disconnect: previous.demo ? '已退出演练' : '已解除本机连接',
-        sample: previous.demo ? '模拟试打完成，未实际出纸' : '测试页已送入系统打印队列',
+        sample: sampleResult() && (printSetup() || area() === 'devices') ? '' :
+          previous.demo ? '模拟试打完成，未实际出纸' : '测试页已送入系统打印队列',
         restart: '后台已连接',
       }
       if (messages[action] && !next.notice && !(action === 'refresh' && next.scanError)) say(messages[action]!)
@@ -419,11 +474,24 @@ export function createStore(
       return false
     } finally {
       ready.set(true)
+      // A timeout may still have delivered paper. Rescanning must not print again.
+      if (test && sampleResult()?.state === 'sending') sample.set({ ...test, state: 'review' })
       if (poll) reading = false
       else busy.set('')
     }
   }
+  let sampleApproval = ''
+  function confirmSample(printer: string) {
+    const expected = sampleApproval
+    sampleApproval = ''
+    if (!expected || expected !== sampleKey(printer)) {
+      error.set('比赛、主机或纸张设置已变化，请重新核对试打设备。')
+      return Promise.resolve(false)
+    }
+    return send('sample', printer)
+  }
   function ask(action: 'sample' | 'stop' | 'disconnect' | 'resume', arg = '') {
+    sampleApproval = action === 'sample' && !view().demo ? sampleKey(arg) : ''
     if (view().demo && action !== 'stop') void send(action, arg)
     else open(action, action === 'resume' ? view().stationId : arg)
   }
@@ -657,6 +725,15 @@ export function createStore(
     go,
     startTab,
     printSetup,
+    printFocus,
+    printReview,
+    pendingHere,
+    showPrinters,
+    showPending,
+    sampleResult,
+    canSample,
+    confirmSample,
+    dismissSample: () => sample.set(null),
     send,
     ask,
     changeTheme,

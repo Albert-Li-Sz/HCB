@@ -90,7 +90,7 @@ fn handle(mut stream: TcpStream, key: &hmac::Key, active: &Weak<()>) -> io::Resu
     };
     if !matches!(
         action.as_str(),
-        "cliInfo" | "history" | "submit" | "receipt" | "print"
+        "cliInfo" | "history" | "submit" | "receipt" | "print" | "printStatus"
     ) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -210,7 +210,15 @@ mod tests {
             commands: Some(bridge),
         });
         let server = thread::spawn(move || {
-            for action in ["cliInfo", "submit", "history", "receipt", "print", "print"] {
+            for action in [
+                "cliInfo",
+                "submit",
+                "history",
+                "receipt",
+                "print",
+                "print",
+                "printStatus",
+            ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(&stream);
                 let mut line = String::new();
@@ -238,7 +246,11 @@ mod tests {
                 let body: Value = serde_json::from_slice(&data).unwrap();
                 assert_eq!(body["origin"], "cli");
                 if matches!(action, "submit" | "print") {
-                    assert_eq!(body["code"], "int main(){}")
+                    assert_eq!(body["code"], "int main(){}");
+                    assert_eq!(body["nonce"].as_str().unwrap().len(), 32);
+                } else if action == "printStatus" {
+                    assert_eq!(body["nonce"], "2".repeat(32));
+                    assert!(body.get("code").is_none());
                 }
                 let result=json!({"team":"Team 1","title":"Trial","state":"received","rid":"123","queued":true,"taskId":"9876","cli":{"submit":true,"print":true}}).to_string();
                 write!(
@@ -266,6 +278,7 @@ mod tests {
             (&binary, vec!["status", "11111111111111111111111111111111"]),
             (&binary, vec!["print", "A.cpp"]),
             (&print, vec!["A.cpp"]),
+            (&print, vec!["--status", "22222222222222222222222222222222"]),
         ] {
             let output = run(bin, &args);
             assert!(

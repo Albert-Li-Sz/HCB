@@ -6,14 +6,17 @@ import MarkdownIt from 'markdown-it';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = resolve(root, 'docs/site');
-const dest = resolve(root, 'dist/pages');
+const offline = process.argv.includes('--offline');
+const dest = resolve(root, offline ? 'dist/pages-offline' : 'dist/pages');
+// file:// doesn't resolve directory indexes or permit fetch() of a local JSON file.
+const indexFile = offline ? 'index.html' : '';
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
 const version = '0.8.1';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
 const groups = [
-    ['开始使用', ['intro', 'first-contest', 'rc1']],
+    ['开始使用', ['intro', 'first-contest', 'rc1', 'rc2']],
     ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
     ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
@@ -63,6 +66,7 @@ const keywords = {
     maintenance: '更新插件 插件升级 降级 删除插件',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
     rc1: '0.9.0-rc.1 首次小赛 机房 校赛 线上监考 小票 后摄 问裁判 交代码 命令行 补打 复办',
+    rc2: '0.9.0-rc.2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
     ranking: '排行榜 排名 奖牌 打星', judging: '取消比赛资格 取消参赛资格 恢复参赛资格 判罚',
     screens: '分屏 分区 单屏 双屏 三屏 四屏 竖屏 超宽屏 投影 ICPC Tools',
     printing: '打印机 小票机', seats: '分配权限 IP登录 机房 座位表',
@@ -90,7 +94,7 @@ function content(page, base) {
     const toc = [];
     let part;
     const add = (heading, hash, text='') => {
-        part = { page:page.title, section:heading, group:page.group, href:page.path + hash, text };
+        part = { page:page.title, section:heading, group:page.group, href:page.path + indexFile + hash, text };
         if (!heading && keywords[page.id]) part.keywords = keywords[page.id];
         search.push(part);
     };
@@ -120,7 +124,7 @@ function content(page, base) {
                 const [file, fragment] = url.split('#');
                 const destPage = pageById.get(file.replace(/\.md$/, ''));
                 assert(destPage, 'Broken link in ' + page.id + ': ' + url);
-                node.attrSet('href', base + destPage.path + (fragment ? '#' + fragment : ''));
+                node.attrSet('href', base + destPage.path + indexFile + (fragment ? '#' + fragment : ''));
             }
             if (node.type === 'image') {
                 const file = node.attrGet('src').replace(/^\.\.\/\.\.\/images\//,'');
@@ -142,7 +146,7 @@ function content(page, base) {
 const template = read('layout.html');
 for (const [index,page] of pages.entries()) {
     const base = index ? '../' : './';
-    const link = id => base + pageById.get(id).path;
+    const link = id => base + pageById.get(id).path + indexFile;
     const {html,toc} = content(page,base);
     const sections = toc.map(({id,title}) => `<a href="#${escape(id)}">${escape(title)}</a>`).join('');
     const nav = groups.map(([group,ids]) => `<details class="group" open><summary>${group}${icon('angle')}</summary>${ids.map(id =>
@@ -151,8 +155,9 @@ for (const [index,page] of pages.entries()) {
         const other = pages[index+step];
         return other ? `<a href="${link(other.id)}"><span>${step<0?icon('back')+'上一篇':'下一篇'+icon('next')}</span>${escape(other.title)}</a>` : '<span></span>';
     }).join('');
-    const vars = { base,version,repo,nav,sections,pager,html,id:page.id,group:page.group,title:escape(page.title),lead:escape(page.lead),
-        aliases: index ? '' : `<script>const legacy=${JSON.stringify(aliases)}[location.hash.slice(1).replace(/-heading$/,'')];if(typeof legacy==="string"&&legacy!=="intro")location.replace("./"+legacy+"/")</script>` };
+    const vars = { base,indexFile,version,repo,nav,sections,pager,html,id:page.id,group:page.group,title:escape(page.title),lead:escape(page.lead),
+        searchScript: offline ? `<script defer src="${base}search.js"></script>` : '',
+        aliases: index ? '' : `<script>const legacy=${JSON.stringify(aliases)}[location.hash.slice(1).replace(/-heading$/,'')];if(typeof legacy==="string"&&legacy!=="intro")location.replace("./"+legacy+"/${indexFile}")</script>` };
     const doc = template.replace(/\{\{([\w:]+)\}\}/g, (_,key) => {
         if (key.startsWith('icon:')) return icon(key.slice(5));
         assert(key in vars, 'Unknown template key: ' + key);
@@ -162,15 +167,20 @@ for (const [index,page] of pages.entries()) {
     writeFileSync(dest + '/' + page.path + 'index.html',doc);
 }
 for (const file of figures) copyFileSync(resolve(root,'docs/images',file),dest+'/images/'+file);
-writeFileSync(dest+'/search.json',JSON.stringify(search));
-writeFileSync(dest+'/media-worker.html','<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./recording/"><title>Reaction</title><a href="./recording/">录像与 Reaction</a></html>');
-writeFileSync(dest+'/404.html','<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>页面不存在 · HCB</title><h1>找不到此页</h1><p>请从 <a href="/HCB/">HCB 办赛手册</a> 搜索。</p></html>');
-writeFileSync(dest+'/.nojekyll','');
+if (offline) {
+    writeFileSync(dest+'/search.js', 'window.hcbOfflineSearch = ' + JSON.stringify(search) + ';\n');
+} else {
+    writeFileSync(dest+'/search.json',JSON.stringify(search));
+    writeFileSync(dest+'/media-worker.html','<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./recording/"><title>Reaction</title><a href="./recording/">录像与 Reaction</a></html>');
+    writeFileSync(dest+'/404.html','<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>页面不存在 · HCB</title><h1>找不到此页</h1><p>请从 <a href="/HCB/">HCB 办赛手册</a> 搜索。</p></html>');
+    writeFileSync(dest+'/.nojekyll','');
+}
 for (const page of pages) {
     const path=dest+'/'+page.path, doc=readFileSync(path+'index.html','utf8');
     for (const [,url] of doc.matchAll(/(?:href|src)="([^"]+)"/g)) {
         if (url.startsWith('https://')) continue;
         const [file, fragment] = url.split('#');
+        if (offline) assert(!file.endsWith('/'), 'Offline links need a file name: '+url);
         const target = resolve(path, file.endsWith('/') ? file+'index.html' : file);
         if (file) assert(existsSync(target), 'Missing: '+url);
         if (fragment) {
@@ -179,4 +189,11 @@ for (const page of pages) {
         }
     }
 }
-console.log('HCB Pages · ' + pages.length + ' documents, ' + search.length + ' search entries, ' + figures.size + ' images. Static links OK.');
+for (const entry of search) {
+    const [file, fragment] = entry.href.split('#');
+    if (offline) assert(file.endsWith('index.html'), 'Offline search needs a file name: '+entry.href);
+    const target = resolve(dest, !file || file.endsWith('/') ? file+'index.html' : file);
+    assert(existsSync(target), 'Broken search result: '+entry.href);
+    if (fragment) assert(readFileSync(target,'utf8').includes('id="'+fragment+'"'), 'Broken search anchor: '+entry.href);
+}
+console.log((offline ? 'HCB offline' : 'HCB Pages') + ' · ' + pages.length + ' documents, ' + search.length + ' search entries, ' + figures.size + ' images. Static links OK.');

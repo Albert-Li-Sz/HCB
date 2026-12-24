@@ -152,7 +152,7 @@ function serviceAlerts(s: Store) {
   if (s.offline()) messages.push('与本机打印服务的连接已中断，请重新连接。')
   else if (s.d.visible('devices')) {
     if (v.revoked) {
-      if (!messages.some(m => m?.includes('授权已失效'))) messages.push('打印授权已失效，请在打印机管理中重新接入。')
+      if (!messages.some(m => m?.includes('授权已失效'))) messages.push('打印授权已失效，请在打印页重新接入本机。')
     } else if (v.connected && !v.demo) {
       if (!v.online && !v.notice) messages.push('打印工作站正在等待 Hydro 连接恢复。')
       else if (v.online && !v.enabled) messages.push('打印工作站已停用，请检查主机和比赛开关。')
@@ -165,7 +165,7 @@ function PrintStatus(props: { s: Store }) {
   const s = props.s
   const mismatch = () => printPage(s.area()) && !!s.d.owner() && s.view().connected &&
     !s.localStation() && !s.view().revoked && !s.d.loading()
-  const label = () => mismatch() ? '打印未接入本场' : s.hostPaused() ? '主机已暂停' : '打印' + s.status()
+  const label = () => mismatch() ? '打印未接入本场' : s.hostPaused() ? '已暂停派单' : '打印' + s.status()
   const resume = () => s.view().paused && !s.toggleBlocked()
   const action = () => resume() ? '开始接单' : '管理打印机'
   return (
@@ -176,7 +176,7 @@ function PrintStatus(props: { s: Store }) {
       tooltip={hint(action())}
       class={hover}
       style={{ paddingHorizontal: 4, height: 30, justifyContent: 'center', borderRadius: 6 }}
-      onPress={() => resume() ? s.toggleIntake() : s.go('devices')}
+      onPress={() => resume() ? s.toggleIntake() : s.showPrinters()}
     >
       <Chip
         label={label()}
@@ -363,13 +363,16 @@ export function Shell(props: { s: Store }) {
                     <Connect s={s} compactBrand />
                   </If>
                 </If>
+                <If when={s.printReview()}>
+                  <Jobs s={s} />
+                </If>
                 <If when={printPage(s.area()) && s.area() !== 'devices' && s.printSetup() && s.view().connected}>
                   <Devices s={s} />
                 </If>
                 <If when={printPage(s.area()) && s.d.owner() && !s.view().demo}>
                   <StationPanel s={s} />
                 </If>
-                <If when={['jobs', 'documents', 'receipts'].includes(s.area())}>
+                <If when={!s.printReview() && ['jobs', 'documents', 'receipts'].includes(s.area())}>
                   <If when={s.area() === 'jobs'}>
                     <PrintTabs s={s} />
                   </If>
@@ -423,7 +426,7 @@ export function Shell(props: { s: Store }) {
               <Btn primary id="restart" label="重新连接" press={() => { closeAlerts(); void s.send('restart') }} />
             </If>
             <If when={!s.offline() && s.d.visible('devices')}>
-              <Btn primary id="alert-devices" label="管理打印机" press={() => { closeAlerts(); s.go('devices') }} />
+              <Btn primary id="alert-devices" label="管理打印机" press={() => { closeAlerts(); s.showPrinters() }} />
             </If>
           </View>
         </View>

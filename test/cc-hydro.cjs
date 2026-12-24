@@ -60,7 +60,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     // A private contest still has to be able to check its signed CC version
     // before login. The test server never contacts the live update service.
     const originalFetch = global.fetch;
-    const manifest = global.addons['hydro-scoreboard-xcpcio-plus'] + '/.github/cc-updates/preview/latest.json';
+    const manifest = require('node:path').resolve(__dirname, '../.github/cc-updates/preview/latest.json');
     const channel = 'https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/.github/cc-updates/preview/latest.json';
     try {
         global.fetch = (url, init) => {
@@ -163,7 +163,20 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await action('ask', { problem: 'technical', content: '鼠标故障' });
     await action('ask', { problem: 'Z', content: '无效题目' }, 400);
     await action('help', { content: '旧入口' }, 403);
-    const my = await action('messages', {});
+    const { ObjectId } = require('hydrooj');
+    const contestId = new ObjectId(path.split('/')[2]);
+    const incidentPath = path + '/control/checks?view=incident';
+    const incident = () => request(incidentPath, browser);
+    await request(incidentPath, first, undefined, 403);
+    const initialClock = await incident();
+    assert.equal((await request(incidentPath, staff)).stations, initialClock.stations);
+    assert.equal(initialClock.stations, 1);
+    assert.equal(initialClock.waiting, 1); // RC1 has not echoed a clock
+    assert.equal(initialClock.synced, 0);
+    const echo = { knownBegin: state.begin, knownEnd: state.end };
+    const help = (await ContestModel.getMultiClarification(domain, contestId)).find(item => item.content === '鼠标故障');
+    await ContestModel.addClarificationReply(domain, help.docId, 82, '技术员已出发，请继续答题。', '127.0.0.1');
+    const my = await action('messages', { inboxBadges: true });
     assert.equal(my.items.length, 2);
     const form = await action('page', { view: 'messages' });
     assert.match(form.html, /section--clarifications/);
@@ -179,8 +192,11 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
             JSON.stringify({ form, inbox, printer, items: my.items, listPage, statementPage, pictures: problem.pictures }), { mode: 0o600 });
     }
     assert.equal(my.items[0].topic, '设备求助');
-    const { ObjectId } = require('hydrooj');
-    const contestId = new ObjectId(path.split('/')[2]);
+    assert.equal(my.unread, 1);
+    const replyVersion = my.items[0].id;
+    const personal = (await action('status', { inboxBadges: true })).notifications;
+    assert.equal(personal[0].text, '技术员已出发，请继续答题。');
+    await action('read', { delivered: true, ids: [replyVersion] });
     await ContestModel.addClarification(domain, contestId, 0, '请确认更正', '127.0.0.1', 0);
     const notice = await action('messages', {});
     assert.equal(notice.unread, 1);
@@ -203,7 +219,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const delivery = await ctx.db.collection('hcb.cc.read').findOne({ delivered: correction.items[0].id });
     assert.ok(delivery && !delivery.seen.includes(correction.items[0].id));
     assert.deepEqual((await action('status', {})).notifications, []);
-    assert.equal((await action('status', {})).unread, 0);
+    assert.equal((await action('status', echo)).unread, 0); // legacy inbox
     await action('print', { code: '  test print\n', filename: 'A.cpp' });
     assert.equal((await action('printStatus', {})).tasks[0].status, 'pending');
     assert.equal((await ContestModel.getMultiPrintTask(domain, contestId, { owner: 801 }).next()).content, '  test print\n');
@@ -273,8 +289,10 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     }
     const linked = await receipts.findOne({ 'link.rid': new ObjectId(rid) });
     assert.equal(linked.state, 'pending');
+    assert.equal((await incident()).pending, 1);
     assert.equal((await action('receipt', { nonce: code.nonce })).state, 'received');
     assert.equal((await receipts.findOne({ _id: linked._id })).state, 'received');
+    assert.equal((await incident()).received, 1);
     // A reserved ID with no matching insert must not pick up a similar submission.
     await receipts.updateOne({ _id: linked._id }, { $set: { state: 'pending', 'link.rid': new ObjectId() },
         $unset: { rid: '', receivedAt: '' } });
@@ -346,7 +364,9 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal(replacement.state.takeover, true);
     await action('enter', { revision: replacement.state.revision, takeover: false }, 409, replacement.auth);
     assert.equal((await action('source', { rid })).code, code.code);
+    const previousSynced = (await incident()).synced;
     await replacement.confirm();
+    assert.equal((await incident()).synced, previousSynced - 1); // never count a replaced grant
     await action('source', { rid }, 403);
     await action('history', {}, 403);
     await action('board', {}, 403);
@@ -358,6 +378,20 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal((await action('receipt', { nonce: code.nonce }, 200, replacement.auth)).state, 'unknown');
     const same = await pair(path, first);
     await same.confirm();
+    // The device that displayed the announcement has gone away. On return the
+    // badges survive, but neither an earlier popup nor an old correction repeats.
+    const badges = { inboxBadges: true };
+    const waitingInbox = await action('status', badges, 200, same.auth);
+    assert.equal(waitingInbox.unread, 2);
+    assert.deepEqual(waitingInbox.notifications, []);
+    assert.equal((await action('messages', badges, 200, same.auth)).items[0].unread, true);
+    await action('read', { opened: true, ids: [notice.items[0].id] }, 409, same.auth);
+    await action('read', { opened: true, ids: [correction.items[0].id] }, 200, same.auth);
+    assert.equal((await action('status', badges, 200, same.auth)).unread, 1);
+    const openedNotice = await ctx.db.collection('hcb.cc.read').findOne({ opened: correction.items[0].id });
+    assert.ok(openedNotice && !openedNotice.seen.includes(correction.items[0].id));
+    await action('read', { opened: true, ids: [replyVersion] }, 200, same.auth);
+    assert.equal((await action('status', badges, 200, same.auth)).unread, 0);
     const history = await action('history', { problem: 'A' }, 200, same.auth);
     assert.deepEqual(history.records.map(v => v.rid), versions.map(v => v.rid).reverse());
     const older = await action('history', { problem: 'A', before: versions[3].rid }, 200, same.auth);
@@ -441,7 +475,20 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0, cliSubmit: true }),
     });
     const fromTerminal = await pair(withCli, other);
-    await fromTerminal.confirm();
+    const beforeClock = await fromTerminal.confirm();
+    const inspectTime = () => request(withCli + '/control/checks?view=incident', browser);
+    const heartbeat = ({ begin, end }) =>
+        request(withCli + '/cc/status', fromTerminal.auth, { knownBegin: begin, knownEnd: end });
+    await heartbeat(beforeClock);
+    assert.equal((await inspectTime()).synced, 1);
+    const activeGrant = await ctx.db.collection('hcb.cc.grants').findOne({ tid: withCli.split('/')[2], domain, machine: { $exists: true } });
+    await ctx.db.collection('hcb.cc.grants').updateOne({ _id: activeGrant._id }, { $set: { lastSeen: new Date(Date.now() - 46000) } });
+    const stale = await inspectTime();
+    assert.equal(stale.offline, 1);
+    assert.equal(stale.synced, 0);
+    assert.equal(stale.attention[0].team, activeGrant.team);
+    assert.ok(!JSON.stringify(stale).includes(activeGrant._id) && !JSON.stringify(stale).includes(activeGrant.ip));
+    await heartbeat(beforeClock);
     const schedule = (await request(withCli + '/control/data', browser)).schedule;
     assert.equal(schedule.extension.blocked, '');
     const extend = (minutes, reason, status, auth = browser) => request(withCli + '/control', auth, {
@@ -452,10 +499,16 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await extend(-1, '回退', 400);
     await extend(10, '网络恢复', 200);
     await extend(10, '防止重复', 409);
-    assert.equal((await request(withCli + '/cc/status', fromTerminal.auth, {})).end, Date.parse(schedule.endAt) + 600000);
+    assert.equal((await inspectTime()).waiting, 1);
+    const extended = await heartbeat(beforeClock);
+    assert.equal(extended.end, Date.parse(schedule.endAt) + 600000);
+    assert.equal((await inspectTime()).synced, 0);
+    await heartbeat(extended);
+    assert.equal((await inspectTime()).synced, 1);
     const cli = (name, body = {}, status) => request(withCli + '/cc/' + name, fromTerminal.auth, { ...body, origin: 'cli' }, status);
     assert.deepEqual((await cli('cliInfo')).cli, { submit: true, print: false });
     await cli('print', { filename: 'A.cpp', code: code.code }, 403);
+    await cli('printStatus', { nonce: randomBytes(16).toString('hex') }, 403);
     const attempt = { nonce: randomBytes(16).toString('hex'), problem: 'A', ext: 'cpp', code: code.code };
     const result = await cli('submit', attempt);
     assert.equal(result.lang, 'cc');
@@ -481,13 +534,32 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.deepEqual((await terminal('cliInfo')).cli, { submit: false, print: true });
     await terminal('submit', attempt, 403);
     await terminal('history', {}, 403);
-    const tasks = await Promise.all(['first', 'second'].map(text => terminal('print', { filename: 'A.cpp', code: text })));
+    const printJobs = ['first', 'second'].map(code => ({ filename: 'A.cpp', code, nonce: randomBytes(16).toString('hex') }));
+    const tasks = await Promise.all(printJobs.map(job => terminal('print', job)));
     assert.ok(tasks.every(item => item.queued && /^[0-9a-f]{24}$/.test(item.taskId)));
     assert.notEqual(tasks[0].taskId, tasks[1].taskId);
+    await terminal('printStatus', {}, 400);
+    assert.equal((await terminal('printStatus', { nonce: 'd'.repeat(32) })).state, 'unknown');
+    const saved = await terminal('printStatus', { nonce: printJobs[0].nonce });
+    assert.equal(saved.taskId, tasks[0].taskId);
+    assert.equal(saved.taskStatus, 'pending');
+    assert.ok(!saved.code && !saved.tasks && !saved.content);
+    assert.equal((await terminal('print', printJobs[0])).taskId, saved.taskId);
+    await terminal('print', { ...printJobs[0], code: 'different' }, 409);
+    const samePrint = { ...printJobs[0], nonce: randomBytes(16).toString('hex') };
+    const competingPrints = await Promise.all([terminal('print', samePrint), terminal('print', samePrint)]);
+    const actual = await terminal('printStatus', { nonce: samePrint.nonce });
+    assert.ok(actual.queued && actual.taskId && actual.taskId !== saved.taskId);
+    for (const item of competingPrints) assert.ok(item.state === 'pending' || item.taskId === actual.taskId);
+    tasks.push(actual);
     const queue = (await request(printOnly + '/cc/printStatus', printing.auth, {})).tasks;
     assert.deepEqual(queue.map(item => item.id).sort(), tasks.map(item => item.taskId).sort());
     assert.ok(queue.every(item => item.status === 'pending'));
+    const otherPrinter = await pair(printOnly, first);
+    await otherPrinter.confirm();
+    assert.equal((await request(printOnly + '/cc/printStatus', otherPrinter.auth, { nonce: samePrint.nonce })).state, 'unknown');
     await request(printOnly + '/cc/exit', printing.auth, {});
+    await terminal('printStatus', { nonce: samePrint.nonce }, 403);
 
     const online = await create(Date.now() - 1000);
     const onlineId = online.split('/')[2];
@@ -498,6 +570,21 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         { $set: { 'xcpcioProfile.features.capture': true } });
     await ctx.db.collection('xcpcio.live.capture.config').updateOne({ _id: domain + '/' + onlineId },
         { $set: { 'settings.enabled': true, 'settings.monitorOnly': true } }, { upsert: true });
+    const monitorPlan = { operation: 'capacity', payload: JSON.stringify({ recording: { planning: {
+        uplinkMbps: 120, venue: { stations: 60, people: 180, screens: 8, fronts: 4, rears: 2, viewers: 2 } },
+        archive: { enabled: true } } }) };
+    const monitorLoad = await request(online + '/live/capture', browser, monitorPlan);
+    assert.equal(monitorLoad.venue.stations, 60);
+    assert.equal(monitorLoad.venue.people, 180);
+    assert.equal(monitorLoad.venue.rear, true);
+    assert.equal(monitorLoad.venue.sources, 14);
+    assert.equal(monitorLoad.venue.diskBytes, 0);
+    assert.equal(monitorLoad.estimate.storageBytes, 0);
+    await request(online + '/live/capture', first, monitorPlan, 403);
+    const monitorSaved = await request(online + '/live/capture/data', browser);
+    assert.equal(monitorSaved.settings.recording.planning.venue.stations, null);
+    assert.equal(monitorSaved.settings.monitorOnly, true);
+    console.log('OK capacity rehearsal independent concurrent counts with rear monitoring and zero recording permissions');
     const onlinePC = await pair(online, first);
     await request(online + '/cc/capture', onlinePC.auth, { slot: 'side' }, 403);
     assert.equal(onlinePC.state.sharing.broadcast, false);
@@ -615,12 +702,92 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         for (const ws of sockets) ws.terminate();
     }
     const web = await create(Date.now() - 1000);
-    await request(web + '/problems', first);
-    const submission = await request('/p/' + pid + '/submit?tid=' + web.split('/')[2], first, { lang: 'cc', code: code.code });
+    const labAccount = await account(804);
+    await ContestModel.attend(domain, new (require('hydrooj').ObjectId)(web.split('/')[2]), 804);
+    const labProfile = await request(web + '/control/data', browser);
+    await request(web + '/control', browser, { operation: 'features', payload: JSON.stringify({
+        kind: 'onsite', features: onsite.features, revision: labProfile.services.current.revision,
+        _versions: labProfile.versions, _reason: '机房演练',
+    }) });
+    await request(web + '/problems', labAccount);
+    const submission = await request('/p/' + pid + '/submit?tid=' + web.split('/')[2], labAccount, { lang: 'cc', code: code.code });
     assert.ok(submission.rid);
     await control(web, 'cc', 0, browser, 409);
+    // Exercise a full web → CC → web → CC outage. Two operators confirming
+    // one preview may commit once, no earlier access can be revived by switching back.
+    const webId = web.split('/')[2];
+    const venueRoute = web + '/workstations/data';
+    const seatChange = async ip => request(venueRoute, browser, {
+        action: 'venue', revision: (await request(venueRoute, browser)).revision,
+        policy: 'manual', seats: '804,东楼,A,A01,' + ip + ',LAB-01',
+    });
+    await seatChange('');
+    const agent = { 'X-HCB-Agent': randomBytes(32).toString('hex') };
+    const agentPair = await request('/hcb-agent', agent, { action: 'start', tid: webId });
+    const approve = await request(web + '/agent', labAccount);
+    await request(web + '/agent', labAccount, { nonce: approve.nonce, code: agentPair.code });
+    assert.equal((await request('/hcb-agent', agent, { action: 'heartbeat' })).account, 804);
+    const transfer = (payload, status = 200, auth = browser) => request(web + '/control', auth,
+        { operation: 'emergency', payload: JSON.stringify(payload) }, status);
+    const inspect = { preview: true, mode: 'cc', revision: 0 };
+    await transfer(inspect, 403, labAccount);
+    const risk = await transfer(inspect);
+    assert.equal(risk.agents, 1);
+    assert.equal(risk.machines, 1);
+    assert.equal(risk.pending, 0);
+    assert.ok(!JSON.stringify(risk).includes(agent['X-HCB-Agent']));
+    const commit = { ...risk, confirm: true, _reason: '机房入口故障演练' };
+    await transfer({ ...commit, _reason: ' ' }, 400);
+    await transfer({ ...commit, confirm: false }, 400);
+    await transfer({ ...commit, version: 'outdated' }, 409);
+    await transfer({ ...commit, expires: Date.now() - 1000 }, 409);
+    const both = await Promise.all([transfer(commit, [200, 409]), transfer(commit, [200, 409])]);
+    assert.deepEqual(both.sort(), [200, 409]);
+    await request('/hcb-agent', agent, { action: 'heartbeat' }, 403);
+    await request(web + '/problems', labAccount, undefined, 403);
+    const ccAgain = await pair(web, labAccount);
+    assert.equal(!!ccAgain.state.takeover, false);
+    assert.equal((await ccAgain.confirm()).stage, 'running');
+    const back = await transfer({ preview: true, mode: 'web', revision: 1 });
+    const key = 'handover/' + webId;
+    const receipt = ctx.db.collection('hcb.cc.receipts');
+    await receipt.insertOne({ _id: key, tid: webId, domain, team: 804, created: new Date(), state: 'pending', digest: 'test' });
+    await transfer({ ...back, confirm: true, _reason: '提交期间' }, 409);
+    const pending = await transfer({ preview: true, mode: 'web', revision: 1 });
+    assert.equal(pending.pending, 1);
+    await transfer({ ...pending, confirm: true, _reason: '恢复浏览器' });
+    await request(web + '/cc/status', ccAgain.auth, {}, 403);
+    await request('/hcb-agent', agent, { action: 'heartbeat' }, 403);
+    // The retained CC machine row belongs to an earlier entry. Reassigning
+    // that seat before a new login must still require an explicit confirmation.
+    await seatChange('10.0.0.91');
+    const renewed = await request(web + '/machine', labAccount);
+    assert.equal(renewed.old?.revoked, true);
+    await request(web + '/machine', labAccount, { nonce: renewed.nonce, revision: renewed.old.revision });
+    await request(web + '/problems', labAccount);
+    const final = await transfer({ preview: true, mode: 'cc', revision: 2, cliPrint: true, rear: true });
+    assert.equal(final.cliPrint, true);
+    assert.equal(final.cliSubmit, false);
+    assert.equal(final.rear, true);
+    await transfer({ ...final, cliSubmit: true, confirm: true, _reason: '未预览就增加命令' }, 409);
+    assert.equal(final.pending, 1);
+    await transfer({ ...final, confirm: true, _reason: '恢复监考' });
+    await request(web + '/cc/status', ccAgain.auth, {}, 403);
+    const activeCC = await pair(web, labAccount);
+    assert.equal((await activeCC.confirm()).stage, 'running');
+    const after = await request(web + '/cc/history', activeCC.auth, {});
+    assert.equal(after.records.length, 1);
+    await receipt.deleteOne({ _id: key });
+    const emergencyHistory = (await request(web + '/control/history', browser)).entries;
+    assert.equal(emergencyHistory.filter(e => e.action === '应急切换参赛入口' && !e.failed).length, 3);
+    assert.equal(emergencyHistory[0].reason, '恢复监考');
+    const restored = (await request(web + '/control/data', browser)).participation;
+    assert.ok(restored.cliPrint && restored.rear && !restored.cliSubmit);
+    console.log('OK emergency entry CAS, concurrent confirmation, stale Agent and CC revocation, receipts and history');
+    await require('./reconciliation-hydro.cjs')({ ctx, request, browser, first, withCli, printOnly, future, path, domain, result, attempt, web });
+    await require('./jury-hydro.cjs')({ ctx, request, browser, first, domain, pid, warmup, onsite });
     if (process.env.HCB_CC_LOAD) {
-        await require('./cc-load.cjs')({ ctx, domain, request, account, pair, pid, control, code });
+        await require('./cc-load.cjs')({ ctx, domain, request, account, pair, pid, control, code, browser });
     }
     console.log('OK HCB CC exclusive entry, handover, receipt and account-only records verified');
 };

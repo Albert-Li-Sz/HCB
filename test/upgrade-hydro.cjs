@@ -1,0 +1,116 @@
+// Cross-version checks use real HTTP handlers and the same throwaway database.
+// All credentials below are generated in this test. Nothing touches the update channel.
+const { once } = require('node:events');
+const { randomBytes, randomUUID } = require('node:crypto');
+const assert = require('node:assert/strict');
+
+module.exports = async function upgrade(ctx, phase) {
+    await require('./hydro-http.cjs')(ctx);
+    const root = global.addons['hydro-scoreboard-xcpcio-plus'];
+    const { version } = require(root + '/package.json');
+    const previous = phase === 'prepare' || phase === 'rollback';
+    if (previous) assert.equal(version, '2.8.0-rc.1');
+    else assert.notEqual(version, '2.8.0-rc.1');
+    const { ContestModel, DomainModel, ProblemModel, RecordModel, UserModel, TokenModel, PRIV, PERM } = require('hydrooj');
+    ctx.Route('contest_print', '/contest/:tid/print', require('hydrooj/src/handler/contest').ContestPrintHandler, PERM.PERM_VIEW_CONTEST);
+    ctx.Route('problem_submit', '/p/:pid/submit', require('hydrooj/src/handler/problem').ProblemSubmitHandler, PERM.PERM_SUBMIT_PROBLEM);
+    ctx.Route('record_detail', '/record/:rid', require('hydrooj/src/handler/record').RecordDetailHandler);
+    const framework = require('node:module').createRequire(require.resolve('hydrooj/package.json'))('@hydrooj/framework');
+    const server = framework.httpServer.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+        const host = 'http://127.0.0.1:' + server.address().port;
+        const domain = 'trial', old = ctx.db.collection('test.rc1.contest');
+        const setup = phase === 'prepare';
+        const state = setup ? { _id: 'cc' } : await old.findOne({ _id: 'cc' });
+        const session = async uid => {
+            const [sid] = await TokenModel.add(TokenModel.TYPE_SESSION, 600, { uid, scope: PERM.PERM_ALL.toString() });
+            return { cookie: 'sid=' + sid };
+        };
+        if (setup) {
+            for (const [uid, priv] of [[0, 0], [82, PRIV.PRIV_ALL], [801, PRIV.PRIV_USER_PROFILE]]) {
+                if (!await UserModel.getById('system', uid))
+                    await UserModel.create('trial' + uid + '@example.invalid', uid ? 'trial' + uid : 'guest', randomUUID(), uid, '127.0.0.1', priv);
+            }
+            if (!await DomainModel.get('system')) await DomainModel.add('system', 82, 'HCB', '');
+            await DomainModel.add(domain, 82, 'RC1 upgrade', '');
+            await DomainModel.setUserRole(domain, 801, 'default', true);
+            await ProblemModel.addWithId(domain, 77001, 'P77001', 'A', 'A + B', 82);
+            await ProblemModel.edit(domain, 77001, { config: 'time: 1s\nmemory: 256m\nlangs: [cc]\n', hidden: true });
+            state.tid = await ContestModel.add(domain, '机房升级彩排', '', 82, 'acm',
+                new Date(Date.now() - 5000), new Date(Date.now() + 3600000), [77001]);
+            await ContestModel.edit(domain, state.tid, { allowPrint: true });
+            await ContestModel.attend(domain, state.tid, 801);
+            state.admin = await session(82);
+            state.team = await session(801);
+            state.submission = { problem: 'A', lang: 'cc', code: 'int main() {}', origin: 'internal', nonce: randomBytes(16).toString('hex') };
+        }
+        const request = async (route, headers, body) => {
+            const response = await fetch(host + '/d/trial/contest/' + state.tid + '/' + route, {
+                method: body ? 'POST' : 'GET', redirect: 'manual',
+                headers: { Accept: 'application/json', Referer: host + '/', 'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest', ...headers },
+                body: body && JSON.stringify(body),
+            });
+            assert.equal(response.status, 200, phase + ' ' + route + ' HTTP ' + response.status);
+            return response.json();
+        };
+        const admin = () => request('control/data', state.admin);
+        const save = (operation, payload) => request('control', state.admin, { operation, payload: JSON.stringify(payload) });
+        const cc = (action, body = {}) => request('cc/' + action, { 'X-HCB-CC': state.proof }, body);
+        if (setup) {
+            await save('participation', { mode: 'cc', revision: 0, cliPrint: true, contact: '找现场裁判' });
+            const config = await admin();
+            const { features } = config.services.builtins.find(p => p.id === 'onsite');
+            await save('features', { kind: 'onsite', features, revision: config.services.current.revision,
+                _versions: config.versions, _reason: '升级演练' });
+            const device = await request('cc/connect', {}, { client: '0.9.0-rc.1', protocol: 2, build: '15.000000000abc' });
+            state.proof = device.proof;
+            const { nonce } = await request('cc', state.team);
+            await request('cc', state.team, { code: device.code, nonce });
+            const { revision } = await cc('status');
+            await cc('enter', { revision, takeover: false });
+            state.rid = (await cc('submit', state.submission)).rid;
+            assert.ok(state.rid);
+            await cc('print', { filename: 'before.cpp', code: 'RC1' });
+            await ContestModel.addClarification(domain, state.tid, 0, '原场公告', '127.0.0.1', 0);
+            state.entry = (await admin()).participation.revision;
+            await old.insertOne(state);
+        }
+        const { participation, services } = await admin();
+        assert.equal(participation.mode, 'cc');
+        assert.equal(participation.locked, true);
+        assert.equal(participation.cliPrint, true);
+        assert.equal(participation.contact, '找现场裁判');
+        assert.equal(participation.revision, state.entry);
+        assert.equal(services.current.kind, 'onsite');
+        const clock = await cc('status');
+        assert.equal(clock.stage, 'running');
+        assert.equal(clock.plugin, version);
+        assert.ok((await cc('messages')).items.some(i => i.announcement && i.text === '原场公告'));
+        assert.equal((await cc('receipt', { nonce: state.submission.nonce })).rid, state.rid);
+        assert.equal((await cc('submit', state.submission)).rid, state.rid);
+        assert.equal(await RecordModel.coll.countDocuments({ contest: state.tid }), 1);
+        if (phase === 'upgrade') {
+            state.print = { filename: 'after.cpp', nonce: randomBytes(16).toString('hex'), code: 'RC2' };
+            const { taskId } = await cc('print', state.print);
+            assert.ok(taskId);
+            await old.updateOne({ _id: 'cc' }, { $set: { print: state.print, taskId } });
+        }
+        if (!previous) {
+            await cc('status', { knownBegin: clock.begin, knownEnd: clock.end });
+            const report = await request('control/checks?view=incident', state.admin);
+            assert.equal(report.synced, 1);
+            assert.equal(report.received, 1);
+            if (phase === 'resume') {
+                assert.equal((await cc('printStatus', { nonce: state.print.nonce })).taskId, state.taskId);
+                assert.equal((await cc('print', state.print)).taskId, state.taskId);
+            }
+        }
+        const jobs = await ContestModel.getMultiPrintTask(domain, state.tid, { owner: 801 }).toArray();
+        assert.deepEqual(jobs.map(j => j.content).sort(), setup ? ['RC1'] : ['RC1', 'RC2']);
+        console.log('OK isolated upgrade ' + phase + ' ' + version + ' one active seat, original notice, one record, ' + jobs.length + ' print tasks');
+    } finally {
+        server.close();
+    }
+};

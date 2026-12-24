@@ -83,7 +83,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         await client?.close();
     });
     // Use Hydro's real loader, event dispatch and contest model, outside the mocks in this process.
-    async function hydroTrial(script: string) {
+    async function hydroTrial(script: string, source = process.env.HCB_TEST_ADDON_DIR) {
         const home = await mkdtemp(join(tmpdir(), 'hcb-contest-test-'));
         try {
             const profile = join(home, '.hydro', 'profiles', 'trial');
@@ -91,11 +91,18 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             const database = new URL(uri);
             database.pathname = '/' + db.databaseName;
             await writeFile(join(profile, 'config.json'), JSON.stringify({ uri: database.href }));
-            await writeFile(join(profile, 'addon.json'), JSON.stringify([resolve(import.meta.dirname, '..')]));
+            // Release rehearsals can point to the extracted pnpm pack archive
+            // while using the same disposable Hydro profile, DB and scenarios.
+            const addon = source ? resolve(source) : resolve(import.meta.dirname, '..');
+            await writeFile(join(profile, 'addon.json'), JSON.stringify([addon]));
             const cli = join(dirname(hostRequire.resolve('hydrooj/package.json')), 'bin', 'hydrooj.js');
             const createContests = `
                 const ctx = await new Promise(resolve => global.app.inject(['db', 'server'], c => { resolve(c); }));
                 if (ctx.db.db.databaseName !== process.env.TRIAL_DB) throw Error('Wrong test database');
+                const addon = global.addons['hydro-scoreboard-xcpcio-plus'];
+                const { realpathSync } = require('node:fs');
+                if (realpathSync(addon) !== realpathSync(${JSON.stringify(addon)})) throw Error('Wrong test addon');
+                const fixtures = ${JSON.stringify(import.meta.dirname + '/')};
                 ${script}
                 return 'HCB_TRIAL_COMPLETE';
             `;
@@ -104,6 +111,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
                     HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName,
                     CC_REVIEW_DIR: process.env.CC_REVIEW_DIR ? resolve(process.env.CC_REVIEW_DIR) : undefined, HCB_CC_LOAD: process.env.HCB_CC_LOAD,
+                    HCB_CC_CONCURRENCY: process.env.HCB_CC_CONCURRENCY, HCB_CC_CONNECT_BATCH: process.env.HCB_CC_CONNECT_BATCH,
                     CHROME_PATH: process.env.CHROME_PATH, HCB_PROFILE_SAMPLE: process.env.HCB_PROFILE_SAMPLE,
                     HCB_UI_CAPTURE_DIR: process.env.HCB_UI_CAPTURE_DIR ? resolve(process.env.HCB_UI_CAPTURE_DIR) : undefined },
             });
@@ -118,12 +126,20 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             await rm(home, { recursive: true, force: true });
         }
     }
+    // Each pass boots an independent Hydro process against the same temporary database.
+    // No published client, update feed or live contest is used.
+    it.runIf(!!process.env.HCB_TEST_RC1_DIR)('keeps a running RC1 contest through upgrade, rollback and re-upgrade', async () => {
+        for (const phase of ['prepare', 'upgrade', 'rollback', 'resume'] as const) {
+            const previous = phase === 'prepare' || phase === 'rollback';
+            await hydroTrial(`await require(fixtures + 'upgrade-hydro.cjs')(ctx, '${phase}');`,
+                previous ? process.env.HCB_TEST_RC1_DIR : process.env.HCB_TEST_ADDON_DIR);
+        }
+    }, 180000);
     it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
-        await hydroTrial(`await require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/desktop-hydro.cjs')(ctx);`);
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx);`);
     }, process.env.HCB_CC_LOAD ? 495000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 40000);
     it('runs the RC1 management workspace through real Hydro handlers and a private desktop grant', async () => {
-        await hydroTrial(`const dir = global.addons['hydro-scoreboard-xcpcio-plus'] + '/test/';
-            await require(dir + 'desktop-hydro.cjs')(ctx, require(dir + 'management-hydro.cjs'));`);
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'management-hydro.cjs'));`);
     }, 40000);
     it('loads the addon in Hydro CLI, defaults only ACM to training and migrates old boards once on simultaneous reads', async () => {
         await hydroTrial(`

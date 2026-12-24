@@ -7,7 +7,7 @@
  */
 import type { Admission, Release, Rule } from '../admission';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { defaultRecordingSettings, normalizeRecording, qualityPreset, type RecordingSettings } from '../recording';
+import { defaultRecordingSettings, encoderSettings, normalizeRecording, qualityPreset, type RecordingSettings } from '../recording';
 import { primaryRelay, relayEnabled, relayRequest, VideoBridge } from './video-relay';
 import type { MediaType } from './types';
 
@@ -144,7 +144,7 @@ export function captureProfile(settings: CaptureSettings) {
         monitorOnly: !!settings.monitorOnly,
         screen: { height: settings.screenHeight, width: Math.round((settings.screenHeight * 16) / 9), frameRate: settings.screenFps },
         webcam: settings.webcam ? { height: settings.webcamHeight, width: Math.round((settings.webcamHeight * 16) / 9), frameRate: settings.webcamFps, audio: settings.webcamAudio } : null,
-        iceServers: settings.iceServers, recording: deviceRecording(settings),
+        iceServers: settings.iceServers, recording: encoderSettings(deviceRecording(settings)),
     };
 }
 

@@ -38,7 +38,8 @@ export async function agentById(ctx: Context, id: string, domain: string, ip: st
     const [machine, venue] = await Promise.all([
         ctx.db
             .collection('hcb.machines')
-            .findOne({ _id: key + '/' + auth.team, revision: auth.revision, device: auth.device, uid: auth.uid }, { projection: { _id: 1 } }),
+            .findOne({ _id: key + '/' + auth.team, revision: auth.revision, device: auth.device, uid: auth.uid,
+                epoch: auth.epoch ?? { $exists: false } }, { projection: { _id: 1 } }),
         loginVenue(ctx, key, ip, auth.uid),
     ]);
     if (!machine || (venue && loginPolicy(venue, ip, auth.uid) === 'ip' && autoAccount(venue, ip, 0) !== auth.uid)) return null;

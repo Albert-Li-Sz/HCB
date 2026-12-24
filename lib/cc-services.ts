@@ -1,12 +1,12 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { ccPrintReceipts } from './cc-print-receipts';
 import type { ProblemDoc, ProblemStatementDoc } from 'hydrooj/src/model/problem';
-import { ContestModel, DocumentModel, Handler, PERM, StorageModel, type Tdoc, type Context, type ContestStatusDoc } from 'hydrooj';
+import { ContestModel, Handler, PERM, StorageModel, type Tdoc, type Context, type ContestStatusDoc } from 'hydrooj';
 import type { ContestPrintHandler, ContestProblemListHandler } from 'hydrooj/src/handler/contest';
 import { enabled } from './contest-features';
 import { desktopId } from './desktop-access';
 import { labelOf, MAX_PRINT_CHARS, parsePrint, problemByLabel, SubmitError } from './submit';
 
-interface ReadState { _id: string; seen?: string[]; delivered?: string[]; expires: Date }
+interface ReadState { _id: string; seen?: string[]; delivered?: string[]; opened?: string[]; expires: Date }
 declare module 'hydrooj' {
     interface Collections { 'hcb.cc.read': ReadState }
 }
@@ -58,15 +58,7 @@ export async function announcementImages(t: Tdoc, docs: {content: string; reply?
 
 export function ccServices(ctx: Context) {
     const reads = ctx.db.collection('hcb.cc.read');
-    // Hydro's print handler redirects without returning its new task ID. Bind
-    // only this request's insert, even when two files have the same name.
-    const printAttempt = new AsyncLocalStorage<{ domain: string; tid: string; uid: number; taskId?: string }>();
-    ctx.on('document/add', doc => {
-        const attempt = printAttempt.getStore();
-        if (attempt && doc.docType === DocumentModel.TYPE_CONTEST_PRINT && doc.parentType === DocumentModel.TYPE_CONTEST
-            && doc.domainId === attempt.domain && String(doc.parentId) === attempt.tid && doc.owner === attempt.uid)
-            attempt.taskId = String(doc.docId);
-    });
+    const printReceipts = ccPrintReceipts(ctx);
     ctx.on('app/started', async () => { await reads.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }); });
     let printing: ContestPrintHandler, questions: ContestProblemListHandler;
     ctx.withHandlerClass('ContestProblemList', cls => { questions = cls.prototype as ContestProblemListHandler; });
@@ -89,7 +81,10 @@ export function ccServices(ctx: Context) {
             brief ? [] : ctx.db.collection('xcpcio.clarification.claims').find({ contest, until: { $gt: Date.now() } }).project({ _id: 1 }).toArray(),
         ]);
         const claims = new Set(claimed.map(row => row._id));
-        const seen = new Set([...(state?.seen ?? []), ...(state?.delivered ?? [])]);
+        // Current clients keep badges until this exact message version has
+        // appeared in the inbox. Older clients can only report device delivery.
+        const delivered = new Set(state?.delivered);
+        const seen = new Set([...(state?.seen ?? []), ...(h.request.body?.inboxBadges === true ? state?.opened ?? [] : delivered)]);
         const items = docs.filter(d => running || !d.subject || d.subject < 0).map(d => {
             const replies = (d.reply || []).map(r => r.content);
             const meta = d as typeof d & NoticeMetadata;
@@ -99,7 +94,7 @@ export function ccServices(ctx: Context) {
                 id, problem: subject > 0 && t.pids.includes(subject) ? labelOf(t.pids, subject) : undefined, time: meta.hcbEditedAt || d.docId.getTimestamp().getTime(),
                 text: d.content, replies, announcement: !d.owner, important: !d.owner && !!meta.hcbRevision, corrected: !!meta.hcbEditedAt,
                 topic: subject < 0 ? '设备求助' : subject ? labelOf(t.pids, subject) + ' 题' : '全场',
-                claimed: claims.has(contest + '/' + d.docId), unread: (!d.owner || replies.length > 0) && !seen.has(id),
+                claimed: claims.has(contest + '/' + d.docId), delivered: delivered.has(id), unread: (!d.owner || replies.length > 0) && !seen.has(id),
             };
         });
         return { _id, items, unread: items.filter(x => x.unread).length };
@@ -110,15 +105,16 @@ export function ccServices(ctx: Context) {
         if (can.desk && (action === 'messages' || action === 'read')) {
             const { _id, items, unread } = await inbox(h, t, status, running);
             if (action === 'messages') return { items, unread };
-            if (body.delivered === true) {
+            if (body.delivered === true || body.opened === true) {
                 // Delivery of this version is separate from a legacy manual acknowledgement.
                 const ids: string[] = Array.isArray(body.ids) ? [...new Set<string>(body.ids)] : [];
                 const visible = new Set(items.filter(m => m.announcement || m.replies.length).map(m => m.id));
                 if (!ids.length || ids.length > 10 || !ids.every(id => visible.has(id)))
                     throw new SubmitError('消息已更新，请刷新', 409);
-                await reads.updateOne({ _id }, { $addToSet: { delivered: { $each: ids } },
+                const opened = body.opened === true;
+                await reads.updateOne({ _id }, { $addToSet: { delivered: { $each: ids }, ...(opened ? { opened: { $each: ids } } : {}) },
                     $set: { expires: new Date(+t.endAt + 86400000) } }, { upsert: true });
-                return { delivered: ids };
+                return opened ? { opened: ids } : { delivered: ids };
             }
             if (!items.some(row => row.id === body.id)) throw new SubmitError('通知已更新，请刷新后确认', 409);
             await markNoticeRead(ctx, t, _id, body.id);
@@ -144,7 +140,9 @@ export function ccServices(ctx: Context) {
             const handler = h as unknown as ContestPrintHandler;
             await printing.__prepare.call(handler, domain, tid);
             await printing.prepare.call(handler, { domainId: domain }, tid);
+            const receipt = printReceipts.forUser(t, h.user._id, status.uid);
             if (action === 'printStatus') {
+                if (body.nonce !== undefined || body.origin === 'cli') return receipt.lookup(body.nonce);
                 await printing.postGetPrintTask.call(handler, domain, tid);
                 type Task = { _id: { getTimestamp(): Date }; owner: number; title: string; status: string };
                 const rows = (h.response.body.tasks as Task[]).filter(row => row.owner === h.user._id).slice(-100).reverse();
@@ -153,11 +151,11 @@ export function ccServices(ctx: Context) {
             const input = parsePrint({ ...body, tid: String(tid) });
             if (body.code.length > MAX_PRINT_CHARS || body.code.includes('\0')) throw new SubmitError('请提供不超过 65535 字符的文本');
             // Preserve the preview exactly, including indentation at the start of the first line.
-            const attempt = { domain, tid: String(tid), uid: h.user._id, taskId: undefined as string | undefined };
-            await printAttempt.run(attempt, () => printing.postPrint.call(handler, domain, tid, input.filename, body.code));
+            const result = await receipt.send(body.nonce, input.filename, body.code,
+                () => printing.postPrint.call(handler, domain, tid, input.filename, body.code));
             delete h.response.redirect;
             delete h.response.template;
-            return { queued: true, taskId: attempt.taskId };
+            return result;
         }
         throw new SubmitError('本场暂未开放这项服务', 403);
     }
