@@ -552,6 +552,7 @@ jobs:
           pnpm build
           CHROME_PATH="$(command -v google-chrome)"
           export HCB_RELAY_TEST_BIN="$RUNNER_TEMP/hcb-relay" XCPCIO_PREVIEW_STUN=0 CHROME_PATH
+          UI_SMOKE=rc2 pnpm test:ui
           UI_SMOKE=relay-obs pnpm test:ui
           UI_SMOKE=recording pnpm test:ui
           UI_SMOKE=relay-load pnpm test:ui

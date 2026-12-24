@@ -170,7 +170,10 @@ export async function rc2Workflows(browser, base, { open, checkLayout }) {
         await jury.getByText('当前没有暂缓公布的题目。').waitFor();
         await jury.close();
 
-        initial = (await capture()).settings;
+        const fixture = await capture();
+        initial = fixture.settings;
+        const hasRelay = fixture.relay.enabled;
+        if (process.env.HCB_RELAY_TEST_BIN) assert.ok(hasRelay && fixture.relay.online, 'RC2 needs the configured test Relay online');
         const recording = await visit('live/capture');
         await recording.getByRole('button', { name: '只录屏幕', exact: true }).waitFor();
         await compact(recording, 'capture quick settings');
@@ -203,10 +206,23 @@ export async function rc2Workflows(browser, base, { open, checkLayout }) {
         await recording.getByText(/录制设置还有未保存的修改/).waitFor();
         await recording.getByRole('link', { name: '估算带宽与空间' }).click();
         assert.equal(await seats.inputValue(), '60');
+        if (!hasRelay) {
+            // Estimating a recording is valid without a Relay. Starting one must
+            // fail without modifying the existing capture configuration.
+            const denied = await context.request.post(captureUrl, { data: { operation: 'settings',
+                payload: JSON.stringify({ settings: { recording: { archive: { enabled: true } } }, versions: fixture.versions }) } });
+            assert.equal(denied.status(), 409);
+            assert.match((await denied.json()).error, /HCB Relay/);
+            assert.deepEqual((await capture()).settings, initial);
+            await recording.getByLabel('录制全程留档', { exact: true }).uncheck();
+        }
         await click(recording, '保存录制设置');
         await recording.getByText('录制设置已保存', { exact: true }).waitFor();
+        const savedPlan = (await capture()).settings.recording;
+        assert.equal(savedPlan.planning.uplinkMbps, 200);
+        assert.equal(savedPlan.archive.enabled, hasRelay);
         await recording.locator('#record-tab-capture').click();
-        for (const mode of ['只看屏幕', '只录屏幕']) {
+        for (const mode of hasRelay ? ['只看屏幕', '只录屏幕'] : ['只看屏幕']) {
             recording.once('dialog', prompt => prompt.accept());
             await click(recording, mode);
             await recording.getByText('已应用「' + mode + '」', { exact: false }).waitFor();
