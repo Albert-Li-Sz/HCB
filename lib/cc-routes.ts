@@ -8,7 +8,7 @@ import {
 } from 'hydrooj';
 import type { ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
 import { contestClock, entryOf, entryStage, objectIdPattern, submissionKey } from './contest-entry';
-import { ccPath, guardContestEntries, lockEntry } from './cc-guard';
+import { ccPath, ccStatus, guardContestEntries, limitCCConnection, lockEntry } from './cc-guard';
 import { desktopCode, desktopSecret, desktopId, requestTime, isSecret } from './desktop-access';
 import { type JuryState, heldProblems } from './jury';
 import { normalizeIp } from './onsite';
@@ -74,7 +74,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
     ctx.on('contest/del', (domain, id) => clear(domain, String(id)));
     ctx.on('domain/delete', domain => clear(domain));
 
-    async function contestant(h: Handler, t: Tdoc, uid: number, automatic: boolean) {
+    async function contestant(h: Handler, t: Tdoc, uid: number, automatic: boolean, withSeat = false) {
         const actor = await UserModel.getById(t.domainId, uid);
         if (!actor || !actor.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.role === 'root' || actor.own(t)
             || actor.hasPerm(PERM.PERM_EDIT_CONTEST) || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM))
@@ -90,13 +90,15 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         const ip = normalizeIp(h.request.ip);
         const key = venueKey(t.domainId, String(t.docId));
         const [status, venue] = await Promise.all([
-            ContestModel.getStatus(t.domainId, t.docId, team), loginVenue(ctx, key, ip, uid),
+            ccStatus(t, team), loginVenue(ctx, key, ip, uid, withSeat),
         ]);
         if (!status?.attend) return reject('请先在 Hydro 报名参加这场比赛');
         if (automatic || (venue && loginPolicy(venue, ip, uid) === 'ip')) {
             if (!venue || autoAccount(venue, ip, 0) !== uid) return reject('当前 IP 与机位不匹配，请联系管理员核对');
         }
-        return { status, team, venue: venue?.revision ?? 0 };
+        const own = withSeat && venue?.seats.find(row => row.uid === uid);
+        const seat = own ? [own.room, own.zone, own.seat].filter(Boolean).join(' · ') : undefined;
+        return { status, team, venue: venue?.revision ?? 0, seat };
     }
 
     const latest = makeCCVersionSource();
@@ -194,14 +196,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.test(client)
                     || typeof build !== 'string' || !/^\d{1,8}\.[0-9a-f]{12}$/.test(build))
                     return reject('客户端协议或构建信息不兼容，请联系比赛工作人员');
-                // Simultaneous first requests can collide when Hydro upserts its first counter
-                // for a new minute. Recheck the same counter once, never bypass the limit.
-                try {
-                    await this.limitRate('hcb_cc_connect', 60, 1200);
-                } catch (e) {
-                    if (!(e instanceof Hydro.OpcountExceededError)) throw e;
-                    await this.limitRate('hcb_cc_connect', 60, 1200);
-                }
+                await limitCCConnection(this, 'hcb_cc_connect');
                 const proof = desktopSecret();
                 const venue = await loginVenue(ctx, key, ip) || emptyVenue(domain, tid);
                 const uid = !body.manual && autoAccount(venue, ip, 0);
@@ -236,17 +231,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 this.response.body = { stage: 'pending', expires: +grant.expires };
                 return;
             }
-            const [{ status, team, venue }, current] = await Promise.all([
-                contestant(this, t, grant.uid, !!grant.automatic),
+            const [{ status, team, venue, seat }, current] = await Promise.all([
+                contestant(this, t, grant.uid, !!grant.automatic, action === 'status' || action === 'enter'),
                 currentMachine(ctx, t, grant.team),
             ]);
             if (grant.team !== team) return reject();
             const clock = entryStage(t.beginAt, t.endAt, status, t.duration);
-            const seatOf = async () => {
-                const seat = (await ctx.db.collection('hcb.venues').findOne({ _id: key },
-                    { projection: { seats: { $elemMatch: { uid: grant.uid } } } }))?.seats?.[0];
-                return seat && [seat.room, seat.zone, seat.seat].filter(Boolean).join(' · ');
-            };
             if (grant.machine && (current?.device !== _id || current.revision !== grant.machine || current.uid !== grant.uid)) return reject();
             if (!grant.machine && venue !== grant.venue) return reject('机位表已调整，请重新核对身份');
             if (action === 'urgent') {
@@ -336,8 +326,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (!grant.machine) {
                 if (clock.stage === 'ended') return reject('比赛已结束，无法重新入场');
                 if (action === 'status') {
-                    const [sharing, seat] = await Promise.all([
-                        camera?.inspect(t, _id, false), seatOf(),
+                    const [sharing] = await Promise.all([
+                        camera?.inspect(t, _id, false),
                         grants.updateOne({ _id }, { $set: { lastSeen: new Date() } }),
                     ]);
                     this.response.body = { ...clock, ...detail, stage: 'confirm', sharing, returning: !!current?.revision, title: t.title, account: this.user.uname,
@@ -360,6 +350,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                         $set: { lastSeen: new Date(), machine: active.revision, ...(current?.device ? { replacement: Date.now() } : {}), expires: new Date(+t.endAt + 3600000) },
                     });
                     if (!result.matchedCount) throw stale();
+                    if (current?.device && current.device !== _id)
+                        await grants.deleteOne({ _id: current.device, domain, tid, team, machine: current.revision });
                 } catch (err) {
                     await note(t, team, 'failed');
                     throw err;
@@ -381,7 +373,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             }
             if (action === 'status' || action === 'enter') {
                 const can = services.availability(this, t, running);
-                const [seat, inbox, summary, sharing] = await Promise.all([seatOf(), can.desk && clock.stage !== 'ended'
+                const [inbox, summary, sharing] = await Promise.all([can.desk && clock.stage !== 'ended'
                     ? services.inbox(this, t, status, running, true) : undefined,
                 clock.stage === 'ended' ? this.finish(t) : undefined,
                 clock.stage !== 'ended' ? camera?.inspect(t, _id, true) : null]);
@@ -401,30 +393,34 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     health?.ack && '最近一段回执 ' + health.ack.ms + ' ms · ' + health.ack.kbps + ' kbps',
                     health?.backlog && '录像待传 ' + health.backlog + ' 秒',
                 ].filter(Boolean).join(' · ');
-                // Renew only an active machine's existing grant when the organizer extends the contest.
-                if (grant.machine && running && +grant.expires < +t.endAt + 3600000)
-                    await grants.updateOne({ _id, machine: grant.machine, expires: { $gt: new Date() } },
-                        { $max: { expires: new Date(+t.endAt + 3600000) } });
                 // Compare the previous on-screen clock, never the response being sent.
                 // This is diagnostic only and cannot grant access, extend time or mark a notice read.
                 const clockEcho = action === 'status' && body.knownBegin === clock.begin && body.knownEnd === clock.end
                     ? contestClock(t) : '';
-                if (running && grant.machine && grant.lastSeen && Date.now() - +grant.lastSeen > 45000)
-                    await note(t, team, 'return', '心跳恢复', +grant.lastSeen);
+                const now = Date.now();
+                const last = grant.lastSeen?.getTime() ?? 0;
+                const returning = running && grant.machine && last && now - last > 45000;
+                const renew = grant.machine && running && +grant.expires < +t.endAt + 3600000;
                 const changed = (grant.signal || '') !== signal;
-                if (changed || (grant.media || '') !== media) {
-                    const now = Date.now();
+                const mediaChanged = changed || (grant.media || '') !== media;
+                // Rapid refreshes share only the liveness write. Authorization, badges,
+                // capture state and the active seat are still read on every request.
+                if (mediaChanged || (grant.machine && (renew || now - last >= 4000 || clockEcho !== (grant.clockEcho || '')))) {
                     const gap = signal ? { from: grant.gap && !grant.gap.to ? grant.gap.from : now, issue: signal }
                         : grant.gap && !grant.gap.to ? { ...grant.gap, to: now } : grant.gap;
-                    const update = await grants.updateOne({ _id, signal: grant.signal ?? { $exists: false } }, { $set: { lastSeen: new Date(), clockEcho, signal, media,
-                        ...(changed ? { changed: now } : {}), ...(gap ? { gap } : {}) },
+                    const update = await grants.updateOne({ _id, ...scope, signal: grant.signal ?? { $exists: false },
+                        ...(returning ? { lastSeen: grant.lastSeen } : {}), expires: { $gt: new Date(now) } }, {
+                        $max: { lastSeen: new Date(now), ...(renew ? { expires: new Date(+t.endAt + 3600000) } : {}) },
+                        $set: { clockEcho, ...(mediaChanged ? { signal, media } : {}),
+                            ...(changed ? { changed: now } : {}), ...(changed && gap ? { gap } : {}) },
                         ...(changed && grant.gap && !grant.gap.to && !signal && gap
                             ? { $push: { gaps: { $each: [gap], $slice: -24 } } } : {}) });
+                    if (update.matchedCount && returning) await note(t, team, 'return', '心跳恢复', last);
                     if (update.matchedCount && changed && clock.stage !== 'ended') {
                         if (signal) await note(t, team, 'gap', signal);
                         else if (grant.gap && !grant.gap.to) await note(t, team, 'recovered', grant.gap.issue, grant.gap.from);
                     }
-                } else if (grant.machine) await grants.updateOne({ _id, machine: grant.machine }, { $set: { lastSeen: new Date(), clockEcho } });
+                }
                 this.response.body = { ...clock, ...detail, title: t.title, account: this.user.uname, team: status.displayName || this.user.uname,
                     sharing, mediaIssue: signal,
                     seat, can, cli, summary, unread: inbox?.unread || 0,
@@ -724,10 +720,25 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             const g = await grants.findOneAndUpdate({
                 boardTicket: desktopId(ticket), boardUntil: { $gt: now }, expires: { $gt: now },
                 tid: this.request.params.tid, domain: this.domain._id, ip: normalizeIp(this.request.ip),
-            }, { $unset: { boardTicket: '', boardUntil: '' } });
-            if (!g?.machine) throw new Hydro.ForbiddenError('榜单凭证已失效，请重新打开');
+            }, { $unset: { boardTicket: '', boardUntil: '' } }, { returnDocument: 'before', includeResultMetadata: false });
+            if (!g) throw new Hydro.ForbiddenError('榜单凭证已失效，请重新打开');
+            await this.checkSeat(g);
             this.session.hcbCCBoard = g._id;
             this.response.body = { ok: true };
+        }
+        private async checkSeat(g: Grant) {
+            const deny = () => { throw new Hydro.ForbiddenError('请在 HCB CC 中重新打开本场榜单'); };
+            if (!g.uid || !g.team || !g.machine || !g.lastSeen || +g.lastSeen < Date.now() - 75000 || +g.expires <= Date.now()) return deny();
+            const t = await ContestModel.get(g.domain, new ObjectId(g.tid));
+            if (!t || t.rule !== 'acm' || entryOf(t).mode !== 'cc' || entryOf(t).revision !== g.version) return deny();
+            const [machine, { status, team }] = await Promise.all([
+                currentMachine(ctx, t, g.team),
+                contestant(this, t, g.uid, !!g.automatic).catch(deny),
+            ]);
+            if (machine?.device !== g._id || machine.revision !== g.machine || machine.uid !== g.uid) return deny();
+            const active = ContestModel.isOngoing(t, status) && entryStage(t.beginAt, t.endAt, status, t.duration).stage === 'running';
+            if (team !== g.team || !services.availability(this, t, active).board) return deny();
+            return t;
         }
         async get() {
             const tid = String(this.request.params.tid);
@@ -740,14 +751,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (!objectIdPattern.test(tid) || !isSecret(this.session.hcbCCBoard)) return deny();
             const g = await grants.findOne({ _id: this.session.hcbCCBoard, domain: this.domain._id, tid,
                 ip: normalizeIp(this.request.ip), expires: { $gt: new Date() } });
-            if (!g?.uid || !g.team || !g.machine || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
-            const t = await ContestModel.get(this.domain._id, new ObjectId(tid));
-            if (!t || t.rule !== 'acm' || entryOf(t).mode !== 'cc' || entryOf(t).revision !== g.version) return deny();
-            const machine = await currentMachine(ctx, t, g.team);
-            if (machine?.device !== g._id || machine.revision !== g.machine || machine.uid !== g.uid) return deny();
-            const { status, team } = await contestant(this, t, g.uid, !!g.automatic).catch(deny);
-            const active = ContestModel.isOngoing(t, status) && entryStage(t.beginAt, t.endAt, status, t.duration).stage === 'running';
-            if (team !== g.team || !services.availability(this, t, active).board) return deny();
+            if (!g) return deny();
+            const t = await this.checkSeat(g);
             await scoreboard(this, t, this.request.query.json === 'true');
         }
     }

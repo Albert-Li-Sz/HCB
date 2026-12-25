@@ -1,7 +1,8 @@
 import { normalizeIp } from './onsite';
-import { ContestModel, Handler, ObjectId, param, Types, type Context, type Tdoc } from 'hydrooj';
+import { ContestModel, Handler, ObjectId, OpcountExceededError, param, Types, type Context, type Tdoc } from 'hydrooj';
 import { desktopId, desktopSecret, isSecret } from './desktop-access';
 import { currentMachine } from './venue-routes';
+import { ccStatus, limitCCConnection } from './cc-guard';
 import { ccUploadAllowed, ccUploadGraceMs, entryOf, entryStage, type CCRecordingWindow } from './contest-entry';
 import { enabled } from './contest-features';
 import { SubmitError } from './submit';
@@ -73,9 +74,17 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         const rules = policy(t, settings);
         if (!rules) return null;
         const policyId = signature(rules);
-        const row = await cameras.findOne({ _id: grant + '/main', consent: policyId, expires: { $gt: new Date() } });
+        const ids = [grant + '/main'];
+        if (rules.rear && active) ids.push(grant + '/rear');
+        const sources = await cameras.find({ _id: { $in: ids }, contest: hooks.key(t), grant, consent: policyId,
+            expires: { $gt: new Date() }, finished: { $ne: true } }).toArray();
+        const row = sources.find(item => item.slot === 'main');
+        const rear = sources.find(item => item.slot === 'rear');
         const local = row && connected(row) ? row.streams || [] : [];
-        const device = active && local.length && row?.device ? await hooks.lookup(row.device) : null;
+        const [device, paired] = await Promise.all([
+            active && local.length && row?.device ? hooks.lookup(row.device) : null,
+            rear?.device && connected(rear) && rear.streams?.includes('webcam') ? hooks.lookup(rear.device) : null,
+        ]);
         const online = device && isCaptureOnline(device, Date.now()) ? device.streams : [];
         const has = (kind: 'screen' | 'webcam') => local.includes(kind) && (!active || online.includes(kind));
         const screenOn = has('screen'), webcamOn = rules.webcam && has('webcam');
@@ -84,8 +93,6 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         const health = active && local.length ? row?.health : undefined;
         let rearState = '';
         if (rules.rear && active) {
-            const rear = await cameras.findOne({ _id: grant + '/rear', consent: policyId, expires: { $gt: new Date() } });
-            const paired = rear?.device && connected(rear) && rear.streams?.includes('webcam') ? await hooks.lookup(rear.device) : null;
             rearState = !rear ? 'idle' : rear.ticket ? 'pairing'
                 : paired && isCaptureOnline(paired, Date.now()) && paired.streams.includes('webcam') && rear.health?.webcam !== 'stalled'
                     ? 'online' : connected(rear) && !rear.device ? 'preview' : 'offline';
@@ -116,11 +123,11 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         if (!g || entryOf(t).mode !== 'cc' || !g.uid || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
         if (requireActive && !g.machine) return deny();
         const [status, machine, settings] = await Promise.all([
-            ContestModel.getStatus(t.domainId, t.docId, camera.team),
+            ccStatus(t, camera.team),
             g.machine ? currentMachine(ctx, t, camera.team) : undefined,
             hooks.loadSettings(hooks.key(t), t),
         ]);
-        if (!status?.attend) return deny();
+        if (!status?.attend || (g.uid !== camera.team && (!t.allowTeam || !status.members?.includes(g.uid)))) return deny();
         const clock = entryStage(t.beginAt, t.endAt, status, t.duration);
         if (clock.stage === 'ended' || camera.finished) {
             if (clock.stage !== 'ended' || !part || !camera.device || !camera.recording || !camera.readyAt
@@ -162,7 +169,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
                 this.paired = await cameras.findOne({ channel: desktopId(token), expires: { $gt: new Date() } });
             }
             if (this.paired) await this.limitRate('hcb_cc_camera_beat', 60, 60, this.paired._id);
-            else await this.limitRate('hcb_cc_camera_pair', 60, 3000);
+            else await limitCCConnection(this, 'hcb_cc_camera_pair');
         }
         noCheckPermView = true;
         @param('tid', Types.ObjectId)
@@ -227,6 +234,13 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
             this.response.body = { active, begin: clock.begin, end: clock.end, now: clock.now };
         }
         async onerror(e: unknown) {
+            if (e instanceof OpcountExceededError) {
+                this.response.status = 429;
+                this.response.type = 'application/json';
+                this.response.addHeader('Cache-Control', 'private, no-store');
+                this.response.body = { error: '共享请求过于频繁，请稍后重试。若多台机位同时遇到，请联系工作人员检查限流设置。' };
+                return;
+            }
             this.response.status = e instanceof SubmitError ? 403 : 503;
             this.response.type = 'application/json';
             this.response.body = { error: e instanceof SubmitError ? e.message : '共享服务暂不可用' };

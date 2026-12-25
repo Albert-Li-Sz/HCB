@@ -11,7 +11,9 @@ import {
     publicSettings,
 } from '../lib/reactions';
 import { defaultSettings } from '../lib/settings';
-import { proxyReactionMedia } from '../lib/reaction-media';
+import { PassThrough } from 'node:stream';
+import { mediaBody, proxyReactionMedia } from '../lib/reaction-media';
+import { markDesk } from '../lib/workstations';
 import type { Handler } from 'hydrooj';
 
 const [portrait, landscape] = defaultLayouts();
@@ -111,6 +113,31 @@ describe('public S3 range proxy', () => {
             response = { addHeader: (k: string, v: string) => headers.set(k, v), body: null, status: 0 };
         return { headers, response, h: { response, request: { headers: { range } } } as unknown as Handler };
     }
+    it('stops an open workstation video stream on a role change and closes the upstream read', async () => {
+        const { h } = handler();
+        const valid = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        markDesk(h, 'trial', ['replay'], 'station', valid);
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+        const file = new PassThrough();
+        const stream = mediaBody(h, file, 0);
+        try {
+            const chunks = stream[Symbol.asyncIterator]();
+            file.write('first');
+            expect((await chunks.next()).value.toString()).toBe('first');
+            expect(valid).not.toHaveBeenCalled();
+            clock.mockReturnValue(5000);
+            file.write('second');
+            expect((await chunks.next()).value.toString()).toBe('second');
+            clock.mockReturnValue(10000);
+            file.write('withheld');
+            await expect(chunks.next()).rejects.toThrow('工作站授权已结束');
+            expect(valid).toHaveBeenCalledTimes(2);
+            expect(file.destroyed).toBe(true);
+        } finally {
+            stream.destroy();
+            clock.mockRestore();
+        }
+    });
     it('forwards a byte range and streams the body without exposing a signed URL', async () => {
         const fn = vi.fn(async () => new Response(new Uint8Array([1, 2]), { status: 206, headers: { 'Content-Range': 'bytes 2-3/5' } }));
         vi.stubGlobal('fetch', fn);

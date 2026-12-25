@@ -187,6 +187,8 @@ func TestSFU(t *testing.T) {
 	base := received.Load()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
+	peakHeap := before.HeapAlloc
+	peakRoutines := runtime.NumGoroutine()
 	start := time.Now()
 	ids := make([]string, 0, publishers+len(counters))
 	for i := range publishers {
@@ -208,6 +210,15 @@ func TestSFU(t *testing.T) {
 			if err != nil || len(reply.(map[string]any)["missing"].([]string)) > 0 {
 				t.Fatal("lease lost", reply, err)
 			}
+			if seconds >= 60 {
+				var sample runtime.MemStats
+				runtime.ReadMemStats(&sample)
+				peakHeap = max(peakHeap, sample.HeapAlloc)
+				peakRoutines = max(peakRoutines, runtime.NumGoroutine())
+				if i > 0 && i%(5*60*120) == 0 {
+					t.Logf("media elapsed=%s packets=%d heap=%d goroutines=%d", time.Since(start).Round(time.Second), received.Load()-base, sample.HeapAlloc, runtime.NumGoroutine())
+				}
+			}
 		}
 		send(true)
 	}
@@ -216,6 +227,7 @@ func TestSFU(t *testing.T) {
 	got := received.Load() - base
 	want := int64(seconds * 120 * len(counters))
 	runtime.ReadMemStats(&after)
+	t.Logf("sampled process peaks: heap=%d goroutines=%d", max(peakHeap, after.HeapAlloc), max(peakRoutines, runtime.NumGoroutine()))
 	t.Logf("whole-process allocation during transmission: bytes=%d allocations=%d GCs=%d", after.TotalAlloc-before.TotalAlloc, after.Mallocs-before.Mallocs, after.NumGC-before.NumGC)
 	t.Logf("publishers=%d viewers=%d setup=%s media=%s packets=%d/%d payload=%.1f Mbps", publishers, len(counters), setup, elapsed, got, want, float64(got)*1100*8/elapsed.Seconds()/1e6)
 	if got*100 < want*99 {

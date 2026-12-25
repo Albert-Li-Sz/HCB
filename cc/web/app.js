@@ -520,8 +520,9 @@ function mountService(node, page) {
     tasks: mail ? '' : tasks(),
   })
 }
+const loading = '<div class="load" role="status">正在加载 Hydro 比赛页…</div>'
 const frame = (id = 'hydro') =>
-  '<div class="load" role="status">正在加载 Hydro 比赛页…</div><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="' +
+  loading + '<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="' +
   (id === 'submission' ? 'Hydro 在线编程' : 'Hydro 比赛内容') +
   '" class="frame" id="' +
   id +
@@ -662,6 +663,33 @@ function reader(q) {
     '</section>'
   )
 }
+function problemHeading(q, enabled) {
+  return head(
+    '<div class="cc-problems" role="group" aria-label="切换题目">' +
+    '<button type="button" data-do="move" data-arg="-1" title="上一题 · Ctrl / ⌘ + PageUp" aria-label="上一题" ' +
+    (labels().indexOf(s.label()) <= 0 ? 'disabled' : '') + '>‹</button>' +
+    '<div class="cc-tabs">' + choices(
+      'question',
+      labels().map((l) => [l, (s.marked().includes(l) ? '★ ' : '') + l]),
+      s.label(),
+    ) + '</div><button type="button" data-do="move" data-arg="1" title="下一题 · Ctrl / ⌘ + PageDown" aria-label="下一题" ' +
+    (labels().indexOf(s.label()) >= labels().length - 1 ? 'disabled' : '') + '>›</button></div>',
+    '<span class="tag" role="status" id="verdict">' + x(s.verdicts()[q.label]) + '</span>',
+    enabled
+      ? '<span class="push"></span>' +
+          button('settings', '设置') +
+          choices(
+            'focus',
+            [
+              ['read', '题面'],
+              ['split', '分栏'],
+              ['write', '代码'],
+            ],
+            s.focus(),
+          )
+      : '答题已结束',
+  )
+}
 function work() {
   const q = s.question(),
     enabled = running() && !s.revoked()
@@ -690,31 +718,7 @@ function work() {
     )
   return (
     '<div class="pane" style="height:100%">' +
-    head(
-      '<div class="cc-problems" role="group" aria-label="切换题目">' +
-      '<button type="button" data-do="move" data-arg="-1" title="上一题 · Ctrl / ⌘ + PageUp" aria-label="上一题" ' +
-      (labels().indexOf(s.label()) <= 0 ? 'disabled' : '') + '>‹</button>' +
-      '<div class="cc-tabs">' + choices(
-        'question',
-        labels().map((l) => [l, (s.marked().includes(l) ? '★ ' : '') + l]),
-        s.label(),
-      ) + '</div><button type="button" data-do="move" data-arg="1" title="下一题 · Ctrl / ⌘ + PageDown" aria-label="下一题" ' +
-      (labels().indexOf(s.label()) >= labels().length - 1 ? 'disabled' : '') + '>›</button></div>',
-      '<span class="tag" role="status" id="verdict">' + x(s.verdicts()[q.label]) + '</span>',
-      enabled
-        ? '<span class="push"></span>' +
-            button('settings', '设置') +
-            choices(
-              'focus',
-              [
-                ['read', '题面'],
-                ['split', '分栏'],
-                ['write', '代码'],
-              ],
-              s.focus(),
-            )
-        : '答题已结束',
-    ) +
+    problemHeading(q, enabled) +
     '<div class="workspace" style="flex:1;min-height:0">' +
     (s.focus() !== 'write' && enabled ? reader(q) : '') +
     (s.focus() === 'read' && enabled
@@ -840,14 +844,29 @@ function refreshReader(force = false) {
   if ($('hydro')) void hydro.mount($('hydro'), 'problem', force)
   restoreBook()
 }
-function render() {
+// Keep only the sandbox document, never the previous problem's editor or model.
+// A new language list, theme or session still loads a fresh document in pages().
+function switchWorkspace() {
+  const pane = $('writePane')
+  const q = s.question()
+  if (!running() || s.revoked() || !q || s.page() !== 'work' || route !== 'question' ||
+      s.focus() === 'read' || !pane || pane.hidden || $('submission')?.dataset.loaded !== 'submit')
+    return false
+  const area = pane.closest('.workspace')
+  area.previousElementSibling.outerHTML = problemHeading(q, true)
+  $('readPane')?.remove()
+  if (s.focus() !== 'write') area.insertAdjacentHTML('afterbegin', reader(q))
+  pane.insertAdjacentHTML('afterbegin', loading)
+  return true
+}
+function render(switched = false) {
   info()
   const page = s.page()
   $('root').toggleAttribute(
     'data-local',
     ['practice', 'summary', 'exit'].includes(page) || s.revoked(),
   )
-  $('root').innerHTML = content()
+  if (!switched || !switchWorkspace()) $('root').innerHTML = content()
   $('root').scrollTop = 0
   if ($('hydro')) {
     if (page === 'messages' || page === 'print') mountService($('hydro'), page)
@@ -924,6 +943,7 @@ async function admission(task) {
 }
 async function go(a, b = '') {
   if (!a || s.busy()) return
+  const previousProblem = s.label()
   if (a === 'close-broadcast' || a === 'inbox') $('broadcast').hidden = true
   if (a === 'close-broadcast') return
   if (s.revoked() && !['dismiss', 'leave', 'quit', 'stay', 'back'].includes(a)) return
@@ -1284,7 +1304,7 @@ async function go(a, b = '') {
       info()
       return
     }
-    render()
+    render((a === 'move' || a === 'question') && previousProblem !== s.label())
   } catch (e) {
     issue(e.message)
   }
@@ -1380,7 +1400,9 @@ window.addEventListener('cc-close', () => {
 })
 window.addEventListener('dragover', (e) => e.preventDefault())
 window.addEventListener('drop', (e) => e.preventDefault())
-let n = 0,
+// Lab images can start every CC at once. Vary the first poll, then keep the
+// same 3/12/30 s cadence and the independent one-second deadline check.
+let pollTick = Math.floor(Math.random() * 12),
   stoppedAt = 0
 setInterval(async () => {
   s.timeNow.set(Date.now())
@@ -1408,7 +1430,7 @@ setInterval(async () => {
   }
   if (
     !reached &&
-    ++n %
+    ++pollTick %
       (status() === 'ended' && !s.pending()
         ? 30
         : running() &&

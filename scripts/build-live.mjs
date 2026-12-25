@@ -15,9 +15,14 @@ const work = await mkdtemp(path.join(os.tmpdir(), 'hydro-live-'));
 const run = (command, args, cwd, env = {}) => execFileSync(command, args, { cwd, stdio: 'inherit', env: { ...process.env, ...env } });
 try {
     const source = path.join(work, 'live-v3');
-    run('git', ['clone', '--depth', '1', '--branch', upstream.tag, upstream.repository, source], work);
+    // The pinned Live repository includes large backend fixtures. This build
+    // only needs the frontend workspace and its own lockfile.
+    run('git', ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--branch', upstream.tag, upstream.repository, source], work);
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source }).toString().trim();
     if (commit !== upstream.commit) throw new Error(`${upstream.tag} is ${commit}, expected ${upstream.commit}`);
+    run('git', ['sparse-checkout', 'init', '--cone'], source);
+    run('git', ['sparse-checkout', 'set', 'src/frontend'], source);
+    run('git', ['checkout', '--detach', commit], source);
     run('git', ['apply', patch], source);
     const frontend = path.join(source, 'src/frontend');
     run('pnpm', ['install', '--frozen-lockfile'], frontend);

@@ -57,6 +57,9 @@ vi.mock('hydrooj', async () => {
 const hostRequire = createRequire(import.meta.url);
 const { MongoClient, ObjectId } = createRequire(hostRequire.resolve('hydrooj/package.json'))('mongodb');
 const uri = process.env.CCS_TEST_MONGO_URI || '';
+const soak = Number(process.env.HCB_CC_LOAD && process.env.HCB_CC_SOAK_SECONDS || 0);
+if (!Number.isInteger(soak) || soak < 0 || soak > 21600 || soak % 12)
+    throw Error('HCB_CC_SOAK_SECONDS must be a multiple of 12 between 0 and 21600');
 const tid = new ObjectId();
 const tdoc: any = {
     domainId: 'demo',
@@ -107,11 +110,19 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 return 'HCB_TRIAL_COMPLETE';
             `;
             const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, 'cli', 'execute', createContests], {
-                cwd: home, timeout: process.env.HCB_CC_LOAD ? 480000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 75000 : 35000,
+                cwd: home, timeout: process.env.HCB_CC_LOAD ? 480000 + soak * 1000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 75000 : 35000,
+                maxBuffer: soak ? 32 << 20 : 1 << 20,
                 env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
                     HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName,
                     CC_REVIEW_DIR: process.env.CC_REVIEW_DIR ? resolve(process.env.CC_REVIEW_DIR) : undefined, HCB_CC_LOAD: process.env.HCB_CC_LOAD,
                     HCB_CC_CONCURRENCY: process.env.HCB_CC_CONCURRENCY, HCB_CC_CONNECT_BATCH: process.env.HCB_CC_CONNECT_BATCH,
+                    HCB_CC_CLIENT_WORKER: process.env.HCB_CC_CLIENT_WORKER,
+                    HCB_CC_KEEPALIVE_MS: process.env.HCB_CC_KEEPALIVE_MS,
+                    HCB_CC_RETRY_READS: process.env.HCB_CC_RETRY_READS,
+                    HCB_CC_STAGGER: process.env.HCB_CC_STAGGER,
+                    HCB_CC_MONITOR: process.env.HCB_CC_MONITOR,
+                    HCB_CC_CAMERA_RECOVERY: process.env.HCB_CC_CAMERA_RECOVERY,
+                    HCB_CC_SOAK_SECONDS: String(soak),
                     CHROME_PATH: process.env.CHROME_PATH, HCB_PROFILE_SAMPLE: process.env.HCB_PROFILE_SAMPLE,
                     HCB_UI_CAPTURE_DIR: process.env.HCB_UI_CAPTURE_DIR ? resolve(process.env.HCB_UI_CAPTURE_DIR) : undefined },
             });
@@ -128,16 +139,32 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     }
     // Each pass boots an independent Hydro process against the same temporary database.
     // No published client, update feed or live contest is used.
-    it.runIf(!!process.env.HCB_TEST_RC1_DIR)('keeps a running RC1 contest through upgrade, rollback and re-upgrade', async () => {
-        for (const phase of ['prepare', 'upgrade', 'rollback', 'resume'] as const) {
-            const previous = phase === 'prepare' || phase === 'rollback';
-            await hydroTrial(`await require(fixtures + 'upgrade-hydro.cjs')(ctx, '${phase}');`,
-                previous ? process.env.HCB_TEST_RC1_DIR : process.env.HCB_TEST_ADDON_DIR);
-        }
-    }, 180000);
+    for (const [release, version, path] of [
+        ['0.8.1', '2.7.1', process.env.HCB_TEST_STABLE_DIR],
+        ['0.9.0-rc.1', '2.8.0-rc.1', process.env.HCB_TEST_RC1_DIR],
+        ['0.9.0-rc.2', '2.8.0-rc.2', process.env.HCB_TEST_RC2_DIR],
+    ] as const) {
+        it.runIf(!!path)(`keeps a running ${release} contest through upgrade, rollback and re-upgrade`, async () => {
+            for (const phase of ['prepare', 'upgrade', 'rollback', 'resume'] as const) {
+                const previous = phase === 'prepare' || phase === 'rollback';
+                const candidate = hostRequire('../package.json').version;
+                await hydroTrial(`await require(fixtures + 'upgrade-hydro.cjs')(ctx, '${phase}', '${version}', ${JSON.stringify(candidate)});`,
+                    previous ? path : process.env.HCB_TEST_ADDON_DIR);
+            }
+        }, 180000);
+    }
+    it.runIf(process.env.HCB_WATCH_PROFILE === '1')('profiles the current watch list with fresh roles and partial attendance', async () => {
+        await hydroTrial(`
+            await require(fixtures + 'desktop-hydro.cjs')(ctx, async data => {
+                const { path, browser, request, uid, first } = data;
+                await request(path + 'workstations/data', browser, { action: 'grant', uid, jobs: ['watch'], revision: 0 });
+                await require(fixtures + 'profile-workstations.cjs')({ ...data, watch: first, watchOnly: true });
+            });
+        `);
+    }, 75000);
     it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx);`);
-    }, process.env.HCB_CC_LOAD ? 495000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 40000);
+    }, process.env.HCB_CC_LOAD ? 495000 + soak * 1000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 40000);
     it('runs the RC1 management workspace through real Hydro handlers and a private desktop grant', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'management-hydro.cjs'));`);
     }, 40000);

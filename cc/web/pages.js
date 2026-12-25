@@ -182,14 +182,15 @@ export function pages(s, go, issue) {
   const cache = new Map(),
     positions = new Map()
   let activeFrame = null,
-    frameHandler = null
+    frameHandler = null,
+    editorIdentity = ''
   const testInputs = new Map()
   const fillInput = (input) => {
     const test = testInputs.get(s.label()) || { expected: '' }
     Object.assign(test, { input, visible: true })
     testInputs.set(s.label(), test)
     if (activeFrame?.isConnected && activeFrame.dataset.loaded === 'submit')
-      activeFrame.contentWindow.postMessage({ sampleInput: input }, '*')
+      activeFrame.contentWindow.postMessage({ generation: serial, sampleInput: input }, '*')
   }
   const resultFor = (problem) => {
     const own = s.lab.target() === problem + ' 题'
@@ -202,7 +203,7 @@ export function pages(s, go, issue) {
   }
   const updateTest = () => {
     if (activeFrame?.isConnected && activeFrame.dataset.loaded === 'submit')
-      activeFrame.contentWindow.postMessage({ testResult: resultFor(s.label()) }, '*')
+      activeFrame.contentWindow.postMessage({ generation: serial, testResult: resultFor(s.label()) }, '*')
   }
   const resize = (y) =>
     activeFrame?.contentWindow?.postMessage({ size: s.zoom(), y, preferences: editorPrefs() }, '*')
@@ -225,6 +226,7 @@ export function pages(s, go, issue) {
     testInputs.clear()
     activeFrame = null
     frameHandler = null
+    editorIdentity = ''
     domain = ''
     theme = ''
     css = ''
@@ -278,8 +280,18 @@ export function pages(s, go, issue) {
       domain = s.base()
     }
     const id = ++serial
+    const previous = frame === activeFrame && frame.dataset.loaded === 'submit' ? editorIdentity : ''
+    if (previous) {
+      // Until Hydro confirms the new language list, the old editor cannot
+      // receive keystrokes or submit a previous draft from this same window.
+      frame.blur()
+      frame.inert = true
+      frame.style.visibility = 'hidden'
+      delete frame.dataset.loaded
+    }
     activeFrame = null
     frameHandler = null
+    editorIdentity = ''
     try {
       const packet = await load(view, force, params)
       if (!frame.isConnected || s.revoked() || id !== serial) return
@@ -603,7 +615,11 @@ export function pages(s, go, issue) {
         "default-src 'none'; script-src 'nonce-" +
         keyForScript +
         "'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
-      const html =
+      // The upstream toolbar captures its language choices at module load.
+      // Only share the installed code when the whole list and theme agree.
+      if (editor) editorIdentity = JSON.stringify([theme, packet.name, editor.languages])
+      const reuse = previous && previous === editorIdentity
+      const html = reuse ? '' :
         '<!doctype html><html lang="zh-CN" data-page="' +
         escape(packet.name) +
         '" class="layout--basic page--' +
@@ -626,8 +642,14 @@ export function pages(s, go, issue) {
         '</script></body></html>'
       const where = key(),
         editorProblem = s.label()
+      let initialized = false
+      const initialize = () => {
+        initialized = true
+        editor.result = resultFor(editorProblem)
+        frame.contentWindow.postMessage({ editor, generation: id }, '*')
+      }
       activeFrame = frame
-      frameHandler = ({ type, value }) => {
+      frameHandler = ({ type, value, generation }) => {
         if (
           !frame.isConnected ||
           s.revoked() ||
@@ -641,11 +663,16 @@ export function pages(s, go, issue) {
               : s.page() !== 'work' || !['running', 'waiting'].includes(s.stage()))
         )
           return
-        if (type === 'init' && editor) {
-          editor.result = resultFor(editorProblem)
-          frame.contentWindow.postMessage({ editor }, '*')
+        if (editor) {
+          if (editorProblem !== s.label()) return
+          if (!initialized && type === 'init' && generation === 0) return initialize()
+          if (!initialized || generation !== id) return
         }
         if (type === 'ready') {
+          if (editor) {
+            frame.inert = false
+            frame.style.visibility = ''
+          }
           frame.dataset.loaded = view
           if (packet.verdicts) frame.dataset.verdicts = JSON.stringify(packet.verdicts)
           frame.parentElement.querySelector('.load')?.remove()
@@ -689,7 +716,7 @@ export function pages(s, go, issue) {
             const outdated = s.lab.outdated()
             s.edit(type === 'code' ? { text: value } : { lang: value })
             if (!outdated && s.lab.outdated())
-              frame.contentWindow.postMessage({ testResult: { outdated: true } }, '*')
+              frame.contentWindow.postMessage({ generation: id, testResult: { outdated: true } }, '*')
           }
           if (type === 'test-panel' && typeof value === 'boolean') editor.test.visible = value
           if (type === 'test-input') {
@@ -714,9 +741,11 @@ export function pages(s, go, issue) {
             go('submit')
         }
       }
-      frame.srcdoc = html
+      if (reuse) initialize()
+      else frame.srcdoc = html
     } catch (e) {
       if (!frame.isConnected || id !== serial) return
+      if (previous) frame.removeAttribute('srcdoc')
       issue(e.message)
       const message = frame.parentElement.querySelector('.load')
       if (message) {

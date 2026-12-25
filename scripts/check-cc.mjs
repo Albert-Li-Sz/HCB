@@ -2,12 +2,73 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { buildShell } from '../cc/bundle.mjs';
+import { tsImport } from 'tsx/esm/api';
+import { buildShell, fingerprintText } from '../cc/bundle.mjs';
+
+function verifyBuildInputs() {
+    const lock = '[[package]]\nname = "nsh-core"\nversion = "0.10.1"\n';
+    const extras = ['nsh-dev', 'nsh-platform-linux']
+        .map(name => '\n[[patch.unused]]\nname = "' + name + '"\nversion = "0.10.1"\n').join('');
+    assert.equal(fingerprintText('Cargo.lock', (lock + extras).replaceAll('\n', '\r\n')), lock);
+    assert.notEqual(fingerprintText('Cargo.lock', lock.replace('0.10.1', '0.10.2') + extras), lock);
+    assert.equal(fingerprintText('Cargo.lock', lock + extras.replaceAll('patch.unused', 'package')),
+        lock + extras.replaceAll('patch.unused', 'package'));
+    assert.equal(fingerprintText('cli/main.go', lock + extras), lock + extras);
+}
+
+// Exercise the actual pre-load guard separately from the mocked shell bridge.
+async function verifyPanelGuard(browser, base) {
+    const { guardFor } = await tsImport('../cc/src/internal.ts', import.meta.url);
+    const contest = base + '/d/trial/contest/000000000000000000000001';
+    const context = await browser.newContext();
+    try {
+        await context.route('**/*', route => route.fulfill({
+            contentType: 'text/html',
+            body: '<form method="post"><button>确认</button></form><a href="/login">登录</a>',
+        }));
+        const page = await context.newPage();
+        await page.addInitScript({ content: guardFor(contest, 'approval') });
+        await page.goto(contest + '/cc');
+        const decisions = await page.evaluate(() => {
+            const form = document.querySelector('form'), submitter = document.querySelector('button');
+            const submit = () => form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }));
+            const results = [submit()];
+            for (const path of ['/d/trial/login', '/login', '/d/other/login', location.pathname + '-board',
+                'https://example.invalid/login', location.protocol + '//user@' + location.host + '/login']) {
+                submitter.formAction = path;
+                results.push(submit());
+            }
+            submitter.formAction = '/login';
+            submitter.formTarget = '_blank';
+            results.push(submit());
+            const a = document.querySelector('a');
+            results.push(a.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })));
+            results.push(window.open('/login') !== null);
+            return results;
+        });
+        assert.deepEqual(decisions, [true, true, true, false, false, false, false, false, false, false]);
+        for (const [panel, path] of [['board', '/cc-board'], ['capture', '/cc-camera']]) {
+            const view = await context.newPage();
+            await view.goto(contest + path);
+            await view.evaluate(() => { window.nsh = { postMessage: msg => { window.report = msg; } }; });
+            await view.evaluate(guardFor(contest, panel));
+            assert.equal(await view.evaluate(() => window.report), undefined);
+            await view.evaluate(guardFor(contest.replace(base, 'https://example.invalid'), panel));
+            assert.equal(await view.evaluate(() => window.report), 'blocked');
+        }
+    } finally {
+        await context.close();
+    }
+}
 
 // Exercise the shipped WebView document and its isolated Hydro frame. The NSH host
 // is replaced here only. test/cc-hydro.cjs exercises the matching Hydro routes.
-export async function verifyCC(browser, base) {
-    const html = await buildShell();
+export async function verifyCC(browser, base, profile = null) {
+    if (!profile) {
+        verifyBuildInputs();
+        await verifyPanelGuard(browser, base);
+    }
+    const html = profile?.html ?? await buildShell();
     const context = await browser.newContext({ viewport: { width: 1230, height: 740 } });
     const url = base + '/test-cc';
     const page = await context.newPage();
@@ -163,7 +224,7 @@ export async function verifyCC(browser, base) {
                     theme: 'theme-test.css',
                     name: 'contest_detail_problem_submit',
                     problems: [7, 8],
-                    languages: [
+                    languages: window.onlyCppOnB && arg.problem === 'B' ? [{ key: 'cc', display: 'C++' }] : [
                         { key: 'cc', display: 'C++' },
                         { key: 'py', display: 'Python' },
                         { key: 'java', display: 'Java' },
@@ -266,6 +327,11 @@ export async function verifyCC(browser, base) {
         assert.equal(await source(), expected);
     };
     try {
+        if (profile) {
+            await profile.run({ page, url, enter, frame, open, sidebar, editor, click, value, nav });
+            assert.deepEqual(errors, []);
+            return;
+        }
         await page.goto(url);
         await page.locator('#address').waitFor();
         assert.doesNotMatch(await page.locator('main').innerText(), /构建|更新源|当前为最新版/);
@@ -793,16 +859,37 @@ export async function verifyCC(browser, base) {
         assert.equal(await original.evaluate(el => el.isConnected), true);
         await value('int draft;');
         await sidebar.locator('[name=lang]').selectOption('py');
+        await editor.evaluate(el => {
+            const win = el.ownerDocument.defaultView;
+            win.previousModel = win.editor.getModel();
+            win.previousGeneration = win.ccGeneration;
+        });
         assert.equal(await page.getByRole('button', { name: '上一题', exact: true }).isDisabled(), true);
         await click('下一题');
         await sidebar.locator(':is(textarea.inputarea, .native-edit-context)[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
+        await value('');
+        assert.deepEqual(await editor.evaluate(el => {
+            const win = el.ownerDocument.defaultView;
+            // Queued events from problem A must not overwrite the new draft.
+            win.parent.postMessage({ type: 'code', value: 'late from A', generation: win.previousGeneration }, '*');
+            return [win.previousModel?.isDisposed(), win.ccGeneration > win.previousGeneration,
+                win.monaco.editor.getModels().length, win.editor.getModel().canUndo()];
+        }), [true, true, 1, false]);
         assert.equal(await page.getByRole('button', { name: '下一题', exact: true }).isDisabled(), true);
         assert.equal(await page.getByRole('button', { name: 'B', exact: true }).getAttribute('aria-pressed'), 'true');
         await click('上一题');
         await sidebar.locator(':is(textarea.inputarea, .native-edit-context)[aria-label*="A 题在线编程"]').waitFor({ state: 'attached' });
         await value('int draft;');
+        // The upstream toolbar caches its language menu. A narrower list
+        // requires a clean document, even on a quick return to the same task.
+        await page.evaluate(() => { window.onlyCppOnB = true; });
         await click('B');
         await sidebar.locator(':is(textarea.inputarea, .native-edit-context)[aria-label*="B 题在线编程"]').waitFor({ state: 'attached' });
+        await value('');
+        assert.equal(await sidebar.locator('[name=lang] option').count(), 1);
+        assert.equal(await sidebar.locator('[name=lang]').inputValue(), 'cc');
+        assert.equal(await editor.evaluate(el => !!el.ownerDocument.defaultView.previousModel), false);
+        await page.evaluate(() => { window.onlyCppOnB = false; });
         await sidebar.locator('[data-global-hotkey="alt+p"]').click();
         assert.equal(await input.inputValue(), '');
         assert.equal(await expected.inputValue(), '');

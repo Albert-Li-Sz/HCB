@@ -6,9 +6,17 @@ work="$(mktemp -d)"
 signal_pid=
 media_pid=
 cleanup() {
-    for child in "$signal_pid" "$media_pid"; do
-        if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi
-    done
+    if [[ -n "$media_pid" ]]; then
+        kill "$media_pid" 2>/dev/null || true
+        wait "$media_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$signal_pid" ]]; then
+        # A failed archive round also has to release the signaling loop.
+        # Playwright can consume SIGTERM while that loop still waits for done.
+        touch "$work/done" || true
+        if [[ ! -f "$work/ready" ]]; then kill "$signal_pid" 2>/dev/null || true; fi
+        wait "$signal_pid" 2>/dev/null || true
+    fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -49,7 +57,7 @@ for ((i=0; i<180; i++)); do
     sleep 1
 done
 [[ -f "$work/ready" ]] || { echo 'Signaling startup timeout' >&2; exit 1; }
-"$work/load" -test.v -test.run '^TestSFU$' &
+"$work/load" -test.v -test.timeout "$((HCB_RELAY_SECONDS+300))s" -test.run '^TestSFU$' &
 media_pid=$!
 start=$SECONDS
 for ((at=0; at<HCB_RELAY_SECONDS; at+=60)); do

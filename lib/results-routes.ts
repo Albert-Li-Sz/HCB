@@ -7,7 +7,7 @@ import { enabled } from './contest-features';
 import { randomUUID } from 'node:crypto';
 import {
     ContestModel, type Context, DocumentModel, Handler, NotFoundError, ObjectId, param, PERM, PRIV,
-    StorageService, RecordModel, StorageModel, SettingModel, ForbiddenError, type Tdoc, Types, ValidationError,
+    StorageService, RecordModel, StorageModel, SettingModel, UserModel, ForbiddenError, type Tdoc, Types, ValidationError,
 } from 'hydrooj';
 import { scoreData, type Qualification, type Qualifications } from './qualification';
 import { enhanceBoard } from './board';
@@ -208,20 +208,37 @@ export function applyResults(ctx: Context, dependencies: {
             this.tdoc = tdoc;
         }
 
-        protected canArchive() {
-            return (this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)) && enabled(this.tdoc, 'archive') && this.user.hasPerm(PERM.PERM_VIEW_CONTEST)
-                && (this.user.own(this.tdoc) || (ContestModel.isDone(this.tdoc)
-                    && (this.user.hasPriv(PRIV.PRIV_READ_RECORD_CODE) || this.user.hasPerm(PERM.PERM_READ_RECORD_CODE))))
-                && ContestModel.canShowRecord.call(this, this.tdoc, true);
+        protected canArchive(t = this.tdoc, user = this.user) {
+            return (user.own(t) || user.hasPerm(PERM.PERM_EDIT_CONTEST)) && enabled(t, 'archive') && user.hasPerm(PERM.PERM_VIEW_CONTEST)
+                && (user.own(t) || (ContestModel.isDone(t)
+                    && (user.hasPriv(PRIV.PRIV_READ_RECORD_CODE) || user.hasPerm(PERM.PERM_READ_RECORD_CODE))))
+                && ContestModel.canShowRecord.call({ user }, t, true);
         }
 
-        protected rights(): BundleAccess {
-            const manager = this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+        protected rights(t = this.tdoc, user = this.user): BundleAccess {
+            const manager = user.role === 'root' || user.own(t) || user.hasPerm(PERM.PERM_EDIT_CONTEST);
             return {
-                code: this.canArchive(),
+                code: this.canArchive(t, user),
                 dq: manager,
-                recordings: isDesk(this, this.tdoc, 'replay') && enabled(this.tdoc, 'capture')
-                    && (enabled(this.tdoc, 'recording') || enabled(this.tdoc, 'reactions')),
+                recordings: isDesk(this, t, 'replay') && enabled(t, 'capture')
+                    && (enabled(t, 'recording') || enabled(t, 'reactions')),
+            };
+        }
+        // ZIP generation outlives the request hook. A workstation may keep its
+        // export job but lose replay access while the file is being generated.
+        protected archiveGuard(access: BundleAccess) {
+            const grant = deskGrant(this);
+            return async () => {
+                const [contest, user, allowed] = await Promise.all([
+                    ContestModel.get(this.tdoc.domainId, this.tdoc.docId),
+                    UserModel.getById(this.tdoc.domainId, this.user._id, this.user.scope),
+                    grant ? grant.valid(access.recordings ? 'replay' : undefined) : true,
+                ]);
+                if (!contest || contest.rule !== 'acm' || !user?.hasPriv(PRIV.PRIV_USER_PROFILE) || !allowed)
+                    throw new ForbiddenError('归档授权已结束，请重新预览');
+                const current = this.rights(contest, user);
+                if ((!grant && !current.dq) || bundleItems.some(key => access[key] && !current[key]))
+                    throw new ForbiddenError('归档权限已变化，请重新预览');
             };
         }
         protected reconciliationAccess() {
@@ -378,6 +395,7 @@ export function applyResults(ctx: Context, dependencies: {
                 return;
             }
             const key = entry.domain + '/' + entry.tid;
+            const checkAccess = this.archiveGuard(entry.access);
             auditBundleScope(this, entry.access);
             this.binary(
                 contestBundle({
@@ -385,6 +403,7 @@ export function applyResults(ctx: Context, dependencies: {
                     snapshot: entry.snapshot,
                     source,
                     access: entry.access,
+                    checkAccess,
                     excluded: new Set(state?.active || []),
                     qualificationRevision: entry.version,
                     decisions: entry.access.dq ? state?.decisions || {} : undefined,
@@ -421,7 +440,8 @@ export function applyResults(ctx: Context, dependencies: {
             const state = settled(payload) ? '最终' : '暂定';
             const label = [...`${this.tdoc.title}-${group.name}`.replace(/[\\/:*?"<>|\x00-\x1f]/gu, '-')].slice(0, 140).join('');
             if (format === 'code') {
-                this.binary(codeArchive(payload, result, mode as ArchiveMode, contestSources(this.tdoc)));
+                const check = this.archiveGuard({ code: true, recordings: false, dq: false });
+                this.binary(codeArchive(payload, result, mode as ArchiveMode, contestSources(this.tdoc), check));
                 this.response.type = 'application/zip';
                 this.response.disposition = `attachment; filename="code.zip"; filename*=UTF-8''${StorageService.encodeRFC5987ValueChars(label + '-代码归档.zip')}`;
                 return;

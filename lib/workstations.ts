@@ -228,8 +228,9 @@ export function requiredJobs(path: string, method: string, operation?: string): 
             return [];
     }
 }
-const authorized = new WeakMap<object, { tid: string; roles: Job[]; grant: string; valid: () => Promise<boolean> }>();
-export function markDesk(h: object, tid: string, roles: Job[], grant: string, valid: () => Promise<boolean>) {
+type GrantCheck = (required?: Job) => Promise<boolean>;
+const authorized = new WeakMap<object, { tid: string; roles: Job[]; grant: string; valid: GrantCheck }>();
+export function markDesk(h: object, tid: string, roles: Job[], grant: string, valid: GrantCheck) {
     authorized.set(h, { tid, roles, grant, valid });
 }
 export function deskGrant(h: object) {

@@ -53,15 +53,25 @@ function start({ problem, languages, lang, code, pending, position, test, result
   }
   const root = createRoot(document.getElementById('scratchpad'))
   root.render(h(Provider, { store }, h(Fragment, null, h(Toolbar), h(Editor), h(Pretest))))
-  window.addEventListener('message', (e) => {
-    if (e.source !== parent) return
+  const receive = (e) => {
+    if (e.source !== parent || e.data?.generation !== window.ccGeneration) return
     if (e.data?.testResult) dispatch({ type: 'CC_RESULT', payload: e.data.testResult })
     if (typeof e.data?.sampleInput === 'string') {
       dispatch({ type: 'CC_INPUT', payload: { input: e.data.sampleInput } })
       if (!store.getState().ui.pretest.visible)
         store.dispatch({ type: 'SCRATCHPAD_UI_TOGGLE_VISIBILITY', payload: { uiElement: 'pretest' } })
     }
-  })
+  }
+  window.addEventListener('message', receive)
+  return () => {
+    window.removeEventListener('message', receive)
+    // Hydro disposes Monaco, its model, the undo stack and completion providers.
+    root.unmount()
+    window.editor = undefined
+  }
+}
+
+function installShortcuts() {
   const shortcuts = { 'alt+r': 'alt+r', 'alt+p': 'alt+p', 'alt+q': 'alt+q' }
   document.addEventListener(
     'keydown',
@@ -101,13 +111,17 @@ function start({ problem, languages, lang, code, pending, position, test, result
       },
       true,
     )
-  addEventListener('pagehide', () => root.unmount(), { once: true })
 }
 
+let closeEditor
 function init(e) {
-  if (e.source !== parent || !e.data?.editor) return
-  window.removeEventListener('message', init)
-  start(e.data.editor)
+  if (e.source !== parent || !e.data?.editor || !Number.isSafeInteger(e.data.generation) ||
+      e.data.generation <= (window.ccGeneration || 0)) return
+  closeEditor?.()
+  window.ccGeneration = e.data.generation
+  closeEditor = start(e.data.editor)
 }
+installShortcuts()
 window.addEventListener('message', init)
+window.addEventListener('pagehide', () => closeEditor?.(), { once: true })
 post('init')

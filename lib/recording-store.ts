@@ -1,4 +1,4 @@
-import { proxyReactionMedia } from './reaction-media';
+import { mediaBody, proxyReactionMedia } from './reaction-media';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open, readdir, readFile, readlink, stat } from 'node:fs/promises';
@@ -19,9 +19,8 @@ export interface Clip {
     streams: Partial<Record<StreamName, { segments: string[]; missing: { from: number; to: number }[] }>>; reason?: string;
 }
 export async function serveRecordingMedia(ctx: Context, handler: Handler, item: Pick<Segment, 'path' | 'bytes' | 'mime'>, downloadName?: string) {
+    const started = performance.now();
     if (item.path.startsWith('relay/')) {
-        handler.response.addHeader('Cache-Control', 'private, no-store');
-        handler.response.addHeader('Referrer-Policy', 'no-referrer');
         return proxyReactionMedia(handler, item.bytes, async () => mediaLink(item, !!downloadName), downloadName, item.mime);
     }
     const service = ctx.storage;
@@ -30,12 +29,14 @@ export async function serveRecordingMedia(ctx: Context, handler: Handler, item: 
         return proxyReactionMedia(handler, item.bytes, () => service.signDownloadLink(item.path, downloadName || '', false, 'user'), downloadName, item.mime);
     }
     const root = resolve(info.dir);
+    handler.response.addHeader('Cache-Control', 'private, no-store');
+    handler.response.addHeader('Referrer-Policy', 'no-referrer');
+    handler.response.addHeader('X-Content-Type-Options', 'nosniff');
     const path = resolve(root, item.path);
     if (!path.startsWith(root + sep)) throw new RecordingError('文件路径无效', 404);
     const file = await stat(path).catch(() => null);
     if (!file?.isFile()) throw new RecordingError('录像文件不存在', 404);
     handler.response.addHeader('Accept-Ranges', 'bytes');
-    handler.response.addHeader('X-Content-Type-Options', 'nosniff');
     let range;
     try { range = readRange(handler.request.headers.range, file.size); }
     catch {
@@ -51,7 +52,7 @@ export async function serveRecordingMedia(ctx: Context, handler: Handler, item: 
         handler.response.addHeader('Content-Range', `bytes ${range.start}-${range.end}/${file.size}`);
     }
     handler.response.addHeader('Content-Length', String(range ? range.end - range.start + 1 : file.size));
-    handler.response.body = createReadStream(path, range || {});
+    handler.response.body = mediaBody(handler, createReadStream(path, range || {}), started);
 }
 
 export async function inspectSegment(path: string, claimed: string) {

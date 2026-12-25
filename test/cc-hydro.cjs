@@ -6,6 +6,24 @@ const { randomBytes, randomUUID } = require('node:crypto');
 module.exports = async function contestCenterTrial({ ctx, request, browser, host, WS, staff }) {
     assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
     const { ContestModel, DomainModel, PERM, PRIV, ProblemModel, TokenModel, UserModel } = require('hydrooj');
+    // Hydro maps both a first-counter insertion race and a full bucket to
+    // OpcountExceededError. Exercise both deterministically on the real class.
+    const { limitCCConnection } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/cc-guard');
+    const { OpcountExceededError } = require('hydrooj');
+    for (const [operation, max] of [['hcb_cc_connect', 1200], ['hcb_cc_camera_pair', 3000]]) {
+        const limited = new OpcountExceededError(operation, 60, max);
+        let attempts = 0;
+        const limits = { async limitRate(...args) {
+            assert.deepEqual(args, [operation, 60, max]);
+            if (++attempts !== 2) throw limited;
+        } };
+        await limitCCConnection(limits, operation);
+        assert.equal(attempts, 2);
+        await assert.rejects(limitCCConnection(limits, operation), error => error === limited);
+        assert.equal(attempts, 4);
+        await assert.rejects(limitCCConnection({ async limitRate() { attempts++; throw Error('unavailable'); } }, operation), /unavailable/);
+        assert.equal(attempts, 5);
+    }
     // The CLI omits the site's UI plugin. Register its actual renderer for the embedded pages.
     if (!ctx.server.renderers['ui-default']) {
         const ui = require('node:path').dirname(require.resolve('@hydrooj/ui-default/package.json'));
@@ -230,6 +248,14 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         const { ticket } = await action('board', {});
         assert.equal((await request(path + '/cc-board', {}, { ticket })).ok, true);
         await request(path + '/cc-board', {}, { ticket }, 403);
+        const staleTicket = await action('board', {});
+        const active = { domain, tid: String(contestId), uid: 801, machine: { $exists: true } };
+        const grants = ctx.db.collection('hcb.cc.grants');
+        const { lastSeen } = await grants.findOne(active);
+        await grants.updateOne(active, { $set: { lastSeen: new Date(Date.now() - 80000) } });
+        await request(path + '/cc-board', {}, staleTicket, 403);
+        await grants.updateOne(active, { $set: { lastSeen } });
+        await request(path + '/cc-board', {}, staleTicket, 403);
     } else await action('board', {}, 403);
     const code = { nonce: randomBytes(16).toString('hex'), problem: 'A', lang: 'cc', code: 'int main() {}', origin: 'internal' };
     const custom = { problem: 'A', lang: 'cc', origin: 'internal', code: code.code, input: '17 25\n' };
@@ -365,7 +391,12 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await action('enter', { revision: replacement.state.revision, takeover: false }, 409, replacement.auth);
     assert.equal((await action('source', { rid })).code, code.code);
     const previousSynced = (await incident()).synced;
+    const unclaimedBoard = state.can.board && await action('board', {});
     await replacement.confirm();
+    if (unclaimedBoard) await request(path + '/cc-board', {}, unclaimedBoard, 403);
+    assert.equal(await ctx.db.collection('hcb.cc.grants').countDocuments({
+        domain, tid: String(contestId), uid: 801, machine: { $exists: true },
+    }), 0, 'retired machine should have no remaining active credential');
     assert.equal((await incident()).synced, previousSynced - 1); // never count a replaced grant
     await action('source', { rid }, 403);
     await action('history', {}, 403);
@@ -482,13 +513,29 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await heartbeat(beforeClock);
     assert.equal((await inspectTime()).synced, 1);
     const activeGrant = await ctx.db.collection('hcb.cc.grants').findOne({ tid: withCli.split('/')[2], domain, machine: { $exists: true } });
+    const labKey = domain + '/' + activeGrant.tid;
+    const lab = ctx.db.collection('hcb.venues');
+    for (const policy of ['manual', 'mixed']) {
+        await lab.updateOne({ _id: labKey }, { $set: { policy, revision: 1, hasLoginOverrides: false, seats: [
+            { uid: 801, ip: activeGrant.ip, room: '别组', zone: '西', seat: '01' },
+            { uid: activeGrant.uid, ip: activeGrant.ip, room: '本队', zone: '东', seat: '02' },
+        ] } }, { upsert: true });
+        const current = await heartbeat(beforeClock);
+        assert.equal(current.seat, '本队 · 东 · 02');
+        assert.ok(!JSON.stringify(current).includes('别组'));
+    }
+    await lab.deleteOne({ _id: labKey });
+    assert.equal(+(await ctx.db.collection('hcb.cc.grants').findOne({ _id: activeGrant._id })).lastSeen,
+        +activeGrant.lastSeen, 'unchanged rapid heartbeats need no duplicate write');
     await ctx.db.collection('hcb.cc.grants').updateOne({ _id: activeGrant._id }, { $set: { lastSeen: new Date(Date.now() - 46000) } });
     const stale = await inspectTime();
     assert.equal(stale.offline, 1);
     assert.equal(stale.synced, 0);
     assert.equal(stale.attention[0].team, activeGrant.team);
     assert.ok(!JSON.stringify(stale).includes(activeGrant._id) && !JSON.stringify(stale).includes(activeGrant.ip));
-    await heartbeat(beforeClock);
+    await Promise.all([heartbeat(beforeClock), heartbeat(beforeClock), heartbeat(beforeClock)]);
+    const activity = await ctx.db.collection('hcb.cc.activity').findOne({ domain, tid: activeGrant.tid, team: activeGrant.team });
+    assert.equal(activity.counts.return, 1, 'one interruption must be counted once across simultaneous refreshes');
     const schedule = (await request(withCli + '/control/data', browser)).schedule;
     assert.equal(schedule.extension.blocked, '');
     const extend = (minutes, reason, status, auth = browser) => request(withCli + '/control', auth, {
@@ -787,7 +834,13 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await require('./reconciliation-hydro.cjs')({ ctx, request, browser, first, withCli, printOnly, future, path, domain, result, attempt, web });
     await require('./jury-hydro.cjs')({ ctx, request, browser, first, domain, pid, warmup, onsite });
     if (process.env.HCB_CC_LOAD) {
-        await require('./cc-load.cjs')({ ctx, domain, request, account, pair, pid, control, code, browser });
+        const monitor = process.env.HCB_CC_MONITOR === '1'
+            ? require('./cc-load-monitor.cjs')({ ctx, domain, request, browser, host, WS }) : null;
+        try {
+            await require('./cc-load.cjs')({ ctx, domain, request, account, pair, pid, control, code, browser, monitor });
+        } finally {
+            monitor?.dispose();
+        }
     }
     console.log('OK HCB CC exclusive entry, handover, receipt and account-only records verified');
 };

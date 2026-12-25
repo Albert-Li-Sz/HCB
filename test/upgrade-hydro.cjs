@@ -4,13 +4,16 @@ const { once } = require('node:events');
 const { randomBytes, randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 
-module.exports = async function upgrade(ctx, phase) {
+module.exports = async function upgrade(ctx, phase, baseline, candidate) {
     await require('./hydro-http.cjs')(ctx);
     const root = global.addons['hydro-scoreboard-xcpcio-plus'];
     const { version } = require(root + '/package.json');
     const previous = phase === 'prepare' || phase === 'rollback';
-    if (previous) assert.equal(version, '2.8.0-rc.1');
-    else assert.notEqual(version, '2.8.0-rc.1');
+    assert.notEqual(baseline, candidate);
+    assert.equal(version, previous ? baseline : candidate);
+    const [client, build] = { '2.7.1': ['0.8.1', 14], '2.8.0-rc.1': ['0.9.0-rc.1', 15], '2.8.0-rc.2': ['0.9.0-rc.2', 16] }[baseline];
+    const { segmentId } = require(root + '/lib/recording-store');
+    const segments = ctx.db.collection('xcpcio.recording.segments');
     const { ContestModel, DomainModel, ProblemModel, RecordModel, UserModel, TokenModel, PRIV, PERM } = require('hydrooj');
     ctx.Route('contest_print', '/contest/:tid/print', require('hydrooj/src/handler/contest').ContestPrintHandler, PERM.PERM_VIEW_CONTEST);
     ctx.Route('problem_submit', '/p/:pid/submit', require('hydrooj/src/handler/problem').ProblemSubmitHandler, PERM.PERM_SUBMIT_PROBLEM);
@@ -20,7 +23,7 @@ module.exports = async function upgrade(ctx, phase) {
     await once(server, 'listening');
     try {
         const host = 'http://127.0.0.1:' + server.address().port;
-        const domain = 'trial', old = ctx.db.collection('test.rc1.contest');
+        const domain = 'trial', old = ctx.db.collection('test.upgrade.contest');
         const setup = phase === 'prepare';
         const state = setup ? { _id: 'cc' } : await old.findOne({ _id: 'cc' });
         const session = async uid => {
@@ -33,7 +36,7 @@ module.exports = async function upgrade(ctx, phase) {
                     await UserModel.create('trial' + uid + '@example.invalid', uid ? 'trial' + uid : 'guest', randomUUID(), uid, '127.0.0.1', priv);
             }
             if (!await DomainModel.get('system')) await DomainModel.add('system', 82, 'HCB', '');
-            await DomainModel.add(domain, 82, 'RC1 upgrade', '');
+            await DomainModel.add(domain, 82, 'HCB upgrade', '');
             await DomainModel.setUserRole(domain, 801, 'default', true);
             await ProblemModel.addWithId(domain, 77001, 'P77001', 'A', 'A + B', 82);
             await ProblemModel.edit(domain, 77001, { config: 'time: 1s\nmemory: 256m\nlangs: [cc]\n', hidden: true });
@@ -59,12 +62,12 @@ module.exports = async function upgrade(ctx, phase) {
         const save = (operation, payload) => request('control', state.admin, { operation, payload: JSON.stringify(payload) });
         const cc = (action, body = {}) => request('cc/' + action, { 'X-HCB-CC': state.proof }, body);
         if (setup) {
-            await save('participation', { mode: 'cc', revision: 0, cliPrint: true, contact: '找现场裁判' });
+            await save('participation', { mode: 'cc', revision: 0, ...(build >= 15 ? { cliPrint: true } : {}), contact: '找现场裁判' });
             const config = await admin();
             const { features } = config.services.builtins.find(p => p.id === 'onsite');
             await save('features', { kind: 'onsite', features, revision: config.services.current.revision,
                 _versions: config.versions, _reason: '升级演练' });
-            const device = await request('cc/connect', {}, { client: '0.9.0-rc.1', protocol: 2, build: '15.000000000abc' });
+            const device = await request('cc/connect', {}, { client, protocol: 2, build: build + '.000000000abc' });
             state.proof = device.proof;
             const { nonce } = await request('cc', state.team);
             await request('cc', state.team, { code: device.code, nonce });
@@ -72,15 +75,24 @@ module.exports = async function upgrade(ctx, phase) {
             await cc('enter', { revision, takeover: false });
             state.rid = (await cc('submit', state.submission)).rid;
             assert.ok(state.rid);
-            await cc('print', { filename: 'before.cpp', code: 'RC1' });
+            await cc('print', { filename: 'before.cpp', code: 'before' });
             await ContestModel.addClarification(domain, state.tid, 0, '原场公告', '127.0.0.1', 0);
             state.entry = (await admin()).participation.revision;
+            const now = Date.now();
+            state.segment = { contestKey: domain + '/' + state.tid, device: 'seat-1', teamUid: 801, kind: 'archive',
+                stream: 'screen', startAt: now - 2000, endAt: now, bytes: 192, mime: 'video/webm', createdAt: now };
+            state.segment._id = segmentId(state.segment);
+            state.segment.path = 'test/recording/' + state.segment._id + '.webm';
+            await segments.insertOne({ ...state.segment });
             await old.insertOne(state);
         }
         const { participation, services } = await admin();
         assert.equal(participation.mode, 'cc');
         assert.equal(participation.locked, true);
-        assert.equal(participation.cliPrint, true);
+        assert.equal(participation.cliPrint === true, build >= 15);
+        assert.equal(participation.cliSubmit === true, false);
+        const segment = await segments.findOne({ contestKey: domain + '/' + state.tid, _id: segmentId(state.segment) });
+        assert.deepEqual(segment, state.segment);
         assert.equal(participation.contact, '找现场裁判');
         assert.equal(participation.revision, state.entry);
         assert.equal(services.current.kind, 'onsite');
@@ -92,7 +104,7 @@ module.exports = async function upgrade(ctx, phase) {
         assert.equal((await cc('submit', state.submission)).rid, state.rid);
         assert.equal(await RecordModel.coll.countDocuments({ contest: state.tid }), 1);
         if (phase === 'upgrade') {
-            state.print = { filename: 'after.cpp', nonce: randomBytes(16).toString('hex'), code: 'RC2' };
+            state.print = { filename: 'after.cpp', nonce: randomBytes(16).toString('hex'), code: 'after' };
             const { taskId } = await cc('print', state.print);
             assert.ok(taskId);
             await old.updateOne({ _id: 'cc' }, { $set: { print: state.print, taskId } });
@@ -108,8 +120,8 @@ module.exports = async function upgrade(ctx, phase) {
             }
         }
         const jobs = await ContestModel.getMultiPrintTask(domain, state.tid, { owner: 801 }).toArray();
-        assert.deepEqual(jobs.map(j => j.content).sort(), setup ? ['RC1'] : ['RC1', 'RC2']);
-        console.log('OK isolated upgrade ' + phase + ' ' + version + ' one active seat, original notice, one record, ' + jobs.length + ' print tasks');
+        assert.deepEqual(jobs.map(j => j.content).sort(), setup ? ['before'] : ['after', 'before']);
+        console.log('OK isolated upgrade ' + phase + ' ' + version + ' one active seat, original notice, recording index, one record, ' + jobs.length + ' print tasks');
     } finally {
         server.close();
     }

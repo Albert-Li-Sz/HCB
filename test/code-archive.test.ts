@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { TextWriter, Uint8ArrayReader, ZipReader } from '@zip.js/zip.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { archiveRuns, codeArchive, safePart } from '../lib/code-archive';
 import { resultBoard, type ResultsData } from '../lib/results';
 import { defaultSettings } from '../lib/settings';
@@ -30,6 +30,28 @@ describe('per-team source code archive', () => {
         expect(ids('accepted')).toHaveLength(6);
         expect(ids('last').sort()).toEqual(['later', 's-1', 's-2', 's-3', 's-4']);
         expect(archiveRuns(source, selected, 'all')[0].problem_id).toBe(101);
+    });
+
+    it('aborts before adding a slow source if the operator lost access while waiting for storage', async () => {
+        const source = fixture();
+        let revoked = false, reads = 0;
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(10);
+        try {
+            const zip = codeArchive(source, resultBoard(source, 'manual-x'), 'all', async ids => {
+                return new Map(ids.map(id => [id, async () => {
+                    reads++;
+                    clock.mockReturnValue(5010);
+                    revoked = true;
+                    return { data: Buffer.from('private'), extension: 'cpp' };
+                }]));
+            }, async () => {
+                if (revoked) throw Error('permission ended');
+            });
+            await expect(buffer(zip)).rejects.toThrow('permission ended');
+            expect(reads).toEqual(1);
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     it('finishes a readable ZIP after absent and broken storage objects and handles duplicate names', async () => {

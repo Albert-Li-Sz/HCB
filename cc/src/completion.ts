@@ -71,16 +71,16 @@ function codeOnly(text: string, cursor: number, python: boolean) {
     const closed = match.startsWith('/*') ? match.endsWith('*/') :
       /['"]/.test(quote) && match.length >= 2 * quote.length && match.endsWith(quote)
     if (cursor > start && (cursor < start + match.length || (!closed && cursor === start + match.length))) hidden = true
-    const blank = match.replace(/[^\r\n]/g, ' ')
+    const blank = /[\r\n]/.test(match) ? match.replace(/[^\r\n]+/g, run => ' '.repeat(run.length)) : ' '.repeat(match.length)
     return /['"]/.test(quote) ? quote[0] + blank.slice(1) : blank
   })
   return { source, hidden }
 }
 
 function receiverType(id: Language, code: string, receiver: string) {
-  code = code.replace(/[ \t]+/g, ' ')
   const table = members[id]
   if (Object.hasOwn(table, receiver)) return receiver
+  code = code.replace(/[ \t]+/g, ' ')
   const name = receiver.split('.').pop()
   let type = ''
   if (id === 'python') {
@@ -97,6 +97,10 @@ function receiverType(id: Language, code: string, receiver: string) {
   return Object.hasOwn(table, type) ? type : 'default'
 }
 
+function word(code: number) {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || code === 95 || (code >= 97 && code <= 122)
+}
+
 export function localHints(id: Language, text: string, cursor: number, prefix: string) {
   const { source, hidden } = codeOnly(text, cursor, id === 'python')
   if (hidden) return null
@@ -105,7 +109,8 @@ export function localHints(id: Language, text: string, cursor: number, prefix: s
   const member = /(?:\.|->)\s*$/.test(tail)
   const namespace = id === 'cpp' && /\bstd::\s*$/.test(tail)
   const receiver = tail.match(/([\w.]{1,180})\s*(?:\.|->)\s*$/)?.[1] || ''
-  const matches = (label: string) => label.toLowerCase().startsWith(prefix.toLowerCase())
+  const folded = prefix.toLowerCase()
+  const matches = (label: string) => !folded || label.toLowerCase().startsWith(folded)
   const hints = new Map<string, string>()
   let type = ''
   if (member) {
@@ -119,15 +124,27 @@ export function localHints(id: Language, text: string, cursor: number, prefix: s
     for (const label of members[id][type].split(' ')) if (matches(label))
       hints.set(label, type === 'default' ? '常用成员' : type)
   } else if (!namespace) {
-    const signatures = new Map<string, string>()
-    for (const [, name, args] of source.matchAll(declaration))
-      signatures.set(name, name + '(' + args + ')')
-    const identifiers = /\b[A-Za-z_]\w{1,79}\b/g
-    const nearby = [...before.matchAll(identifiers)].reverse()
-    for (const m of [...nearby, ...source.slice(cursor + prefix.length).matchAll(identifiers)]) {
-      const label = m[0]
-      if (label !== prefix && matches(label)) hints.set(label, signatures.get(label) || '当前代码')
-      if (hints.size >= 128) break
+    // Walk towards older names directly. A long solution can contain thousands
+    // of identifiers. Only the 128 closest distinct matches need to survive.
+    const add = (label: string) => {
+      if (label !== prefix && matches(label)) hints.set(label, '当前代码')
+    }
+    let pos = cursor
+    while (pos > 0 && hints.size < 128) {
+      while (pos > 0 && !word(source.charCodeAt(pos - 1))) pos--
+      const end = pos
+      while (pos > 0 && word(source.charCodeAt(pos - 1))) pos--
+      if (end - pos >= 2 && end - pos <= 80 && source.charCodeAt(pos) >= 65) add(source.slice(pos, end))
+    }
+    if (hints.size < 128) {
+      for (const [label] of source.slice(cursor + prefix.length).matchAll(/\b[A-Za-z_]\w{1,79}\b/g)) {
+        add(label)
+        if (hints.size >= 128) break
+      }
+    }
+    if (hints.size) {
+      for (const [, name, args] of source.matchAll(declaration))
+        if (hints.has(name)) hints.set(name, name + '(' + args + ')')
     }
   }
   return { hints, namespace, member, type }

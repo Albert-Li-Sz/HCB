@@ -27,19 +27,29 @@ wm=$!
 "${launch[@]}" > client.log 2>&1 &
 pid=$!
 cleanup() {
+    local result=$?
     kill "$pid" "$wm" 2>/dev/null || true
     wait "$pid" || true
     cat client.log
+    if ((result != 0)); then cat window-manager.log >&2; fi
 }
 trap cleanup EXIT
+require_running() {
+    local result=0
+    if kill -0 "$2" 2>/dev/null; then return 0; fi
+    wait "$2" || result=$?
+    printf '%s exited during startup (pid %s, status %s)\n' "$1" "$2" "$result" >&2
+    exit 1
+}
 for ((i=0; i<60; ++i)); do
-    kill -0 "$pid" && kill -0 "$wm" || exit 1
+    require_running 'HCB CC' "$pid"
+    require_running 'Openbox' "$wm"
     if id=$(xdotool search --onlyvisible --name '^HCB CC$'); then break; fi
     sleep 1
 done
 [[ "$id" =~ ^[0-9]+$ ]] || { xwininfo -root -tree; exit 1; }
 sleep 4
-kill -0 "$pid"
+require_running 'HCB CC' "$pid"
 xdotool getwindowname "$id" | grep -Fx 'HCB CC'
 xdotool getwindowgeometry --shell "$id" | grep -E '^(WIDTH|HEIGHT)='
 timeout 10 xdotool windowactivate --sync "$id"

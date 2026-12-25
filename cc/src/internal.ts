@@ -13,10 +13,11 @@ export function guardFor(base: string, panel: Panel) {
   const paths = JSON.stringify(permittedPaths(base, panel))
   return `(() => {
     const paths = ${paths};
+    const origin = new URL(${JSON.stringify(originOf(base))}).origin;
     const permitted = (raw) => {
       try {
         const url = new URL(raw, location.href);
-        return url.origin === location.origin && paths.includes(url.pathname);
+        return url.origin === origin && !url.username && !url.password && paths.includes(url.pathname);
       } catch { return false }
     };
     if (!permitted(location.href)) {
@@ -32,10 +33,13 @@ export function guardFor(base: string, panel: Panel) {
         Object.defineProperty(navigator.mediaDevices, name, {value: undefined})
       }
     }
+    const targetsOtherWindow = target =>
+      (target || document.querySelector('base[target]')?.target || '_self').toLowerCase() !== '_self';
     const checkLink = e => {
-      const a = e.target.closest?.('a');
+      const a = e.target.closest?.('a,area');
       if (!a) return;
-      if (!permitted(a.href) || a.target || a.hasAttribute('download') || e.ctrlKey || e.metaKey || e.shiftKey) {
+      if (!permitted(a.href) || targetsOtherWindow(a.target) || a.hasAttribute('download') ||
+          e.type === 'auxclick' || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }
@@ -43,7 +47,10 @@ export function guardFor(base: string, panel: Panel) {
     addEventListener('click', checkLink, true);
     addEventListener('auxclick', checkLink, true);
     addEventListener('submit', e => {
-      if (!permitted(e.target.action) || e.target.target) {
+      const button = e.submitter;
+      const action = button?.hasAttribute('formaction') ? button.formAction : e.target.action;
+      const target = button?.hasAttribute('formtarget') ? button.formTarget : e.target.target;
+      if (!permitted(action) || targetsOtherWindow(target)) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }

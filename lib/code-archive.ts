@@ -39,7 +39,8 @@ const verdicts: Record<string, string> = { CORRECT: 'AC', WRONG_ANSWER: 'WA', TI
     MEMORY_LIMIT_EXCEEDED: 'MLE', RUNTIME_ERROR: 'RE', COMPILATION_ERROR: 'CE', OUTPUT_LIMIT_EXCEEDED: 'OLE' };
 
 /** Only a batch of records and one open source stream are held at a time. */
-export function codeArchive(source: ResultsData, board: ResultBoard, mode: ArchiveMode, load: SourceLoader) {
+export function codeArchive(source: ResultsData, board: ResultBoard, mode: ArchiveMode, load: SourceLoader,
+    checkAccess?: () => Promise<void>) {
     const output = new PassThrough();
     const files = archiveRuns(source, board, mode);
     const labels = new Map(board.problems.map(p => [p.id, safePart(p.label, String(p.id))]));
@@ -57,8 +58,20 @@ export function codeArchive(source: ResultsData, board: ResultBoard, mode: Archi
             ? createRequire(require.resolve('hydrooj/package.json'))('@zip.js/zip.js')
             : await import('@zip.js/zip.js');
         const zip = new ZipWriter(Writable.toWeb(output), { useWebWorkers: false, zip64: true });
+        // A slow storage read or a paused download can outlive the grant. Check
+        // outside the missing-file catch so a revocation always ends the ZIP.
+        let nextCheck = Infinity;
+        async function recheck() {
+            if (output.destroyed) throw Error('下载已中断');
+            if (checkAccess) {
+                await checkAccess();
+                nextCheck = performance.now() + 5000;
+            }
+        }
+        await recheck();
         const used = new Set<string>();
         for (const team of board.rows) {
+            if (performance.now() >= nextCheck) await recheck();
             const original = paths.get(team.id)!;
             let dir = original;
             if (counts.get(dir.toLowerCase())! > 1) dir += ' [' + safePart(team.id, 'team') + ']';
@@ -72,10 +85,11 @@ export function codeArchive(source: ResultsData, board: ResultBoard, mode: Archi
         const rows: (string | number)[][] = [['队伍 ID', '目录', '题目', '提交 ID', '比赛时间（毫秒）', '判定', '文件', '归档状态']];
         let missing = 0;
         for (let i = 0; i < files.length; i += 50) {
-            if (output.destroyed) throw new Error('下载已中断');
+            await recheck();
             const batch = files.slice(i, i + 50);
             const sources = await load(batch.map(run => run.submission_id));
             for (const run of batch) {
+                if (performance.now() >= nextCheck) await recheck();
                 const dir = paths.get(run.team_id)!;
                 const problem = labels.get(run.problem_id)!;
                 const id = run.submission_id;
@@ -86,6 +100,7 @@ export function codeArchive(source: ResultsData, board: ResultBoard, mode: Archi
                     if (source) file = { data: source.data instanceof Readable ? await buffer(source.data) : source.data,
                         extension: source.extension };
                 } catch { /* report this submission as missing and continue */ }
+                if (performance.now() >= nextCheck) await recheck();
                 let path = '';
                 if (file) {
                     const ext = /^[a-z0-9_+-]{1,18}$/i.test(file.extension) ? file.extension : 'txt';
@@ -96,6 +111,7 @@ export function codeArchive(source: ResultsData, board: ResultBoard, mode: Archi
                 rows.push([run.team_id, dir, problem, id, run.timestamp, run.status, path, file ? '已归档' : '缺失']);
             }
         }
+        if (performance.now() >= nextCheck) await recheck();
         await zip.add('提交记录.csv', new TextReader(resultsCsv(rows)));
         await zip.add('归档说明.txt', new TextReader([
             source.data.contest.contest_name, '成绩版本时间 ' + new Date(source.at).toISOString(),

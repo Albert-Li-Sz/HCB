@@ -6,9 +6,27 @@ import path from 'node:path';
 import { deleteRelayFiles, mediaLink, recordingTransfer, relayEnabled, relayRequest, sealRecording, uploadGrant } from '../lib/live/video-relay';
 import { deviceRecording, type CaptureDevice, type CaptureSettings } from '../lib/live/capture';
 import { estimateVenue } from '../lib/venue-capacity';
+import type { Clip } from '../lib/recording-store';
 import { clipPriority, clipWindow, gradeTest, inScope, missingIntervals, normalizeRecording, presets, readRange, uploadedRecordingQuality } from '../lib/recording';
 
 interface Sample { createdAt?: number; id: string; kind: string; stream: string; teamUid: number; startAt: number; endAt: number; bytes: number; mime: string; file: Buffer; path?: string; testId?: string; quality?: ReturnType<typeof uploadedRecordingQuality> }
+// The preview owns a single contest. Like RecordingStore.finishClip, include
+// overlapping segments already uploaded for another submission by this team.
+export function refreshPreviewClip(clip: Pick<Clip, 'streams' | 'state' | 'teamUid' | 'windowStart' | 'windowEnd'>,
+    samples: Iterable<Pick<Sample, 'id' | 'kind' | 'teamUid' | 'stream' | 'startAt' | 'endAt'>>) {
+    const rows = [...samples].filter(s => s.kind === 'clip' && s.teamUid === clip.teamUid
+        && s.startAt < clip.windowEnd && s.endAt > clip.windowStart).sort((a, b) => a.startAt - b.startAt);
+    let available = false, complete = true;
+    for (const [stream, track] of Object.entries(clip.streams)) {
+        const found = rows.filter(s => s.stream === stream);
+        track.segments = found.map(s => s.id);
+        track.missing = missingIntervals(clip.windowStart, clip.windowEnd, found);
+        available ||= !!found.length;
+        complete &&= !track.missing.length;
+    }
+    clip.state = available ? complete ? 'ready' : 'partial' : 'missing';
+}
+
 export function recordingPreview(base: string, config: () => CaptureSettings, contest: {title: string; beginAt: Date; endAt: Date},
     teams: () => {uid: number; seat: string}[], devices: Map<string, CaptureDevice>, send: (id: string, data: any) => void) {
     const endpoint = base + '/live/capture/recordings';
@@ -86,11 +104,7 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
             if (msg.gap) gaps.push({ ...msg.gap, teamUid: uidOf(d) });
             if (msg.rid && msg.done) {
                 const c = clips.get(msg.rid);
-                if (c) {
-                    for (const track of Object.values(c.streams) as any[]) track.missing = missingIntervals(c.windowStart, c.windowEnd, track.segments.map((id: string) => segments.get(id)).filter(Boolean));
-                    const tracks = Object.values(c.streams) as any[];
-                    c.state = tracks.every((t) => !t.missing.length) ? 'ready' : tracks.some((t) => t.segments.length) ? 'partial' : 'missing';
-                }
+                if (c && c.device === d._id && c.teamUid === uidOf(d)) refreshPreviewClip(c, segments.values());
             }
             return true;
         }
@@ -184,9 +198,9 @@ export function recordingPreview(base: string, config: () => CaptureSettings, co
                     if (payload.confirmation !== confirmation || (payload.all && payload.title !== contest.title)) return json({ error: '确认信息不匹配' }, 409);
                     await deleteRelayFiles(match.flatMap(s => s.path ? [s.path] : []));
                     for (const s of match) segments.delete(s.id);
-                    for (const c of clips.values()) for (const t of Object.values(c.streams) as any[]) {
-                        const left = t.segments.filter((id: string) => segments.has(id));
-                        if (left.length !== t.segments.length) { t.segments = left; c.state = 'partial'; }
+                    for (const c of clips.values()) {
+                        const removed = Object.values(c.streams as Clip['streams']).some(t => t.segments.some(id => !segments.has(id)));
+                        if (removed) refreshPreviewClip(c, segments.values());
                     }
                 }
                 return json({ confirmation, count: match.length, bytes: match.reduce((sum, s) => sum + s.bytes, 0) });

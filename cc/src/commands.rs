@@ -9,7 +9,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Weak},
     thread,
     time::Duration,
@@ -17,7 +17,62 @@ use std::{
 
 pub struct Bridge {
     dir: PathBuf,
+    descriptor: Vec<u8>,
     pub active: Arc<()>,
+}
+
+struct DescriptorLock(fs::File);
+
+impl Drop for DescriptorLock {
+    fn drop(&mut self) {
+        // A concurrent child process can briefly inherit a duplicate handle.
+        // Explicitly release the lock before closing our copy.
+        let _ = self.0.unlock();
+    }
+}
+
+// Serialize short handovers, including a close that races another window.
+// A stuck process must never block a contest session indefinitely.
+fn lock_descriptor(dir: &Path) -> io::Result<DescriptorLock> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let guard = options.open(dir.join("command.lock"))?;
+    if !guard.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut retries = 20;
+    loop {
+        match guard.try_lock() {
+            Ok(()) => return Ok(DescriptorLock(guard)),
+            Err(fs::TryLockError::WouldBlock) if retries > 0 => {
+                retries -= 1;
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+impl Bridge {
+    pub fn current(&self) -> bool {
+        let path = self.dir.join("command.json");
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|info| info.is_file() && info.len() == self.descriptor.len() as u64)
+        {
+            return false;
+        }
+        let mut data = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| file.take(1025).read_to_end(&mut data))
+            .is_ok()
+            && data == self.descriptor
+    }
 }
 
 fn private_dir() -> io::Result<PathBuf> {
@@ -49,7 +104,11 @@ fn private_dir() -> io::Result<PathBuf> {
 
 impl Drop for Bridge {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.dir.join("command.json"));
+        if let Ok(_lock) = lock_descriptor(&self.dir)
+            && self.current()
+        {
+            let _ = fs::remove_file(self.dir.join("command.json"));
+        }
     }
 }
 
@@ -114,7 +173,13 @@ fn open_in(dir: PathBuf) -> io::Result<Bridge> {
         .fill(&mut secret)
         .map_err(|_| io::Error::other("random source unavailable"))?;
     let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+    let hex = secret
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let descriptor = serde_json::to_vec(&json!({"key":hex,"port":listener.local_addr()?.port()}))?;
     let path = dir.join("command.json");
+    let guard = lock_descriptor(&dir)?;
     if path.exists() {
         fs::remove_file(&path)?
     }
@@ -125,21 +190,19 @@ fn open_in(dir: PathBuf) -> io::Result<Bridge> {
         use std::os::unix::fs::OpenOptionsExt;
         file.mode(0o600);
     }
-    let mut file = file.open(path)?;
+    let mut file = file.open(&path)?;
+    if let Err(err) = file.write_all(&descriptor) {
+        let _ = fs::remove_file(path);
+        return Err(err);
+    }
+    drop(file);
+    drop(guard);
     let bridge = Bridge {
         dir,
+        descriptor,
         active: Arc::new(()),
     };
     let active = Arc::downgrade(&bridge.active);
-    let hex = secret
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    write!(
-        file,
-        "{}",
-        json!({"key":hex,"port":listener.local_addr()?.port()})
-    )?;
     thread::Builder::new()
         .name("cc-commands".into())
         .spawn(move || {
@@ -166,6 +229,35 @@ mod tests {
         io::{BufRead, BufReader},
         process::Command,
     };
+
+    #[test]
+    fn only_the_latest_window_owns_the_command_file() {
+        let mut suffix = [0; 8];
+        SystemRandom::new().fill(&mut suffix).unwrap();
+        let dir = std::env::temp_dir().join(format!("hcb-bridge-{:x}", u64::from_ne_bytes(suffix)));
+        fs::create_dir(&dir).unwrap();
+        let first = open_in(dir.clone()).unwrap();
+        assert!(first.current());
+        let next = open_in(dir.clone()).unwrap();
+        assert!(!first.current());
+        drop(first);
+        assert!(next.current());
+        // A short-lived lock during shutdown shouldn't leave a dead endpoint.
+        let guard = lock_descriptor(&dir).unwrap();
+        thread::scope(|scope| {
+            let (started, ready) = std::sync::mpsc::sync_channel(0);
+            let closing = scope.spawn(move || {
+                started.send(()).unwrap();
+                drop(next);
+            });
+            ready.recv().unwrap();
+            thread::sleep(Duration::from_millis(15));
+            drop(guard);
+            closing.join().unwrap();
+        });
+        assert!(!dir.join("command.json").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn bundled_commands_follow_the_live_session() {

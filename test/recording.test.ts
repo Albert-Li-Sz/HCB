@@ -7,11 +7,55 @@ import {
     clipPriority, clipWindow, defaultRecordingSettings, estimateRecording, gradeTest, inScope, MIN_TEAM_STORAGE_BYTES, missingIntervals, normalizeRecording, presets, readRange,
     teamStorageLimit, uploadedRecordingQuality,
 } from '../lib/recording';
-import { inspectSegment, RecordingStore, segmentId, serveRecordingMedia } from '../lib/recording-store';
+import { type Clip, inspectSegment, RecordingStore, segmentId, serveRecordingMedia } from '../lib/recording-store';
 import { defaultCaptureSettings, normalizeCaptureSettings, readCaptureSettings } from '../lib/live/capture';
 import { revisions } from '../lib/contest-ops';
 import * as relay from '../lib/live/video-relay';
 import { previewDatabase } from '../preview/resolver-memory-db';
+import { refreshPreviewClip } from '../preview/recording';
+
+it('预览与比赛端复用同队相邻提交的分片，清理后逐路核对真实缺段', async () => {
+    const sample = (id: string, stream: string, startAt: number, endAt: number, teamUid = 7, kind = 'clip') =>
+        ({ id, stream, startAt, endAt, teamUid, kind });
+    const adjacent = sample('shared', 'screen', 16_000, 24_000);
+    const head = sample('head', 'screen', 9_000, 16_000);
+    const face = sample('face', 'webcam', 9_000, 23_000);
+    const unrelated = [
+        sample('other-team', 'screen', 9_000, 24_000, 8),
+        sample('archive', 'screen', 9_000, 24_000, 7, 'archive'),
+        sample('test', 'webcam', 9_000, 24_000, 7, 'test'),
+        sample('before', 'screen', 0, 10_000),
+        sample('after', 'screen', 21_000, 22_000),
+    ];
+    const clip: Clip = {
+        _id: 'run', contestKey: 'match', rid: 'run', teamUid: 7, pid: 1, status: 1, firstSolve: false, priority: 1,
+        device: 'desk', submittedAt: 12_000, judgedAt: 18_000, requestedAt: 18_000, state: 'uploading',
+        windowStart: 10_000, windowEnd: 21_000,
+        streams: { screen: { segments: ['head'], missing: [] }, webcam: { segments: ['face'], missing: [] } },
+    };
+    const preview = structuredClone(clip);
+    for (const available of [[adjacent, face, head], [face, head], []]) {
+        const rows = [...available, ...unrelated];
+        const store = new RecordingStore({ db: previewDatabase().db } as unknown as Context);
+        await store.clips.insertOne(clip);
+        for (const row of rows) await store.segments.insertOne({ ...row, _id: row.id, contestKey: clip.contestKey });
+        await store.finishClip(clip, 'evicted');
+        const stored = await store.clips.findOne({ _id: clip._id });
+        refreshPreviewClip(preview, rows);
+        expect(stored).toMatchObject({ streams: preview.streams, state: preview.state });
+        if (available.length === 3) {
+            expect(preview.state).toBe('ready');
+            expect(preview.streams.screen?.segments).toEqual(['head', 'shared']);
+        } else if (available.length) {
+            expect(preview.state).toBe('partial');
+            expect(preview.streams.screen?.missing).toEqual([{ from: 16_000, to: 21_000 }]);
+            expect(preview.streams.webcam?.missing).toEqual([]);
+        } else {
+            expect(preview.state).toBe('missing');
+            expect(preview.streams.webcam?.segments).toEqual([]);
+        }
+    }
+});
 
 describe('recording settings and match planning', () => {
     it('keeps the recording revision stable across an unrelated first save', () => {

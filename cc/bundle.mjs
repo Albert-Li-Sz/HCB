@@ -25,6 +25,14 @@ const prismContext = {
     })
   },
 }
+export function fingerprintText(name, source) {
+  const text = source.replaceAll('\r\n', '\n')
+  if (name !== 'Cargo.lock') return text
+  // NSH can append unused platform patches when checking on Linux. They
+  // aren't dependencies. Preserve all resolved packages and checksums.
+  return text.replace(/\n\[\[patch\.unused\]\]\nname = "nsh-[a-z0-9-]+"\nversion = "[^"\n]+"\n(?=\n\[|$)/g, '')
+}
+
 export async function buildShell(inputs) {
   const file = (name) => readFileSync(path.join(dir, name), 'utf8')
   // The browser components use React. They should build identically before and after NSH generates its JSX config.
@@ -115,10 +123,10 @@ export async function buildShell(inputs) {
   const meta = JSON.parse(file('nsh.json'))
   const hash = createHash('sha256')
   // A source fingerprint shared by all OS targets, even with CRLF checkouts.
-  for (const name of ['App.tsx','Cargo.lock','nsh.json','nsh.lock','bundle.mjs',
+  for (const name of ['App.tsx','Cargo.toml','Cargo.lock','nsh.json','nsh.lock','bundle.mjs','cli/main.go',
     ...['src','web'].flatMap(d => readdirSync(path.join(dir,d)).sort()
       .filter(n => /\.(js|css|ts|rs|html)$/.test(n) && !n.endsWith('.generated.ts')).map(n => d+'/'+n))])
-    hash.update(name+'\0'+file(name).replaceAll('\r\n','\n')+'\0')
+    hash.update(name+'\0'+fingerprintText(name, file(name))+'\0')
   const buildId = meta.build + '.' + hash.digest('hex').slice(0,12)
   const html = file('web/index.html')
     .replace('@BUILD_ID@', buildId)

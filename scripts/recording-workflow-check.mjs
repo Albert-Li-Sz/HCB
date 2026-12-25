@@ -14,6 +14,35 @@ async function until(label, probe, timeout = 30000) {
 
 const streams = ['screen', 'webcam'];
 
+// Verify playability and full-window coverage independently. Cross-check the
+// displayed gaps against the timelines of both recorded streams.
+function clipCoverage(clip, segments) {
+    const { windowStart, windowEnd } = clip;
+    assert.ok(windowEnd > windowStart);
+    const coverage = {};
+    for (const stream of streams) {
+        const track = clip.streams[stream];
+        const rows = track.segments.map(id => segments.find(row => (row.id || row._id) === id));
+        assert.ok(rows.every(row => row?.stream === stream && row.endAt > row.startAt), 'missing or invalid ' + stream + ' segment');
+        const missing = [];
+        let cursor = windowStart;
+        // Recorder timestamps allow a 250 ms join between adjacent segments.
+        for (const row of rows.sort((a, b) => a.startAt - b.startAt)) {
+            const from = Math.max(windowStart, row.startAt);
+            const to = Math.min(windowEnd, row.endAt);
+            if (from >= to) continue;
+            if (from > cursor + 250) missing.push({ from: cursor, to: from });
+            cursor = Math.max(cursor, to);
+        }
+        if (windowEnd > cursor + 250) missing.push({ from: cursor, to: windowEnd });
+        assert.deepEqual(track.missing, missing, stream + ' gaps do not match stored segments');
+        coverage[stream] = { segments: rows.length, missingMs: missing.reduce((n, gap) => n + gap.to - gap.from, 0),
+            gaps: missing.map(({ from, to }) => [from - windowStart, to - windowStart]) };
+    }
+    assert.equal(clip.state, streams.some(stream => coverage[stream].missingMs) ? 'partial' : 'ready');
+    return { state: clip.state, requestedMs: windowEnd - windowStart, ...coverage };
+}
+
 // The Web dialog shows coverage only. Decode both tracks in the Desktop picture layer.
 async function playDialog(manage, context, rows) {
     assert.equal(await manage.locator('dialog video').count(),0);
@@ -220,15 +249,27 @@ export async function recordingWorkflow(manage, device, context, base, contest) 
     await manage.getByRole('dialog').getByRole('button', { name: '永久删除' }).click();
     await until('archive lanes were not cleared', async () => (await manage.locator('.record-segment').count()) === 0);
     assert.ok((await context.request.get(src)).ok(), 'scoped archive cleanup removed the unrelated clip');
-    const clip = await until('judged preview submission did not upload independently playable segments', async () => {
+    // A request that overlaps the moment recording is enabled can have an
+    // incomplete pre-roll. Preserve those diagnostics and also require a full
+    // two-track submission from the running preview before testing playback.
+    const seen = new Set();
+    const clip = await until('no complete dual-stream clip for a judged preview submission', async () => {
         const data = await (await context.request.get(url + '/recordings/data')).json();
-        return data.clips.find((c) => c.rid !== 'fixture' && ['ready', 'partial'].includes(c.state) && streams.every((stream) => c.streams[stream]?.segments.length));
-    });
+        for (const row of data.clips) {
+            if (row.rid === 'fixture' || !['ready', 'partial'].includes(row.state)) continue;
+            if (!streams.every(stream => row.streams[stream]?.segments.length)) continue;
+            const key = row.rid + ':' + row.state;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const coverage = clipCoverage(row, data.segments);
+            console.log('Uploaded judged clip', JSON.stringify(coverage));
+            if (row.state === 'ready') return row;
+        }
+    }, 60000);
     await manage.getByRole('button', { name: '刷新', exact: true }).click();
     await manage.locator('button[data-rid="' + clip.rid + '"]').click();
     const urls = await playDialog(manage, context, await firstPair(context,url,clip));
     for (const stream of streams) assert.ok(urls.some((value) => clip.streams[stream].segments.some((id) => value.endsWith('/' + id))), 'unexpected ' + stream + ' clip');
-    console.log('Uploaded judged clip', clip.state, clip.streams.screen.segments.length, clip.streams.webcam.segments.length);
     await recoverArchive(manage, device, context, url);
     await screenSurvivesWebcamFailure(context, url, 'missing', 2);
     await screenSurvivesWebcamFailure(context, url, 'encoder', 3);

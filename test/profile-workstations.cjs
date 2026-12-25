@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
-module.exports = async function profile({ ctx, tid, request, app, browser, watch, path }) {
+module.exports = async function profile({ ctx, tid, request, app, browser, watch, path, watchOnly = false }) {
     assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
     assert.equal(ctx.db.db.databaseName, process.env.TRIAL_DB);
     const key = 'trial/' + tid;
@@ -75,6 +75,48 @@ module.exports = async function profile({ ctx, tid, request, app, browser, watch
             const t = timings[i].sort((a, b) => a - b);
             console.log('Profile HTTP capture', JSON.stringify({ view, n: t.length, devices: 500, bytes: sizes[i],
                 p50Ms: +t[14].toFixed(3), p95Ms: +t[28].toFixed(3), feedDigest: expected }));
+        }
+        if (watchOnly) {
+            const conditional = endpoint + '?view=watch&since=';
+            const initial = await request(conditional + '0', watch);
+            assert.equal(digest(feeds(initial)), expected);
+            if (initial.revision) {
+                const latency = [];
+                let bytes = 0;
+                for (let i = 0; i < 35; i++) {
+                    const then = performance.now();
+                    const reply = await request(conditional + initial.revision, watch);
+                    if (i >= 5) latency.push(performance.now() - then);
+                    assert.deepEqual(reply, { revision: initial.revision, unchanged: true });
+                    bytes = Buffer.byteLength(JSON.stringify(reply));
+                }
+                latency.sort((a, b) => a - b);
+                console.log('Profile HTTP capture', JSON.stringify({ view: 'unchanged', n: latency.length, devices: 500,
+                    bytes, p50Ms: +latency[14].toFixed(3), p95Ms: +latency[28].toFixed(3) }));
+            }
+            // Half the absent clients explicitly disconnected. Others missed
+            // their last heartbeat. The full admin list remains the reference.
+            const ids = seats.map(({ uid }) => uid.toString(16).padStart(24, '0'));
+            await devices.updateMany({ contestKey: key, _id: { $in: ids.slice(20, 260) } }, { $set: { connection: null } });
+            await devices.updateMany({ contestKey: key, _id: { $in: ids.slice(260) } }, { $set: { lastSeen: new Date(0) } });
+            const active = feeds(await request(endpoint, browser));
+            assert.equal(active.length, 20);
+            const next = await request(conditional + (initial.revision || '0'), watch);
+            assert.deepEqual(feeds(next), active);
+            if (initial.revision) assert.notEqual(next.revision, initial.revision);
+            const times = [];
+            for (let i = 0; i < 35; i++) {
+                const then = performance.now();
+                const result = await request(endpoint + '?view=watch', watch);
+                if (i >= 5) times.push(performance.now() - then);
+                assert.deepEqual(feeds(result), active);
+                assert.equal(result.devices.length, 20);
+                assert.ok(!JSON.stringify(result).includes('never-emit-this'));
+            }
+            times.sort((a, b) => a - b);
+            console.log('Profile HTTP capture', JSON.stringify({ view: 'sparse', n: times.length, devices: 20,
+                p50Ms: +times[14].toFixed(3), p95Ms: +times[28].toFixed(3), feedDigest: digest(active) }));
+            return;
         }
         // Profile the compatibility endpoint and the slimmer replay path on
         // the same pages of real indexed receipts. Never create media files.

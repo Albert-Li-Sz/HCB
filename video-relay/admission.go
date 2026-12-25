@@ -67,14 +67,28 @@ type uploadUsage struct {
 }
 type uploads struct {
 	mu    sync.Mutex
-	ids   map[string]bool
+	ids   map[string]bool // A canceled writer keeps its slot until its body is closed.
 	usage map[string]uploadUsage
+}
+
+func (u *uploads) cancel(id string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ids[id] {
+		u.ids[id] = false
+	}
+}
+
+func (u *uploads) active(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.ids[id]
 }
 
 func (u *uploads) claim(g grant, source string) (func(), int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.ids[g.ID] {
+	if _, reserved := u.ids[g.ID]; reserved {
 		return nil, http.StatusConflict
 	}
 	if u.ids == nil {

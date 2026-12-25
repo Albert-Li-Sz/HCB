@@ -1,7 +1,7 @@
 import { CaptureHeartbeat } from './capture-heartbeat';
 import { Admission, admissionSource, type Release, type Rule } from '../admission';
 import { currentMachine, ownsMachine, isAgentWindow } from '../venue-routes';
-import { isDesk } from '../workstations';
+import { deskGrant, isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
 import { ccCamera } from '../cc-camera';
 import { entryOf, sameEntry } from '../contest-entry';
@@ -10,7 +10,7 @@ import { entryOf, sameEntry } from '../contest-entry';
  * the websockets that carry the WebRTC handshake (lib/live/capture.ts) for devices and viewers.
  */
 import { checkRevision, contestHistory, editReason, RevisionConflict, revisions } from '../contest-ops';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
     ConnectionHandler, ContestModel, Context, Handler, NotFoundError, ObjectId, param, PERM, Tdoc, Types, UserModel,
 } from 'hydrooj';
@@ -22,7 +22,7 @@ import { toScriptJson } from '../settings';
 import { isTeamEntry, loadSeats, memberIds, type TeamEntry } from '../teams';
 import {
     CaptureError, type CaptureDevice, type CaptureEnvelope, captureMedias, captureProfile, CaptureRelay, captureSecretMatches, type CaptureSettings,
-    type CaptureStream, captureStreams, defaultCaptureSettings, isCaptureOnline, newCaptureSecret, normalizeCaptureSettings, normalizeDeviceInput,
+    type CaptureStream, CAPTURE_ONLINE_MS, captureStreams, defaultCaptureSettings, isCaptureOnline, newCaptureSecret, normalizeCaptureSettings, normalizeDeviceInput,
     participantDeviceId, readCaptureSettings, streamAllowed, boardSealed,
 } from './capture';
 import { assertRecordingRelay, onRelayChanged, primaryRelay, relayAvailable, relayEnabled, relayNodes, relayStatus, relayTransport } from './video-relay';
@@ -147,12 +147,16 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         compareSeat(a.seat, b.seat) || compareName(a.name, b.name);
 
     async function roster(tdoc: Tdoc) {
-        const entries = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
-            .project<TeamEntry>({ _id: 0, uid: 1, members: 1, displayName: 1 }).toArray();
+        const [entries, venue] = await Promise.all([
+            ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
+                .project<TeamEntry>({ _id: 0, uid: 1, members: 1, displayName: 1 }).toArray(),
+            ctx.db.collection('hcb.venues').findOne({ _id: helpers.key(tdoc) },
+                { projection: { _id: 0, 'seats.uid': 1, 'seats.seat': 1 } }),
+        ]);
         const uids = entries.map(entry => entry.uid);
         const missing = entries.filter(entry => !entry.displayName).map(entry => entry.uid);
         const [mapped, users] = await Promise.all([
-            loadSeats(ctx.db, [...uids, ...memberIds(tdoc, entries)], tdoc),
+            loadSeats(ctx.db, [...uids, ...memberIds(tdoc, entries)], tdoc, Promise.resolve(venue?.seats || [])),
             UserModel.getList(tdoc.domainId, missing),
         ]);
         const seats = new Map(entries.map(e => [e.uid, seatOf(mapped, e.uid, isTeamEntry(e) ? e.members : [])]));
@@ -513,22 +517,42 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 this.response.body = { relay: await status() };
                 return;
             }
-            const query = devices.find({ contestKey });
+            const query = devices.find(watch
+                ? { contestKey, connection: { $ne: null }, lastSeen: { $gt: new Date(now - CAPTURE_ONLINE_MS) } }
+                : { contestKey });
             if (watch) query.project({ ccRearTeam: 1, name: 1, seat: 1, teamUid: 1, lastSeen: 1, connection: 1, streams: 1 });
             const [list, settings, { seats, teamName }, relayInfo] = await Promise.all([
                 query.toArray() as Promise<CaptureDevice[]>, config, roster(this.tdoc), watch ? undefined : status(),
             ]);
+            if (watch) {
+                // Only unbound sources need seat lookups. Resolve duplicate seats
+                // as in the sorted admin view, without sorting the whole roster.
+                const names = new Map<string, { seat: string; name: string }>();
+                if (list.some(doc => doc.teamUid === null && doc.ccRearTeam == null)) {
+                    for (const [uid, seat] of seats) {
+                        if (!seat) continue;
+                        const key = seat.toLowerCase(), entry = { seat, name: teamName(uid) };
+                        const current = names.get(key);
+                        if (!current || byLocation(current, entry) <= 0) names.set(key, entry);
+                    }
+                }
+                const feeds = list.filter(doc => isCaptureOnline(doc, now)).sort(byLocation).map(doc => ({
+                    id: doc._id, seat: doc.seat, online: true, streams: doc.streams,
+                    name: doc.ccRearTeam != null ? '后置机位 · ' + teamName(doc.ccRearTeam) : doc.teamUid !== null ? teamName(doc.teamUid) : names.get(doc.seat.toLowerCase())?.name || doc.name,
+                }));
+                // A revision saves transfer and native WebView work, never an
+                // authorization or liveness check. Older clients omit "since".
+                const since = this.request.query?.since;
+                if (view === 'watch' && typeof since === 'string') {
+                    const revision = createHash('sha256')
+                        .update(JSON.stringify([contestKey, deskGrant(this)?.grant, feeds])).digest('hex');
+                    this.response.body = since === revision ? { revision, unchanged: true } : { revision, devices: feeds };
+                } else this.response.body = { devices: feeds };
+                return;
+            }
             const teams = [...seats].map(([uid, seat]) => ({ uid, name: teamName(uid), seat })).sort(byLocation);
             const byUid = new Map(teams.map(team => [team.uid, team]));
             const bySeat = new Map(teams.filter((team) => team.seat).map((team) => [team.seat.toLowerCase(), team]));
-            if (watch) {
-                // The native grid consumes just online sources. Never cache a roster across grants.
-                this.response.body = { devices: list.filter(doc => isCaptureOnline(doc, now)).sort(byLocation).map(doc => ({
-                    id: doc._id, seat: doc.seat, online: true, streams: doc.streams,
-                    name: doc.ccRearTeam != null ? '后置机位 · ' + teamName(doc.ccRearTeam) : doc.teamUid !== null ? teamName(doc.teamUid) : bySeat.get(doc.seat.toLowerCase())?.name || doc.name,
-                })) };
-                return;
-            }
             this.response.body = {
                 relay: relayInfo,
                 allowRecordings: featureEnabled(this.tdoc, 'recording') || featureEnabled(this.tdoc, 'reactions'),

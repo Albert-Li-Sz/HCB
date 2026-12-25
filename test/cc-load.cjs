@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 
-module.exports = async function load({ ctx, domain, request, account, pair, pid, control, code, browser }) {
+module.exports = async function load({ ctx, domain, request, account, pair, pid, control, code, browser, monitor }) {
     assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
     const { ContestModel, RecordModel, ObjectId } = require('hydrooj');
     const { JudgeResultCallbackContext } = require('hydrooj/src/handler/judge');
@@ -11,6 +11,7 @@ module.exports = async function load({ ctx, domain, request, account, pair, pid,
     await SystemModel.set('limit.by_user', true, false);
     assert.equal(SystemModel.get('limit.by_user'), true);
     const count = Number(process.env.HCB_CC_LOAD);
+    const soakSeconds = Number(process.env.HCB_CC_SOAK_SECONDS || 0);
     assert.ok(Number.isInteger(count) && count > 0 && count <= 1000);
     // Allow a synchronized burst of real HTTP operations in the local rehearsal.
     // Keep the default and database fixture preparation at the original 24 workers.
@@ -27,9 +28,10 @@ module.exports = async function load({ ctx, domain, request, account, pair, pid,
         uid: 5000 + i, nonce: randomBytes(16).toString('hex'),
     }));
     const tid = await ContestModel.add(domain, 'CC load', '', 82, 'acm',
-        new Date(Date.now() - 1000), new Date(Date.now() + 600000), [pid]);
+        new Date(Date.now() - 1000), new Date(Date.now() + 600000 + soakSeconds * 1000), [pid]);
     const path = '/contest/' + tid;
-    await control(path, 'cc');
+    if (monitor) await monitor.prepare(path, tid);
+    else await control(path, 'cc');
     const api = (team, action, data = {}) => request(path + '/cc/' + action, team.pc.auth, data);
     async function run(step, work, concurrency = burst) {
         // Reserve one account per worker before starting the next group.
@@ -72,9 +74,17 @@ module.exports = async function load({ ctx, domain, request, account, pair, pid,
     }, Math.min(24, burst));
     await run('enter', async team => {
         team.pc = await pair(path, team.session);
+        if (monitor) await monitor.preview(team);
         team.clock = await team.pc.confirm();
         assert.equal(team.clock.stage, 'running');
     });
+    if (monitor) {
+        // Pair secondary devices in smaller groups as in a venue. The problem,
+        // submission, receipt and status bursts below keep their full concurrency.
+        await run('pairCameras', monitor.start, Math.min(24, burst));
+        await run('monitorReady', monitor.check);
+        await monitor.roster(count);
+    }
     await run('problem', async team => {
         assert.equal((await api(team, 'problem', { problem: 'A' })).label, 'A');
     });
@@ -125,6 +135,13 @@ module.exports = async function load({ ctx, domain, request, account, pair, pid,
     assert.equal(clocks.attention.length, 0);
     console.log('OK CC load ' + JSON.stringify({ step: 'clock', received: before.received, offline: before.offline,
         extendedMinutes: 10, synced: clocks.synced, waiting: clocks.waiting }));
+    const silenced = soakSeconds ? await require('./cc-endurance.cjs')({ teams, burst, echo, inspect, api, seconds: soakSeconds, monitor }) : [];
+    if (monitor) {
+        await monitor.finishPolling(count);
+        await run('monitorRefresh', monitor.pulse);
+        await run('monitorCheck', monitor.check);
+        await monitor.roster(count);
+    }
     await ContestModel.edit(domain, tid, { endAt: new Date(Date.now() - 1) });
     await run('close', async team => {
         assert.equal((await api(team, 'receipt', { nonce: team.nonce })).rid, team.rid);
@@ -134,6 +151,7 @@ module.exports = async function load({ ctx, domain, request, account, pair, pid,
         assert.equal(result.summary.rid, team.rid);
     });
     await run('exit', async team => { assert.equal((await api(team, 'exit')).exited, true); });
+    if (monitor) await monitor.verifyClosed();
     assert.equal(await RecordModel.coll.countDocuments({ contest: tid }), count);
     assert.equal((await inspect()).stations, 0);
     const started = performance.now();
@@ -147,9 +165,15 @@ module.exports = async function load({ ctx, domain, request, account, pair, pid,
     assert.equal(report.grades.matched, count);
     assert.equal(report.issues.length, 0);
     assert.equal(report.activity.filter(t => t.counts.exit === 1 && t.counts.enter === 1).length, count);
-    assert.equal(report.activity.filter(t => t.counts.return === 1).length, interrupted.length);
+    const returns = new Map(teams.map(team => [team.uid, 0]));
+    for (const uid of [...interrupted.map(team => team.uid), ...silenced]) returns.set(uid, returns.get(uid) + 1);
+    for (const { team, counts } of report.activity) {
+        assert.equal(counts.return || 0, returns.get(team), 'unexpected recovery count for team ' + team);
+        returns.delete(team);
+    }
+    assert.equal(returns.size, 0);
     assert.equal(await ctx.db.collection('hcb.cc.grants').countDocuments({ domain, tid: String(tid) }), 0);
     console.log('OK CC load ' + JSON.stringify({ step: 'reconcile', count, wallMs: Math.ceil(performance.now() - started),
         matched: report.cc.matched, grades: report.grades.matched, issues: report.issues.length,
-        simulatedRecoveries: interrupted.length, exits: report.activity.length }));
+        simulatedRecoveries: interrupted.length, timedRecoveries: silenced.length, exits: report.activity.length }));
 };

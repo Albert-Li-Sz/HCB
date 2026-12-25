@@ -27,7 +27,7 @@ export async function verifyCCCapture(browser, base) {
             JSON.stringify({ cc: true, ws: '/test-contest/cc-camera', contest: '隔离赛', name: 'CC' }),
         );
     const posts = [];
-    let admitted = false;
+    let admitted = false, heartbeatFault = '';
     const recorded = {
         ...config, viaRelay: true, monitorOnly: false, teamUid: 71, deviceId: 'synthetic',
         webcam: { ...config.webcam, audio: true },
@@ -64,6 +64,12 @@ export async function verifyCCCapture(browser, base) {
     await page.route(url, (route) => {
         if (route.request().method() === 'GET') return route.fulfill({ body, contentType: 'text/html; charset=utf-8' });
         const payload = route.request().postDataJSON();
+        if (payload.redeem && payload.token === 'f'.repeat(64)) return route.fulfill({ status: 429, json: {} });
+        if (heartbeatFault && !payload.redeem && !payload.stop) {
+            const fault = heartbeatFault;
+            heartbeatFault = '';
+            return fault === 'reset' ? route.abort('connectionreset') : route.fulfill({ status: 429, json: {} });
+        }
         posts.push(payload);
         return route.fulfill({
             json: payload.redeem
@@ -178,6 +184,11 @@ export async function verifyCCCapture(browser, base) {
         };
     }, { config, recorded });
     try {
+        await page.goto(url + '#' + 'f'.repeat(64));
+        await page.locator('#status').filter({ hasText: '共享请求过于频繁' }).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.captureTest.calls), []);
+        assert.equal(page.url(), url);
+        await page.goto('about:blank');
         await page.goto(url + '#' + 'b'.repeat(64));
         await page.locator('#cc-screen').waitFor();
         assert.equal(page.url(), url);
@@ -344,6 +355,18 @@ export async function verifyCCCapture(browser, base) {
         await page.locator('#cc-webcam').click();
         await page.waitForFunction(() => window.captureTest.sockets.length > 0);
         assert.deepEqual(await page.evaluate(() => window.captureTest.calls), ['webcam']);
+        const sharing = page.locator('#status').filter({ hasText: '正在共享摄像头' });
+        await sharing.waitFor();
+        for (const [fault, hasText] of [['reset', '连接中断，正在重试'], ['limit', '共享请求过于频繁']]) {
+            heartbeatFault = fault;
+            await page.locator('#status').filter({ hasText }).waitFor();
+            await sharing.waitFor();
+        }
+        assert.deepEqual(await page.evaluate(() => ({
+            calls: window.captureTest.calls, sockets: window.captureTest.sockets.length,
+            live: window.captureTest.tracks.filter(t => t.readyState === 'live').length,
+        })), { calls: ['webcam'], sockets: 1, live: 1 });
+        console.log('OK rear camera status recovered after a transport reset and rate limit without reacquiring');
         await page.locator('#cc-stop').click();
         await page.waitForFunction(() => window.captureTest.tracks.every(t => t.readyState === 'ended'));
         assert.deepEqual(errors, []);

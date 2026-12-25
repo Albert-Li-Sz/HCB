@@ -35,11 +35,17 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
     const sessionId = async (uid, extra = {}) =>
         (await TokenModel.add(TokenModel.TYPE_SESSION, 600, { uid, scope: PERM.PERM_ALL.toString(), ...extra }))[0];
     const cookie = async (uid, extra) => ({ cookie: 'sid=' + await sessionId(uid, extra) });
-    const sid = await sessionId(82);
+    // Keep just the synthetic operator available for the end-of-event checks.
+    // Contestant grants and workstation expiry still follow the real handlers.
+    const duration = Number(process.env.HCB_CC_SOAK_SECONDS || 0);
+    const sid = duration
+        ? (await TokenModel.add(TokenModel.TYPE_SESSION, 600 + duration, { uid: 82, scope: PERM.PERM_ALL.toString() }))[0]
+        : await sessionId(82);
     const hydroRequire = require('node:module').createRequire(require.resolve('hydrooj/package.json'));
     const WS = hydroRequire('ws');
     const server = hydroRequire('@hydrooj/framework').httpServer.listen(0, '127.0.0.1');
     await once(server, 'listening');
+    let loadClient, finishMeasurement;
     try {
         const host = 'http://127.0.0.1:' + server.address().port;
         const device = '/hcb-desktop/device',
@@ -52,7 +58,8 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
             browser = { cookie: 'sid=' + sid };
         let mediaCookie, captureCookie;
         const request = async (endpoint, headers = app, body, status = 200, domain = 'trial') => {
-            const response = await fetch(host + '/d/' + domain + endpoint, {
+            const send = loadClient && /^\/contest\/[a-f0-9]{24}\/cc(?:\/|-camera$|$)/.test(endpoint) ? loadClient.send : fetch;
+            const response = await send(host + '/d/' + domain + endpoint, {
                 method: body ? 'POST' : 'GET',
                 redirect: 'manual',
                 headers: {
@@ -328,6 +335,14 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
             await request(path + 'live/capture/recordings/data', session, undefined, 403);
             await request(path + 'control', session, { operation: 'unlock' }, 403);
         }
+        const watchURL = path + 'live/capture/data?view=watch&since=';
+        const watchList = await request(watchURL + '0', first);
+        assert.match(watchList.revision, /^[a-f0-9]{64}$/);
+        const acknowledged = await request(watchURL + watchList.revision, first);
+        assert.deepEqual(acknowledged, { revision: watchList.revision, unchanged: true });
+        const otherList = await request(watchURL + watchList.revision, second);
+        assert.notEqual(otherList.revision, watchList.revision);
+        assert.deepEqual(otherList.devices, watchList.devices);
         if (process.env.HCB_PROFILE_SAMPLE) {
             await require('./profile-workstations.cjs')({ ctx, tid, request, app, browser, watch: first, path });
             const stats = { station: [], full: [] };
@@ -571,6 +586,7 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         );
         console.log('OK receipt-only routing, stale Desktop write rejected, foreign printer rejected');
         await request(device, first, { action: 'end' });
+        await request(watchURL + watchList.revision, first, undefined, 403);
         await p1.beat(401);
         await p2.beat();
         const { desktopId } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/desktop-access.ts');
@@ -578,6 +594,7 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
             .collection('xcpcio.desktop.grants')
             .updateOne({ _id: desktopId(second['X-HCB-Desktop']) }, { $set: { expires: new Date(0) } });
         await request(list, second, undefined, 403);
+        await request(watchURL + otherList.revision, second, undefined, 403);
         await p2.beat();
         await request(venues, browser, { action: 'grant', uid, jobs: [], revision: (await request(venues, browser)).revision });
         await p2.beat(403);
@@ -993,12 +1010,51 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         await request(list, app, undefined, 403);
         await request(device, app, { action: 'poll' }, 403);
         await request(device, app, { action: 'end' });
+        if (process.env.HCB_CC_LOAD) {
+            assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
+            finishMeasurement = observeConnections(server);
+            if (process.env.HCB_CC_CLIENT_WORKER === '1') loadClient = require('./cc-http-worker.cjs')(host);
+        }
         await require('./cc-hydro.cjs')({ ctx, request, browser, host, WS, staff: await connect(browser) });
         await checkApprovalForms({ ctx, host, browser, cookie, request, sid });
     } finally {
+        finishMeasurement?.();
         server.close();
+        await loadClient?.close();
     }
 };
+
+// Only this disposable loopback server is configurable. Count accepted CC
+// requests without retaining addresses, session headers, paths or payloads.
+function observeConnections(server) {
+    const previous = server.keepAliveTimeout;
+    if (process.env.HCB_CC_KEEPALIVE_MS) {
+        const idle = Number(process.env.HCB_CC_KEEPALIVE_MS);
+        assert.ok(Number.isInteger(idle) && idle >= 1000 && idle <= 60000, 'HCB_CC_KEEPALIVE_MS must be 1000–60000');
+        server.keepAliveTimeout = idle;
+    }
+    const seen = new WeakSet();
+    const metrics = { step: 'transport', keepAliveMs: server.keepAliveTimeout, requests: 0, sockets: 0, status: 0, newStatus: 0 };
+    const observe = ({ url, socket }) => {
+        if (!/^\/d\/trial\/contest\/[a-f0-9]{24}\/cc\//.test(url)) return;
+        const fresh = !seen.has(socket);
+        if (fresh) {
+            seen.add(socket);
+            metrics.sockets++;
+        }
+        metrics.requests++;
+        if (url.endsWith('/cc/status')) {
+            metrics.status++;
+            if (fresh) metrics.newStatus++;
+        }
+    };
+    server.on('request', observe);
+    return () => {
+        server.off('request', observe);
+        server.keepAliveTimeout = previous;
+        console.log('OK CC load ' + JSON.stringify(metrics));
+    };
+}
 
 async function checkApprovalForms({ ctx, host, browser, cookie, request, sid }) {
     // The CC trial has loaded Hydro's real HTML renderer. Exercise a normal

@@ -485,3 +485,122 @@ func TestReconcileAndGrantIsolation(t *testing.T) {
 		t.Fatal("resurrected recording")
 	}
 }
+
+func TestEraseDuringUploadKeepsSegmentDeleted(t *testing.T) {
+	s := fixture(t)
+	data, g := sample()
+	in, out := io.Pipe()
+	defer in.Close()
+	defer out.Close()
+	req := httptest.NewRequest("POST", "/v1/upload", in)
+	req.ContentLength = g.Size
+	req.Header.Set("Authorization", "Bearer "+s.token(g))
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		done <- w.Code
+	}()
+	if _, err := out.Write(data[:12]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.erase(g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.send("/v1/upload", data, s.token(g)).Code; got != http.StatusConflict {
+		t.Fatal("released in-flight quota early", got)
+	}
+	if _, err := out.Write(data[12:]); err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+	if got := <-done; got != http.StatusConflict || s.reserved.Load() != 0 || s.written.Load() != 0 {
+		t.Fatal("canceled upload", got, s.reserved.Load(), s.written.Load())
+	}
+	if exists(s.stage(g.ID)) || exists(s.stage(g.ID)+".sha") || s.seal(g) == nil {
+		t.Fatal("canceled segment published")
+	}
+}
+
+func TestIndependentSegmentLifetime(t *testing.T) {
+	s := fixture(t)
+	_, g := sample()
+	// Hold the lock as if an offsite restore were still in progress.
+	unlock := s.lock(g.ID)
+	other := fmt.Sprintf("%032x", 20)
+	ready := make(chan struct{})
+	go func() {
+		s.lock(other)()
+		close(ready)
+	}()
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		unlock()
+		t.Fatal("blocked unrelated segment")
+	}
+	unlock()
+	var wg sync.WaitGroup
+	var n int
+	for range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 300 {
+				free := s.lock(g.ID)
+				n++
+				free()
+			}
+		}()
+	}
+	wg.Wait()
+	if n != 7200 || len(s.locks) != 0 {
+		t.Fatal("missing updates or leaked locks", n, len(s.locks))
+	}
+}
+
+func TestLegacyPlaybackAndRestoreLimits(t *testing.T) {
+	s := fixture(t)
+	data, g := sample()
+	if s.send("/v1/upload", data, s.token(g)).Code != 200 || s.seal(g) != nil {
+		t.Fatal("seal")
+	}
+	expired := g
+	expired.Expires = 1
+	if s.seal(expired) == nil {
+		t.Fatal("expired seal")
+	}
+	w := httptest.NewRecorder()
+	s.serve(w, httptest.NewRequest("GET", "/", nil), expired)
+	if w.Code != http.StatusForbidden {
+		t.Fatal("expired after waiting", w.Code)
+	}
+	g.Op = "read"
+	if s.get(g, "").Code != 200 {
+		t.Fatal("legacy index no longer readable")
+	}
+	if err := os.WriteFile(s.file(g.ID), make([]byte, len(data)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s.get(g, "").Code != 503 || s.get(g, "bytes=0-9").Code != 503 {
+		t.Fatal("legacy read bypassed checksum")
+	}
+	g.Hash = fmt.Sprintf("%x", sha256.Sum256(data))
+	s.remote = "test-remote"
+	for range cap(s.restores) {
+		s.restores <- struct{}{}
+	}
+	if res := s.get(g, ""); res.Code != 503 || res.Header().Get("Retry-After") == "" || s.reserved.Load() != 0 {
+		t.Fatal("restore overload must preserve storage capacity")
+	}
+	<-s.restores
+	s.reserve = 1 << 60
+	if s.get(g, "").Code != 507 || s.reserved.Load() != 0 || len(s.restores) != cap(s.restores)-1 {
+		t.Fatal("unavailable storage not reported or reservation leaked")
+	}
+	s.reserve = 1
+	s.tool = filepath.Join(s.dir, "no-remote-process")
+	if s.get(g, "").Code != 503 || s.reserved.Load() != 0 || len(s.restores) != cap(s.restores)-1 {
+		t.Fatal("restore failure leaked capacity")
+	}
+}

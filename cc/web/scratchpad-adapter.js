@@ -24,7 +24,8 @@ import 'monaco-editor/languages/definitions/ruby/register'
 import 'monaco-editor/languages/definitions/swift/register'
 import 'monaco-editor/languages/definitions/lua/register'
 
-export const post = (type, value) => parent.postMessage({ type, value }, '*')
+export const post = (type, value) =>
+  parent.postMessage({ type, value, generation: window.ccGeneration || 0 }, '*')
 export const getAvailableLangs = () => window.LANGS
 const words = {
   'Run Pretest': '运行',

@@ -11,18 +11,63 @@ figcaption:empty{display:none}
 </style><body>
 <script type="module">
 import { CaptureViewer, socketUrl } from {{ modulePath | safe }};
-let viewer, base, active = [], replay;
+let viewer, base, replay;
+const active = new Map();
 const send = (data) => window.nsh?.postMessage(JSON.stringify(data));
 function clear(){
-  for (const item of active) item.stop();
-  active=[]; viewer?.close(); viewer=null;
-  if(replay){replay.pause();replay.removeAttribute('src');replay.load();replay=null;}
+  for (const item of active.values()) item.subscription.stop();
+  active.clear(); viewer?.close(); viewer=null;
+  if(replay){replay.onerror=replay.ontimeupdate=null;replay.pause();replay.removeAttribute('src');replay.load();replay=null;}
   document.body.replaceChildren();
 }
 function cell(label){
   const f=document.createElement('figure'), v=document.createElement('video'), c=document.createElement('figcaption');
   v.playsInline=true;v.autoplay=true;v.muted=true;c.textContent=label;f.append(v,c);document.body.append(f);
-  return {v,c};
+  return {f,v,c};
+}
+function caption(tile){
+  const status=tile.state==='playing'?'':tile.state==='connecting'?'连接中':tile.state;
+  const label=status?status+' · '+tile.name:tile.name;
+  if(tile.c.textContent!==label)tile.c.textContent=label;
+  tile.c.title=label;
+}
+function monitor(feeds){
+  if(replay)clear();
+  const next = new Map(), occurrences = new Map();
+  for(const item of feeds.slice(0,20)){
+    if(typeof item?.id!=='string'||!item.id||!['webcam','screen'].includes(item.stream))continue;
+    // A source may be displayed in several slots. Preserve one subscription
+    // per occurrence without resetting the others when a slot disappears.
+    const source=item.id+'/'+item.stream, index=occurrences.get(source)||0;
+    occurrences.set(source,index+1);
+    next.set(source+'/'+index,item);
+  }
+  if(!next.size){clear();return;}
+  // Release removed streams before allocating slots, including a stream switch
+  // on the same computer. Preserve all other peer connections and video nodes.
+  for(const [key,tile] of active){
+    if(next.has(key))continue;
+    tile.subscription.stop();
+    tile.f.remove();
+    active.delete(key);
+  }
+  viewer??=new CaptureViewer(socketUrl(base+'/live/ws/capture'));
+  document.body.style.gridTemplateColumns='repeat('+Math.ceil(Math.sqrt(next.size))+',minmax(0,1fr))';
+  let order=0;
+  for(const [key,item] of next){
+    let tile=active.get(key);
+    if(!tile){
+      tile={...cell(''),name:item.name,state:'connecting'};
+      tile.subscription=viewer.watch(item.id,item.stream,tile.v,state=>{
+        tile.state=state;
+        caption(tile);
+      });
+      active.set(key,tile);
+    }
+    tile.name=item.name;
+    tile.f.style.order=String(order++);
+    caption(tile);
+  }
 }
 window.addEventListener('message',async event=>{
   if(event.origin && event.origin!=='null' && event.origin!==location.origin)return;
@@ -44,6 +89,7 @@ window.addEventListener('message',async event=>{
       if(Number.isFinite(m.seconds))replay.currentTime=Math.max(0,replay.currentTime+m.seconds);
       return;
     }
+    if(!m.file&&Array.isArray(m.feeds)){monitor(m.feeds);return;}
     clear();
     if(m.file){
       if(!/^\/(?:live\/capture\/recordings\/media|reactions\/manage\/video)\/[\w.~\-]+$/.test(m.file))throw Error();
@@ -51,18 +97,6 @@ window.addEventListener('message',async event=>{
       replay=cell('').v;replay.src=base+m.file;
       replay.onerror=()=>send({failure:true});
       replay.ontimeupdate=()=>send({seconds:Math.floor(replay.currentTime),total:Math.floor(replay.duration)});
-    }else if (m.feeds?.length){
-      const streams=m.feeds.slice(0,20);
-      document.body.style.gridTemplateColumns='repeat('+Math.ceil(Math.sqrt(streams.length))+',minmax(0,1fr))';
-      viewer=new CaptureViewer(socketUrl(base+'/live/ws/capture'));
-      for(const item of streams){
-        const {v,c}=cell(item.name);
-        active.push(viewer.watch(item.id,item.stream,v,state=>{
-          const status=state==='playing'?'':state==='connecting'?'连接中':state;
-          c.textContent=status?status+' · '+item.name:item.name;
-          c.title=c.textContent;
-        }));
-      }
     }
   }catch{send({failure:true});}
 });

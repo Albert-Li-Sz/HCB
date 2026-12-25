@@ -362,7 +362,8 @@ module.exports = async function management({ ctx, tid, path, request, app, brows
     const records = ctx.db.collection('xcpcio.recording.segments');
     const end = Date.now() - 150000;
     const contestKey = 'trial/' + tid;
-    const nodes = ['a'.repeat(24), 'b'.repeat(24)];
+    // Keep markers distinct from the print task IDs used in desktop-hydro.
+    const nodes = ['a91f'.repeat(6), 'b70e'.repeat(6)];
     await records.insertMany(
         [...nodes, nodes[1], nodes[0], nodes[1]].map((node, i) => ({
             _id: 'archive-' + i,
@@ -421,6 +422,14 @@ module.exports = async function management({ ctx, tid, path, request, app, brows
     assert.equal(summary.bytes, 64);
     assert.equal(summary.missingHash, 0);
     assert.ok(![...files.keys()].some((name) => /\.webm|\.mp4/.test(name)));
+    // Keep the same workstation and the export job. Revoking just replay
+    // invalidates the old preview without removing the ability to export results.
+    await grant(['exports', 'replay']);
+    const mediaScope = await call(bundle, scope, first);
+    assert.equal(mediaScope.included.length, 1);
+    await grant(['exports']);
+    await call(file(mediaScope.id), undefined, first, 403);
+    assert.deepEqual((await call(bundle, scope, first)).included, []);
     await call('qualification', { action: 'restore', uid: 83, revision: 1 });
     await grant([]);
     await call(file(limited.id), undefined, first, 403);
@@ -432,6 +441,10 @@ module.exports = async function management({ ctx, tid, path, request, app, brows
     assert.ok(log.entries.some((e) => e.scope === 'results' && e.outcome === 'ok' && e.target === '提交代码、DQ 原因、录像索引'));
     assert.ok(log.entries.some((e) => e.scope === 'results' && e.outcome === 'ok' && e.target === '仅成绩与榜单文件'));
     assert.ok(!JSON.stringify(log).includes(full.id));
+    for (const [label, hidden] of Object.entries({ preview: mediaScope.id, source: privateSource, device: 'private-device', ...nodes })) {
+        assert.ok(!JSON.stringify(log).includes(hidden), 'unexpected audit field ' + label + ' in ' +
+            log.entries.filter(row => JSON.stringify(row).includes(hidden)).map(row => row.scope + '-' + row.action).join(', '));
+    }
     assert.ok(log.entries.some((e) => e.scope === 'qualification' && e.target === 'UID 83' && e.action.includes('取消资格')));
     assert.ok(!JSON.stringify(log).includes(reason));
     assert.ok(log.entries.some((e) => e.outcome === 'failed'));

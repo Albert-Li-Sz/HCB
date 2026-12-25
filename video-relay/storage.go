@@ -32,13 +32,17 @@ type storage struct {
 	reserve                                    int64
 	reserved                                   atomic.Int64
 	pending, failed, written, copied, restored atomic.Int64
-	locks                                      [256]sync.Mutex
+	mu                                         sync.Mutex
+	locks                                      map[string]*segmentLock
+	restores                                   chan struct{}
 	notify                                     chan struct{}
 	busy                                       atomic.Bool
 }
 
 func newStorage(dir, remote string, reserve int64) (*storage, error) {
 	s := &storage{dir: dir, rescan: make(chan struct{}, 1), remote: strings.TrimRight(remote, "/"), reserve: reserve, tool: value("RCLONE", "rclone"), notify: make(chan struct{}, 1)}
+	s.locks = make(map[string]*segmentLock)
+	s.restores = make(chan struct{}, min(8, number("WORKERS", 4)))
 	if err := s.loadDestination(); err != nil {
 		return nil, err
 	}
@@ -76,10 +80,33 @@ func newStorage(dir, remote string, reserve int64) (*storage, error) {
 	s.pending.Store(pending)
 	return s, nil
 }
+
+// A slow restore must not hold up the next recording for an unrelated team.
+// Count waiters too, so a new lock is never created while an old one is in use.
+type segmentLock struct {
+	sync.Mutex
+	refs int
+}
+
 func (s *storage) lock(id string) func() {
-	l := &s.locks[sha256.Sum256([]byte(id))[0]]
+	s.mu.Lock()
+	l := s.locks[id]
+	if l == nil {
+		l = &segmentLock{}
+		s.locks[id] = l
+	}
+	l.refs++
+	s.mu.Unlock()
 	l.Lock()
-	return l.Unlock
+	return func() {
+		l.Unlock()
+		s.mu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(s.locks, id)
+		}
+		s.mu.Unlock()
+	}
 }
 func (s *storage) file(id string) string  { return filepath.Join(s.dir, "data", id[:2], id) }
 func (s *storage) stage(id string) string { return filepath.Join(s.dir, "stage", id) }
@@ -210,7 +237,7 @@ func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
 	// Serialize this check with seal/remove, but never hold an object lock
 	// across an untrusted request body. Retain the check before publishing.
 	unlock := s.lock(g.ID)
-	used := exists(s.stage(g.ID)) || exists(s.file(g.ID)) || exists(s.job(g.ID))
+	used := !s.uploads.active(g.ID) || exists(s.stage(g.ID)) || exists(s.file(g.ID)) || exists(s.job(g.ID))
 	unlock()
 	if used {
 		bad(w, 409, "已使用的分片凭证")
@@ -248,7 +275,11 @@ func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
 	defer s.lock(g.ID)()
 	target := s.stage(g.ID)
 	sum := hex.EncodeToString(hash.Sum(nil))
-	if exists(target) || exists(s.file(g.ID)) || exists(s.job(g.ID)) {
+	if g.Expires <= time.Now().Unix() {
+		bad(w, 401, "上传凭证已过期")
+		return
+	}
+	if !s.uploads.active(g.ID) || exists(target) || exists(s.file(g.ID)) || exists(s.job(g.ID)) {
 		bad(w, 409, "已使用的分片凭证")
 		return
 	}
@@ -311,6 +342,9 @@ func (s *storage) pendingAction(id string) (string, error) {
 // Only Hydro, after a second authorization and quota check, can move a temporary upload to the archive.
 func (s *storage) seal(g grant) error {
 	defer s.lock(g.ID)()
+	if g.Expires <= time.Now().Unix() {
+		return errors.New("upload grant expired")
+	}
 	if g.Size < 12 || g.Size > 20<<20 {
 		return errors.New("invalid segment size")
 	}
@@ -389,6 +423,9 @@ func (s *storage) erase(id string) error {
 // Hold the per-object lock. Recovery must remove both a partial upload and
 // any committed copy before the durable delete marker can disappear.
 func (s *storage) eraseLocal(id string) error {
+	// A writer may still be receiving its request body outside the object lock.
+	// Invalidate its reservation before removing files or clearing a delete job.
+	s.uploads.cancel(id)
 	s.seeks.forget(id)
 	path := s.file(id)
 	for _, p := range []string{path, path + ".sha", path + ".synced", s.stage(id), s.stage(id) + ".sha"} {
@@ -502,6 +539,11 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	}
 	p := s.file(g.ID)
 	unlock := s.lock(g.ID)
+	if g.Expires <= time.Now().Unix() {
+		unlock()
+		bad(w, 403, "播放凭证已过期")
+		return
+	}
 	op, err := s.pendingAction(g.ID)
 	if err != nil {
 		unlock()
@@ -529,8 +571,21 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 			digest = string(saved)
 		}
 	}
-	if len(digest) == 64 && os.MkdirAll(filepath.Dir(p), 0700) == nil && s.admit(g.Size) {
-		defer s.reserved.Add(-g.Size)
+	if len(digest) == 64 {
+		select {
+		case s.restores <- struct{}{}:
+		default:
+			unlock()
+			w.Header().Set("Retry-After", "2")
+			bad(w, 503, "录像正在恢复，请稍后重试")
+			return
+		}
+		if os.MkdirAll(filepath.Dir(p), 0700) != nil || !s.admit(g.Size) {
+			<-s.restores
+			unlock()
+			bad(w, 507, "中转磁盘空间不足，暂时无法恢复录像")
+			return
+		}
 		// An unsuccessful restore must leave the previous trusted digest intact.
 		if atomicFile(p, func(dst io.Writer) error { return s.readBack(r.Context(), g.ID, g.Size, digest, dst) }) == nil &&
 			marker(p+".sha", digest) == nil {
@@ -541,6 +596,8 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 				s.restored.Add(1)
 			}
 		}
+		s.reserved.Add(-g.Size)
+		<-s.restores
 	}
 	if missing {
 		unlock()
@@ -553,6 +610,10 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
 	}
 	unlock()
 	defer file.close()
+	if g.Expires <= time.Now().Unix() {
+		bad(w, 403, "播放凭证已过期")
+		return
+	}
 	w.Header().Set("Content-Type", g.Mime)
 	if r.URL.Query().Get("download") == "1" {
 		w.Header().Set("Content-Disposition", "attachment")

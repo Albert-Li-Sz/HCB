@@ -27,4 +27,5 @@ export async function streamFixture(page, base, stream = 'screen', count = 1) {
         count,
         { timeout: 45000 },
     );
+    return feeds;
 }

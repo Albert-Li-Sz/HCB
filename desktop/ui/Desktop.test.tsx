@@ -672,7 +672,30 @@ test('command palette filtering and pairing help', async () => {
 
 import { defaultKeys, nav, rebindKeys, validKeys, permittedPage, landing } from './src/navigation'
 import { outputURL, type RecordData } from './src/workspace'
-import { feedPage, matchingFeeds } from './src/feeds'
+import { feedPage, matchingFeeds, refreshFeeds } from './src/feeds'
+test('monitor refresh only reuses the live page after an exact revision match', async () => {
+  const revision = 'a'.repeat(64)
+  const previous = { revision, devices: [{ id: '1' }] }
+  const content = await refreshFeeds(async path => {
+    expect(path.endsWith('&since=' + revision)).toBe(true)
+    return { unchanged: true, revision }
+  }, previous)
+  expect(content === previous).toBe(true)
+  const gone = await refreshFeeds(async () => ({ devices: [] }), previous)
+  expect(gone.devices.length).toBe(0)
+  const old = await refreshFeeds(async path => {
+    expect(path.endsWith('&since=0')).toBe(true)
+    return { devices: [{ id: '2' }] }
+  }, gone)
+  expect(old.devices[0].id).toBe('2')
+  for (const state of [undefined, previous]) {
+    let rejected = false
+    try {
+      await refreshFeeds(async () => ({ unchanged: true, revision: 'b'.repeat(64) }), state)
+    } catch { rejected = true }
+    expect(rejected).toBe(true)
+  }
+})
 const groupFeeds = (devices: RecordData[], stream: string, prefix: string, group: number, limit: number) =>
   feedPage(matchingFeeds(devices, stream, prefix), stream, group, limit)
 

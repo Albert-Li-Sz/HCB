@@ -1,7 +1,27 @@
-import { type Context, ContestModel, DocumentModel, ForbiddenError, ObjectId, PERM, RecordModel, type Handler, type ConnectionHandler, type Tdoc } from 'hydrooj';
+import { type Context, ContestModel, DocumentModel, ForbiddenError, ObjectId, OpcountExceededError, PERM, RecordModel, type Handler, type ConnectionHandler, type Tdoc, type ContestStatusDoc } from 'hydrooj';
 import { contestantPath, entryMatch, entryOf, objectIdPattern } from './contest-entry';
 
 export const ccPath = (t: Tdoc) => '/d/' + encodeURIComponent(t.domainId) + '/contest/' + t.docId + '/cc';
+
+// A lab can share one address. Concurrent first requests can race to insert
+// Hydro's per-minute counter. Only recheck that same counter once. A genuine
+// limit still rejects the request before issuing or redeeming any ticket.
+export async function limitCCConnection(h: Pick<Handler, 'limitRate'>, op: 'hcb_cc_connect' | 'hcb_cc_camera_pair') {
+    const max = op === 'hcb_cc_connect' ? 1200 : 3000;
+    try {
+        await h.limitRate(op, 60, max);
+    } catch (e) {
+        if (!(e instanceof OpcountExceededError)) throw e;
+        await h.limitRate(op, 60, max);
+    }
+}
+
+// Always read current membership and deadlines. The potentially large scoring
+// journal and per-problem details are not needed to authorize a CC request.
+export function ccStatus(t: Tdoc, team: number) {
+    return ContestModel.getMultiStatus(t.domainId, { docId: t.docId, uid: team })
+        .project<ContestStatusDoc>({ uid: 1, attend: 1, displayName: 1, members: 1, startAt: 1, endAt: 1 }).next();
+}
 
 // First formal entry and an admin's change compete for the same document revision.
 export async function lockEntry(ctx: Context, t: Tdoc) {

@@ -178,7 +178,7 @@ export async function verifyScale(base) {
     const roster = (await stats()).devices.filter(d => d.seat.startsWith('bench-'));
     assert.equal(roster.length, count);
     const connects = [], durations = [];
-    const p95 = a => Math.ceil(a.sort((x, y) => x - y)[Math.ceil(a.length * 0.95) - 1]);
+    const percentile = (a, p) => Math.ceil(a.slice().sort((x, y) => x - y)[Math.ceil(a.length * p) - 1]);
     const started = performance.now();
     try {
         for (let i = 0; i < count; i += 50) {
@@ -186,13 +186,15 @@ export async function verifyScale(base) {
                 const t = performance.now();
                 const ws = new WebSocket(new URL(d.url + '/ws', base).href.replace(/^http/, 'ws'));
                 devices.push(ws);
+                let ready = false;
                 const timeout = setTimeout(() => reject(Error('device config timeout')), 15000);
                 ws.on('error', reject);
                 ws.on('close', () => { clearTimeout(timeout); reject(Error('device disconnected')); });
                 ws.on('message', raw => {
                     if (raw.toString() === 'ping') return ws.send('pong');
                     const msg = JSON.parse(String(raw));
-                    if (msg.type === 'config') {
+                    if (msg.type === 'config' && !ready) {
+                        ready = true;
                         clearTimeout(timeout);
                         if (!msg.monitorOnly || !msg.viaRelay) return reject(Error('wrong transport'));
                         connects.push(performance.now() - t);
@@ -213,9 +215,12 @@ export async function verifyScale(base) {
             await delay(850);
             const t = performance.now(), result = await stats();
             durations.push(performance.now() - t);
+            assert.equal(devices.filter(ws => ws.readyState === WebSocket.OPEN).length, count, 'a signaling connection was lost');
             assert.equal(result.devices.filter(d => d.online && d.seat.startsWith('bench-') && d.streams.length === 2).length, count);
         }
-        const metrics = { devices: count, setupMs: setup, connectP95Ms: p95(connects), refreshP95Ms: p95(durations), polls: durations.length };
+        assert.equal(connects.length, count);
+        const metrics = { devices: count, setupMs: setup, connectP50Ms: percentile(connects, 0.5), connectP95Ms: percentile(connects, 0.95),
+            refreshP50Ms: percentile(durations, 0.5), refreshP95Ms: percentile(durations, 0.95), polls: durations.length };
         console.log('Signaling', metrics);
         assert.ok(metrics.connectP95Ms <= 3000 && metrics.refreshP95Ms <= 1500, 'device signaling too slow');
     } finally { devices.forEach(ws => ws.terminate()); }
@@ -253,9 +258,8 @@ export async function verifyUplink(browser, base, relay) {
         // The Hydro settings page no longer plays video. Request twelve
         // subscriptions to one camera through the same surface as Desktop.
         await surface(staff, base);
-        await command(staff, {
-            feeds: Array.from({ length: count }, () => ({ id: active.id, name: active.name, stream: 'webcam' })),
-        });
+        const feeds = Array.from({ length: count }, (_, i) => ({ id: active.id, name: '分屏 ' + (i + 1), stream: 'webcam' }));
+        await command(staff, { feeds });
         await staff.waitForFunction(n => [...document.querySelectorAll('figure video')]
             .filter(v => v.videoWidth && v.currentTime > 2).length === n, count);
         const read = () => device.evaluate(async () => {
@@ -277,6 +281,16 @@ export async function verifyUplink(browser, base, relay) {
         console.log('Uplink', JSON.stringify({ relay: !!relay, viewers: count, publishers: start.peers, bytes: end.bytes - start.bytes,
             durationMs: Math.round(end.at - start.at), frameSize: outputs[0].slice(0, 2),
             kbps: Math.round((end.bytes - start.bytes) * 8 / (end.at - start.at)), frames: end.frames - start.frames }));
+        const keep = count / 2;
+        await staff.evaluate(() => { window.previousStreams = [...document.querySelectorAll('figure video')].map(v => v.srcObject); });
+        await command(staff, { feeds: feeds.slice(0, keep) });
+        await staff.waitForFunction(n => document.querySelectorAll('figure video').length === n, keep);
+        assert.ok(await staff.evaluate(() => [...document.querySelectorAll('figure video')]
+            .every((v, i) => v.srcObject && v.srcObject === window.previousStreams[i])));
+        if (relay) {
+            for (let i = 0; i < 50 && (await relay.status()).viewers !== keep; i++) await delay(100);
+            assert.equal((await relay.status()).viewers, keep);
+        }
     } finally { await ctx.close(); }
 }
 
@@ -344,7 +358,7 @@ export async function verifyMonitorGrid(browser, base, relay) {
         }
         assert.equal(ready, 20);
         const page = await ctx.newPage();
-        await streamFixture(page,base,'webcam',20);
+        const feeds = await streamFixture(page,base,'webcam',20);
         await page.waitForFunction(() => [...document.querySelectorAll('figure video')].filter(v => v.videoWidth && v.currentTime > 1).length === 20, null, { timeout: 45000 });
         await page.evaluate(()=>document.body.requestFullscreen());
         await page.waitForFunction(() => !!document.fullscreenElement);
@@ -363,6 +377,24 @@ export async function verifyMonitorGrid(browser, base, relay) {
         assert.equal(counters.publishers, 20);
         assert.equal(counters.viewers, 20);
         if (process.env.HCB_UI_CAPTURE_DIR) await page.screenshot({ path: resolve(process.env.HCB_UI_CAPTURE_DIR, 'proctor-20.png') });
+        // A renamed seat, a reorder and a departing team must not reconnect
+        // the other 19. Check the media objects as well as the captions.
+        await page.evaluate(() => {
+            window.initialStreams = Array.from(document.querySelectorAll('figure video'), v => [v, v.srcObject, v.currentTime]);
+        });
+        const reduced = feeds.slice(1).reverse().map((item, i) => i ? item : { ...item, name: '换座后的队伍' });
+        await command(page, { feeds: reduced });
+        await page.waitForFunction(() => document.querySelectorAll('figure').length === 19 &&
+            window.initialStreams[0][0].srcObject === null &&
+            window.initialStreams.slice(1).every(([node,, time]) => node.currentTime > time));
+        assert.ok(await page.evaluate(() => window.initialStreams.slice(1).every(([node, stream]) =>
+            node.isConnected && stream && stream === node.srcObject)));
+        assert.equal(await page.locator('figure[style*="order: 0"] figcaption').textContent(), '换座后的队伍');
+        await command(page, { feeds });
+        await page.waitForFunction(() => Array.from(document.querySelectorAll('figure video'))
+            .filter(v => v.videoWidth && v.currentTime > 0).length === 20);
+        assert.ok(await page.evaluate(() => window.initialStreams.slice(1).every(([v, stream]) => stream === v.srcObject)));
+        console.log('Desktop monitor retained 19/19 active streams during rename, reorder, removal and return');
         await page.evaluate(() => document.exitFullscreen());
         await command(page,{feeds:[]});
         for (let i = 0; i < 40 && (await relay.status()).viewers; i++) await delay(200);

@@ -36,6 +36,19 @@ const fixture = () => ({
     },
 });
 describe('一键归档', () => {
+    it('交接岗位时中断导出，不再读取下一项受限内容', async () => {
+        const load = vi.fn(async () => new Map());
+        const media = vi.fn(async function* () { yield { name: '索引', data: 'private' }; });
+        const checkAccess = vi.fn()
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error('岗位已交接'));
+        const decisions = { 2: { at: new Date(), by: 4, reason: '仅供裁判' } };
+        await expect(buffer(contestBundle({ ...fixture(), decisions, checkAccess, load, media }))).rejects.toThrow('岗位已交接');
+        expect(checkAccess).toHaveBeenCalledTimes(2);
+        expect(load).not.toHaveBeenCalled();
+        expect(media).not.toHaveBeenCalled();
+    });
+
     it('所有文件来自同一成绩版本，按原始字节复核清单，DQ 仅进入受限目录', async () => {
         const load = vi.fn(async () => new Map());
         const bytes = await buffer(

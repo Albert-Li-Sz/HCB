@@ -66,7 +66,7 @@ vi.mock('hydrooj', async () => {
         UserModel: { listGroup: async () => [{ name: 'assigned' }], getList: vi.fn(async (_domainId: string, uids: number[]) => Object.fromEntries(uids.filter((uid) => state.users[uid]).map((uid) => [uid, state.users[uid]]))), getById: vi.fn(async () => state.director) },
     };
 });
-import { ObjectId, RecordModel, STATUS, StorageModel } from 'hydrooj';
+import { ObjectId, RecordModel, STATUS, StorageModel, UserModel } from 'hydrooj';
 import { apply, loadContestData, loadRoster } from '../index';
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const stop of cleanup.splice(0)) await stop(); });
@@ -1891,6 +1891,8 @@ describe('contest workbench changes', () => {
             { _id: runs[2].rid, pid: 999, lang: 'cc.cc17', code: 'other problem' },
         ];
         vi.mocked(StorageModel.get).mockResolvedValueOnce(Readable.from([Buffer.from('int main() {}')]));
+        const owner = { ...h.user, hasPriv: () => true };
+        vi.mocked(UserModel.getById).mockResolvedValueOnce(owner).mockResolvedValueOnce(owner);
         try {
             await h.get('system', 'code', 'all', 'current', 'all');
             const bytes = await h.zip;
@@ -1906,6 +1908,13 @@ describe('contest workbench changes', () => {
             await zip.close();
             expect(contents).toEqual(expect.arrayContaining(['print(1)', 'int main() {}', expect.stringContaining('缺失 2 份')]));
             expect(contents).not.toContain('other problem');
+            // A previously authorized browser must stop before the next source read.
+            const calls = vi.mocked(StorageModel.get).mock.calls.length;
+            vi.mocked(UserModel.getById).mockResolvedValueOnce(owner)
+                .mockResolvedValueOnce({ ...owner, hasPriv: () => false });
+            await h.get('system', 'code', 'all', 'current', 'all');
+            await expect(h.zip).rejects.toThrow('归档授权已结束');
+            expect(vi.mocked(StorageModel.get).mock.calls).toHaveLength(calls);
         } finally { state.records = before; }
     });
 

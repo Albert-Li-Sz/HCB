@@ -47,6 +47,53 @@ func endpointFile() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "hcb-cc", "command.json")
 }
+
+// Use the same checks on the opened descriptor for the bridge and user files.
+// In particular, never send the bridge credentials as source or print content.
+func readLocalFile(path string, bridge bool) ([]byte, error) {
+	const limit = 1 << 20
+	max := int64(limit)
+	if bridge {
+		dir, err := os.Lstat(filepath.Dir(path))
+		if err != nil || !filepath.IsAbs(path) || !dir.IsDir() || (runtime.GOOS != "windows" && dir.Mode().Perm()&0022 != 0) {
+			return nil, unavailable
+		}
+		max = 1024
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, errors.New("无法读取文件，请核对路径和权限")
+	}
+	if !info.Mode().IsRegular() || info.Size() > max {
+		return nil, errors.New("只能读取不超过 1 MiB 的普通文本文件")
+	}
+	if bridge {
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+			return nil, unavailable
+		}
+	} else if ep, err := os.Stat(endpointFile()); err == nil && os.SameFile(info, ep) {
+		return nil, errors.New("不能提交或打印 CC 的本机会话文件")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("无法读取文件，请核对路径和权限")
+	}
+	defer f.Close()
+	unchanged := func(current os.FileInfo, err error) bool {
+		return err == nil && os.SameFile(info, current) && current.Mode() == info.Mode() &&
+			current.Size() == info.Size() && current.ModTime().Equal(info.ModTime())
+	}
+	changed := errors.New("文件已改变，请重新核对")
+	if !unchanged(f.Stat()) {
+		return nil, changed
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil || int64(len(data)) != info.Size() || !unchanged(f.Stat()) || !unchanged(os.Lstat(path)) {
+		return nil, changed
+	}
+	return data, nil
+}
+
 func parse(args []string) (map[string]string, error) {
 	if len(args) == 0 {
 		return nil, errors.New(help)
@@ -124,23 +171,11 @@ func parse(args []string) (map[string]string, error) {
 		return nil, err
 	}
 	req["nonce"] = hex.EncodeToString(nonce)
-	info, err := os.Lstat(filename)
+	data, err := readLocalFile(filename, false)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return nil, errors.New("只能读取不超过 1 MiB 的普通文本文件")
-	}
-	f, err := os.Open(filename)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if after, err := f.Stat(); err != nil || !os.SameFile(info, after) {
-		return nil, errors.New("文件已改变，请重新核对")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
-	if err != nil || len(data) > 1<<20 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || len(bytes.TrimSpace(data)) == 0 {
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("文件必须是非空 UTF-8 文本，且不超过 1 MiB")
 	}
 	req["code"] = string(data)
@@ -229,12 +264,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	path := endpointFile()
-	st, err := os.Lstat(path)
-	if !filepath.IsAbs(path) || err != nil || !st.Mode().IsRegular() || st.Size() > 1024 || (runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0) {
-		return unavailable
-	}
-	data, err := os.ReadFile(path)
+	data, err := readLocalFile(endpointFile(), true)
 	var ep endpoint
 	if err != nil || json.Unmarshal(data, &ep) != nil {
 		return unavailable
@@ -297,7 +327,7 @@ func main() {
 		args = append([]string{"print"}, args...)
 	}
 	if err := run(args); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, clean(err.Error()))
 		os.Exit(1)
 	}
 }

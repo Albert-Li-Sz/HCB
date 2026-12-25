@@ -86,6 +86,7 @@ export function applyDesktop(ctx: Context) {
             || ['operation', 'action', 'payload'].some(key => Object.hasOwn(h.request.query || {}, key)))) throw deny();
         const domain = h.domain._id;
         let id = desktopId(key);
+        const lensId = read ? id : undefined;
         if (read) {
             const lens = await lenses.findOne({ _id: id, domain, live: true, expires: valid() });
             if (!lens || !path.startsWith('/contest/' + lens.contest + '/')) throw deny();
@@ -129,11 +130,17 @@ export function applyDesktop(ctx: Context) {
                 await auditDeskDenial(ctx, h, domain, route[1], route[2], actor._id, id);
                 throw new ForbiddenError('没有本场比赛的岗位权限');
             }
-            markDesk(h, route[1], roles, id, async () => {
-                const live = await grants.findOne({ _id: id, domain, active: true, expires: valid() });
-                if (!live) return false;
+            markDesk(h, route[1], roles, id, async (required) => {
+                const [live, lens] = await Promise.all([
+                    grants.findOne({ _id: id, domain, uid: grant.uid, active: true, expires: valid() }, { projection: { _id: 1 } }),
+                    lensId ? lenses.findOne({ _id: lensId, domain, owner: id, contest: route[1], live: true, expires: valid() },
+                        { projection: { _id: 1 } }) : true,
+                ]);
+                if (!live || !lens) return false;
                 const current = await UserModel.getById(domain, grant.uid!, grant.scope);
-                return !!current?.hasPriv(PRIV.PRIV_USER_PROFILE) && !!(await permitted(current)).length;
+                if (!current?.hasPriv(PRIV.PRIV_USER_PROFILE)) return false;
+                const jobs = await permitted(current);
+                return required ? jobs.includes(required) : !!jobs.length;
             });
         }
         h.user = await actor.private();

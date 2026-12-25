@@ -27,9 +27,9 @@ test('every CC launch asks the native verifier and never treats a failed check a
     expect(JSON.parse(arg).address).toBe(address)
     attempts++
     if (attempts === 1) return JSON.stringify({ error: 'offline' })
-    return JSON.stringify({ current: true, channel: 'preview', latest: '0.9.0-rc.2', source: 'contest' })
+    return JSON.stringify({ current: true, channel: 'preview', latest: '0.9.0-rc.3', source: 'contest' })
   })
-  u.setInstalledVersion('0.9.0-rc.2')
+  u.setInstalledVersion('0.9.0-rc.3')
   const blocked = await u.run('startup', undefined, address)
   expect(!!blocked.error).toBe(true)
   const retry = await u.run('check', undefined, address)
@@ -262,6 +262,20 @@ test('local completion limits member lists to this receiver and ignores strings 
   expect(suggest('java', 'int guess(){ return 2; }\nString s = "', 'gu')).toBe(null)
   expect(suggest('java', 'obj.getName(); obj.', 'get')?.hints.has('getName')).toBe(true)
   expect(suggest('java', 'int globalIndex; System.out.', 'glob')?.hints.size).toBe(0)
+})
+
+test('completion bounds work to nearby names, keeps signatures and never shares names between buffers', () => {
+  const before = Array.from({ length: 400 }, (_, i) => 'int result' + i + ';').join('\n') +
+    '\nint resultFoo(int n); int result399; // # resultSecret\n' + 'result'.repeat(16) + ' 7result7\n'
+  for (const id of ['cpp', 'java', 'python'] as const) {
+    const names = localHints(id, before + 're resultAfter', before.length, 're')?.hints
+    expect(names?.size).toBe(128)
+    expect(Array.from(names?.keys() || []).slice(0, 3).join()).toBe('result399,resultFoo,result398')
+    expect(names?.get('resultFoo')).toBe('resultFoo(int n)')
+    expect(names?.has('result0')).toBe(false)
+    expect(localHints(id, 're resultAfter', 0, 're')?.hints.size).toBe(1)
+    expect(localHints(id, 're', 0, 're')?.hints.size).toBe(0)
+  }
 })
 
 test('parameter hints follow the active call and ignore commas in comments, literals and nested arguments', () => {

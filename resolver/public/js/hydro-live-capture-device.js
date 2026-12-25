@@ -55,7 +55,8 @@ $('device-name').textContent = runtime.name;
 $('device-seat').textContent = runtime.seat ? `座位 ${runtime.seat}` : '';
 $('device-contest').textContent = runtime.contest;
 
-function setStatus(text, tone = '') {
+function setStatus(text, tone = '', heartbeatWarning = false) {
+    runtime.heartbeatWarning = heartbeatWarning;
     $('status').textContent = text;
     $('status').dataset.tone = tone;
     $('status').hidden = !text;
@@ -551,6 +552,7 @@ async function ccDevices() {
     if (selected && devices.some(d => d.deviceId === selected)) selector.value = selected;
     $('cc-device-label').hidden = selector.length < 2;
 }
+const ccLimited = new Error('共享请求过于频繁，请稍后重试。若多台机位同时遇到，请联系工作人员检查限流设置。');
 async function ccPost(body) {
     const response = await fetch(runtime.ws, {
         method: 'POST', credentials: 'omit', cache: 'no-store',
@@ -561,6 +563,7 @@ async function ccPost(body) {
         if (!state.stopped) stopCC('授权已结束，请在 CC 重新配对', atEnd());
         return null;
     }
+    if (response.status === 429) throw ccLimited;
     if (!response.ok) throw Error();
     return response.json();
 }
@@ -685,10 +688,16 @@ async function beatCC() {
             recorderOptions.uploadUrl = runtime.ws + '/' + runtime.key + '/segments';
             recorder = new runtime.Recorder(recorderOptions);
             connect();
-        } else if (!runtime.active && !runtime.issue && !runtime.busy) ccStatus();
-    } catch {
+        } else if (!runtime.busy && (!runtime.active || (runtime.heartbeatWarning && state.connected))) {
+            // A successful heartbeat may clear its own warning only. Preserve
+            // newer socket, device and consent messages, and never reacquire.
+            if (!runtime.issue) ccStatus();
+            else if (runtime.heartbeatWarning) setStatus(runtime.issue, 'warn');
+        }
+    } catch (error) {
+        if (state.stopped) return;
         if (Date.now() - runtime.alive > 60000) stopCC('连接超时，已停止共享');
-        else setStatus('连接中断，正在重试', 'warn');
+        else setStatus(error === ccLimited ? '共享请求过于频繁，稍后自动重试' : '连接中断，正在重试', 'warn', true);
     } finally {
         runtime.polling = false;
         if (runtime.dirty) { runtime.dirty = false; void beatCC(); }
@@ -763,5 +772,5 @@ async function pairCC(Recorder) {
         render();
         await beatCC();
         if (!state.stopped) runtime.timer = setInterval(beatCC, 5000);
-    } catch { stopCC('共享配对失败，请回到 CC 重新开启'); }
+    } catch (error) { stopCC(error === ccLimited ? ccLimited.message : '共享配对失败，请回到 CC 重新开启'); }
 }

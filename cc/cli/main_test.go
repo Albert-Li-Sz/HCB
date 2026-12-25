@@ -6,10 +6,72 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestPrivateBridgeFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
+	name := endpointFile()
+	dir := filepath.Dir(name)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := readLocalFile(name, true); err != nil || string(b) != "{}" {
+		t.Fatal("private bridge unreadable", err)
+	}
+	alias := filepath.Join(home, "B.cpp")
+	if err := os.Link(name, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"print", name}, {name, "--problem", "A"}, {"print", alias}, {alias}} {
+		if _, err := parse(args); err == nil {
+			t.Fatal("bridge selected for a user document")
+		}
+	}
+	if err := os.WriteFile(name, bytes.Repeat([]byte{'a'}, 1025), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readLocalFile(name, true); err == nil {
+		t.Fatal("oversized bridge")
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.Truncate(name, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{name, dir} {
+		if err := os.Chmod(path, 0777); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readLocalFile(name, true); err == nil {
+			t.Fatal("accepted shared permissions")
+		}
+		if err := os.Chmod(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(alias, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readLocalFile(name, true); err == nil {
+		t.Fatal("followed bridge symlink")
+	}
+	if _, err := readLocalFile(name, false); err == nil {
+		t.Fatal("followed user file symlink")
+	}
+}
 
 func TestTerminalRequests(t *testing.T) {
 	dir := t.TempDir()

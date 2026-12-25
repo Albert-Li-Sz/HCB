@@ -140,7 +140,8 @@ type playback struct {
 }
 
 func (s *storage) openPlayback(g grant, partial bool) *playback {
-	file, err := os.Open(s.file(g.ID))
+	path := s.file(g.ID)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
@@ -148,6 +149,16 @@ func (s *storage) openPlayback(g grant, partial bool) *playback {
 	if err != nil || info.Size() != g.Size || !info.Mode().IsRegular() {
 		file.Close()
 		return nil
+	}
+	// Older Hydro indexes omit the digest in the play grant. Verify those
+	// segments against the checksum saved at seal time before returning bytes.
+	if g.Hash == "" {
+		digest, err := os.ReadFile(path + ".sha")
+		if err != nil || len(digest) != sha256.Size*2 {
+			file.Close()
+			return nil
+		}
+		g.Hash = string(digest)
 	}
 	if partial && len(g.Hash) == 64 && g.Size > 0 && g.Size <= 20<<20 {
 		item, invalid := s.seeks.acquire(g, info, file)
@@ -160,16 +171,14 @@ func (s *storage) openPlayback(g grant, partial bool) *playback {
 			return nil
 		}
 	}
-	if g.Hash != "" {
-		h := sha256.New()
-		// SectionReader leaves the verified descriptor positioned at byte zero.
-		buf := borrowBuffer()
-		n, e := io.CopyBuffer(h, io.NewSectionReader(file, 0, g.Size), buf[:])
-		recycleBuffer(buf)
-		if e != nil || n != g.Size || hex.EncodeToString(h.Sum(nil)) != g.Hash {
-			file.Close()
-			return nil
-		}
+	h := sha256.New()
+	// SectionReader leaves the verified descriptor positioned at byte zero.
+	buf := borrowBuffer()
+	n, e := io.CopyBuffer(h, io.NewSectionReader(file, 0, g.Size), buf[:])
+	recycleBuffer(buf)
+	if e != nil || n != g.Size || hex.EncodeToString(h.Sum(nil)) != g.Hash {
+		file.Close()
+		return nil
 	}
 	return &playback{file, info, func() { _ = file.Close() }}
 }

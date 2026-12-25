@@ -1,4 +1,5 @@
 import { copyText, type Writer } from './clipboard'
+import { refreshFeeds } from './feeds'
 import { batch, cleanup, computed, openUrl, signal, Storage } from 'nsh'
 import { configurationPage, groupFor, inStation, landing, needs, stations, permittedPage, printPage, type Page } from './navigation'
 
@@ -389,7 +390,7 @@ export function workspace(
         return get('clarification-desk/data')
       case 'watch':
       case 'patrol':
-        return get('live/capture/data?view=watch')
+        return refreshFeeds(get, background ? data() : undefined)
       case 'relay':
         return get('live/capture/data?view=relay')
       case 'replay':

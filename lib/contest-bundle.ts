@@ -46,6 +46,7 @@ interface Bundle {
     decisions?: Record<string, { reason: string; by: number; at: Date }>;
     load?: SourceLoader;
     media?: () => AsyncIterable<{ name: string; data: AsyncIterable<Uint8Array> | string }>;
+    checkAccess?: () => Promise<void>;
 }
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 type Data = Uint8Array | string | AsyncIterable<Uint8Array>;
@@ -62,6 +63,12 @@ export function contestBundle(input: Bundle) {
                 : await import('@zip.js/zip.js');
         const zip = new ZipWriter(Writable.toWeb(output), { useWebWorkers: false, zip64: true });
         const files: { path: string; bytes: number; sha256: string }[] = [];
+        let checkedAt = performance.now();
+        async function recheck() {
+            if (output.destroyed) throw Error('归档已中断');
+            await input.checkAccess?.();
+            checkedAt = performance.now();
+        }
         async function add(path: string, data: Data, store = false) {
             if (output.destroyed) throw Error('归档已中断');
             const hash = createHash('sha256');
@@ -75,6 +82,7 @@ export function contestBundle(input: Bundle) {
                 async function* digest(items: AsyncIterable<Uint8Array>) {
                     for await (const part of items) {
                         if (output.destroyed) throw Error('归档已中断');
+                        if (input.checkAccess && performance.now() - checkedAt >= 5000) await recheck();
                         hash.update(part);
                         bytes += part.byteLength;
                         yield part;
@@ -130,6 +138,7 @@ export function contestBundle(input: Bundle) {
         await add('成绩/全场获奖名单.csv', awardsCsv(main, qualified));
         await add('成绩/CDP.zip', contestPackage(id, qualified, main), true);
         if (access.dq) {
+            await recheck();
             if (!input.decisions) throw Error('参赛资格记录不可用');
             await add(
                 '受限/取消资格.json',
@@ -142,9 +151,10 @@ export function contestBundle(input: Bundle) {
             );
         }
         if (access.code) {
+            await recheck();
             if (!input.load) throw Error('代码来源不可用');
             const all = excluded.size ? resultBoard(source, 'all') : main;
-            const code = codeArchive(source, all, 'all', input.load);
+            const code = codeArchive(source, all, 'all', input.load, input.checkAccess);
             try {
                 await add('受限/提交代码.zip', code, true);
             } finally {
@@ -152,8 +162,12 @@ export function contestBundle(input: Bundle) {
             }
         }
         if (access.recordings) {
+            await recheck();
             if (!input.media) throw Error('录像索引不可用');
-            for await (const { name, data } of input.media()) await add('受限/录像/' + name, data);
+            for await (const { name, data } of input.media()) {
+                if (performance.now() - checkedAt >= 5000) await recheck();
+                await add('受限/录像/' + name, data);
+            }
         }
         const manifest = {
             ...meta,
