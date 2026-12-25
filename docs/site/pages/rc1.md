@@ -2,19 +2,19 @@
 
 准备一道能评测的 A 题、两支测试队和一个管理员账号。用这场小赛核对交题、看榜和现场设备。使用 V0.8.1 稳定版的学校请看[办第一场比赛](first-contest.md)。
 
-下文按 RC2 操作，沿用 RC1 的演示图。涉及赛程调整、切换参赛方式、打印与录像时，请对照[监考赛彩排与赛后核对](rc2.md)。
+下文按 RC3 操作，沿用 RC1 的演示图。升级后先[演练断线、换机与交接](rc3.md)。涉及赛程调整、切换参赛方式、打印与录像时，请对照[监考赛彩排与赛后核对](rc2.md)。
 
 ## 在测试站安装预览版
 
-[V0.9.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.2) 配套 [HCB Plugin 2.8.0-rc.2](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/hydro-scoreboard-xcpcio-plus-2.8.0-rc.2.tgz)（[SHA-256 校验值](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/hydro-scoreboard-xcpcio-plus-2.8.0-rc.2.tgz.sha256)）。请先按照[安装前检查](install.md#安装前检查)核对环境。升级会重启 Hydro，请在独立测试站运行。首次安装时将命令中的 `upgrade` 换为 `install`。
+[V0.9.0-rc.3](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3) 配套 [HCB Plugin 2.8.0-rc.3](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/hydro-scoreboard-xcpcio-plus-2.8.0-rc.3.tgz)（[SHA-256 校验值](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/hydro-scoreboard-xcpcio-plus-2.8.0-rc.3.tgz.sha256)）。请先按照[安装前检查](install.md#安装前检查)核对环境。升级会重启 Hydro，请先备份数据库，在独立测试站运行。首次安装时将命令中的 `upgrade` 换为 `install`。
 
 ```bash
 curl -fsSL -o hcb.sh \
-  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.2/install.sh &&
-  bash hcb.sh upgrade --version v0.9.0-rc.2
+  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/install.sh &&
+  bash hcb.sh upgrade --version v0.9.0-rc.3
 ```
 
-确认插件版本后，再从同一发行页下载本场需要的 Desktop、CC 或 Relay。批量安装 CC 前，请先核对[系统架构和签名要求](cc-setup.md#选对安装包)，用一台比赛电脑完成入场检查。
+确认插件版本后，再从同一发行页下载本场需要的 Desktop、CC 或 Relay。批量安装 CC 前，请先核对[系统架构和签名要求](cc-setup.md#选对安装包)，用一台比赛电脑完成入场检查。部署录像时请[固定 RC3 的 Relay 镜像](rc3.md#先在测试站配好版本)。
 
 ## 学校只有一个 Hydro 站，能办到哪一步
 

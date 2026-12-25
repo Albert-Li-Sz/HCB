@@ -44,7 +44,21 @@ const refs = api('git/matching-refs/heads/' + branch)
 const head = refs.find(ref => ref.ref === 'refs/heads/' + branch)?.object.sha
 assert.ok(head, 'Missing branch ' + branch)
 const previous = api('git/commits/' + head).tree.sha
-const current = api('git/trees/' + previous + '?recursive=true').tree.find(entry => entry.path === tree[0].path)
+// Walk just the signed channel at the captured commit. A recursive repository
+// listing can overflow execFileSync's buffer or be truncated by GitHub.
+function findManifest(root, filename) {
+  let entry = { type: 'tree', sha: root }
+  for (const part of filename.split('/')) {
+    assert.equal(entry.type, 'tree', 'Invalid update directory')
+    const listing = api('git/trees/' + entry.sha)
+    assert.equal(listing.truncated, false, 'Incomplete update directory')
+    entry = listing.tree.find(item => item.path === part)
+    if (!entry) return undefined
+  }
+  assert.equal(entry.type, 'blob', 'Invalid update manifest')
+  return entry
+}
+const current = findManifest(previous, tree[0].path)
 if (current) {
   const manifest = JSON.parse(Buffer.from(api('git/blobs/' + current.sha).content, 'base64').toString())
   assert.ok(new Intl.Collator('en', { numeric: true }).compare(version, manifest.version) >= 0,

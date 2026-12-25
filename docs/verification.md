@@ -2,6 +2,27 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-25 V0.9.0-rc.3 预览版
+
+[下载 RC3](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3) · [跨平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51783515898) · [本轮验收和复现命令](next-generation/v0.9/rc3.md) · [改动说明](releases/v0.9.0-rc.3.md) · [岗位交接演练](site/pages/maintenance.md)
+
+本次配套 HCB Plugin 2.8.0-rc.3、Desktop 构建 24、CC 构建 17 和 Relay 0.9.0-rc.3。更新前请先在独立测试赛演练[断线、换机与交接](site/pages/rc3.md)。
+
+73 个测试文件中的 790 项检查通过，另完成 219 个页面视图及主要交互回归。10 个模拟账号的回执、成绩和离场记录一致，4 队的 8 份录像样本回读校验通过。已停止大规模压测，五小时模拟赛未计为通过。早先的集中查询连接重置和录像上传超时见本轮记录。
+
+- **身份和交接。** 在隔离比赛中检查换机、撤权、榜单票据、命令行文件、录像配对、回放及导出。长传输中途收回工作站权限后，后续复核会中断传输。退出后再用旧通道请求共享会被拒绝。
+- **选手操作。** 同机交替运行 RC2 与 RC3，合成屏幕和摄像头两路编码时，切换题目至题面和编辑器都能操作的 P95 从 508 毫秒降到 237 毫秒。按键到下一帧仍约 17 毫秒。此项使用 Chrome、真实编辑器和固定的原生桥响应。
+- **监考。** 500 个在线机位的名单未变化时，响应从 56,905 字节缩到 96 字节。20 路合成画面删掉一路后，其余 19 路仍在播放。转发进程重启和主备切换分开记录。
+- **旧站。** 从 0.8.1、RC1 和 RC2 分别升级、回退和再升级，核对机位、公告、提交、打印与录像索引。另跑真实 Hydro CLI 的插件安装与备份脚本，进程管理使用模拟服务。0.9.0 正式版尚未发布。
+
+**发行包**　CC 六组和 Desktop 四组原生构建来自同一提交。54 个下载文件均已核对 GitHub 返回的大小及 SHA-256，其中总校验表列出另外 53 个文件。CC 和 Desktop 的预览清单分别覆盖 12 和 10 个更新目标。稳定版仍为 V0.8.1。更新清单签名与操作系统签名、公证分开核验，macOS 提供本地签名包。
+
+**升级和回退**　用 RC2 的 Linux 更新器读取 RC3 签名清单。x86_64 和 ARM64 各检查 DEB、RPM、AppImage、tar.gz，8 次均通过。损坏的清单和截断的安装包均被拒绝。下载重试和安装交接在隔离容器中完成。
+
+用 macOS 的安装脚本在隔离目录中检查 RC2 → RC3 → RC2 → RC3。Intel 版 CC 用 Apple 芯片和 Rosetta 验证。并行检查同一份磁盘映像时，一次安装中断。随后分开执行，连续两次通过。原始日志未说明中断原因。内嵌页面按统一换行对照，六组 CC 的内容和构建标识一致。
+
+**验证范围**　线上和离线手册各含 26 篇文档、164 个搜索入口及 34 张图，已在 1366、390 和 320 像素宽度检查搜索、插图、翻页和断线指引。升级回退在隔离实例中完成。Ubuntu x86_64 一次回退到 RC2 时开窗失败，复测 7 项通过，首次退出原因仍未确认。真实评测队列、机房网络、外设和真人试办仍待现场核对。
+
 ## 2026-12-24 V0.9.0-rc.2 预览版
 
 [发行说明](releases/v0.9.0-rc.2.md) · [跨平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51559808002) · [试办两队赛](site/pages/rc1.md) · [监考赛彩排](site/pages/rc2.md)
@@ -184,7 +205,7 @@ go test -run '^$' -bench '^BenchmarkPacketCounters$' -benchmem -benchtime=400ms 
 | Mac 安装与更新 | Apple 芯片 DMG 通过临时签名、安装、预填地址和退回 0.1.0 的验证。临时密钥对 Mac 与 Linux 共 5 份实际更新文件生成清单并验签 | 正式签名、公证、线上更新及 Windows、Linux ARM64 实机仍待验证 |
 | Linux x86_64 | 在无网络的 Ubuntu 24.04 容器里，以普通用户在虚拟 X11 显示器打开和关闭安装后的 DEB、解包的 RPM、tar.gz 和 AppImage。AppImage 原文件通过 QEMU 运行，未挂载 FUSE | Docker 不允许 WebKit 创建嵌套隔离进程，仅在这次无网络的测试进程里关闭 WebKit 沙箱。发行包未修改安全默认值。原生 Linux、Wayland、Fedora 包管理和现场硬件另验 |
 
-运行 `pnpm test:cc:load` 时，`CCS_TEST_MONGO_URI` 需指向独立测试实例。脚本会在临时数据库中创建测试账号和提交。Relay 分项检查使用 `pnpm test:relay:load`。机房上线前先用测试赛核对程序、网络、共用出口限制和实际打印设备，详见[试赛清单](next-generation/HCB-CC-选手端产品与开发规划.md#正式试赛要留下什么证据)。
+运行 `pnpm test:cc:load` 时，`CCS_TEST_MONGO_URI` 需指向独立测试实例。脚本会在临时数据库中创建测试账号和提交。Relay 分项检查使用 `pnpm test:relay:load`。机房上线前先用测试赛核对程序、网络、共用出口限制和实际打印设备，详见[试赛清单](next-generation/v0.9/rc3.md#试办前还缺哪些证据)。
 
 ## 开发版验证（2026 年 12 月 16 日）
 

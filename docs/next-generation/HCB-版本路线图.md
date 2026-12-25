@@ -1,6 +1,6 @@
 # HCB 版本路线图
 
-当前稳定版为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，配套 HCB Plugin 2.7.1。[升级指南](../site/pages/install.md#版本升级) · [发行说明](../releases/v0.8.1.md) · [验收记录](../verification.md)。Desktop 与 CC 的独立预览通道保留 V0.8.0-rc.2。
+当前稳定版为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，配套 HCB Plugin 2.7.1。[升级指南](../site/pages/install.md#版本升级) · [发行说明](../releases/v0.8.1.md) · [验收记录](../verification.md)。Desktop 与 CC 的预览通道为 [V0.9.0-rc.3](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3)。
 
 ## V0.7.0-rc.2　Daybreak 安全修复
 
@@ -71,6 +71,10 @@
 
 - [x] 修复浏览器确认和撤销设备授权时的来源校验错误，在 Chrome 中验证首次授权和撤销后的连接状态。[发行说明](../releases/v0.8.1.md)
 - [x] 加快中转重启后的会话复查，限制连续复查次数。保留 5 秒双路画面恢复标准。[验证记录](../verification.md)
+
+## V0.9　让学校独立办赛与复办（预览版）
+
+[V0.9.0-rc.3](v0.9/rc3.md) 已发布，并入原 0.9.1 两轮的安全加固、性能优化、故障恢复和升级回退。本轮先做小规模验证。大规模压测和整场模拟暂缓，100–200 人 CC 录像试办留待冻结候选包后另行安排。
 
 ## 仍需验证的现场环境和长期兼容性
 
