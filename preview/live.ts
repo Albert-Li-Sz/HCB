@@ -23,7 +23,8 @@ const verdicts = ['CORRECT', 'CORRECT', 'WRONG_ANSWER', 'TIME_LIMIT_EXCEEDED', '
  * that started 90 minutes ago, freezes one hour before the end, and keeps receiving submissions.
  */
 export function createLivePreview(env: Environment, logoNames: Record<string, string>, version: string,
-    demo: () => BoardData, settings: () => BoardSettings, reactions?: ReturnType<typeof import('./reactions').createReactionsPreview>) {
+    demo: () => BoardData, settings: () => BoardSettings, reactions?: ReturnType<typeof import('./reactions').createReactionsPreview>,
+    feature?: (key: 'recording' | 'reactions' | 'live') => boolean) {
     const base = '/contest/demo';
     const codeBase = resolverCodeBase(version);
     let token = 'live0000000000000000000000000000000000000000000000';
@@ -46,7 +47,7 @@ export function createLivePreview(env: Environment, logoNames: Record<string, st
     const submissions = template.submissions.map((record) => ({ ...record }));
     // The demo teams sit at A-01, A-02, …, as onsite-toolkit would import.
     const capture = createCapturePreview(env, {
-        codeBase, base, contest,
+        codeBase, base, contest, feature,
         teams: () => template.teams.map((team, index) => ({ uid: Number(team.team_id), name: team.name, seat: `A-${String(index + 1).padStart(2, '0')}` })),
         overlayToken: () => token,
     });

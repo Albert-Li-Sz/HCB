@@ -1,3 +1,4 @@
+import { EnableService, RecordingChoices } from './service-access'
 import { cleanup, computed, signal, View } from 'nsh'
 import { Btn, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Pick, size, Stats, type Props } from './parts'
@@ -106,6 +107,12 @@ function Capture(p: { f: Draft }) {
           </If>
         </If>
       </Panel>
+      <If when={f.d.manager() && !f.d.feature('live')}>
+        <EnableService d={f.d} feature="live" />
+      </If>
+      <If when={f.d.manager() && !f.d.feature('recording')}>
+        <EnableService d={f.d} feature="recording" />
+      </If>
       <H2>屏幕</H2>
       <Panel>
         <Choice f={f} path="screenHeight" title="分辨率" numeric options={{ 720: '720p', 1080: '1080p' }} />
@@ -178,14 +185,11 @@ function Track(p: { f: Draft; kind: 'archive' | 'clips' }) {
   const blocked = () => !f.d.feature(archive() ? 'recording' : 'reactions')
   return (
     <View style={{ gap: 12 }}>
-      <If when={blocked() || f.get('monitorOnly')}>
-        <Note
-          text={
-            blocked()
-              ? '请先在比赛配置中开启' + (archive() ? '全程录制。' : 'Reaction。')
-              : '当前仅用于监考。请先在采集设置中关闭此限制。'
-          }
-        />
+      <If when={blocked()}>
+        <EnableService d={f.d} feature={archive() ? 'recording' : 'reactions'} />
+      </If>
+      <If when={f.get('monitorOnly')}>
+        <Note text="当前仅用于监考。请先在本页的采集设置中关闭此限制，再单独授权录制。" />
       </If>
       <If when={!blocked() && !f.get('monitorOnly')}>
         <Panel>
@@ -763,10 +767,7 @@ export function Recording(p: Props) {
             <Track f={f} kind="clips" />
           </If>
           <If when={tab() === 'trial' && !canRecord()}>
-            <Note text="请先在比赛配置中开启全程录制或 Reaction。" />
-            <View style={row}>
-              <Btn label="比赛配置" press={() => s.go('configuration')} />
-            </View>
+            <RecordingChoices d={d} />
           </If>
           <If when={tab() === 'capacity'}>
             <Capacity f={f} />

@@ -1,3 +1,4 @@
+import { setupServiceLink } from './hydro-service-links.js';
 import { detailTable, fieldCells } from './hydro-workspace-table.js';
 import { screenIcon } from './hydro-screen-icons.js';
 // Hydro big-screen administration page. Both pickers control the same editor.
@@ -171,7 +172,39 @@ function posterControls(item) {
     return el('div', { class: 'screen-poster-controls' }, el('label', { text: '添加图片（PNG、JPEG、WebP，≤ 2 MiB，最多 20 张）' }, file), list);
 }
 
+const screenDependencies = {
+    balloons: ['气球配送', 'venue'], reactions: ['反应视频', 'media'], resolver: ['滚榜与颁奖', 'results'],
+};
+function disabled(type) {
+    return !!screenDependencies[type] && runtime.wallTypes && !runtime.wallTypes.includes(type);
+}
+function inactiveScreen(type) {
+    const [name, section] = screenDependencies[type];
+    const body = el('div', { class: 'section__body' }, el('p', { text: '本场未开启' + name + '，开启后才能预览或投放此画面。' }));
+    if (runtime.canManageFeatures) {
+        const href = runtime.base.replace(/\/screens$/, '/control') + '?setup=' + type + '#' + section;
+        const link = el('a', { class: 'button', href, 'data-hcb-service': type }, '开启' + name);
+        setupServiceLink(link, () => {
+            runtime.wallTypes.push(type);
+            $('screen-type').querySelector('option[value="' + type + '"]').textContent = runtime.labels[type];
+            menuLinks.get(type).replaceChildren(screenIcon(type), runtime.labels[type]);
+            const old = $('screen-card-' + type);
+            const feedback = $('screen-feedback');
+            old.replaceWith(card(type));
+            $('screen-card-' + type).querySelector('.section__body').append(feedback);
+            choose(type);
+            const first = $('screen-card-' + type).querySelector('button, input, select');
+            first?.focus({ preventScroll: true });
+            window.dispatchEvent(new Event('hcb:screen-types'));
+        });
+        body.append(link);
+    }
+    return el('section', { class: 'section visible screen-card', id: 'screen-card-' + type, 'data-type': type, hidden: '' },
+        el('div', { class: 'section__header screen-heading' },
+            el('h2', { class: 'section__title' }, screenIcon(type), runtime.labels[type])), body);
+}
 function card(type) {
+    if (disabled(type)) return inactiveScreen(type);
     const item = config.items[type];
     const fields = [];
     if (runtime.standingsTypes.includes(type)) {
@@ -316,8 +349,9 @@ for (const [label, types] of runtime.categories) {
     const choices = el('optgroup', { label });
     $('screen-type').append(choices);
     for (const type of types) {
-        const link = el('a', { class: 'menu__link', href: `#screen-${type}` }, screenIcon(type), runtime.labels[type]);
-        choices.append(new Option(runtime.labels[type], type));
+        const text = runtime.labels[type] + (disabled(type) ? ' · 未开启' : '');
+        const link = el('a', { class: 'menu__link', href: `#screen-${type}` }, screenIcon(type), text);
+        choices.append(new Option(text, type));
         items.append(link);
         menuLinks.set(type, link);
     }

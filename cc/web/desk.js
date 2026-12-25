@@ -71,7 +71,7 @@ export function deskSection(doc, packet, s, options) {
     body.id = 'printKioskContainer'
     body.classList.remove('no-padding')
     body.innerHTML =
-      '<label for="print-code">打印内容</label><textarea class="textbox" spellcheck="false" autocomplete="off" id="print-code" placeholder="直接粘贴代码，或选择 UTF-8 文本文件。最多 65535 个字符。"></textarea><pre hidden></pre><div class="cc-buttons"><span class="supplementary" id="print-meta"></span></div>'
+      '<label for="print-code">打印内容</label><textarea class="textbox" spellcheck="false" autocomplete="off" id="print-code" aria-describedby="print-meta" placeholder="粘贴代码，或选择 UTF-8 文本文件"></textarea><pre hidden></pre><div class="cc-buttons"><span class="supplementary" id="print-meta"></span></div>'
     const area = body.querySelector('textarea')
     area.textContent = '\n' + s.printCode()
     const receipt = s.pendingPrint()
@@ -92,6 +92,7 @@ export function deskSection(doc, packet, s, options) {
     )
     queue.disabled = !s.printCode().trim()
     body.querySelector('#print-meta').textContent = options.meta
+    if (!confirm && s.printUndo()) body.querySelector('.cc-buttons').append(button('undo-print', s.printUndo()))
     pick.parentElement.append(queue)
     if (receipt) pick.parentElement.append(button('resolve-print', '已和打印员核对'))
     else if (confirm) pick.parentElement.append(button('cancel-print', '返回修改'))
@@ -312,7 +313,10 @@ export function attachDesk() {
       preview.scrollTop = 0
       preview.focus()
     }
-    if (typeof meta === 'string') byId('print-meta').textContent = meta
+    if (typeof meta === 'string') {
+      byId('print-meta').textContent = meta
+      control('undo-print')?.remove()
+    }
     if (typeof restore === 'string') {
       area.value = restore
       control('queue-print').disabled = !restore.trim()

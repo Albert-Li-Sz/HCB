@@ -20,7 +20,7 @@ const boards = [
 const control = {
   contest,
   canGrant:true,
-  versions: {},
+  versions: { print: { allowPrint: 'v1' }, balloons: { enabled: 'v1' } },
   capture: { archive: true },
   participation: { mode: 'web', revision: 0 },
   schedule: {...contest,pids:[],lockAt:null,staged:true,restricted:true,locked:'',version:'future-1'},
@@ -72,6 +72,8 @@ const routes: RecordData = {
     contests: [
       contest,
       { ...contest, id: 'b'.repeat(24), title: '监考岗位演练', manager: false, jobs: ['watch'] },
+      { ...contest, id: 'd'.repeat(24), title: '单项启用演练' },
+      { ...contest, id: 'e'.repeat(24), title: '未开采集的监考岗位', manager: false, jobs: ['watch'] },
     ],
   },
   'workstations/staff':{ revision:3, jobs:{desk:'答疑公告',watch:'实时监考',replay:'录像回放',documents:'文档打印'},
@@ -315,6 +317,9 @@ const routes: RecordData = {
   },
 }
 function TestApp() {
+  const off: RecordData = JSON.parse(JSON.stringify(control))
+  off.contest.allowPrint = off.balloons.enabled = false
+  off.services.current.features = Object.fromEntries(Object.keys(off.services.names).map(k => [k, false]))
   let step = 0
   // Local pairing, the server hold and the two pending documents are all simulated.
   let paired = false, paused = true, hostPaused = false, taken = ''
@@ -363,7 +368,39 @@ function TestApp() {
       const copiedId = 'c'.repeat(24)
       if (p.path === '/hcb-desktop/contests?tid=' + copiedId)
         return JSON.stringify({ data: { contests: [{ ...contest, id: copiedId, title: '复赛' }] } })
-      const key = (p.path || '').replace('/contest/' + contest.id + '/', '').replace('/contest/' + copiedId + '/', '').split('?')[0]
+      const key = (p.path || '').replace('/contest/' + contest.id + '/', '').replace('/contest/' + copiedId + '/', '')
+        .replace(/^\/contest\/[de]{24}\//, '').split('?')[0]
+      const quick = p.path?.startsWith('/contest/' + 'd'.repeat(24) + '/')
+      const restricted = p.path?.startsWith('/contest/' + 'e'.repeat(24) + '/')
+      if ((quick || restricted) && key === 'control/data')
+        return JSON.stringify({ data: { ...off, manager: !restricted, canGrant: !restricted, ...(restricted ? { jobs: ['watch'] } : {}) } })
+      if (quick && key === 'control/checks' && p.path.endsWith('?view=full') && off.services.current.features.print && !off.contest.allowPrint)
+        return JSON.stringify({ data: { report: { checkedAt: contest.beginAt, counts: { blocked: 0, attention: 0, unknown: 0, ok: 0, off: 1 },
+          items: [{ title: '文档打印', detail: '已开启文档打印，暂不接受新申请', state: 'off', page: 'devices', paused: true }] } } })
+      if (quick && key === 'control' && p.body) {
+        const { operation, payload } = p.body
+        const patch = JSON.parse(payload)
+        const model = off.services.current
+        if (operation === 'enable_feature') {
+          const k = patch.feature
+          if (patch.revision !== model.revision || model.features[k] !== false || patch.features !== undefined)
+            return JSON.stringify({ error: 'Invalid feature revision' })
+          if (k === 'balloons' || k === 'print') {
+            if (!patch._versions?.[k] || typeof patch.start !== 'boolean') return JSON.stringify({ error: 'Missing start state' })
+            if (k === 'print') off.contest.allowPrint = patch.start
+            else off.balloons.enabled = patch.start
+          }
+          model.revision++
+          model.features[k] = true
+          const parent = off.services.prerequisites[k]
+          if (parent) model.features[parent] = true
+        } else if (operation === 'balloons' && patch._versions?.balloons) {
+          if (patch.tickets) off.balloons.tickets = patch.tickets.enabled
+          if (patch.enabled !== undefined) off.balloons.enabled = patch.enabled
+        } else if (operation === 'print' && patch._versions?.print) off.contest.allowPrint = patch.allowPrint
+        else return JSON.stringify({ error: 'Must use a single operation' })
+        return JSON.stringify({ data: { ok: true, revision: model.revision } })
+      }
       if (key === 'control/checks' && p.path.endsWith('?view=incident')) return JSON.stringify({ data: {
         contest: contest.id, at: Date.parse(contest.beginAt) + 3600000, begin: Date.parse(contest.beginAt),
         end: Date.parse(contest.endAt), mode: 'cc', stations: 60, synced: 58, waiting: 1, offline: 1,
@@ -535,11 +572,17 @@ function TestApp() {
       }
       if (key === 'clarification-desk/data') {
         if (p.body) {
-          const { action, id, text, important, version } = JSON.parse(p.body.payload)
+          const { action, id, text, important, previous, version } = JSON.parse(p.body.payload)
           if (action === 'announce') desk.announcements.push({
             id: 'notice', text, at: contest.beginAt,
             delivery: important ? { version: 'rev1', total: 2, confirmed: 1, missing: [{ seat: 'A02', name: '星火' }] } : undefined,
           })
+          if (action === 'announcement-edit') {
+            const notice = desk.announcements.find((item: RecordData) => item.id === id)
+            if (!notice || notice.text !== previous || !text || notice.text === text ||
+              version !== notice.delivery?.version) return JSON.stringify({ error: '请核对公告内容和版本' })
+            notice.text = text
+          }
           if (action === 'announcement-remind') {
             const notice = desk.announcements.find((item: RecordData) => item.id === id)
             if (!notice?.delivery || version !== notice.delivery.version) return JSON.stringify({ error: '公告版本已变化' })

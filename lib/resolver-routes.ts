@@ -1,6 +1,7 @@
 import { displaySync, playbackTopic } from './display-sync';
 import { isDesk } from './workstations';
 import { enabled, profileOf } from './contest-features';
+import { entryOf } from './contest-entry';
 import { ResolverOpenings } from './resolver-opening';
 import { schoolLogos } from './school-logos';
 import { imageBytes } from './screens-data';
@@ -151,6 +152,7 @@ export function applyResolver(ctx: Context, dependencies: {
             const users = await UserModel.getList(this.tdoc.domainId, data.teams.map(team => Number(team.team_id)));
             this.response.template = 'xcpcio_resolver_config.html';
             this.response.body = {
+                canManageFeatures: this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
                 exportSource: encodeURIComponent(source || 'current'), resultsEnabled: enabled(this.tdoc, 'results'),
                 tdoc: this.tdoc, assetBase: resolverAssetBase, codeBase, settingsUrl: `${this.base.slice(0, -'/resolver'.length)}/xcpcio-settings`, contestUrl: this.base.slice(0, -'/resolver'.length),
                 runtimeJson: toScriptJson({
@@ -344,7 +346,9 @@ export function applyResolver(ctx: Context, dependencies: {
         const tdoc = handler.response.body?.tdoc;
         if (tdoc?.rule !== 'acm' || !handler.user._id) return;
         if (!handler.user.own(tdoc) && !handler.user.hasPerm(PERM.PERM_EDIT_CONTEST)) return;
-        handler.UiContext.xcpcioFeatures = profileOf(tdoc)?.features;
+        const features = profileOf(tdoc)?.features;
+        const entry = entryOf(tdoc);
+        handler.UiContext.xcpcioFeatures = entry.mode === 'cc' ? { ...features, submit: !!entry.cliSubmit } : features;
         handler.UiContext.xcpcioResolverUrl = `/d/${encodeURIComponent(handler.domain._id)}/contest/${tdoc.docId}/resolver`;
     });
     ctx.i18n.load('zh', { contest_resolver: '滚榜预演与播放', contest_resolver_play: '滚榜播放' });

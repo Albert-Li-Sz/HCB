@@ -12,7 +12,7 @@ export function Incident(p: Props) {
   const open = () => !!d.owner() && d.owner() === opened()
   const authorized = () => d.allowed('control') && d.manager()
   const data = computed(() => open() && authorized() && result().contest === d.owner() ? result() : {})
-  const available = (page: Page) => d.allowed(page) && (!needs[page] || d.feature(needs[page]!))
+  const available = (page: Page) => d.allowed(page) && (d.manager() || !needs[page] || d.feature(needs[page]!))
   const entryActions = () => available('configuration') || available('desk') || available('floor')
   const juryActions = () => available('jury') || available('monitor')
   const equipmentActions = () => available('documents') || available('recording') || available('watch')

@@ -32,7 +32,22 @@ export function deviceAdmin(runtime, el, showError) {
     const boards = [['', '跟随画面'], ...runtime.boards.map(board => [board.id, board.name])];
     let repair = null, busy = false, refreshId = 0;
     const rows = new Map();
-    function options(select, choices) { for (const [id, label] of choices) select.add(new Option(label, id)); }
+    function updateChoices(select) {
+        for (const opt of select.options) {
+            opt.disabled = !!runtime.wallTypes && !runtime.wallTypes.includes(opt.value);
+            opt.textContent = runtime.labels[opt.value] + (opt.disabled ? ' · 未开启' : '');
+        }
+    }
+    function options(select, choices) {
+        for (const [id, label] of choices) select.add(new Option(label, id));
+        if (choices === types) {
+            select.dataset.screenTypes = '';
+            updateChoices(select);
+        }
+    }
+    window.addEventListener('hcb:screen-types', () => {
+        for (const select of document.querySelectorAll('select[data-screen-types]')) updateChoices(select);
+    });
     options(form.elements.type, types); options(form.elements.boardId, boards);
     form.elements.type.onchange = () => { form.elements.boardId.disabled = !runtime.standingsTypes.includes(form.elements.type.value); };
     function open(device = null) {

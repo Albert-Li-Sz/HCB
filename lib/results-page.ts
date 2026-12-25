@@ -32,6 +32,8 @@ export function resultsPage(params: {
     canArchive?: boolean;
     canSeeDecisions?: boolean;
     resolverEnabled?: boolean;
+    canManageFeatures?: boolean;
+    archiveEnabled?: boolean;
     before?: ResultsData;
     after: ResultsData;
     allRows: boolean;

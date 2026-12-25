@@ -16,7 +16,7 @@ import { defaultResolverConfig, parseResolverConfig, prepareResolver, verifyPrev
 import { ResolverRecreateRequired, ResolverSessions } from '../lib/resolver-sessions';
 import { previewDatabase } from './resolver-memory-db';
 
-export function createResolverPreview(env: Environment, logoNames: Record<string, string>, version: string, db = previewDatabase().db, links?: ContestLinks) {
+export function createResolverPreview(env: Environment, logoNames: Record<string, string>, version: string, db = previewDatabase().db, links?: ContestLinks, resultsEnabled = () => true) {
     const codeBase = resolverCodeBase(version);
     const photos = new ResolverPhotos(db);
     const openings = new ResolverOpenings(db);
@@ -77,7 +77,7 @@ export function createResolverPreview(env: Environment, logoNames: Record<string
                 else { await photos.delete(key, uid); json({ url: null }); }
             } else if (url.pathname === base && request.method === 'GET') {
                 response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(env.render('xcpcio_resolver_config.html', {
-                    exportSource: encodeURIComponent(source || 'current'), resultsEnabled: true,
+                    exportSource: encodeURIComponent(source || 'current'), resultsEnabled: resultsEnabled(), canManageFeatures: true,
                     tdoc: { title: data.contest.contest_name }, assetBase: '/hydro-resolver', codeBase, settingsUrl: '/contest/demo/xcpcio-settings', contestUrl: '/contest/demo/scoreboard/xcpcio-plus',
                     runtimeJson: toScriptJson({
                         base, query: url.search, contestUrl: '/contest/demo/scoreboard/xcpcio-plus', title: data.contest.contest_name,

@@ -28,7 +28,7 @@ function clockDetails(report) {
 }
 
 // Keep this panel above every workbench section. It never writes to the contest.
-export function incidentPanel(state, refreshPage, openEntry) {
+export function incidentPanel(state, refreshPage, { taskLink, settingsLink }, openEntry) {
     const { links, services, contest } = state;
     const flags = services.current.features;
     const message = el('div', { class: 'incident-status', 'aria-live': 'polite' });
@@ -41,16 +41,16 @@ export function incidentPanel(state, refreshPage, openEntry) {
         actions.push([name, p(help), ...(buttons.length ? [el('div', { class: 'control-links' }, ...buttons)] : [])]);
     };
     line('机房断网', '主办方调整赛程后，请通知离线队伍，再查一次机位回报。',
-        flags.desk && link('检查公告送达', links.desk), flags.presence && link('查看失联机位', links.presence));
+        taskLink('desk', 'jury', '检查公告送达', links.desk), taskLink('presence', 'venue', '查看失联机位', links.presence));
     line('无法入场', '单队故障先换机。全场受影响时先通知保存代码，再由主办方预览入口切换。',
-        link('分配备用机', links.seats),
+        settingsLink('分配备用机', links.seats),
         state.participation && el('button', { class: 'button', type: 'button', text: '核对参赛方式', onclick: openEntry }));
-    if (flags.jury || flags.monitor) line('题目或评测异常', '请裁判核对影响范围，按题暂缓公布，修订后再决定是否重测。',
-        flags.jury && link('处理争议题', links.jury), flags.monitor && link('查看评测队列', links.monitor));
-    if (flags.print) line('卡纸或漏单', '请打印员在 Desktop 的「文档打印」暂停接单，按任务号核对出纸，确认缺页后再补打。',
-        link('核对打印回执', reconcile));
-    if (flags.capture) line('监看中断', '请技术组确认受影响来源，核对备用节点。切换后查首帧和录像断点。',
-        link('检查采集与中转', links.capture));
+    if (state.manager || flags.jury || flags.monitor) line('题目或评测异常', '请裁判核对影响范围，按题暂缓公布，修订后再决定是否重测。',
+        taskLink('jury', 'jury', '处理争议题', links.jury), taskLink('monitor', 'jury', '查看评测队列', links.monitor));
+    if (state.manager || flags.print) line('卡纸或漏单', '请打印员在 Desktop 的「文档打印」暂停接单，按任务号核对出纸，确认缺页后再补打。',
+        taskLink('print', 'venue', '核对打印回执', reconcile));
+    if (flags.capture || (state.manager && !services.unavailable?.capture)) line('监看中断', '请技术组确认受影响来源，核对备用节点。切换后查首帧和录像断点。',
+        taskLink('capture', 'media', '检查采集与中转', links.capture));
     const snapshot = el('span', { class: 'resolver-muted' });
     const panel = el('section', { class: 'incident-panel', id: 'control-incident', 'aria-label': '处理意外', hidden: true },
         inspect ? el('div', { class: 'control-links' }, reload, snapshot) : null,

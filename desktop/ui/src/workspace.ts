@@ -119,7 +119,7 @@ export function workspace(
     if ((page() === 'storage' || page() === 'replay') && !feature('recording') && !feature('reactions'))
       return true
     const key = needs[page()]
-    return !!key && profile().services?.current?.features?.[key] === false
+    return !!key && (!feature(key) || !!profile().services?.unavailable?.[key])
   })
   const owner = computed(() => contest()?.id || '')
   let seq = 0,
@@ -413,7 +413,7 @@ export function workspace(
       }
       case 'receipts': {
         const station = await get('station')
-        if (!(station.activeRoles ?? station.roles)?.includes('receipts') || !feature('balloons'))
+        if (!(manager() ? station.roles : station.activeRoles ?? station.roles)?.includes('receipts') || !feature('balloons'))
           return station
         try {
           return { ...station, dispatch: await get('balloons/dispatch') }
@@ -469,7 +469,7 @@ export function workspace(
       checkingOutputs = false
     }
   }
-  async function refresh(background = false) {
+  async function refresh(background = false, readProfile = false) {
     if (groupFor(page()).key === 'settings' || page() === 'services') return
     if (!user() || (!contest() && page() !== 'events') || busy() || (background && (loading() || decision())))
       return
@@ -482,11 +482,14 @@ export function workspace(
       if (
         owner() &&
         p !== 'events' &&
-        (!profile().contest || (printPage(p) && !background) || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
+        (readProfile || !profile().contest || (printPage(p) && !background) || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
       ) {
-        const view = p === 'configuration' ? '?view=settings' : printPage(p) || configurationPage(p) || ['workbench', 'floor', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
+        const settings = p === 'configuration' || (manager() && ['balloons', 'receipts', 'devices'].includes(p))
+        const view = settings ? '?view=settings' : printPage(p) || configurationPage(p) || ['workbench', 'floor', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
         const state = await get('control/data' + view)
         if (gen !== seq) return
+        // Do not mount the newly available feature with the previous empty payload.
+        if (blocked()) updated.set(0)
         applyProfile(state)
         if (!allowed(p)) {
           go(landing(state.jobs))
@@ -555,7 +558,7 @@ export function workspace(
       void refresh()
     }
   }
-  async function perform(run: () => Promise<unknown>, message: string, reload = true) {
+  async function perform(run: () => Promise<unknown>, message: string, reload: boolean | 'profile' = true) {
     if (busy()) return
     busy.set(true)
     error.set('')
@@ -573,9 +576,40 @@ export function workspace(
       busy.set(false)
     }
     if (gen !== seq) return false
-    if (reload) await refresh()
-    if (!ok && msg && seq === gen + Number(reload)) error.set(msg)
+    if (reload) await refresh(false, reload === 'profile')
+    if (!ok && msg && seq === gen + Number(!!reload)) error.set(msg)
     return ok
+  }
+  function enableService(key: string, title: string, start = true) {
+    if (!manager() || !owner() || busy() || loading() || unsaved() || feature(key)) return
+    const selected = contest(), from = page(), revision = profile().services?.current?.revision
+    const parent = { recording: 'capture', reactions: 'capture', archive: 'results' }[key]
+    const required = parent && !feature(parent)
+      ? '同时开启' + (parent === 'capture' ? '画面采集' : '成绩快照与导出') + '。'
+      : ''
+    const intake = key === 'print' || key === 'balloons'
+    const media = ['recording', 'reactions', 'live', 'capture'].includes(key)
+    const effect = intake
+      ? !start ? '仅开启配置，暂不接受新任务。'
+        : key === 'print' ? '允许选手申请打印。本机仍需单独接入、试打并开始接单。' : '开始配送气球，请核对小票和配送规则。'
+      : media
+        ? '沿用本场原有设置，请核对采集、录制和公开范围。'
+        : '保留原有设置和其他功能的状态。'
+    question((intake && !start ? '配置' : '开启') + title, '「' + selected?.title + '」' + required + effect, () => {
+      if (contest() !== selected || page() !== from || !manager() || unsaved()) return
+      void perform(async () => {
+        const state = intake ? await get('control/data?view=settings') : profile()
+        if (contest() !== selected || page() !== from || !manager()) throw Error('比赛或岗位已切换，请重新核对。')
+        if (state.services?.current?.revision !== revision || state.services?.current?.features?.[key] !== false)
+          throw Error('比赛功能已变化，请核对当前设置。')
+        await post('control', payload('enable_feature', {
+          feature: key, revision, _reason: '开启' + title,
+          ...(intake ? { start, _versions: state.versions } : {}),
+        }))
+      }, intake && !start
+        ? key === 'print' ? '已开启文档打印，暂不接受新申请' : '已开启气球配置，暂不配送'
+        : '已开启' + title + (media ? '功能，请核对原有授权' : ''), 'profile')
+    })
   }
   const rendering = (on: boolean) =>
     perform(
@@ -765,7 +799,9 @@ export function workspace(
     checkAuth,
     checkOutputs,
     refresh,
+    page,
     blocked,
+    enableService,
     manager,
     unsaved,
     roles,

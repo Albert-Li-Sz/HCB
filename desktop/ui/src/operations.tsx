@@ -1,3 +1,4 @@
+import { BalloonControls } from './service-access'
 import { computed, signal, Text, View } from 'nsh'
 import { displays } from 'nsh/desktop'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
@@ -44,6 +45,9 @@ function Delivery(props: Props) {
         <Btn label="待配送" primary={!finished()} press={() => finished.set(false)} />
         <Btn label="已送达" primary={finished()} press={() => finished.set(true)} />
       </Head>
+      <If when={d.manager()}>
+        <BalloonControls d={d} tickets />
+      </If>
       <If when={v().afterFreeze === 'stop' && v().contest?.locked}>
         <Note warn text="已封榜，暂停派送和补打。请核对已领小票及在途气球。" />
         <Each of={rows(v().backlog)} key={z => z.zone}>
@@ -245,7 +249,7 @@ function Questions(props: Props) {
     v = d.data,
     chosen = signal(''),
     drafts = d.drafts,
-    tab = signal('pending')
+    tab = signal(s.startTab() === 'announcements' ? 'announcements' : 'pending')
   const write = (key: string, text: string) => drafts.set({ ...drafts(), [key]: text })
   const noticeKey = 'announcement'
   const showMissing = signal('')
@@ -262,9 +266,12 @@ function Questions(props: Props) {
     }, item.text)
   }
   const editing = signal<RecordData | null>(null)
-  function editNotice(item: RecordData) {
-    editing.set(item)
-    write('edit-' + item.id, drafts()['edit-' + item.id] ?? item.text)
+  const correction = () => drafts()['edit-' + editing()?.id] ?? editing()?.text ?? ''
+  function finishEdit(id: string) {
+    const next = { ...drafts() }
+    delete next['edit-' + id]
+    drafts.set(next)
+    editing.set(null)
   }
   function changeNotice(item: RecordData, remove: boolean) {
     const key = 'edit-' + item.id
@@ -283,8 +290,7 @@ function Questions(props: Props) {
           async () => {
             const result = await d.post('clarification-desk/data', payload('', args))
             warning.set(result.warning || '')
-            write(key, '')
-            editing.set(null)
+            finishEdit(item.id)
           },
           remove ? '已撤下公告' : '已更正公告',
         )
@@ -355,17 +361,16 @@ function Questions(props: Props) {
             <Btn
               id="cancel-correction"
               label="取消更正"
-              press={() => {
-                write('edit-' + editing()?.id, '')
-                editing.set(null)
-              }}
+              disabled={d.busy()}
+              press={() => finishEdit(editing()!.id)}
             />
           </Line>
           <MessageEditor
             id="correction"
-            value={drafts()['edit-' + editing()?.id] || ''}
+            value={correction()}
             set={(v) => write('edit-' + editing()?.id, v)}
-            disabled={d.busy() || drafts()['edit-' + editing()?.id]?.trim() === editing()?.text}
+            disabled={d.busy()}
+            unchanged={correction().trim() === editing()?.text?.trim()}
             submit={() => changeNotice(editing()!, false)}
           />
         </Panel>
@@ -413,7 +418,7 @@ function Questions(props: Props) {
                   id={'edit-announcement-' + q().id}
                   label="更正"
                   disabled={d.busy() || !!editing()}
-                  press={() => editNotice(q())}
+                  press={() => editing.set(q())}
                 />
                 <Btn
                   id={'remove-announcement-' + q().id}

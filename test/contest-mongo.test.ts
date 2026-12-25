@@ -86,7 +86,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         await client?.close();
     });
     // Use Hydro's real loader, event dispatch and contest model, outside the mocks in this process.
-    async function hydroTrial(script: string, source = process.env.HCB_TEST_ADDON_DIR) {
+    async function hydroTrial(script: string, source = process.env.HCB_TEST_ADDON_DIR, timeout = 35000) {
         const home = await mkdtemp(join(tmpdir(), 'hcb-contest-test-'));
         try {
             const profile = join(home, '.hydro', 'profiles', 'trial');
@@ -110,7 +110,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                 return 'HCB_TRIAL_COMPLETE';
             `;
             const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, 'cli', 'execute', createContests], {
-                cwd: home, timeout: process.env.HCB_CC_LOAD ? 480000 + soak * 1000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 75000 : 35000,
+                cwd: home, timeout: process.env.HCB_CC_LOAD ? 480000 + soak * 1000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 75000 : timeout,
                 maxBuffer: soak ? 32 << 20 : 1 << 20,
                 env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, DEFAULT_STORE_PATH: join(home, 'storage'),
                     HYDRO_PROFILE: 'trial', TRIAL_DB: db.databaseName,
@@ -163,8 +163,9 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         `);
     }, 75000);
     it('authorizes a native workstation, scopes and revokes it, and runs staff HTTP controls', async () => {
-        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx);`);
-    }, process.env.HCB_CC_LOAD ? 495000 + soak * 1000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 40000);
+        // Includes real revocation intervals, the CC flows and browser approval forms.
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx);`, undefined, 60000);
+    }, process.env.HCB_CC_LOAD ? 495000 + soak * 1000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 65000);
     it('runs the RC1 management workspace through real Hydro handlers and a private desktop grant', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'management-hydro.cjs'));`);
     }, 40000);
@@ -252,6 +253,35 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         await profiles.editPreset('demo', { ...preset, revision: 2, action: 'delete' });
         expect(await contests.findOne({ docId: tid })).toMatchObject({ xcpcioProfile: profile, allowPrint: true });
         expect(profile.features.balloons).toBe(true);
+    });
+    it('enables a single service without resuming other jobs, guards revisions and rolls back only its own writes', async () => {
+        const profiles = featureStore(context().ctx);
+        const docs = db.collection('document');
+        const profile = { ...builtIn('training'), revision: 1 };
+        profile.features.balloons = true; // enabled service, paused dispatch
+        const doc = { ...tdoc, docType: 30, xcpcioProfile: profile, allowPrint: false };
+        await docs.insertOne(doc);
+        const getDoc = () => docs.findOne({ docId: tid });
+        const set = vi.fn(async () => undefined);
+        const versions = { print: revisions({ allowPrint: false }) };
+        const request = { feature: 'print', revision: 1, start: true };
+        await expect(profiles.apply(doc, request, {}, undefined, set, 'enable')).rejects.toMatchObject({ status: 409 });
+        await profiles.apply(doc, request, versions, undefined, set, 'enable');
+        expect(set).not.toHaveBeenCalled();
+        expect(await getDoc()).toMatchObject({ allowPrint: true, xcpcioProfile: { revision: 2, features: { print: true, balloons: true } } });
+        await expect(profiles.apply(doc, { feature: 'desk', revision: 1 }, {}, undefined, set, 'enable')).rejects.toMatchObject({ status: 409 });
+        const before = await getDoc();
+        await docs.updateOne({ docId: tid }, { $set: { allowPrint: false } });
+        await profiles.apply(before, { feature: 'recording', revision: 2 }, {}, undefined, set, 'enable');
+        expect(await getDoc()).toMatchObject({ allowPrint: false, xcpcioProfile: { revision: 3, features: { recording: true, capture: true } } });
+        await docs.updateOne({ docId: tid }, { $set: { 'xcpcioProfile.features.balloons': false } });
+        const balloons = defaultBalloonSettings();
+        const next = await getDoc();
+        await expect(profiles.apply(next, { feature: 'balloons', revision: 3, start: true }, { balloons: revisions(balloons) }, balloons, async () => {
+            await docs.updateOne({ docId: tid }, { $set: { allowPrint: true } });
+            throw Error('dispatch changed');
+        }, 'enable')).rejects.toThrow('dispatch changed');
+        expect(await getDoc()).toMatchObject({ allowPrint: true, xcpcioProfile: next.xcpcioProfile });
     });
     async function printers() {
         const { ctx, routes } = context();

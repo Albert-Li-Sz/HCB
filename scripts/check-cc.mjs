@@ -1034,6 +1034,17 @@ export async function verifyCC(browser, base, profile = null) {
         await frame.locator('#print-code').fill(printBody);
         assert.equal(await frame.locator('[name=enable_print_kiosk], [data-is-admin], input[type=file]').count(), 0);
         await reviewDesk('print');
+        await deskClick('清空');
+        await frame.getByRole('button', { name: '撤销清空' }).waitFor();
+        assert.equal(await frame.locator('#print-code').inputValue(), '');
+        assert.ok(await frame.getByRole('button', { name: '预览打印' }).isDisabled());
+        assert.equal(await frame.locator('#print-meta').innerText(), '最多 65535 个字符');
+        await page.setViewportSize({ width: 390, height: 680 });
+        await shot('print-undo-narrow');
+        await deskClick('撤销清空');
+        await frame.getByText(/code.txt · 4 行/).waitFor();
+        assert.equal(await frame.locator('#print-code').inputValue(), printBody);
+        await page.setViewportSize({ width: 1230, height: 740 });
         await deskClick('预览打印');
         await frame.locator('.print-page pre').waitFor();
         await shot('print-review');
@@ -1090,6 +1101,9 @@ export async function verifyCC(browser, base, profile = null) {
         assert.equal(submissions[1].code, 'int main() {}');
         await nav('print');
         await frame.locator('#print-code').waitFor();
+        assert.equal(await frame.locator('#print-code').inputValue(), '', 'print draft survived a confirmed exit');
+        await frame.locator('#print-code').fill('int local;');
+        await frame.getByText(/code.txt · 1 行/).waitFor();
         // Monaco measures input latency using the native Performance API.
         // Install the virtual clock only after the editor has been unmounted.
         await page.clock.install();
@@ -1098,6 +1112,7 @@ export async function verifyCC(browser, base, profile = null) {
         // A real contestant can leave the native picker open past the transport timeout.
         await page.clock.fastForward(61000);
         await frame.getByText(/review.cpp · 1 行/).waitFor();
+        await frame.getByRole('button', { name: '撤销替换' }).waitFor();
         assert.equal(await page.getByText('操作超时，请重新核对').count(), 0);
         await deskClick('预览打印');
         assert.equal(await page.evaluate(() => window.operations.some((o) => o.action === 'print')), false);

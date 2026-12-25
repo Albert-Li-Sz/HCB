@@ -228,6 +228,68 @@ module.exports = async function management({ ctx, tid, path, request, app, brows
     // Isolate a print rehearsal from both the source event and the newly copied venue.
     const rehearsal = await add();
     const { builtIn } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/contest-features.ts');
+    // Verify the same incremental operation through both real Hydro transports.
+    const incremental = await add();
+    await ContestModel.edit('trial', incremental, { allowPrint: false, xcpcioProfile: { ...builtIn('training'), revision: 1 } });
+    const admin = '/contest/' + incremental + '/control';
+    const readConfig = () => request(admin + '/data?view=settings');
+    const enable = (feature, revision, options = {}) => ({
+        operation: 'enable_feature', payload: JSON.stringify({ feature, revision, ...options }),
+    });
+    await call('control', enable('desk', 1), first, 403);
+    await request('/contest/' + incremental + '/balloons/data', browser, undefined, 404);
+    const initial = await readConfig();
+    const prepare = enable('balloons', 1, { start: false, _versions: initial.versions });
+    assert.equal((await request(admin, browser, prepare)).revision, 2);
+    await request(admin, app, prepare, 409);
+    const paused = await readConfig();
+    assert.equal(paused.services.current.features.balloons, true);
+    assert.equal(paused.balloons.enabled, false);
+    const preparedChecks = (await request(admin + '/checks?view=full')).report.items;
+    const preparedBalloons = preparedChecks.find(i => i.title === '气球小票');
+    assert.equal(preparedBalloons.paused, true);
+    assert.match(preparedBalloons.detail, /暂不配送/);
+    assert.equal(preparedChecks.find(i => i.title === '文档打印').paused, undefined);
+    assert.equal((await request(admin, app, enable('print', 2, { start: true, _versions: paused.versions }))).revision, 3);
+    const configured = await readConfig();
+    assert.equal(configured.contest.allowPrint, true);
+    assert.equal(configured.balloons.enabled, false);
+    assert.deepEqual(configured.services.current.features, { ...initial.services.current.features, print: true, balloons: true });
+    await request(admin, browser, enable('jury', 3, { features: initial.services.current.features }), 400);
+    assert.equal((await request(admin, app, enable('desk', 3))).revision, 4);
+    assert.equal((await readConfig()).services.current.features.jury, false);
+
+    // Admission permissions and Agent availability are separate even though they share a menu entry.
+    const participant = (revision, patch) => ({
+        operation: 'participation', payload: JSON.stringify({ mode: 'cc', revision, ...patch }),
+    });
+    assert.match(configured.links.submit, /\/submit-client$/);
+    const notices = { contact: '现场举手', retention: '赛后清理' };
+    await request(admin, browser, participant(0, { ...notices, cliPrint: true, rear: true }));
+    const beforeCommand = await readConfig();
+    assert.equal(beforeCommand.links.submit, null);
+    await request(admin, browser, participant(1, { ...notices, cliSubmit: true }));
+    const afterCommand = await readConfig();
+    assert.deepEqual(afterCommand.participation, { ...beforeCommand.participation, cliSubmit: true, revision: 2 });
+    assert.deepEqual(afterCommand.services.current, beforeCommand.services.current);
+    assert.equal(afterCommand.services.current.features.submit, false);
+    await request(admin, browser, participant(1, { cliPrint: false }), 409);
+
+    // The setup editor needs an explicit feature gate for each track and for live video.
+    assert.equal((await request(admin, browser, enable('recording', 4))).revision, 5);
+    const video = '/contest/' + incremental + '/live/capture/data';
+    const recordingOnly = await request(video, browser);
+    assert.equal(recordingOnly.canManageFeatures, true);
+    assert.equal(recordingOnly.allowArchive, true);
+    assert.equal(recordingOnly.allowClips, false);
+    assert.equal(recordingOnly.allowLive, false);
+    assert.equal(recordingOnly.settings.enabled, false);
+    assert.equal((await request(admin, app, enable('live', 5))).revision, 6);
+    const withLive = await request(video, browser);
+    assert.equal(withLive.allowLive, true);
+    assert.equal(withLive.settings.enabled, false);
+    assert.equal(withLive.allowClips, false);
+
     await ContestModel.edit('trial', rehearsal, { allowPrint: true, xcpcioProfile: { ...builtIn('onsite'), revision: 1 } });
     const key = 'trial/' + rehearsal;
     const checkPrinter = async (name) =>

@@ -50,7 +50,7 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
     return (method === 'GET' && reads.test(match[2])) || (method === 'POST' && writes.test(match[2]));
 }
 
-const controlSettings = ['schedule', 'divisions', 'features', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation', 'emergency'];
+const controlSettings = ['schedule', 'divisions', 'features', 'enable_feature', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation', 'emergency'];
 
 // A settings request is authorized independently of operational jobs. A contest
 // owner can configure recording without gaining access to a camera or replay.

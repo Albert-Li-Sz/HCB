@@ -20,14 +20,16 @@
     </section>
     <div id="desk-questions">
       <section class="section visible">
-        <div class="section__header"><h2 class="section__title" id="desk-queue-title">待回复</h2></div>
+        <div class="section__header"><h2 class="section__title" id="desk-queue-title" tabindex="-1">待回复</h2></div>
         <div class="section__table-container" id="desk-subject-label"><table class="data-table xcpcio-detail-table" aria-label="提问筛选"><tbody>
           <tr><th scope="row"><label for="desk-subject">分类</label></th><td><select id="desk-subject" class="select"></select></td></tr>
         </tbody></table></div>
         <div class="section__table-container"><table class="data-table" aria-label="提问"><thead><tr><th scope="col">分类与队伍</th><th scope="col">提问</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody id="desk-queue"></tbody></table></div>
       </section>
       <section class="section visible" aria-label="提问详情">
-        <div class="section__header"><h2 id="desk-question-title" class="section__title">提问详情</h2></div>
+        <div class="section__header"><h2 id="desk-question-title" class="section__title" tabindex="-1">提问详情</h2>
+          <div class="section__tools"><button class="button" type="button" id="desk-back-queue">返回提问列表</button></div>
+        </div>
         <div class="section__body">
           <p class="supplementary" id="desk-no-selection">请选择一条提问。</p>
           <div id="desk-question-detail" hidden>
@@ -36,6 +38,11 @@
             <div id="desk-existing-reply" hidden>
               <h3>裁判回复</h3>
               <div class="typo richmedia" id="desk-existing-text"></div>
+              <details id="desk-unsent" hidden>
+                <summary>此提问已有回复，查看本页未发送的草稿</summary>
+                <pre id="desk-unsent-text"></pre>
+                <button class="button" type="button" id="desk-discard">丢弃此草稿</button>
+              </details>
             </div>
             <form id="desk-reply" hidden>
               <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="处理提问"><tbody>

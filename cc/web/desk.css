@@ -154,9 +154,7 @@
   .cc-topic {
     padding-left: 0;
   }
-  .print-page .cc-buttons .supplementary {
-    flex-basis: 100%;
-  }
+  .print-page .cc-buttons .supplementary { flex: 1 1 165px; }
 }
 
 .cc-desk img[role=button] {cursor:zoom-in; max-width:min(100%,540px); max-height:320px; object-fit:contain}

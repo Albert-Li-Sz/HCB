@@ -39,12 +39,15 @@ function filterMembers() {
 function countJobs() {
     get('selected').textContent = '已选 ' + get('jobs').querySelectorAll('input:checked').length + ' 项';
 }
+const grantDraft = () => JSON.stringify([get('uid').value, ...Array.from(get('jobs').querySelectorAll('input:checked'), check => check.value)]);
+let savedGrant;
 function edit(row) {
     get('uid').value = row?.uid || '';
     get('uid').readOnly = !!row;
     get('heading').textContent = row ? '编辑 ' + row.name + ' 的岗位' : '分配岗位';
     get('revoke').hidden = !row;
     for (const check of get('jobs').querySelectorAll('input')) check.checked = !!row?.jobs.includes(check.value);
+    savedGrant = grantDraft();
     countJobs();
     for (const item of get('members').children) item.setAttribute('aria-pressed', String(item.dataset.uid === String(row?.uid)));
 }
@@ -197,6 +200,7 @@ async function request(body) {
     busy = true;
     get('retry').hidden = true;
     root.setAttribute('aria-busy', 'true');
+    root.toggleAttribute('data-saving', !!body);
     const locked = root.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled');
     locked.forEach((el) => { el.disabled = true; });
     const fetchJSON = async (opts) => {
@@ -229,6 +233,7 @@ async function request(body) {
     } finally {
         busy = false;
         root.setAttribute('aria-busy', 'false');
+        root.removeAttribute('data-saving');
         locked.forEach((el) => { el.disabled = false; });
     }
 }
@@ -240,6 +245,11 @@ function selectTab(tab) {
     if (saved) status();
 }
 for (const tab of root.querySelectorAll('[data-panel]')) tab.onclick = () => selectTab(tab);
+if (location.hash === '#seats') selectTab(root.querySelector('[data-panel=seats]'));
+document.addEventListener('hcb:check-clean', event => {
+    if (saved && (seatDirty() || selected() !== saved.policy || get('rows').value !== toCsv(saved.seats)
+        || (saved.canGrant !== false && grantDraft() !== savedGrant))) event.preventDefault();
+});
 get('retry').onclick = () => {
     if (!saved || confirm('重新读取将放弃当前页面未保存的改动，继续吗？')) void request();
 };

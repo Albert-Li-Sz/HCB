@@ -85,6 +85,8 @@ describe('desktop authorization boundary', () => {
         expect(desktopMutation(root + 'jury', { operation: 'hold' })).toBe(true);
         expect(desktopMutation(root + 'jury', { operation: 'verdict' })).toBe(false);
         expect(desktopMutation(root + 'control', { operation: 'features' })).toBe(true);
+        expect(desktopMutation(root + 'control', { operation: 'enable_feature' })).toBe(true);
+        expect(desktopConfiguration('control', 'POST', { operation: 'enable_feature' })).toBe(true);
         expect(desktopMutation(root + 'control', { operation: 'capture' })).toBe(false);
         expect(desktopMutation(root + 'screens/devices', { payload: '{"action":"claim"}' })).toBe(true);
         expect(desktopMutation(root + 'screens/devices', { payload: '{"action":"reset"}' })).toBe(false);

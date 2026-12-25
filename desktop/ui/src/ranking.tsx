@@ -1,3 +1,4 @@
+import { EnableService } from './service-access'
 import { computed, signal, Text, View } from 'nsh'
 import { Reconciliation } from './reconciliation'
 import { guard, screenNumber } from './display'
@@ -46,6 +47,12 @@ export function Ranking(props: Props) {
           press={() => s.go(s.area() === 'ranking' ? 'exports' : 'ranking')}
         />
       </Head>
+      <If when={d.manager() && s.area() === 'ranking' && !d.feature('results') && d.allowed('exports')}>
+        <EnableService d={d} feature="results" />
+      </If>
+      <If when={d.manager() && s.area() === 'exports' && !d.feature('board') && d.allowed('ranking')}>
+        <EnableService d={d} feature="board" />
+      </If>
       <Pick
         title="成绩来源"
         id="source"
@@ -115,6 +122,9 @@ export function Ranking(props: Props) {
             )}
           </Each>
         </Panel>
+        <If when={d.manager() && !d.feature('archive')}>
+          <EnableService d={d} feature="archive" />
+        </If>
         <If when={v().canArchive}>
           <Pick
             title="代码归档"
@@ -328,6 +338,9 @@ export function Rolling(props: Props) {
           />
         </Panel>
         <If when={s.area() === 'resolver'}>
+          <If when={d.manager() && !d.feature('screens') && d.allowed('screens')}>
+            <EnableService d={d} feature="screens" />
+          </If>
           <View style={{ ...row, flexWrap: 'wrap' }}>
             <Btn
               disabled={!d.feature('screens') || !d.allowed('screens')}

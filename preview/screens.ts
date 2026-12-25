@@ -25,7 +25,8 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
     announcements: () => { subject: number; text: string; at: number }[] = () => [],
     publicVideos = (_layoutId?: string) => [] as {id:string;layoutId:string; teamUid:number; firstSolve:boolean; accepted:boolean; url:string; team:string; problem:string}[],
     reactionLayouts = () => [] as { id: string; name: string }[],
-    links?: ContestLinks, playVideo?: (req: IncomingMessage, res: ServerResponse) => void) {
+    links?: ContestLinks, playVideo?: (req: IncomingMessage, res: ServerResponse) => void,
+    allowScreen: (type: string) => boolean = () => true) {
     const codeBase = resolverCodeBase(version);
     const sessions = new ResolverSessions(db);
     const base = '/contest/demo';
@@ -187,6 +188,7 @@ export function createScreensPreview(env: Environment, logoNames: Record<string,
                 response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(env.render('xcpcio_screens.html', {
                     codeBase, tdoc: { title: data.contest.contest_name }, runtimeJson: toScriptJson({
                         base: `${base}/screens`, contestUrl: `${base}/scoreboard/xcpcio-plus`, links: screenLinks(base, linkKey),
+                        canManageFeatures: true, wallTypes: screenTypes.filter(allowScreen),
                         title: data.contest.contest_name, config, wallSupport: true, types: screenTypes, labels: screenLabels, variants: screenVariants, query: url.search,
                         categories: screenCategories, groupSources, intervalTypes: [...intervalTypes],
                         reactionLayouts: reactionLayouts(), standingsTypes: [...standingsTypes], scalableTypes: [...scalableTypes], boards: boards.map(({ id, name }) => ({ id, name })),

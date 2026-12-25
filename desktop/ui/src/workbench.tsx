@@ -48,7 +48,7 @@ export function Workbench(props: Props) {
                   <Btn
                     id={'open-' + v().id + '-' + page()}
                     label={pageNames[page()] + (usable(page()) ? '' : ' · 未启用')}
-                    disabled={!usable(page())}
+                    disabled={!d.manager() && !usable(page())}
                     press={() => s.go(page())}
                   />
                 )}
@@ -81,8 +81,8 @@ export function Preflight(props: Props) {
   })
   const target = (page: Page): Page | '' => {
     if (!pageNames[page]) return ''
-    if (d.allowed(page) && (!needs[page] || d.feature(needs[page]!))) return page
-    if (needs[page] && !d.feature(needs[page]!) && d.manager()) return 'configuration'
+    if (page === 'devices' && d.allowed('documents')) return 'documents'
+    if (d.allowed(page) && (d.manager() || !needs[page] || d.feature(needs[page]!))) return page
     return ''
   }
   return (
@@ -110,7 +110,7 @@ export function Preflight(props: Props) {
             [states.attention, counts().attention],
             [states.unknown, counts().unknown],
             [states.ok, counts().ok],
-            [states.off, counts().off],
+            ['未开或暂停', counts().off],
           ]}
         />
         <If when={!!counts().blocked || !!counts().unknown}>
@@ -124,7 +124,7 @@ export function Preflight(props: Props) {
           <View style={fill} />
           <Tabs
             id="check-view"
-            options={{ all: '全部', issues: '仅待核对 ' + problems(), ok: '通过', off: '未启用' }}
+            options={{ all: '全部', issues: '仅待核对 ' + problems(), ok: '通过', off: '未开或暂停' }}
             active={filter()}
             select={(v) => filter.set(v)}
           />
@@ -134,11 +134,11 @@ export function Preflight(props: Props) {
             {(v) => (
               <Line title={v().title} hint={v().detail} warn={v().state === 'blocked'}>
                 <Chip
-                  label={states[v().state as keyof typeof states] || states.unknown}
+                  label={v().paused ? '已暂停' : states[v().state as keyof typeof states] || states.unknown}
                   ok={v().state === 'ok'}
                   amber={issue(v().state)}
                 />
-                <If when={!!target(v().page) && issue(v().state)}>
+                <If when={!!target(v().page) && (issue(v().state) || (d.manager() && v().state === 'off'))}>
                   <Btn
                     id={'fix-' + v().title}
                     label={pageNames[target(v().page) as Page]}

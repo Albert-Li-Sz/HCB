@@ -29,6 +29,7 @@ export function createCapturePreview(env: Environment, options: {
     /** The demo teams and the seats they sit at. */
     teams: () => { uid: number; name: string; seat: string }[];
     overlayToken: () => string;
+    feature?: (key: 'recording' | 'reactions' | 'live') => boolean;
 }) {
     const { base, codeBase, contest } = options;
     const contestKey = 'demo';
@@ -75,6 +76,9 @@ export function createCapturePreview(env: Environment, options: {
         const teams = options.teams();
         const bySeat = new Map(teams.filter((team) => team.seat).map((team) => [team.seat.toLowerCase(), team]));
         return {
+            canManageFeatures: true, allowLive: options.feature?.('live') !== false,
+            allowClips: options.feature?.('reactions') !== false, allowArchive: options.feature?.('recording') !== false,
+            allowRecordings: options.feature?.('recording') !== false || options.feature?.('reactions') !== false,
             settings, versions: revisions(settings), screenNow: streamAllowed('screen', 'overlay', settings, contest, now), contest, teams,
             devices: [...devices.values()].sort((a, b) => a.seat.localeCompare(b.seat, 'zh-CN', { numeric: true })).map((device) => ({
                 id: device._id, name: device.name, seat: device.seat, teamUid: device.teamUid,

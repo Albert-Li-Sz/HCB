@@ -1,23 +1,52 @@
+const sections = {
+    board: 'awards', overview: 'work', perspective: 'work', monitor: 'jury', jury: 'jury', desk: 'jury',
+    balloons: 'venue', print: 'venue', presence: 'venue', submit: 'venue',
+    results: 'results', archive: 'results', resolver: 'results', screens: 'screens',
+    live: 'media', capture: 'media', recording: 'recording', reactions: 'media',
+};
 
-function entries(url, { live = true, capture = false, features = {} }) {
+function entries(url, { live = true, capture = false, features = {}, openPanel }, updateFeatures) {
     const base = url.replace(/\/resolver$/, '');
+    const refresh = [];
     function item(id, path, iconName, label) {
-        const service = { 'clarification-desk': 'desk', awards: 'board', 'reactions-manage': 'reactions' }[id] || id;
-        if (features[service] === false) return null;
+        const service = { 'clarification-desk': 'desk', awards: 'board' }[id] || id;
         const li = document.createElement('li');
         li.className = 'menu__item';
-        li.id = 'xcpcio-' + id + '-entry';
+        li.id = 'xcpcio-' + (id === 'submit' ? 'submit-settings' : id) + '-entry';
         const link = document.createElement('a');
         link.className = 'menu__link';
         // Hydro's nested menu padding and hover border must fit inside the sidebar.
-        link.style.boxSizing = 'border-box';
-        link.href = base + '/' + path;
+        link.style.cssText = 'box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;';
         link.setAttribute('data-no-instant', '');
         const icon = document.createElement('span');
         icon.setAttribute('aria-hidden', 'true');
         icon.className = 'icon icon-' + iconName;
         link.append(icon, ' ' + label);
         li.append(link);
+        if (sections[service]) {
+            const badge = document.createElement('small');
+            badge.style.cssText = 'margin-inline-start:.45em;white-space:nowrap;';
+            link.append(badge);
+            const unavailable = service === 'live' ? !live : ['capture', 'recording', 'reactions'].includes(service) && !capture;
+            const render = flags => {
+                const off = flags[service] === false;
+                const setup = off || unavailable || !path;
+                const status = unavailable ? '站点未提供' : off ? '未开启' : '';
+                if (badge.textContent !== status) badge.textContent = status;
+                link.href = setup ? base + '/control?setup=' + service + '#' + sections[service] : base + '/' + path;
+                if (setup && openPanel) {
+                    link.setAttribute('aria-haspopup', 'dialog');
+                    link.setAttribute('data-panel-title', label);
+                    link.onclick = event => openPanel(event, { onFeatures: updateFeatures });
+                } else {
+                    link.removeAttribute('aria-haspopup');
+                    link.removeAttribute('data-panel-title');
+                    link.onclick = null;
+                }
+            };
+            render(features);
+            refresh.push(render);
+        } else link.href = base + '/' + path;
         return li;
     }
     function group(title, ...items) {
@@ -38,7 +67,7 @@ function entries(url, { live = true, capture = false, features = {} }) {
         li.append(details);
         return li;
     }
-    return [
+    const items = [
         item('control', 'control', 'settings', '比赛配置与工作台'),
         item('clarification-desk', 'clarification-desk', 'comment--text', '答疑与公告'),
         group('赛场运行',
@@ -46,22 +75,34 @@ function entries(url, { live = true, capture = false, features = {} }) {
             item('presence', 'presence', 'user--multiple', '机位与在线状态'),
             item('monitor', 'monitor', 'stopwatch', '评测队列与监控'),
             item('jury', 'jury', 'edit', '裁判操作'),
-            item('balloons', 'balloons', 'balloon', '气球配送与小票')),
+            item('perspective', 'perspective', 'user', '选手视角')),
+        group('现场服务',
+            item('print', null, 'print', '文档打印'),
+            item('balloons', 'balloons', 'balloon', '气球配送与小票'),
+            item('submit', null, 'code', '命令行提交')),
         group('成绩与颁奖',
             item('awards', 'xcpcio-settings', 'award', '榜单规则与奖项'),
             item('results', 'results', 'download', '成绩快照与导出'),
+            item('archive', null, 'download', '比赛代码归档'),
             item('resolver', 'resolver', 'statistics', '滚榜预演与播放')),
         group('直播与大屏',
             item('screens', 'screens', 'preview', '大屏画面与链接'),
-            live && item('live', 'live', 'play', '直播导播与 OBS'),
-            live && capture && item('capture', 'live/capture', 'security', '采集设备与录像'),
-            live && capture && item('reactions', 'reactions/manage', 'play', '反应视频与渲染')),
+            item('live', 'live', 'play', '直播导播与 OBS'),
+            item('capture', 'live/capture', 'security', '采集设备与录像'),
+            item('recording', null, 'play', '全程录制'),
+            item('reactions', 'reactions/manage', 'play', '反应视频与渲染')),
     ].filter(Boolean);
+    return { items, render: flags => refresh.forEach(update => update(flags)) };
 }
 
 /** Add the entries after CCS, including when CCS finishes loading later. */
 export function installResolverEntry(url, options = {}) {
-    const items = entries(url, options);
+    const { items, render } = entries(url, options, flags => { if (!stopped && flags) render(flags); });
+    const control = url.replace(/\/resolver$/, '/control');
+    const sync = ({ detail }) => {
+        if (detail?.features && new URL(detail.base, location.href).pathname === control) render(detail.features);
+    };
+    window.addEventListener('hcb:features', sync);
     const removeEntries = () => items.forEach(item => item.remove());
     let stopped = false;
     let scheduled = false;
@@ -97,6 +138,7 @@ export function installResolverEntry(url, options = {}) {
     return () => {
         stopped = true;
         observer.disconnect();
+        window.removeEventListener('hcb:features', sync);
         removeEntries();
     };
 }

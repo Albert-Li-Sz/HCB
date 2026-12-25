@@ -1,3 +1,4 @@
+import { BalloonControls, EnableService } from './service-access'
 import { computed, signal, View } from 'nsh'
 import { Btn, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Table, type Props } from './parts'
@@ -34,23 +35,18 @@ export function StationPanel(props: Props) {
   function changePrint() {
     if (!d.manager() || d.busy() || d.loading()) return
     const owner = d.owner(), enable = !canPrint()
-    d.question(enable ? '开启本场文档打印' : '暂停本场文档打印',
+    d.question(enable ? '开放打印申请' : '暂停新申请',
       enable ? '允许选手申请打印。接入设备并试打后再开始接单。' : '停止接收新的打印申请，已送入队列的任务仍需核对。',
       () => void d.perform(async () => {
         const current = await d.get('control/data?view=settings')
         if (d.owner() !== owner) throw Error('比赛已切换，请重新核对。')
         const profile = current.services.current
         const common = { _versions: current.versions, _reason: '打印页 · 文档打印' }
-        if (enable && !profile.features.print) {
-          // Applying a profile also synchronizes the balloon service. Never change it here.
-          if (profile.features.balloons !== current.balloons.enabled)
-            throw Error('气球总开关与预设不一致，请管理员先核对气球设置。')
-          await d.post('control', payload('features', { ...common, kind: profile.kind,
-            revision: profile.revision, features: { ...profile.features, print: true } }))
-        } else if (current.contest.allowPrint !== enable) {
+        if (!profile.features.print) throw Error('文档打印已关闭，请核对最新设置后再开启。')
+        if (current.contest.allowPrint !== enable) {
           await d.post('control', payload('print', { ...common, allowPrint: enable }))
         }
-      }, enable ? '已开启文档打印，请试打后接单' : '已暂停新的打印申请'))
+      }, enable ? '已开放打印申请，请试打后接单' : '已暂停新的打印申请'))
   }
   const relevant = (kind: string) =>
     s.area() === 'devices' || s.area() === 'jobs' || s.area() === kind
@@ -83,12 +79,26 @@ export function StationPanel(props: Props) {
   const reasonFor = (item: RecordData) => item.target === status()?.id
     ? '已接管'
     : item.kind === 'receipts' ? receiptsBlock() : documentsBlock()
-  const title = () => name().trim() || d.user() + ' · 打印工作站'
+  const defaultName = () => d.user() + ' · 打印工作站'
+  const title = () => name().trim() || defaultName()
+  // Match normalizeServerInput before disconnecting an existing station.
+  const prefixes = computed(() => [...new Set(area().split(/[\s,，、;；]+/).filter(Boolean))])
+  const pairingError = computed(() => title().length > 40 ? '工作站名称不能超过 40 个字符。'
+    : prefixes().some(p => p.length > 16) ? '每个座位前缀最多 16 个字符，多个前缀请用逗号分隔。' : '')
+  const scopeName = () => prefixes().includes('*') ? '所有座位' : prefixes().length ? '按座位前缀' : '仅未分区'
+  const coverage = computed(() => {
+    if (prefixes().includes('*')) return '接收所有座位的任务，包括未填写座位的队伍。'
+    if (!prefixes().length) return '只接其他工作站范围外的任务。单机负责全场可选「所有座位」。'
+    const first = prefixes().slice(0, 3).join('、')
+    return '只接收座位以 ' + first + (prefixes().length > 3 ? ' 等 ' + prefixes().length + ' 个前缀' : '') + ' 开头的任务。'
+  })
   async function connect() {
+    if (pairingError()) return
+    const input = { action: 'connect', name: title(), prefixes: area() }
     if (s.view().connected && !s.view().revoked && !(await s.send('disconnect'))) return
     const owner = d.owner(), page = s.area()
     const paired = await d.perform(async () => {
-      const info = await d.post('station', { action: 'connect', name: title(), prefixes: area() })
+      const info = await d.post('station', input)
       if (!info.code || !(await s.send('pair', info.code))) {
         const message = info.code ? s.error() : '未收到有效的打印授权，请刷新后重新接入。'
         // perform() displays this error next to the station form.
@@ -147,16 +157,22 @@ export function StationPanel(props: Props) {
       <If when={d.error()}>
         <Note text={d.error()} warn />
       </If>
-      <If when={d.allowed('documents') && !!d.updated() && (s.area() === 'documents' || setup())}>
-        <Line title={canPrint() ? '本场允许文档打印' : '本场尚未开放文档打印'}
+      <If when={d.manager() && d.allowed('documents') && !!d.updated() && !d.feature('print') && (s.area() === 'documents' || setup() || s.area() === 'jobs')}>
+        <EnableService d={d} feature="print" id="print-service" />
+      </If>
+      <If when={d.manager() && d.allowed('receipts') && !!d.updated() && (s.area() === 'receipts' || s.area() === 'devices')}>
+        <BalloonControls d={d} tickets={!d.data().dispatch} />
+      </If>
+      <If when={d.allowed('documents') && !!d.updated() && (!d.manager() || d.feature('print')) && (s.area() === 'documents' || setup() || s.area() === 'jobs')}>
+        <Line title={canPrint() ? '本场允许文档打印' : d.feature('print') ? '文档打印 · 已暂停新申请' : '本场未开启文档打印'}
           hint={!canPrint() && !d.manager() ? '请联系本场管理员开启文档打印。'
             : !ready() ? '接入本机后设置打印机和座区。'
             : !s.available().length ? '选择设备用途并试打，确认出纸后开始接单。'
             : s.view().paused ? '本机尚未接单。请先核对设备与座区，确认试打结果。'
             : '交接前先暂停接单，核对在印任务与待处理记录。'}>
           <If when={d.manager()}>
-            <Btn id="print-service" label={d.busy() ? '正在处理…' : canPrint() ? '暂停新申请' : '开启文档打印'}
-              disabled={d.busy() || d.loading() || !!d.error()} press={changePrint} />
+            <Btn id="print-service" label={d.busy() ? '正在处理…' : canPrint() ? '暂停新申请' : '开放打印申请'}
+              disabled={d.busy() || d.loading()} press={changePrint} />
           </If>
         </Line>
       </If>
@@ -165,7 +181,7 @@ export function StationPanel(props: Props) {
           <View style={{ flex: 1 }}>
             <Note text={'本场未开启' + held().join('、') + '，对应任务暂停分发。'} />
           </View>
-          <If when={d.allowed('control') && s.area() !== 'documents'}>
+          <If when={!d.manager() && d.allowed('control') && s.area() !== 'documents'}>
             <Btn id="station-control" label="现场控制" press={() => s.go('control')} />
           </If>
         </View>
@@ -178,20 +194,23 @@ export function StationPanel(props: Props) {
       </If>
       <If when={!ready() && !!d.updated()}>
         <Panel>
-          <Line title="接入工作站" hint="输入 * 接收所有座位，多个前缀用逗号分隔。留空仅接收未划分的任务。" />
+          <Line title={'接入工作站  ·  ' + scopeName()} warn={!!pairingError()} hint={pairingError() || coverage()}>
+            <Btn id="station-all" label="所有座位" disabled={area() === '*'} press={() => area.set('*')} />
+            <Btn id="station-rest" label="仅未分区" disabled={!area()} press={() => area.set('')} />
+          </Line>
           <View style={{ ...row, gap: 8, padding: 14 }}>
-            <Field id="station-name" hint={title()} value={name()} set={(v) => name.set(v)} />
-            <Field id="station-area" hint="座位前缀，如 A、B 或 *" value={area()} set={(v) => area.set(v)} />
+            <Field id="station-name" hint={defaultName()} value={name()} set={(v) => name.set(v)} />
+            <Field id="station-area" hint="指定座位前缀，如 A、B" value={area()} set={(v) => area.set(v)} />
             <Btn
               primary
               id="station-connect"
               label={s.view().revoked ? '重新接入' : s.view().connected ? '切换接入' : '接入本机'}
-              disabled={d.loading() || d.busy() || !d.data().roles?.length || !!s.busy()}
+              disabled={!!pairingError() || d.loading() || d.busy() || !d.data().roles?.length || !!s.busy()}
               press={() => {
                 if (s.view().connected)
                   d.question(
                     '切换打印工作站',
-                    '先停止原工作站，再接入本场比赛。请先核对未完成任务。',
+                    '将停止原工作站，再接入本场比赛。请先核对未完成任务。' + coverage(),
                     () => void connect(),
                   )
                 else void connect()

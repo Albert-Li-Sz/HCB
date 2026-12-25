@@ -12,7 +12,8 @@ import { bundleItems, chooseAccess, contestBundle, sensitiveNames, type BundleAc
 import type { BoardSettings } from '../lib/settings';
 import { previewDatabase } from './resolver-memory-db';
 
-export function createResultsPreview(env: Environment, version: string, db = previewDatabase().db) {
+export function createResultsPreview(env: Environment, version: string, db = previewDatabase().db,
+    feature: (key: 'archive' | 'resolver') => boolean = () => true) {
     const scope = { domainId: 'preview', contestId: 'demo' };
     const contestUrl = '/contest/demo';
     const base = `${contestUrl}/results`;
@@ -166,7 +167,8 @@ export function createResultsPreview(env: Environment, version: string, db = pre
         const beforeId = url.searchParams.get('before') || '';
         const afterId = url.searchParams.get('after') || 'current';
         const model = resultsPage({
-            tdoc: { title: data.contest.contest_name }, canArchive: true, canSeeDecisions: true, codeBase: resolverCodeBase(version), contestUrl, submissionsUrl: '/record/',
+            tdoc: { title: data.contest.contest_name }, canArchive: feature('archive'), archiveEnabled: feature('archive'),
+            canManageFeatures: true, resolverEnabled: feature('resolver'), canSeeDecisions: true, codeBase: resolverCodeBase(version), contestUrl, submissionsUrl: '/record/',
             selectedBoard, options: [{ id: 'current', name: '当前成绩' }, ...(await store.list(scope)).map(snapshotOption)],
             exportSource: afterId === 'current' ? await store.pin(scope, now) : afterId,
             beforeId, afterId, before: beforeId ? await read(beforeId) : undefined, after: await read(afterId),

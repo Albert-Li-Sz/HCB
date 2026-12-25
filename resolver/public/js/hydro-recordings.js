@@ -1,6 +1,7 @@
 import { detailTable, fieldCells } from './hydro-workspace-table.js';
 import { $, el, field as labeled, formatTime, get, input, notify, openDialog, post, runtime } from './hydro-manage-common.js';
 
+import { openManagementPanel } from './management-panel.js';
 import { mediaSection } from './hydro-media-section.js';
 import { helpTip, ratioMeter } from './hydro-ui.js';
 
@@ -222,6 +223,23 @@ export async function mountRecordingSettings(panel, captureBase) {
     }
 }
 
+function recordingAccess(state, reload, dirty) {
+    const content = el('div', {}, el('p', { text: '未开启的录制方式可以在这里单独开启并配置。' }));
+    for (const [flag, key, name] of [['allowArchive', 'recording', '全程录制'], ['allowClips', 'reactions', '反应视频']]) {
+        if (state[flag] !== false) continue;
+        const href = runtime.base.replace(/\/live\/capture$/, '/control') + '?setup=' + key + '#recording';
+        content.append(el('a', { class: 'button', href, 'aria-haspopup': 'dialog', 'data-no-instant': true,
+            text: '开启' + name, onclick: event => {
+                if (!dirty()) return openManagementPanel(event, { onClose: reload });
+                event.preventDefault();
+                message.textContent = '请先保存或放弃未保存的录制设置。';
+            } }));
+    }
+    const message = el('p', { role: 'status' });
+    content.append(message);
+    return content;
+}
+
 function showSettings(panel, state, data, captureBase = runtime.base, settingsGroup = group, reload = () => mountRecordingSettings(panel, captureBase)) {
     const recording = structuredClone(state.settings.recording);
     const venue = recording.planning.venue;
@@ -349,12 +367,17 @@ function showSettings(panel, state, data, captureBase = runtime.base, settingsGr
         const fields = settingsGroup === group ? [detailTable(rows, title)] : rows.map(([, control]) => control);
         return settingsGroup(title, ...fields, ...extra);
     }
-    if (!watchOnly) form.append(settingsSection('提交片段', [
+    if (settingsGroup === group && state.canManageFeatures && (state.allowClips === false || state.allowArchive === false)) {
+        form.append(recordingAccess(state, reload, () => form.hasAttribute('data-dirty')));
+    }
+    if (state.settings.monitorOnly) form.append(el('p', { text: '当前处于仅监考模式。录制授权已关闭，仍可估算监看带宽。' }));
+    if (!watchOnly && state.allowClips !== false) form.append(settingsSection('提交片段', [
         ['录制', toggle('录制提交片段', recording.clips, 'enabled')],
         ['片段范围', toolbar(field('录制范围', scope), numberField('提交前 / 秒', recording.clips, 'beforeSeconds', 0, 120),
             numberField('通过后 / 秒', recording.clips, 'afterAcceptedSeconds', 0, 120), numberField('其他结果后 / 秒', recording.clips, 'afterOtherSeconds', 0, 120))],
         ['屏幕', qualityRow('clips', 'screen')], ['摄像头', qualityRow('clips', 'webcam')],
-    ]), settingsSection('全程留档', [
+    ]));
+    if (!watchOnly && state.allowArchive !== false) form.append(settingsSection('全程留档', [
         ['录制', toggle('录制全程留档', recording.archive, 'enabled')],
         ['屏幕', qualityRow('archive', 'screen')], ['摄像头', qualityRow('archive', 'webcam')],
         ['上传', toggle('上传积压时自动降低画质', recording, 'autoDowngrade')],
@@ -529,7 +552,11 @@ export function installRecordingTabs(state, loadCapture) {
             }
             if (generation !== current || extra.hidden) return;
             if (!state.settings || state.loadFailed) throw Error('未能读取采集设置，请重试。');
-            if (state.allowRecordings === false && key !== 'settings') { location.hash = 'capture'; return; }
+            if (state.allowRecordings === false && key !== 'settings') {
+                if (state.canManageFeatures) extra.replaceChildren(recordingAccess(state, () => open(key, true), () => settingsForm?.hasAttribute('data-dirty')));
+                else location.hash = 'capture';
+                return;
+            }
             if (state.settings.monitorOnly && key === 'tests') {
                 extra.replaceChildren(el('p', { text: '仅监考模式已禁止录制。需要录像时请先在采集设置中解除，再单独授权。' })); return;
             }

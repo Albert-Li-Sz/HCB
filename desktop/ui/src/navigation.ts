@@ -264,6 +264,38 @@ export const stations: {id: string; name: string; pages: Page[]}[] = [
   { id: 'jury', name: '裁判与答疑', pages: ['monitor', 'desk', 'jury', 'qualification'] },
 ]
 export const pageNames = Object.fromEntries(destinations.map((t) => [t.id, t.name.split(' / ').pop()!])) as Record<Page, string>
+
+// Match the words staff use on site. Results always open an existing page,
+// leaving the actual action and its confirmations with that page.
+export const taskTerms: Partial<Record<Page, string>> = {
+  staff: '工作人员 角色 权限 分工',
+  devices: '设备配对 打印机设置 添加打印机',
+  documents: '打印队列 选手打印 试打 卡纸 接单 停止打印',
+  receipts: '小票打印 热敏打印 小票机 小票分单',
+  balloons: '发气球 补打小票 送达',
+  floor: '换机 换座 机位图 座位图',
+  seats: '机位表 座位表 机房 IP绑定 IP登录 自动登录',
+  desk: '澄清 提问 回复 求助',
+  jury: '争议题 暂缓公布 重测 重判 重新评测',
+  monitor: '评测队列 评测机',
+  displays: '分屏 投屏 外接屏',
+  watch: '看屏 实时监考',
+  replay: '回看 查录像',
+  reactions: '反应视频',
+  exports: '成绩单 CSV 快照',
+  audit: '操作记录 日志',
+}
+export const taskSections: [Page, string, string, string][] = [
+  ['configuration', 'schedule', '赛程与题单', '延时 补时 顺延 延长比赛 比赛时间 开赛 封榜 调整时间'],
+  ['configuration', 'board', '赛制与榜单', '解封 解冻 计分 同分 公开榜单'],
+  ['configuration', 'participation', '参赛方式', '参赛入口 浏览器参赛 CC客户端 终端交题'],
+  ['configuration', 'print', '打印', '开启打印 允许选手打印 打印开关'],
+  ['desk', 'announcements', '全场公告', '广播 发公告 发布公告 更正公告 撤下公告 公告送达'],
+  ['recording', 'capture', '采集', '录屏 屏幕 摄像头 帧率'],
+  ['recording', 'archive', '全程录制', '录像设置 全程录像'],
+  ['recording', 'trial', '试录', '试录'],
+  ['recording', 'relay', '中转节点', 'Relay 主备切换'],
+]
 export function inStation(page: Page, id: string) {
   return !id || ['workbench', 'services', 'events'].includes(page) || groupFor(page).key === 'settings' ||
     !!stations.find((item) => item.id === id)?.pages.includes(page)

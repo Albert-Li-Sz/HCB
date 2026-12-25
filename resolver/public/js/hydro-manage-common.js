@@ -65,7 +65,7 @@ async function parse(response) {
     if (typeof data.url === 'string' && /\/login(?:[/?#]|$)/.test(data.url.split('?')[0])) throw new Error('请登录后重试');
     if (!response.ok || data.error) {
         const message = typeof data.error === 'string' ? data.error : data.error?.message;
-        throw new Error(message || `请求失败（${response.status}），请检查登录状态与权限`);
+        throw Object.assign(new Error(message || `请求失败（${response.status}），请检查登录状态与权限`), { status: response.status });
     }
     return data;
 }
@@ -130,19 +130,20 @@ export function openDialog({ title, body = [], confirm = '确定', submit, extra
     $('hydro-resolver-config').append(dialog);
     const close = () => { dialog.close(); dialog.remove(); };
     cancel.addEventListener('click', close);
-    dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+    dialog.addEventListener('cancel', (event) => { event.preventDefault(); if (!cancel.disabled) close(); });
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (!submit) { close(); return; }
         error.hidden = true;
-        ok.disabled = true;
+        if (ok.disabled) return;
+        cancel.disabled = ok.disabled = true;
         try {
             await submit();
             close();
         } catch (failure) {
             error.textContent = failure.message || String(failure);
             error.hidden = false;
-        } finally { ok.disabled = false; }
+        } finally { cancel.disabled = ok.disabled = false; }
     });
     dialog.showModal();
     return { dialog, close };

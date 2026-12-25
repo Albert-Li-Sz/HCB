@@ -658,6 +658,17 @@ async function configuration(context, base) {
     }
     check(where, writes === 2, 'each tie change should save both rules in one request');
     control.off('request', trackWrite);
+    const gold = control.getByLabel('金牌数量', { exact: true });
+    const silver = control.getByLabel('银牌数量', { exact: true });
+    const goldValue = await gold.inputValue();
+    for (const value of [goldValue === '2' ? '3' : '2', goldValue]) {
+        const saved = control.waitForResponse(r => r.url().split('?')[0] === controlUrl + '/data');
+        await gold.fill(value);
+        await gold.press('Tab');
+        await saved;
+        await control.locator('#manage-root:not([inert])').waitFor();
+        check(where, await silver.evaluate(el => el === document.activeElement), 'auto-save lost the next medal field');
+    }
     await setTies(initial.medalSameScore, initial.podiumTie);
     await category('公开与访问').click();
     for (const [title, label] of [['榜单与接口', '访问地址与最终结果'], ['画面与视频', '视频公开与下载权限']]) {
@@ -678,10 +689,13 @@ async function configuration(context, base) {
     await help.press('Escape');
     await control.getByRole('tooltip').waitFor({ state: 'hidden' });
     await category('现场服务').click();
+    const venueUrl = control.url();
     await control.getByRole('link', { name: '气球颜色与小票分单' }).click();
-    await control.getByRole('button', { name: '从 Hydro 气球颜色导入' }).waitFor();
-    check(where, (await control.getByRole('tab', { name: '设置' }).getAttribute('aria-selected')) === 'true', 'balloon settings tab not selected');
-    await control.goBack();
+    const balloonEditor = control.frameLocator('.hcb-settings-panel iframe');
+    await balloonEditor.getByRole('button', { name: '从 Hydro 气球颜色导入' }).waitFor();
+    check(where, (await balloonEditor.getByRole('tab', { name: '设置' }).getAttribute('aria-selected')) === 'true', 'balloon settings tab not selected');
+    await control.getByRole('button', { name: '返回原页' }).click();
+    check(where, control.url() === venueUrl, 'advanced settings left the venue page');
     await category('录制与存储').click();
     const bandwidth = control.getByLabel('上行 / Mbps', { exact: true });
     const previous = await bandwidth.inputValue();
@@ -696,10 +710,13 @@ async function configuration(context, base) {
     await bandwidth.fill(previous);
     await control.getByRole('button', { name: '保存录制设置' }).click();
     await category('直播与录制').click();
+    const mediaUrl = control.url();
     await control.getByRole('link', { name: '渲染队列' }).click();
-    await control.getByText('队列状态', { exact: true }).first().waitFor();
-    check(where, !await control.getByRole('button', { name: '创建连接' }).count(), 'standalone render connection must be retired');
-    await control.goBack();
+    const queue = control.frameLocator('.hcb-settings-panel iframe');
+    await queue.getByText('队列状态', { exact: true }).first().waitFor();
+    check(where, !await queue.getByRole('button', { name: '创建连接' }).count(), 'standalone render connection must be retired');
+    await control.getByRole('button', { name: '返回原页' }).click();
+    check(where, control.url() === mediaUrl, 'queue left the media page');
     await category('赛制与计分').click();
     await control.getByRole('radiogroup', { name: '赛制', exact: true }).getByRole('radio', { name: 'CCPC', exact: true }).click();
     await control.getByRole('button', { name: '改用', exact: true }).click();
@@ -711,8 +728,17 @@ async function configuration(context, base) {
     await control.getByRole('button', { name: '展开「赛制与同分规则」', exact: true }).press('Enter');
     check(where, await rule.isVisible() && await rule.inputValue() === 'ccpc', 'the rule was lost when the group was reopened');
     check(where, await control.getByLabel('封榜前隐藏题号').isChecked(), 'the CCPC board is off');
-    await control.getByLabel('过题达到').fill('5');
-    await control.getByLabel('过题达到').press('Tab');
+    control.on('request', trackWrite);
+    const beforeInvalid = writes;
+    const threshold = control.getByLabel('过题达到');
+    await threshold.fill('');
+    await threshold.press('Tab');
+    await control.locator('#control-status').filter({ hasText: '「过题达到」未保存' }).waitFor();
+    check(where, writes === beforeInvalid && await threshold.isEditable() && !await control.locator('#control-retry').isVisible(),
+        'an empty threshold was posted as zero or locked the form');
+    control.off('request', trackWrite);
+    await threshold.fill('5');
+    await threshold.press('Tab');
     await control.getByRole('status').filter({ hasText: '已保存' }).waitFor();
     const hidden = await (await context.request.get(`${base}${contest}/xcpcio-public?json=true&running=1`)).json();
     check(where, JSON.stringify(hidden.contest.problem_id) === JSON.stringify(['A', 'C', '']) && hidden.hiddenFrom === 2, 'the board shows hidden labels');
@@ -720,6 +746,17 @@ async function configuration(context, base) {
     await control.getByRole('button', { name: '解除封榜', exact: true }).last().click();
     await control.getByRole('status').filter({ hasText: '已解除封榜' }).waitFor();
     await checkLayout(control, where);
+    // Simulate a running contest without changing dispatch policy for later checks.
+    await control.route('**/control/data*', async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.services.current.features.balloons = true;
+        json.balloons = { ...json.balloons, enabled: true, afterFreeze: 'stop' };
+        await route.fulfill({ response, json });
+    });
+    await control.goto(controlUrl);
+    await control.getByRole('button', { name: '赛中检查', exact: true }).click();
+    await control.locator('.control-probe').filter({ hasText: '气球配送' }).filter({ hasText: '封榜即停发（含积压）' }).waitFor();
 }
 
 async function interactions(browser, base) {
@@ -1043,6 +1080,19 @@ async function interactions(browser, base) {
         const deskPage = await open(context, base, `${contest}/clarification-desk`, where);
         await deskPage.locator('[data-question]').first().waitFor();
         check(where, await deskPage.locator('.desk-delayed').count() > 0, 'no delayed question was highlighted');
+        await deskPage.locator('#desk-subject').selectOption('103');
+        await deskPage.getByRole('button', { name: '查看全部 3 条' }).click();
+        check(where, await deskPage.locator('[data-question]').count() === 3, 'clearing the subject did not restore the queue');
+        await deskPage.setViewportSize({ width: 390, height: 780 });
+        const secondQuestion = deskPage.getByRole('button', { name: /热身题.*林澈/ });
+        await secondQuestion.click();
+        check(where, await deskPage.locator('#desk-question-text').evaluate(node => {
+            const rect = node.getBoundingClientRect();
+            return rect.top >= 0 && rect.bottom <= innerHeight && document.activeElement.id === 'desk-question-title';
+        }), 'opening a question left the detail out of view');
+        await deskPage.locator('#desk-back-queue').click();
+        check(where, await secondQuestion.evaluate(node => document.activeElement === node), 'lost the queue position on return');
+        await deskPage.setViewportSize({ width: 1440, height: 900 });
         await deskPage.getByRole('button', { name: '设置', exact: true }).click();
         await deskPage.getByLabel('负责题目').selectOption('101');
         await deskPage.locator('#desk-link-name').fill('A 题裁判');
@@ -1061,6 +1111,7 @@ async function interactions(browser, base) {
         await deskPage.getByRole('button', { name: /热身题.*林澈/ }).click();
         await deskPage.getByRole('button', { name: '解除认领' }).waitFor();
         check(where, !await deskPage.getByRole('button', { name: '发送回复', exact: true }).isEnabled(), 'another judge could reply to a claimed question');
+        await deskPage.locator('#desk-reply-text').fill('本机私有草稿');
         await juryPage.bringToFront();
         await juryPage.getByLabel('套用回复模板').selectOption('请仔细阅读题面');
         check(where, await juryPage.locator('#desk-reply-text').inputValue() === '请仔细阅读题面', 'template did not fill the reply');
@@ -1078,6 +1129,14 @@ async function interactions(browser, base) {
         await juryPage.locator('#desk-existing-text strong').filter({ hasText: '仔细阅读' }).waitFor();
         check(where, await juryPage.locator('#desk-existing-text code').innerText() === 'long long', 'private Markdown reply did not render');
         await juryPage.close();
+        await deskPage.bringToFront();
+        await deskPage.locator('#desk-unsent summary').click({ timeout: 10000 });
+        check(where, await deskPage.locator('#desk-question-meta').innerText().then(text => text.includes('林澈')) &&
+            !await deskPage.locator('#desk-reply').isVisible() &&
+            (await deskPage.locator('#desk-unsent-text').innerText()).includes('本机私有草稿'), 'a concurrent reply replaced the selected team or discarded the draft');
+        await deskPage.locator('[data-question]').first().click();
+        check(where, await deskPage.locator('#desk-reply-text').inputValue() === '' && !await deskPage.locator('#desk-unsent').isVisible(),
+            'private draft crossed team boundaries');
         await deskPage.getByRole('button', { name: '公告', exact: true }).click();
         await deskPage.locator('#desk-announcement-history strong').filter({ hasText: '题面描述' }).waitFor();
         const screenData = await context.request.get(`${base}${screenLinks.clarifications}/data`).then((response) => response.json());
@@ -1098,6 +1157,41 @@ async function interactions(browser, base) {
         await notice.getByRole('button', { name: '提醒未确认队伍' }).click();
         await deskPage.getByText('预览模式，已模拟提醒未确认队伍。', { exact: true }).waitFor();
         check(where, !await deskPage.locator('#desk-announcement-preview').isVisible(), 'published draft still visible');
+        // Hold a successful response while the organizer starts a second announcement.
+        const dataRoute = '**/clarification-desk/data';
+        let releaseNotice;
+        const delayed = new Promise(resolve => { releaseNotice = resolve; });
+        const holdNotice = async route => {
+            if (route.request().method() !== 'POST') return route.continue();
+            await delayed;
+            await route.fulfill({ json: { ok: true } });
+        };
+        await deskPage.route(dataRoute, holdNotice);
+        await announcementText.fill('第一条');
+        const publishNotice = deskPage.getByRole('button', { name: '向全体发布' });
+        await publishNotice.click();
+        try {
+            check(where, await publishNotice.isDisabled(), 'a second publish was available while saving');
+            await announcementText.fill('下一条未提交');
+        } finally { releaseNotice(); }
+        await deskPage.getByText(/后续修改已保留/).waitFor();
+        check(where, await announcementText.inputValue() === '下一条未提交', 'a delayed response cleared a newer announcement');
+        await deskPage.unroute(dataRoute, holdNotice);
+        // A routine refresh must not replace a failed submission with a success-looking timestamp.
+        const rejectNotice = route => route.request().method() === 'POST'
+            ? route.fulfill({ json: { ok: false, error: '发布失败，请核对公告内容' } }) : route.continue();
+        await deskPage.route(dataRoute, rejectNotice);
+        await deskPage.setViewportSize({ width: 390, height: 640 });
+        await publishNotice.click();
+        const error = deskPage.locator('#desk-announcement-form [role=alert]');
+        await error.filter({ hasText: '发布失败' }).waitFor();
+        await deskPage.locator('#desk-status').filter({ hasText: '列表已更新' }).waitFor({ timeout: 10000 });
+        check(where, await error.evaluate(node => node.getBoundingClientRect().bottom <= innerHeight && node.getBoundingClientRect().top >= 0)
+            && await announcementText.inputValue() === '下一条未提交' && await publishNotice.isEnabled(),
+        'failed announcement is out of view or cannot be corrected');
+        await deskPage.unroute(dataRoute, rejectNotice);
+        await deskPage.setViewportSize({ width: 1366, height: 800 });
+        await announcementText.fill('');
         const tickerData = await context.request.get(`${base}${contest}/live/api/admin/tickerMessage`).then((response) => response.json());
         check(where, tickerData.some((row) => row.settings?.text === '现场通知：请保持安静。'), 'announcement was not sent to the ticker');
         await deskPage.getByRole('button', { name: '设置', exact: true }).click();
@@ -1248,6 +1342,12 @@ async function runClientPages() {
     if (!mode || mode === 'interactions' || mode === 'recording') await interactions(browser, base);
     if (!mode || mode === 'ceremony') await closingCeremony(browser, base);
     if (!mode || mode === 'settings') await concurrentSettings(browser, base);
+    if (!mode || mode === 'services') {
+        const isolated = mode ? port : await freePort();
+        const child = mode ? null : await startPreview(isolated, path.join(path.dirname(statePath), 'services.json'));
+        try { await (await import('./service-access-check.mjs')).serviceAccess(browser, 'http://127.0.0.1:' + isolated + contest); }
+        finally { child?.kill(); }
+    }
     if (!mode || mode === 'v21') {
         const isolated = mode ? port : await freePort();
         const child = mode ? null : await startPreview(isolated, path.join(path.dirname(statePath), 'v21.json'));

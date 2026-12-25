@@ -1,8 +1,9 @@
 // Quick settings save through their owning modules. The recording editor shares its explicit save
 // action with the capture page so staff can review both sources and their combined bandwidth.
+import { openManagementPanel } from './management-panel.js';
 import { incidentPanel } from './hydro-incident.js';
 import { copyPanel } from './hydro-control-copy.js';
-import { checks, historyPanel, auditPanel, stageOf } from './hydro-control-review.js';
+import { checks, historyPanel, auditPanel, stageOf, balloonFreezePolicies } from './hydro-control-review.js';
 import { venueClock } from './venue-time.js';
 import { listTable } from './hydro-workspace-table.js';
 import { helpTip } from './hydro-ui.js';
@@ -16,7 +17,8 @@ const root = $('manage-root');
 const nav = $('control-nav');
 const positionSidebar = setupSidebar(nav);
 const recording = $('control-recording');
-let recordingMounted = false;
+let recordingMounted = '';
+let initialFocus = true;
 recording.addEventListener('xcpcio-recording-saved', event => {
     if (event.detail && data.versions.capture) data.versions.capture.recording = event.detail;
 });
@@ -38,7 +40,19 @@ function showDraft() {
 const retry = $('control-retry'), reload = $('control-reload');
 const savebar = $('control-savebar');
 let failed = null, saving = false, loading = 0, entryDraft = null;
+// A number's change event starts saving before the browser focuses the next
+// field. The destination is still available on focusout, even when inert.
+let nextFocus;
+root.addEventListener('focusout', ({ relatedTarget }) => {
+    if (saving && relatedTarget instanceof Element && root.contains(relatedTarget) && relatedTarget.matches('input, select')) {
+        nextFocus = focusLabel(relatedTarget);
+    }
+});
 $('control-back').href = runtime.base.split('?')[0].replace(/\/control$/, '');
+const venueLink = $('control-workstations');
+if (venueLink) venueLink.onclick = event => openManagementPanel(event, { onClose: () => {
+    if (!saving && !failed) void load();
+} });
 
 async function load(message = '') {
     const request = ++loading;
@@ -46,6 +60,11 @@ async function load(message = '') {
         const state = await get();
         if (request !== loading) return;
         data = constrain(state);
+        const { features } = state.services.current;
+        const detail = { base: runtime.base, features: state.participation?.mode === 'cc'
+            ? { ...features, submit: !!state.participation.cliSubmit } : features };
+        window.dispatchEvent(new CustomEvent('hcb:features', { detail }));
+        if (focusedSetup) window.parent.postMessage({ type: 'hcb:features', ...detail }, location.origin);
         if (featureDraft && featureDraft.revision !== state.services.current.revision) {
             featureDraft = null;
             message = '本场功能已由其他工作站更新，请重新核对设置。';
@@ -59,6 +78,8 @@ async function load(message = '') {
         retry.hidden = reload.hidden = true;
         notify(status, message);
         render();
+        if (initialFocus && pendingSetup) requestAnimationFrame(() => focusService(pendingSetup));
+        initialFocus = false;
     } catch (error) {
         if (request !== loading) return;
         savebar.hidden = reload.hidden = false;
@@ -70,6 +91,7 @@ async function save(operation, payload, message = '已保存') {
     if (saving || failed) return;
     ++loading;
     const previous = focusLabel(document.activeElement);
+    nextFocus = null;
     saving = root.inert = true;
     root.setAttribute('aria-busy', 'true');
     retry.hidden = reload.hidden = true;
@@ -90,8 +112,9 @@ async function save(operation, payload, message = '已保存') {
         root.inert = !!failed;
         root.removeAttribute('aria-busy');
         if (failed) retry.focus({ preventScroll: true });
-        else if (previous && document.activeElement === document.body) {
-            [...root.querySelectorAll('input, select')].find(node => focusLabel(node) === previous)?.focus({ preventScroll: true });
+        else if ((nextFocus || previous) && document.activeElement === document.body) {
+            const target = [...root.querySelectorAll('input:enabled, select:enabled')].find(node => focusLabel(node) === (nextFocus || previous));
+            target?.focus({ preventScroll: !nextFocus });
         }
     }
 }
@@ -118,11 +141,60 @@ const choose = (label, value, options, onchange, attrs = {}) => {
     return el('label', { class: 'control-field' }, label, select);
 };
 const number = (label, value, onchange, attrs = {}) => {
-    const input = el('input', { class: 'textbox', type: 'number', step: 1, min: 0, value, 'aria-label': label, ...attrs });
-    input.addEventListener('change', () => { if (input.checkValidity()) onchange(input.value === '' && attrs.placeholder ? null : Number(input.value)); else input.reportValidity(); });
+    const input = el('input', { class: 'textbox', type: 'number', step: 1, min: 0, required: true, value, 'aria-label': label, ...attrs });
+    input.addEventListener('change', () => {
+        if (!input.validity.valid) {
+            input.setAttribute('aria-invalid', 'true');
+            input.setAttribute('aria-describedby', status.id);
+            const range = input.max ? ' ' + input.min + ' 至 ' + input.max + ' 之间' : '不小于 ' + input.min + ' ';
+            notify(status, '「' + label + '」未保存，请填写' + range + '的整数' + (input.required ? '。' : '，或留空关闭。'), true);
+            return;
+        }
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+        onchange(input.value === '' ? null : input.valueAsNumber);
+    });
     return el('label', { class: 'control-field control-field--short' }, label, input);
 };
 const link = (label, href) => href ? el('a', { class: 'button', href, text: label }) : null;
+function setupUrl(feature, section) {
+    const url = new URL(runtime.base, location.href);
+    url.searchParams.set('setup', feature);
+    url.hash = section;
+    return url.href;
+}
+function checkSetup(label, name, setup, href, remember) {
+    const a = settingsLink(label, setup ? setupUrl(...setup) : href, remember);
+    a.className = '';
+    a.setAttribute('aria-label', label + name);
+    a.setAttribute('data-panel-title', name);
+    return a;
+}
+function settingsLink(label, href, beforeReload) {
+    const a = link(label, href);
+    if (!a) return null;
+    a.setAttribute('data-no-instant', '');
+    a.setAttribute('aria-haspopup', 'dialog');
+    a.onclick = event => openManagementPanel(event, { onClose: async () => {
+        if (saving || failed) return;
+        const incident = !!a.closest('#control-incident');
+        beforeReload?.();
+        if (!recording.querySelector('form[data-dirty]')) recordingMounted = '';
+        await load();
+        const scope = incident ? $('control-incident') : root;
+        const next = [...scope.querySelectorAll('a')].find(item => a.dataset.task
+            ? item.dataset.task === a.dataset.task : item.href === a.href && item.textContent === label);
+        if (document.activeElement === document.body) next?.focus();
+    } });
+    return a;
+}
+function taskLink(key, section, label, href) {
+    if (data.services.unavailable?.[key]) return null;
+    const a = !data.manager || data.services.current.features[key] ? link(label, href)
+        : settingsLink('开启' + featureName(key), setupUrl(key, section));
+    if (a) a.dataset.task = key;
+    return a;
+}
 const related = (...links) => links.some(Boolean) ? el('footer', { class: 'section__footer control-links' }, ...links) : null;
 function group(title, ...children) {
     const footer = children.at(-1)?.tagName === 'FOOTER' ? children.pop() : null;
@@ -135,6 +207,157 @@ function group(title, ...children) {
 const row = (...children) => el('div', { class: 'control-row' }, ...children);
 
 const action = (text, onclick, primary = false) => el('button', { class: primary ? 'button primary' : 'button', type: 'button', text, onclick });
+
+// The feature flag grants access to a service. Allowing new jobs and making data
+// public are separate choices. Never apply the whole preset from one service.
+const serviceHints = {
+    print: '允许选手申请打印，查看打印设备和排队情况。',
+    balloons: '设置小票、配色、一血气球和封榜后的配送方式。',
+    presence: '查看队伍登录和在线状态。分配机位不需要开启监控。',
+    submit: '允许选手通过命令行交题，网页提交不受影响。',
+    desk: '分配答疑工作，设置公告和封榜提醒。',
+    jury: '暂缓公布判定、核对裁判操作。改判仍需相应权限。',
+    monitor: '查看评测队列，检查评测机状态。',
+    capture: '连接采集设备，设置摄像头和 Relay。',
+    recording: '设置全程留档、画质和存储用量。',
+    reactions: '选择录制哪些提交、片段时长和视频版式。',
+    live: '设置直播场景和 OBS 输出。',
+    board: '配置榜单、奖项和公开范围。',
+    resolver: '预演滚榜，配置颁奖和播放顺序。',
+    screens: '配对场馆设备，选择投屏画面和现场通知。',
+    results: '保存成绩快照，比较并导出成绩。',
+    archive: '选择要归档的队伍和提交范围，下载仍需源码权限。',
+    overview: '查看比赛进度、提交量和解题情况。',
+    perspective: '检查指定队伍实际看到的比赛内容。',
+};
+const featureName = key => data.services.names[key];
+const pendingSetup = new URLSearchParams(location.search).get('setup');
+const focusedSetup = window.parent === window ? null : pendingSetup;
+function focusService(key) {
+    if (!Object.hasOwn(serviceHints, key)) return;
+    const target = root.querySelector('[data-service~="' + key + '"]');
+    if (!target) return;
+    target.closest('section')?.dispatchEvent(new Event('hcb:expand'));
+    const control = target.querySelector('h2, h3, [data-enable-feature], button, a, input') || target;
+    if (!control.matches('button, a, input')) control.tabIndex = -1;
+    control.focus({ preventScroll: true });
+    target.scrollIntoView({ block: target.clientHeight > innerHeight * .7 ? 'start' : 'center' });
+}
+function enableOptions(key) {
+    const { current, prerequisites } = data.services;
+    const name = featureName(key);
+    const parent = prerequisites[key];
+    const dependency = parent && !current.features[parent] ? parent : null;
+    const media = ['recording', 'reactions', 'live', 'capture'].includes(key);
+    const start = { print: '同时允许选手申请打印', balloons: '同时开始配送气球' }[key];
+    const toggle = start && check(start, true, () => {});
+    const body = [
+        el('p', { text: serviceHints[key] }),
+        dependency && el('p', { text: '需要同时开启「' + featureName(dependency) + '」。' }),
+        key === 'board' ? el('p', { text: '原有榜单和公开范围将重新生效，请核对访问权限。' })
+            : media
+                ? el('p', { text: '原有设置会重新生效，请核对采集、录制和公开范围。' }) : null,
+        toggle, start && note('取消勾选可以先配置，准备好后再开始服务。'),
+        featureDraft && note('本次只应用所选功能及其依赖，其他未应用的修改会保留。'),
+    ];
+    const submit = async () => {
+        if (saving) throw new Error('正在保存，请稍后再试。');
+        saving = true;
+        root.setAttribute('aria-busy', 'true');
+        if (toggle) toggle.querySelector('input').disabled = true;
+        ++loading;
+        try {
+            const result = await post('enable_feature', {
+                feature: key, revision: current.revision, _versions: data.versions, _reason: '开启' + name,
+                ...(start ? { start: toggle.querySelector('input').checked } : {}),
+            });
+            if (featureDraft && featureDraft.revision === current.revision) {
+                featureDraft.revision = result.revision;
+                featureDraft.features[key] = true;
+                if (parent) featureDraft.features[parent] = true;
+            }
+            const preparing = toggle && !toggle.querySelector('input').checked;
+            const enabled = name + (dependency ? '和' + featureName(dependency) : '');
+            await load(preparing
+                ? (key === 'print' ? '已开启文档打印，暂不接受新申请。' : '已开启气球配置，暂不配送。')
+                : '已开启' + enabled + (media ? '功能，请核对原有授权。' : ''));
+            requestAnimationFrame(() => focusService(key));
+        } catch (error) {
+            if (error.status !== 409) throw error;
+            await load('配置刚刚有变动，已重新加载。请核对后再操作。');
+            requestAnimationFrame(() => focusService(key));
+        } finally {
+            saving = false;
+            root.removeAttribute('aria-busy');
+            if (toggle) toggle.querySelector('input').disabled = false;
+        }
+    };
+    return { title: '开启' + name, confirm: '确认开启', body, submit };
+}
+function enableHere(key) {
+    if (!data.manager || saving || failed) return;
+    if (['recording', 'reactions'].includes(key) && recording.querySelector('form[data-dirty]')) {
+        notify(status, '请先保存或还原未保存的录制设置，再开启其他录制方式。', true);
+        savebar.hidden = false;
+        status.scrollIntoView({ block: 'center' });
+        return;
+    }
+    const { dialog } = openDialog(enableOptions(key));
+    dialog.classList.add('control-enable');
+}
+// In the focused editor the parent already provides a dialog and a Back action.
+// Keep one explicit confirmation, without stacking a second modal over the first.
+function inlineEnable(key) {
+    const { title, body, confirm, submit } = enableOptions(key);
+    const error = el('p', { class: 'manage-error', role: 'alert', hidden: true });
+    const button = action(confirm, async () => {
+        if (saving || failed) return;
+        error.hidden = true;
+        button.disabled = true;
+        button.textContent = '正在开启…';
+        try {
+            await submit();
+        } catch (reason) {
+            error.textContent = reason.message;
+            error.hidden = false;
+        } finally {
+            button.disabled = false;
+            button.textContent = confirm;
+        }
+    }, true);
+    button.dataset.enableFeature = key;
+    return tagged(key, el('div', { class: 'control-inline' }, el('h2', { class: 'section__title', text: title }),
+        ...body, error, button));
+}
+function tagged(keys, node) {
+    if (node) node.dataset.service = keys;
+    return node;
+}
+function inactive(key) {
+    const reason = data.services.unavailable?.[key];
+    if (!data.manager || (!reason && data.services.current.features[key])) return null;
+    if (!reason && focusedSetup === key) return inlineEnable(key);
+    const name = featureName(key);
+    const { links } = data;
+    const prepare = key === 'presence' ? settingsLink('分配机位', links.seats)
+        : key === 'monitor' ? settingsLink('评测机与调度', links.judges)
+            : key === 'print' ? settingsLink('打印设备与队列', links.printers) : null;
+    return tagged(key, el('div', { class: 'control-inactive' },
+        el('div', {}, el('strong', { text: name }), el('span', { class: 'manage-tag', text: reason ? '站点未提供' : '未开启' }),
+            note(reason ? reason + '，请联系站点管理员。' : serviceHints[key])),
+        prepare,
+        !reason && el('button', { type: 'button', class: 'button', text: '开启' + name,
+            'data-enable-feature': key, onclick: () => enableHere(key) })));
+}
+function service(key, section) {
+    const off = inactive(key);
+    if (off) return el('section', { class: 'section visible' }, el('div', { class: 'section__body' }, off));
+    return data.services.current.features[key] && !data.services.unavailable?.[key] ? tagged(key, section) : null;
+}
+function missing(...keys) {
+    const items = keys.map(inactive).filter(Boolean);
+    return items.length ? el('section', { class: 'section visible' }, el('div', { class: 'section__body' }, ...items)) : null;
+}
 
 function entryEmergency(entry) {
     if (!entry.canSwitch) return note('本场入口已锁定。单队电脑故障请在机位分配中处理。');
@@ -457,7 +680,7 @@ function featurePanel({ services, contest, balloons, participation }) {
         return group('这场比赛怎么参加', row(...buttons), guidance);
     };
     return [suggest(), entry, group('比赛类型与功能', row(picker, description),
-        note('切换预设后可以逐项调整，标记的选项将在确认后变更。命令行 Submit 不影响网页提交。'),
+        note('切换预设后可以逐项调整，标记的选项将在确认后变更。这里的命令行提交只控制 Agent，CC 的授权在参赛方式里设置。'),
         ...options, el('footer', { class: 'section__footer control-links control-apply' }, apply, restore,
             el('span', { class: 'supplementary', text: '录像、采集和公开直播须单独授权。' }))),
         canManage ? group('当前域的自定义预设', row(title, action('保存为新预设', () => manage('create', '保存预设')), overwrite, remove), nameError,
@@ -466,8 +689,15 @@ function featurePanel({ services, contest, balloons, participation }) {
 
 function constrain(state) {
     const flags = state.services.current.features;
+    // Staff assignments, seat allocation and the site inventories use their own
+    // permissions. Administrators can prepare them before activating services.
+    if (state.links.seats) {
+        const base = state.links.seats.split('#')[0];
+        if (state.canGrant) state.links.staff = base;
+        state.links.seats = base + '#seats';
+    }
     for (const [key, feature] of Object.entries({ ...Object.fromEntries(Object.keys(flags).map(k => [k, k])),
-        audience: 'board', publicBoard: 'board', printers: 'print', seats: 'presence', judges: 'monitor' })) {
+        audience: 'board', publicBoard: 'board' })) {
         if (!flags[feature] && key in state.links) state.links[key] = null;
     }
     if (!flags.capture) state.capture = null;
@@ -587,6 +817,7 @@ function medalEditor(board) {
 
 function rules({ board, links, fields }) {
     return [
+        missing('board'),
         group('赛制与同分规则', presetBar(),
             row(choose(fields.tieBreak.label, board.tieBreak, fields.tieBreak.options, value => save('board', { tieBreak: value })),
                 helpTip('同分计分', fields.tieBreak.hint)),
@@ -599,14 +830,14 @@ function rules({ board, links, fields }) {
                 board.ccpcBoard.revealBasis === 'min' ? number('比例 %', board.ccpcBoard.revealPercent ?? 20,
                     (revealPercent) => save('board', { ccpcBoard: { revealPercent } }), { min: 1, max: 100 }) : null,
                 el('span', { class: 'resolver-muted', text: '显示题号' })) : null,
-            related(link('完整榜单规则', links.settings + '#ranking'), link('题号显示规则', links.settings + '#board-mode'))),
+            related(settingsLink('完整榜单规则', links.settings + '#ranking'), settingsLink('题号显示规则', links.settings + '#board-mode'))),
         group('封榜与解封',
             number(fields.autoUnfreezeMinutes.label, board.autoUnfreezeMinutes ?? '', (v) => save('board', { autoUnfreezeMinutes: v }),
-                { placeholder: '留空关闭', min: 0 }),
+                { placeholder: '留空关闭', min: 0, required: false }),
             el('p', { class: 'help-text', text: fields.autoUnfreezeMinutes.hint }),
             choose(fields.unfreezePolicy.label, board.unfreezePolicy, fields.unfreezePolicy.options, value => save('board', { unfreezePolicy: value })),
             el('p', { class: 'help-text', text: fields.unfreezePolicy.hint }),
-            related(link('封榜与解封设置', links.settings + '#freeze'))),
+            related(settingsLink('封榜与解封设置', links.settings + '#freeze'))),
     ];
 }
 
@@ -614,6 +845,7 @@ function awards({ board, links, fields }) {
     const trophiesShared = board.podiumTie === 'shared';
     const tiesMixed = board.medalSameScore !== trophiesShared;
     return [
+        missing('board'),
         group('奖牌与奖杯',
             medalEditor(board),
             row(check('冠亚季军奖杯', board.podiumEnabled, (value) => save('board', { podiumEnabled: value }))),
@@ -628,59 +860,132 @@ function awards({ board, links, fields }) {
             tiesMixed ? el('p', { class: 'help-text', id: 'control-award-ties', text: board.medalSameScore
                 ? '当前奖牌并列同奖，奖杯优先给最后一题通过较早的队伍。勾选可让两者均并列同奖。'
                 : '当前奖牌按名额颁发，奖杯并列同奖。勾选可让两者均并列同奖。' }) : null,
-            related(link('奖牌与奖杯规则', links.settings + '#ranking'), link('各榜奖项', links.settings + '#board-awards'), link('特别奖', links.settings + '#special-awards'))),
+            related(settingsLink('奖牌与奖杯规则', links.settings + '#ranking'), settingsLink('各榜奖项', links.settings + '#board-awards'), settingsLink('特别奖', links.settings + '#special-awards'))),
         group('手动分榜', el('p', { text: '已建 ' + board.manualBoards + ' 个分榜。新增分榜默认不发奖，请逐榜设置奖项。' }),
-            related(link('编辑手动分榜', links.settings + '#manual-boards'))),
+            related(settingsLink('编辑手动分榜', links.settings + '#manual-boards'))),
     ];
 }
 
+function broadcastAccess(capture, links) {
+    if (!links.live) return null;
+    if (!capture) return data.manager && !data.services.unavailable?.capture
+        ? settingsLink('设置画面采集', setupUrl('capture', 'media')) : null;
+    const reason = capture.monitorOnly ? '仅监考模式下无法公开画面。'
+        : !capture.enabled ? '采集已暂停。' : capture.allowBroadcast === false ? '本场还没有授权导播台使用采集画面。' : '';
+    return row(check('比赛中公开选手屏幕', !reason && capture.screenDuringContest,
+        screenDuringContest => save('capture', { screenDuringContest }), { disabled: !!reason }),
+        helpTip('公开选手屏幕', '启用后，导播可在比赛期间播出选手屏幕。'),
+        reason && note(reason), reason && settingsLink('调整采集与直播授权', links.capture + '#capture'));
+}
 function access({ board, capture, links, reactions, fields }) {
     return [
+        missing('board'),
         group('榜单与接口', ...['publicAccess', 'showIdentity', 'ccsApi'].map(key =>
             row(check(fields[key].label, board[key], value => save('board', { [key]: value })), helpTip(fields[key].label, fields[key].hint))),
-            related(link('公开榜单地址', links.publicBoard), link('访问地址与最终结果', links.settings + '#board-access'))),
+            related(link('公开榜单地址', links.publicBoard), settingsLink('访问地址与最终结果', links.settings + '#board-access'))),
+        missing('capture', 'live', 'reactions'),
         capture || reactions ? group('画面与视频',
-            capture && links.live ? row(check('比赛中公开选手屏幕', capture.screenDuringContest, (v) => save('capture', { screenDuringContest: v }), { disabled: !capture.enabled }),
-                helpTip('公开选手屏幕', '启用后，导播可在比赛期间播出选手屏幕。')) : null,
+            capture && broadcastAccess(capture, links),
             reactions ? row(check('公开反应视频', reactions.publicEnabled, (enabled) => save('reactions', { enabled }))) : null,
-            reactions ? related(link('视频公开与下载权限', links.reactions && links.reactions + '#public')) : null) : null,
+            reactions ? related(settingsLink('视频公开与下载权限', links.reactions && links.reactions + '#public')) : null) : null,
     ];
 }
 
-function venue({ balloons, contest, links }) {
+// CC authorizations belong to the contest entry. Changing the Agent feature
+// would leave CC users without access even though an administrator enabled it.
+function ccCommand(entry, key, name) {
+    const locked = entry.locked || ['ended', 'sealed'].includes(data.contest.phase);
+    const label = '允许 CC 命令行' + name;
+    const input = check(label, !!entry[key], (value, box) => {
+        box.checked = !!entry[key];
+        const title = (value ? '允许' : '停用') + ' CC 命令行' + name;
+        openDialog({
+            title, confirm: '确认修改',
+            body: [note('仅修改本场 CC 的命令行' + name + '权限。其他选手端设置保持不变，正式入场后授权锁定。')],
+            submit: () => save('participation', {
+                mode: 'cc', revision: entry.revision, warmup: entry.warmup, retention: entry.retention,
+                contact: entry.contact, [key]: value, _reason: title,
+            }, '已' + title),
+        });
+    }, { disabled: locked || !!entryDraft || !data.manager });
+    return row(input, locked ? note('参赛方式已锁定，不能单独更改命令行授权。')
+        : entryDraft ? note('请先保存或恢复未提交的参赛方式。') : null);
+}
+function venue({ balloons, contest, links, participation }) {
+    const cc = participation?.mode === 'cc';
     return [
-        links.balloons && group('气球与小票',
-            row(check('气球配送', balloons.enabled, (enabled) => save('balloons', { enabled })),
-                check('小票', balloons.tickets, (enabled) => save('balloons', { tickets: { enabled } }), { disabled: !balloons.enabled }),
-                check('每队各自配色', balloons.teamColors, (teamColors) => save('balloons', { teamColors }), { disabled: !balloons.enabled })),
+        service('print', group('文档打印',
+            row(check('允许选手打印', contest.allowPrint, allowPrint => save('print', { allowPrint })),
+                !contest.allowPrint && note('选手暂时不能申请打印，可以先检查设备。')),
+            cc && ccCommand(participation, 'cliPrint', '打印'),
+            !links.printers && note('打印机和座区由打印工作站管理，设备清单仅站点管理员可见。'),
+            related(settingsLink('打印设备与队列', links.printers)))),
+        service('balloons', links.balloons && group('气球与小票',
+            row(check('气球配送', balloons.enabled, enabled => save('balloons', { enabled })),
+                check('小票', balloons.tickets, enabled => save('balloons', { tickets: { enabled } })),
+                check('每队各自配色', balloons.teamColors, teamColors => save('balloons', { teamColors }))),
+            !balloons.enabled && note('已暂停配送，可先设置小票和配色。'),
             row(choose('一血气球', balloons.first.style, [['problem', '题目颜色，标记一血'], ['uniform', '统一的一血气球'], ['sequence', '统一，按全场顺序编号']],
-                (style) => save('balloons', { first: { style } }), { disabled: !balloons.enabled }),
-                choose('封榜后的气球', balloons.afterFreeze, [['stop', '封榜即停发（含积压）'], ['hold', '仅暂缓封榜后通过的气球'], ['continue', '继续发放'], ['encourage', '只给气球较少的队伍']], (afterFreeze) => save('balloons', { afterFreeze })),
-                balloons.afterFreeze === 'encourage' ? number('不足几个时继续发', balloons.encourageCount ?? 3, (encourageCount) => save('balloons', { encourageCount }), { min: 1, max: 20 }) : null),
-            related(link('气球颜色与小票分单', links.balloons && links.balloons + '#settings'))),
-        data.services.current.features.print && group('选手打印', row(check('允许选手打印', contest.allowPrint, (allowPrint) => save('print', { allowPrint }))), related(link('打印设备与队列', links.printers))),
-        links.presence && group('机位与登录', links.seats ? null : note('机位表和岗位权限由域比赛管理员维护。'), related(link('机位监控', links.presence), link('工作站与机位', links.seats))),
+                style => save('balloons', { first: { style } })),
+                choose('封榜后的气球', balloons.afterFreeze, balloonFreezePolicies, afterFreeze => save('balloons', { afterFreeze })),
+                balloons.afterFreeze === 'encourage' ? number('不足几个时继续发', balloons.encourageCount ?? 3, encourageCount => save('balloons', { encourageCount }), { min: 1, max: 20 }) : null),
+            related(settingsLink('气球颜色与小票分单', links.balloons + '#settings'), link('配送队列', links.balloons + '#deliver')))),
+        service('presence', links.presence && group('机位与登录', links.seats ? null : note('机位表和岗位权限由域比赛管理员维护。'),
+            related(settingsLink('工作站与机位', links.seats), link('机位监控', links.presence)))),
+        cc ? tagged('submit', group('命令行提交', ccCommand(participation, 'cliSubmit', '交题'),
+            note('本场使用 HCB CC，选手登录 CC 后可按授权使用 submit，无需安装 Agent。')))
+            : service('submit', group('命令行提交',
+                note('本场允许使用 Agent 交题，选手也可以直接在网页交题。'),
+                related(settingsLink('下载 Agent 与查看常用命令', links.submit)))),
     ];
+}
+
+function captureToggle(capture) {
+    return check('画面采集', capture.enabled, (enabled, box) => {
+        if (enabled) return save('capture', { enabled });
+        box.checked = true;
+        openDialog({
+            title: '停用画面采集', confirm: '确认停用',
+            body: [el('p', { text: '采集页立即断开，导播台和直播中的队伍画面随之停止。设备和链接保留。' })],
+            submit: () => save('capture', { enabled: false }, '画面采集已停用'),
+        });
+    });
 }
 
 function media({ capture, reactions, links }) {
-    const recording = capture && (data.services.current.features.recording || reactions);
+    const canRecord = capture && (data.services.current.features.recording || reactions);
     return [
-        capture ? group('屏幕与摄像头',
-            row(check('画面采集', capture.enabled, (enabled, box) => {
-                if (enabled) return save('capture', { enabled });
-                box.checked = true;
-                openDialog({
-                    title: '停用画面采集', confirm: '确认停用',
-                    body: [el('p', { text: '采集页立即断开，导播台和直播中的队伍画面随之停止。设备和链接保留。' })],
-                    submit: () => save('capture', { enabled: false }, '画面采集已停用'),
-                });
-            }),
-                check('摄像头', capture.webcam, (webcam) => save('capture', { webcam }), { disabled: !capture.enabled })),
-            related(link('选择 Relay 与管理设备', links.capture && links.capture + '#capture'), link('采集设备与网络', links.capture && links.capture + '#network'), link('试录与压力测试', recording && links.capture && links.capture + '#tests'))) : null,
-        reactions ? group('反应视频', related(link('视频版式', links.reactions && links.reactions + '#layouts'), link('渲染队列', links.reactions && links.reactions + '#queue'))) : null,
-        (links.live || recording) && group('直播与录像', related(link('直播设置与 OBS', links.live), link('录像状态', recording && links.capture && links.capture + '#recordings'),
-            link('录制与存储', recording && '#recording'))),
+        service('capture', capture && group('屏幕与摄像头',
+            row(captureToggle(capture), check('摄像头', capture.webcam, webcam => save('capture', { webcam }))),
+            !capture.enabled && note('采集已暂停，检查设备和摄像头设置后再启用。'),
+            related(settingsLink('选择 Relay 与管理设备', links.capture && links.capture + '#capture'),
+                settingsLink('采集设备与网络', links.capture && links.capture + '#network'), link('试录与压力测试', canRecord && links.capture && links.capture + '#tests')))),
+        service('live', links.live && group('直播与导播',
+            broadcastAccess(capture, links),
+            related(settingsLink('直播设置与 OBS', links.live)))),
+        service('reactions', reactions && group('反应视频',
+            row(check('公开反应视频', reactions.publicEnabled, enabled => save('reactions', { enabled }))),
+            !capture?.clips && note('尚未授权录制提交片段，可先设置片段范围和时长。'),
+            related(settingsLink('提交片段录制设置', capture && setupUrl('reactions', 'recording')),
+                settingsLink('视频版式', links.reactions && links.reactions + '#layouts'), settingsLink('渲染队列', links.reactions && links.reactions + '#queue')))),
+        missing('recording'),
+        canRecord && tagged('recording', group('录制与存储',
+            related(settingsLink('设置录制、画质与存储', links.capture && links.capture + '#settings'),
+                link('录像状态', links.capture && links.capture + '#recordings'), link('录制与存储', '#recording')))),
+    ];
+}
+
+function recordingOptions({ capture, links, services }) {
+    const { recording, reactions } = services.current.features;
+    return [
+        missing('recording', 'reactions'),
+        !recording && !reactions && missing('capture'),
+        capture && (recording || reactions) && tagged([recording && 'recording', reactions && 'reactions'].filter(Boolean).join(' '),
+            group('录制设置', row(captureToggle(capture)),
+                note(capture.monitorOnly ? '当前仅监考。如需录像，请先关闭仅监考模式，再单独授权录制。'
+                    : (capture.enabled ? '' : '画面采集尚未启动。') + '下方参数在点击「保存录制设置」后生效。'),
+                related(capture.monitorOnly && settingsLink('调整仅监考模式', links.capture + '#capture'),
+                    settingsLink('采集设备与网络', links.capture && links.capture + '#network')))),
     ];
 }
 
@@ -689,46 +994,58 @@ function work(state) {
     const { links, contest } = state;
     const stage = stageOf(contest.phase);
     const actions = [
-        () => [link('编辑比赛', links.edit), link('赛制与计分', '#rules'), link('机位监控', links.presence), link('观众视角', links.audience)],
-        () => [link('评测监控', links.monitor), link('答疑与公告', links.desk), link('气球配送', links.balloons && links.balloons + '#deliver'), link('大屏管理', links.screens && '#screens')],
-        () => [link('裁判操作', links.jury), link('成绩快照与导出', links.results), link('奖项核对', '#awards'), link('滚榜预演与播放', links.resolver)],
+        () => [link('编辑比赛', links.edit), link('赛制与计分', '#rules'), taskLink('presence', 'venue', '机位监控', links.presence), link('观众视角', links.audience)],
+        () => [taskLink('monitor', 'jury', '评测监控', links.monitor), taskLink('desk', 'jury', '答疑与公告', links.desk),
+            taskLink('balloons', 'venue', '气球配送', links.balloons && links.balloons + '#deliver'),
+            taskLink('screens', 'screens', '大屏管理', links.screens && '#screens')],
+        () => [taskLink('jury', 'jury', '裁判操作', links.jury), taskLink('results', 'results', '成绩快照与导出', links.results),
+            link('奖项核对', '#awards'), taskLink('resolver', 'results', '滚榜预演与播放', links.resolver)],
     ];
     return [
         group(['赛前准备', '赛中常用操作', '赛后常用操作'][stage], related(...actions[stage]())),
-        group('赛事检查', checks(state, () => load())),
-        group('比赛视图', related(link('赛况总览', links.overview), link('比赛榜单', links.board), link('观众视角', stage && links.audience),
-            link('选手视角', links.perspective), link('编辑比赛', stage && links.edit))),
+        group('赛事检查', checks(state, () => load(), checkSetup)),
+        missing('overview', 'perspective', 'board'),
+        tagged('overview perspective board', group('比赛视图', related(link('赛况总览', links.overview), link('比赛榜单', links.board), link('观众视角', stage && links.audience),
+            link('选手视角', links.perspective), link('编辑比赛', !focusedSetup && stage && links.edit)))),
     ];
 }
 
 function jury({ links, canVerdict }) {
     return [
-        group('答疑与判定', !canVerdict ? note('人工改判需要相应裁判权限。') : null,
-            related(link('答疑与公告', links.desk), link('答疑分工与封榜提醒', links.desk && links.desk + '#settings'),
-                link('暂缓公布', links.jury && links.jury + '#holds'), link('人工改判', canVerdict && links.jury && links.jury + '#verdicts'))),
-        group('评测监控', related(link('评测队列与监控', links.monitor), link('评测机与调度', links.judges))),
+        service('desk', links.desk && group('答疑与公告',
+            related(settingsLink('答疑分工与封榜提醒', links.desk + '#settings'), link('答疑与公告', links.desk)))),
+        service('jury', links.jury && group('裁判操作', !canVerdict ? note('人工改判需要相应裁判权限。') : null,
+            related(link('暂缓公布', links.jury + '#holds'), link('人工改判', canVerdict && links.jury + '#verdicts')))),
+        service('monitor', links.monitor && group('评测监控',
+            related(link('评测队列与监控', links.monitor), settingsLink('评测机与调度', links.judges)))),
     ];
 }
 function screens({ links }) {
     return [
-        group('大屏设备', note('在设备列表中查看在线状态、当前画面和投屏反馈。'),
-            related(link('设备与投屏状态', links.screens && links.screens + '#screen-devices'), link('打开配对页', '/xcpcio-screen'))),
-        group('画面与链接', related(link('大屏画面与链接', links.screens), link('现场通知', links.screens && links.screens + '#screen-message'),
-            link('倒计时', links.screens && links.screens + '#screen-countdown'), link('滚榜画面', links.resolver && links.screens && links.screens + '#screen-resolver'))),
+        service('screens', links.screens && group('大屏设备', note('在设备列表中查看在线状态、当前画面和投屏反馈。'),
+            related(settingsLink('设备与投屏状态', links.screens + '#screen-devices'), link('打开配对页', '/xcpcio-screen')))),
+        links.screens && group('画面与链接', related(settingsLink('大屏画面与链接', links.screens), settingsLink('现场通知', links.screens + '#screen-message'),
+            settingsLink('倒计时', links.screens + '#screen-countdown'), settingsLink('滚榜画面', links.resolver && links.screens + '#screen-resolver'))),
+        links.screens && missing('resolver'),
     ];
 }
 function results({ links }) {
     return [
-        links.results && group('成绩快照与导出', note('按当前全部队伍直接下载，或在成绩页选择分榜和历史快照。CDP 包含封榜后的真实判定，请勿公开。'),
-            related(link('保存快照', links.results && links.results + '#snapshot'), link('成绩比较与 CSV', links.results && links.results + '#standings'),
-                link('下载 CDP 滚榜包（ZIP）', links.results && links.results + '/export/cdp?source=current&board=all'))),
-        group('颁奖与滚榜', related(link('核对奖项', '#awards'), link('特别奖', links.settings + '#special-awards'),
-            link('滚榜预演与播放', links.resolver), link('滚榜画面', links.resolver && links.screens && links.screens + '#screen-resolver'))),
+        service('results', links.results && group('成绩快照与导出', note('按当前全部队伍直接下载，或在成绩页选择分榜和历史快照。CDP 包含封榜后的真实判定，请勿公开。'),
+            related(settingsLink('保存快照', links.results + '#snapshot'), settingsLink('成绩比较与 CSV', links.results + '#standings'),
+                link('下载 CDP 滚榜包（ZIP）', links.results + '/export/cdp?source=current&board=all')))),
+        service('archive', links.results && data.services.current.features.archive && group('比赛代码归档',
+            note('导出代码需具备查看本场提交源码的权限。'),
+            related(settingsLink('核对归档范围', links.results + '#standings')))),
+        missing('resolver'),
+        tagged('resolver', group('颁奖与滚榜', related(focusedSetup ? settingsLink('核对奖项', setupUrl('board', 'awards')) : link('核对奖项', '#awards'),
+            settingsLink('特别奖', links.settings + '#special-awards'),
+            settingsLink('滚榜预演与播放', links.resolver), settingsLink('滚榜画面', links.resolver && links.screens && links.screens + '#screen-resolver')))),
     ];
 }
 const sections = [
     ['work', '赛事总览', work], ['features', '比赛类型与功能', featurePanel], ['rules', '赛制与计分', rules], ['awards', '榜单与奖项', awards], ['access', '公开与访问', access],
-    ['venue', '现场服务', venue], ['jury', '裁判工作', jury], ['media', '直播与录制', media], ['recording', '录制与存储'],
+    ['venue', '现场服务', venue], ['jury', '裁判工作', jury], ['media', '直播与录制', media], ['recording', '录制与存储', recordingOptions],
     ['screens', '大屏管理', screens], ['results', '成绩与颁奖', results],
     ['copy', '复制比赛', () => [group('复制比赛', copyPanel())]],
     ['history', '操作记录', ({ links }) => [group('操作审计', auditPanel()), group('配置变更明细', historyPanel(), related(link('裁判操作记录', links.jury && links.jury + '#log')))]],
@@ -736,10 +1053,10 @@ const sections = [
 function render() {
     if (!data) return;
     const flags = data.services.current.features;
-    const show = { copy: data.manager, recording: !!data.links.capture && (flags.recording || flags.reactions), media: !!(data.links.live || data.reactions || data.links.capture),
-        venue: flags.print || flags.balloons || flags.presence, jury: flags.jury || flags.desk || flags.monitor,
+    const show = { features: data.manager, copy: data.manager, recording: !!data.links.capture && (flags.recording || flags.reactions), media: !!(data.links.live || data.reactions || data.links.capture),
+        venue: flags.print || flags.balloons || flags.presence || flags.submit, jury: flags.jury || flags.desk || flags.monitor,
         screens: flags.screens, results: flags.results || flags.resolver };
-    const available = sections.filter(([key]) => show[key] !== false);
+    const available = sections.filter(([key]) => data.manager || show[key] !== false);
     const [key, , content] = available.find(([id]) => '#' + id === location.hash) || available[0];
     const previous = nav.querySelector('[aria-current]');
     if (nav.dataset.items !== available.map(s => s[0]).join(',')) {
@@ -754,7 +1071,7 @@ function render() {
     }
     const phase = $('control-phase');
     const reopen = !$('control-incident')?.hidden && phase.dataset.key === key;
-    const incident = incidentPanel(data, () => load(), () => {
+    const incident = incidentPanel(data, () => load(), { taskLink, settingsLink }, () => {
         const focusEntry = () => {
             const entry = $('control-entry');
             if (!entry || phase.dataset.key !== 'features') return;
@@ -779,23 +1096,39 @@ function render() {
     if (reopen) incident.toggle(true);
     const { kinds } = data.services;
     const profile = featureProfile(data);
+    $('control-draft').closest('a').hidden = !data.manager;
     showDraft();
     $('control-kind').textContent = kinds[profile.kind] + ' · 已启用 ' + Object.values(profile.features).filter(Boolean).length + ' 项功能';
     const quick = ['rules', 'awards', 'access', 'venue', 'media'].includes(key);
-    $('control-save-hint').hidden = !quick;
-    savebar.hidden = !quick && status.hidden;
-    root.hidden = key === 'recording';
-    recording.hidden = !root.hidden;
-    if (root.hidden) {
-        if (!recordingMounted) {
-            recordingMounted = true;
-            mountRecordingSettings(recording.firstElementChild, data.links.capture);
-        }
-    } else {
-        root.replaceChildren(...content(data).filter(Boolean));
+    root.replaceChildren(...content(data).filter(Boolean));
+    recording.hidden = key !== 'recording' || !show.recording;
+    const tracks = [flags.recording, flags.reactions, data.capture?.monitorOnly].join('/');
+    if (!recording.hidden && recordingMounted !== tracks) {
+        recordingMounted = tracks;
+        mountRecordingSettings(recording.firstElementChild, data.links.capture);
     }
+    if (flags.board && ['rules', 'awards', 'access'].includes(key)) tagged('board', root.firstElementChild);
+    if (key === 'screens' && flags.screens) tagged(flags.resolver ? 'screens resolver' : 'screens', root.children[1]);
+    if (focusedSetup && data.manager && Object.hasOwn(serviceHints, pendingSetup)) {
+        const target = root.querySelector('[data-service~="' + pendingSetup + '"]')?.closest('section');
+        if (target) {
+            const confirming = !!target.querySelector('.control-inline');
+            for (const section of root.children) {
+                const related = section.matches('[data-service~="' + pendingSetup + '"]')
+                    || (pendingSetup === 'board' && flags.board && ['rules', 'awards'].includes(key));
+                section.hidden = section !== target && (confirming || !related);
+            }
+            for (const item of target.querySelectorAll('.control-inactive')) item.hidden = item.dataset.service !== pendingSetup;
+            if (!flags[pendingSetup]) recording.hidden = true;
+            document.querySelector('.xcpcio-control').classList.add('control-focused');
+        }
+    }
+    const editable = quick && !root.querySelector('.control-inline')
+        && !!root.querySelector('section:not([hidden]) :is(input:enabled, select:enabled)');
+    $('control-save-hint').hidden = !editable;
+    savebar.hidden = !editable && status.hidden;
     const current = nav.querySelector('[aria-current]');
-    if (previous !== current) positionSidebar(current, root.hidden ? recording : root);
+    if (previous !== current) positionSidebar(current, root);
 }
 
 addEventListener('hashchange', () => {

@@ -19,16 +19,22 @@ import {
 import { labels, time, type Store } from './model'
 import { Btn, body, cut, fill, H2, hover, row, Small, tint, Tool } from './kit'
 
-import { nav } from './navigation'
+import { groupFor, nav, pageNames, taskSections, taskTerms } from './navigation'
 export const mod = platform.os === 'macos' ? '⌘' : 'Ctrl + '
 function Palette(props: { s: Store }) {
   const s = props.s
   const find = signal(''),
     index = signal(0)
   const list = computed(() => {
-    const actions: { title: string; icon: string; run: () => void; key: string }[] = []
-    function add(title: string, icon: string, run: () => void, key = '') {
-      actions.push({ title, icon, run, key })
+    const query = find().trim().toLowerCase()
+    const terms = query.split(/\s+/)
+    const actions: { title: string; icon: string; run: () => void; key: string; rank: number }[] = []
+    function add(title: string, icon: string, run: () => void, key = '', keywords = '') {
+      const label = title.toLowerCase()
+      const words = keywords.toLowerCase()
+      if (query && !terms.every(term => label.includes(term) || words.includes(term))) return
+      const rank = !query || label === query ? 0 : words.split(' ').includes(query) ? 1 : label.includes(query) ? 2 : 3
+      actions.push({ title, icon, run, key, rank })
     }
     const shortcut = (id: string) => {
       const i = s.shortcuts().findIndex((k) => k === id)
@@ -64,9 +70,14 @@ function Palette(props: { s: Store }) {
     for (const group of nav)
       for (const tab of group.tabs)
         if (s.d.visible(tab.id))
-          add(group.title + '  /  ' + tab.name, group.icon, () => s.go(tab.id), shortcut(tab.id))
-    const terms = find().trim().toLowerCase().split(/\s+/)
-    return actions.filter((a) => terms.every((term) => a.title.toLowerCase().includes(term)))
+          add(group.title + '  /  ' + tab.name, group.icon, () => s.go(tab.id), shortcut(tab.id), taskTerms[tab.id])
+    if (query && s.d.owner()) {
+      for (const [page, section, title, keywords] of taskSections) {
+        if (!s.d.visible(page)) continue
+        add(pageNames[page] + '  /  ' + title, groupFor(page).icon, () => s.go(page, 'all', section), '', keywords)
+      }
+    }
+    return actions.sort((a, b) => a.rank - b.rank)
   })
   const move = (delta: number) => {
     const n = list().length
@@ -90,7 +101,7 @@ function Palette(props: { s: Store }) {
         <Input
           testID="search"
           autoFocus
-          placeholder="搜索页面或操作"
+          placeholder="搜索页面或操作，如打印队列、延时"
           style={{ ...fill, fontSize: 15, height: 40 }}
           class="text-foreground"
           value={find()}
@@ -131,7 +142,7 @@ function Palette(props: { s: Store }) {
       </Each>
       <If when={!list().length}>
         <View style={{ padding: 24 }}>
-          <Small>没有匹配的操作</Small>
+          <Small>{s.d.station() ? '当前岗位没有匹配项，切换岗位可查看更多页面' : '没有匹配项，试试更短的词，如打印或答疑'}</Small>
         </View>
       </If>
       <View class="border-t border-border" style={{ padding: 9 }}>

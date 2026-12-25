@@ -1,3 +1,4 @@
+import { EnableService } from './service-access'
 import { mapRooms, roomWindow, roomKey } from './management'
 import { computed, signal, Text, View } from 'nsh'
 import { blue, Btn, cut, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
@@ -146,7 +147,10 @@ export function Floor(props: Props) {
           <Btn label="取消" id="floor-cancel" press={() => f.leave(() => mode.set(''))} />
         </If>
       </Head>
-      <If when={!d.feature('presence') || !!data().presence?.error}>
+      <If when={d.manager() && !d.feature('presence')}>
+        <EnableService d={d} feature="presence" />
+      </If>
+      <If when={(!d.manager() && !d.feature('presence')) || !!data().presence?.error}>
         <Note
           warn={!!data().presence?.error}
           text={data().presence?.error || '本场未启用机位监控，当前只显示座位安排。'}

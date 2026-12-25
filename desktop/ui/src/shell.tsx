@@ -266,7 +266,7 @@ export function Shell(props: { s: Store }) {
           <View
             testID="commands"
             role="button"
-            accessibilityLabel="跳转或执行操作"
+            accessibilityLabel="搜索页面或操作"
             onPress={command}
             class={'bg-card border border-border ' + hover}
             style={{
@@ -280,7 +280,7 @@ export function Shell(props: { s: Store }) {
           >
             <Icon icon={Search} class="text-muted-foreground" size={14} />
             <View style={fill}>
-              <Small>跳转或执行操作</Small>
+              <Small>搜索页面或操作</Small>
             </View>
             <View
               class="bg-muted border border-border"

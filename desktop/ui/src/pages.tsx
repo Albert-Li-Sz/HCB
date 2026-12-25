@@ -1,3 +1,4 @@
+import { BlockedService, EnableService } from './service-access'
 import { Incident } from './incident'
 import { ContestSetup, Publication } from './contest-setup'
 import { Recording } from './recording'
@@ -373,7 +374,7 @@ function Summary(props: Props) {
     h = d.health,
     all = computed(() => checks(d)),
     alerts = computed(() => all().filter((x) => x[2]))
-  const available = (page: Page) => !!page && d.visible(page) && (!needs[page] || d.feature(needs[page]!))
+  const available = (page: Page) => !!page && d.visible(page) && (d.manager() || !needs[page] || d.feature(needs[page]!))
   const links = computed(() => shortcuts.filter(([page]) => available(page)))
   const view = computed(() => {
     if (s.area() === 'alerts') return alerts()
@@ -403,7 +404,10 @@ function Summary(props: Props) {
         </If>
       </Head>
       <If when={compact() || s.area() === 'alerts'}><Incident s={s} /></If>
-      <If when={compact()}>
+      <If when={compact() && d.manager() && !d.feature('overview')}>
+        <EnableService d={d} feature="overview" />
+      </If>
+      <If when={compact() && d.feature('overview')}>
         <Stats
           items={[
             ['参赛队伍', v().teams ?? h().roster?.count, Users],
@@ -412,10 +416,13 @@ function Summary(props: Props) {
             ['待评测', v().pending ?? h().review?.pending, Clock3],
           ]}
         />
+      </If>
+      <If when={compact()}>
         <If when={links().length}>
-          <View style={row}>
+          <View style={{ ...row, flexWrap: 'wrap' }}>
             <Each of={links()} key={(link) => link[0]}>
-              {(link) => <Btn wide label={link()[1]} icon={link()[2]} press={() => s.go(link()[0])} />}
+              {(link) => <Btn wide label={link()[1] + (needs[link()[0]] && !d.feature(needs[link()[0]]!) ? ' · 未开' : '')}
+                icon={link()[2]} press={() => s.go(link()[0])} />}
             </Each>
           </View>
         </If>
@@ -559,8 +566,8 @@ function Control(props: Props) {
       <Panel>
         <Line title={v().services?.kinds?.[v().services?.current?.kind] || '本场比赛'}
           hint={Object.keys(v().services?.names || {}).filter(k => d.feature(k)).map(k => v().services.names[k]).join('、') || '尚未启用服务'}>
-          <If when={d.manager() && d.feature('capture')}>
-            <Btn label="采集与录像" press={() => s.go('recording')} />
+          <If when={d.manager()}>
+            <Btn label={d.feature('capture') ? '采集与录像' : '采集与录像 · 未开'} press={() => s.go('recording')} />
           </If>
         </Line>
       </Panel>
@@ -673,12 +680,7 @@ function WorkspaceContent(props: Props & { mode: string }) {
           <Events s={s} />
         </If>
         <If when={mode() === 'blocked'}>
-          <Note text="本场尚未启用此功能。请比赛管理员在「赛事管理 → 比赛配置」中开启。" />
-          <If when={d.manager()}>
-            <View style={row}>
-              <Btn label="比赛配置" press={() => s.go('configuration')} />
-            </View>
-          </If>
+          <BlockedService d={d} />
         </If>
         <If when={mode() === 'data' && !d.updated() && d.loading()}>
           <Small>正在读取比赛数据…</Small>

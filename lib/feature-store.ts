@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type Context, DocumentModel, type Tdoc } from 'hydrooj';
-import { featureState, namedPreset, parseProfile, profileOf, type NamedPreset } from './contest-features';
+import { enableFeature, featureState, namedPreset, parseProfile, profileOf, type NamedPreset } from './contest-features';
 import { checkRevision, RevisionConflict } from './contest-ops';
 import type { BalloonSettings } from './balloons';
 
@@ -37,26 +37,37 @@ export function featureStore(ctx: Context) {
             throw new RevisionConflict('该预设已被修改或删除，请重新加载');
         },
 
-        async apply(tdoc: Tdoc, input: Record<string, unknown>, versions: Record<string, unknown>, balloons: BalloonSettings,
-            saveBalloons: (enabled: boolean) => Promise<unknown>) {
-            const next = parseProfile(input);
+        async apply(tdoc: Tdoc, input: Record<string, unknown>, versions: Record<string, unknown>, balloons: BalloonSettings | undefined,
+            saveBalloons: (enabled: boolean) => Promise<unknown>, mode: 'profile' | 'enable' = 'profile') {
             const prev = profileOf(tdoc);
             const allowPrint = !!(tdoc as { allowPrint?: boolean }).allowPrint;
             if (input.revision !== (prev?.revision ?? 0)) throw new RevisionConflict('比赛功能已被修改，请重新加载');
-            if (!versions.print || !versions.balloons) throw new RevisionConflict('缺少现场服务配置版本');
-            checkRevision({ allowPrint }, versions.print);
-            checkRevision(balloons, versions.balloons);
+            const single = mode === 'enable' ? enableFeature(prev, input) : null;
+            const next = single?.profile ?? parseProfile(input);
+            const print = single ? single.print : next.features.print;
+            const delivery = single ? single.balloons : next.features.balloons;
+            if (print !== undefined) {
+                if (!versions.print) throw new RevisionConflict('缺少打印配置版本');
+                checkRevision({ allowPrint }, versions.print);
+            }
+            if (delivery !== undefined) {
+                if (!balloons || !versions.balloons) throw new RevisionConflict('缺少气球配置版本');
+                checkRevision(balloons, versions.balloons);
+            }
             const profile = { ...next, revision: (prev?.revision ?? 0) + 1 };
             const scope = { docType: DocumentModel.TYPE_CONTEST, domainId: tdoc.domainId, docId: tdoc.docId };
             const applied = await contests.updateOne({ ...scope, 'xcpcioProfile.revision': prev?.revision ?? { $exists: false },
-                allowPrint: allowPrint ? true : { $ne: true } }, { $set: { xcpcioProfile: profile, allowPrint: next.features.print } });
+                ...(print === undefined ? {} : { allowPrint: allowPrint ? true : { $ne: true } }) },
+            { $set: { xcpcioProfile: profile, ...(print === undefined ? {} : { allowPrint: print }) } });
             if (!applied.matchedCount) throw new RevisionConflict('比赛功能或打印设置已变化，请重新加载');
             try {
-                if (balloons.enabled !== next.features.balloons) await saveBalloons(next.features.balloons);
+                if (delivery !== undefined && balloons?.enabled !== delivery) await saveBalloons(delivery);
             } catch (error) {
                 // Only reverse this version. Never undo a newer admin's edits.
-                const rolled = await contests.updateOne({ ...scope, 'xcpcioProfile.revision': profile.revision, allowPrint: next.features.print },
-                    { $set: { allowPrint, ...(prev ? { xcpcioProfile: prev } : {}) }, ...(!prev ? { $unset: { xcpcioProfile: '' } } : {}) });
+                const rolled = await contests.updateOne({ ...scope, 'xcpcioProfile.revision': profile.revision,
+                    ...(print === undefined ? {} : { allowPrint: print }) },
+                { $set: { ...(print === undefined ? {} : { allowPrint }), ...(prev ? { xcpcioProfile: prev } : {}) },
+                    ...(!prev ? { $unset: { xcpcioProfile: '' } } : {}) });
                 if (!rolled.matchedCount) throw new RevisionConflict('同步气球失败且配置又有更新，请核对现场服务');
                 throw error;
             }

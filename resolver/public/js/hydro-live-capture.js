@@ -5,6 +5,7 @@ import {
 } from './hydro-manage-common.js';
 import { mediaSection } from './hydro-media-section.js';
 import { installRecordingTabs } from './hydro-recordings.js';
+import { setupServiceLink } from './hydro-service-links.js';
 
 const state = { devices: [], teams: [], settings: null, screenNow: false, contest: null, selected: new Set(), filter: 'all', seat: '', loadFailed: false };
 const filterKey = `xcpcio-capture-filter:${runtime.base}`;
@@ -115,7 +116,8 @@ function renderSwitch() {
     });
     const link = state.relay;
     const details = [['采集状态', enabled ? '已启用 ' : '未启用 ', toggle],
-        ['使用范围', state.settings.monitorOnly ? '仅监考 · 禁止录像和公开画面' : state.settings.allowBroadcast === false ? '禁止公开画面' : '按本场直播与录像授权'],
+        ['使用范围', state.settings.monitorOnly ? '仅监考 · 禁止录像和公开画面'
+            : !state.allowLive ? '直播未开启' : state.settings.allowBroadcast === false ? '禁止公开画面' : '按本场直播与录像授权'],
         ['视频链路', !link?.enabled ? 'WebRTC 直连 · 录制需接入 HCB Relay' : link.missing ? tag('缺少中转配置 · 本场禁止直连', 'bad') : link.online ? '视频中转在线' : tag('中转离线 · 等待重连', 'bad')]];
     if (link?.nodes?.length || link?.plan?.standby) {
         const current = link.nodes.find(n => n.id === link.selected);
@@ -198,15 +200,17 @@ function renderSettings(message = '', preset = false) {
     const reload = el('button', { type: 'button', class: 'button', text: '重新加载', hidden: true, onclick: async () => {
         if (!confirm('放弃本次未保存的采集设置并重新加载？')) return;
         await load();
-        if (!state.loadFailed) { unsavedCapture = false; renderSettings(); }
+        if (!state.loadFailed) { unsavedCapture = false; $('manage-root').removeAttribute('data-dirty'); renderSettings(); }
     } });
     const saved = el('span', { class: 'resolver-muted manage-small', role: 'status', text: message });
     const feedback = el('div', { class: 'manage-toolbar', hidden: !message }, saved, retry, reload);
     const save = async (patch) => {
         const quick = 'enabled' in patch;
-        (quick ? quickBox : settingsBox).append(feedback);
+        const permissions = Object.values(patch).some(value => typeof value === 'boolean');
+        (permissions ? quickBox : settingsBox).append(feedback);
         feedback.hidden = false;
         unsavedCapture = true;
+        $('manage-root').setAttribute('aria-busy', 'true');
         quickBox.inert = settingsBox.inert = true;
         retry.hidden = reload.hidden = true;
         saved.textContent = '正在保存…';
@@ -219,7 +223,7 @@ function renderSettings(message = '', preset = false) {
             if (quick) {
                 const active = patch.monitorOnly ? '只看屏幕' : '只录屏幕';
                 renderSettings('已应用「' + active + '」。请让选手核对共享范围，并检查机位画面。', true);
-            } else if ('monitorOnly' in patch || 'allowBroadcast' in patch || 'webcam' in patch) renderSettings('已保存');
+            } else if ('monitorOnly' in patch || 'allowBroadcast' in patch || 'webcam' in patch) renderSettings('已保存', true);
             else saved.textContent = '已保存';
             await load();
         } catch (error) {
@@ -228,13 +232,16 @@ function renderSettings(message = '', preset = false) {
             saved.classList.add('manage-error');
             retry.hidden = reload.hidden = false;
         } finally {
+            $('manage-root').removeAttribute('aria-busy');
+            $('manage-root').toggleAttribute('data-dirty', unsavedCapture);
             quickBox.inert = settingsBox.inert = false;
             for (const button of quickBox.querySelectorAll('.capture-profile')) {
                 button.disabled = unsavedCapture;
                 if (quick && !unsavedCapture && !document.activeElement?.closest('dialog') && button.textContent === (patch.monitorOnly ? '只看屏幕' : '只录屏幕'))
                     button.focus({ preventScroll: true });
             }
-            for (const input of settingsBox.querySelectorAll('input,select,textarea')) input.disabled = unsavedCapture && !(input === ice && failed?.iceServers !== undefined);
+            for (const area of [settingsBox, quickBox]) for (const input of area.querySelectorAll('input,select,textarea'))
+                input.disabled = unsavedCapture && !(input === ice && failed?.iceServers !== undefined);
         }
     };
     const checkDraft = () => {
@@ -248,7 +255,7 @@ function renderSettings(message = '', preset = false) {
         const node = el('input', { type: 'checkbox', checked: state.settings[key] });
         node.addEventListener('change', () => {
             if (key === 'monitorOnly' && !checkDraft()) {
-                settingsBox.append(feedback);
+                quickBox.append(feedback);
                 node.checked = !node.checked;
                 return;
             }
@@ -266,6 +273,7 @@ function renderSettings(message = '', preset = false) {
     };
     const ice = el('textarea', { class: 'textbox', rows: 3, placeholder: 'stun:192.168.1.10:3478\nturn:192.168.1.10:3478 用户名 密码', spellcheck: 'false' });
     ice.value = state.settings.iceServers.map((server) => [server.urls[0], server.username, server.credential].filter(Boolean).join(' ')).join('\n');
+    ice.addEventListener('input', () => $('manage-root').setAttribute('data-dirty', ''));
     ice.addEventListener('change', () => save({ iceServers: ice.value }));
     const screenProfile = (archive) => el('button', { type: 'button', class: 'button capture-profile', text: archive ? '只录屏幕' : '只看屏幕',
         onclick: () => {
@@ -281,19 +289,40 @@ function renderSettings(message = '', preset = false) {
             save({ enabled: true, monitorOnly: !archive, webcam: false, webcamAudio: false,
                 allowBroadcast: false, screenDuringContest: false, recording: { clips: { enabled: false }, archive: { enabled: archive } } });
         } });
+    const configure = (text, service, section) => {
+        const link = el('a', { class: 'button', text, 'data-hcb-service': service,
+            href: runtime.base.replace(/\/live\/capture$/, '/control') + '?setup=' + service + '#' + section,
+            onclick: event => {
+                if (!unsavedCapture && checkDraft()) return;
+                event.preventDefault();
+                if (!unsavedCapture) quickBox.append(feedback);
+            } });
+        setupServiceLink(link, () => load());
+        return link;
+    };
+    const broadcast = [];
+    if (!state.allowLive && state.canManageFeatures) {
+        broadcast.push(configure('开启直播导播', 'live', 'media'));
+    } else if (state.allowLive && !state.settings.monitorOnly) {
+        broadcast.push(box('allowBroadcast', '允许导播台和 OBS 使用采集画面'));
+        if (state.settings.allowBroadcast !== false) broadcast.push(box('screenDuringContest', '比赛中直播可用屏幕（选手能看到直播时请关闭）'));
+    }
     quickBox.replaceChildren(
         el('div', { class: 'manage-toolbar', role: 'group', 'aria-label': '快速设置' },
-            screenProfile(false), ...(state.allowArchive ? [screenProfile(true)] : []),
+            screenProfile(false), state.allowArchive ? screenProfile(true)
+                : state.canManageFeatures && configure('开启全程录制', 'recording', 'recording'),
             el('a', { class: 'button', href: '#settings', text: '估算带宽与空间' })),
+        detailTable([
+            ['监考', box('monitorOnly', '仅监考，不录像、不公开直播')],
+            ['采集选项', box('prompt', '选手进入比赛时提示开启'), box('webcam', '采集摄像头'),
+                ...(state.settings.webcam ? [box('webcamAudio', '摄像头采集声音')] : [])],
+            ...(broadcast.length ? [['直播授权', ...broadcast]] : []),
+        ], '采集与直播授权'),
         ...(state.rear ? [el('p', { text: '独立后置监考仍按参赛设置执行。' })] : []),
         ...(preset ? [feedback] : []),
     );
     settingsBox.replaceChildren(
         detailTable([
-            ['监考', box('monitorOnly', '仅监考，不录像、不公开直播')],
-            ['采集选项', box('prompt', '选手进入比赛时提示开启'), box('webcam', '采集摄像头'), ...(state.settings.webcam ? [box('webcamAudio', '摄像头采集声音')] : []),
-                ...(state.settings.monitorOnly ? [] : [box('allowBroadcast', '允许导播台和 OBS 使用采集画面')]),
-                ...(state.settings.monitorOnly || state.settings.allowBroadcast === false ? [] : [box('screenDuringContest', '比赛中直播可用屏幕（选手能看到直播时请关闭）')])],
             fieldCells('屏幕', choice('screenHeight', [[720, '720p'], [1080, '1080p']])),
             fieldCells('屏幕帧率', choice('screenFps', [[5, '5 帧'], [10, '10 帧'], [15, '15 帧'], [30, '30 帧']])),
             fieldCells('摄像头', choice('webcamHeight', [[360, '360p'], [480, '480p'], [720, '720p'], [1080, '1080p']])),
@@ -358,18 +387,21 @@ async function load() {
     try {
         const data = await get();
         if (current !== requestNumber) return;
-        const wasArchive = state.allowArchive, wasRear = state.rear;
+        const wasArchive = state.allowArchive, wasRear = state.rear, wasLive = state.allowLive;
+        state.allowLive = data.allowLive !== false;
         state.allowRecordings = data.allowRecordings !== false;
         state.allowArchive = data.allowArchive !== false && state.allowRecordings;
+        state.allowClips = data.allowClips !== false && state.allowRecordings;
+        state.canManageFeatures = !!data.canManageFeatures;
         state.rear = !!data.rear;
         const capacityTab = $('record-tab-settings');
         if (capacityTab) capacityTab.textContent = state.allowRecordings && !data.settings.monitorOnly ? '录制设置' : '容量估算';
         for (const k of ['recordings', 'tests']) {
             const item = $('record-tab-' + k);
-            if (item) item.parentElement.hidden = !state.allowRecordings;
+            if (item) item.parentElement.hidden = !state.allowRecordings && !state.canManageFeatures;
         }
         Object.assign(state, { relay: data.relay, devices: data.devices, teams: data.teams, screenNow: data.screenNow, contest: data.contest });
-        const fresh = !state.settings || wasArchive !== state.allowArchive || wasRear !== state.rear
+        const fresh = !state.settings || wasArchive !== state.allowArchive || wasRear !== state.rear || wasLive !== state.allowLive
             || data.settings.monitorOnly !== state.settings.monitorOnly
             || data.settings.allowBroadcast !== state.settings.allowBroadcast;
         state.settings = data.settings;

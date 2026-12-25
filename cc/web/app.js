@@ -425,7 +425,7 @@ function printMeta() {
   const code = s.printCode()
   let lines = 1
   for (let i = code.indexOf('\n'); i !== -1; i = code.indexOf('\n', i + 1)) lines++
-  return code ? s.printName() + ' · ' + lines + ' 行 · ' + code.length + ' 字符' : ''
+  return code ? s.printName() + ' · ' + lines + ' 行 · ' + code.length + ' / 65535 字符' : '最多 65535 个字符'
 }
 function history() {
   return (
@@ -503,14 +503,14 @@ function mountService(node, page) {
       if (action === 'cancel-print') void go('cancel-print')
     } else if (action === 'print-code' && typeof value === 'string') {
       try {
-        s.previewPrint(value, s.printName(), true)
+        s.previewPrint(value, s.printName(), 'input')
         post({ meta: printMeta() })
         info()
       } catch (e) {
         post({ restore: s.printCode() })
         issue(e.message)
       }
-    } else if (['pick-print', 'clear-print', 'queue-print'].includes(action)) void go(action)
+    } else if (['pick-print', 'clear-print', 'undo-print', 'queue-print'].includes(action)) void go(action)
   }
   void hydro.mount(node, page, inbox, mail ? { inbox } : {}, {
     inbox,
@@ -1264,8 +1264,9 @@ async function go(a, b = '') {
       })
       return
     } else if (a === 'clear-print' && s.page() === 'print' && !s.pendingPrint()) {
-      s.printCode.set('')
-      s.printName.set('')
+      s.previewPrint('', '', 'clear')
+    } else if (a === 'undo-print' && s.page() === 'print' && !s.pendingPrint()) {
+      s.undoPrintEdit()
     } else if (a === 'cancel-print') {
       printConfirm = false
     } else if (a === 'queue-print' && can.print && s.page() === 'print') {

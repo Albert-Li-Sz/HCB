@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { routeAllowed } from '../lib/contest-features';
+import { enabled, routeAllowed } from '../lib/contest-features';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import nunjucks from 'nunjucks';
@@ -52,20 +52,22 @@ const previewDb = previewMemory.db;
 const logos = schoolLogos(previewDb);
 Object.assign(logoNames, (await logos.registry()).names);
 const demoLinks = new ContestLinks();
-const resolverPreview = createResolverPreview(env, logoNames, pluginVersion, previewDb, demoLinks);
+const resolverPreview = createResolverPreview(env, logoNames, pluginVersion, previewDb, demoLinks, (): boolean => enabled(controlPreview.doc(), 'results'));
 const reactionsPreview = createReactionsPreview(env, pluginVersion);
 const screensPreview = createScreensPreview(env, logoNames, pluginVersion, previewDb, () => clarificationPreview.announcements().map((item) => ({
     subject: item.subject, text: item.content, at: item.docId.getTimestamp().getTime(),
-})), reactionsPreview.visible, reactionsPreview.layouts, demoLinks, reactionsPreview.playSample);
+})), reactionsPreview.visible, reactionsPreview.layouts, demoLinks, reactionsPreview.playSample,
+(type): boolean => routeAllowed(controlPreview.doc(), 'screen/view/' + type));
 const monitorPreview = createMonitorPreview(env, pluginVersion, demoData);
 const overviewPreview = createOverviewPreview(env, pluginVersion);
-const resultsPreview = createResultsPreview(env, pluginVersion, previewDb);
+const resultsPreview = createResultsPreview(env, pluginVersion, previewDb, (key): boolean => enabled(controlPreview.doc(), key));
 const managePreview = createManagePreview(env, pluginVersion, demoLinks, logos, logoNames);
 const presencePreview = createPresencePreview(env, pluginVersion, demoData, managePreview.collect, demoLinks);
 // 气球配送 tickets print on the receipt printers of the print servers preview, which takes them from it.
 const balloonsPreview = createBalloonsPreview(env, pluginVersion, demoData, () => printersPreview.receiptPrinters());
 const printersPreview = createPrintersPreview(env, pluginVersion, demoData, () => balloonsPreview.receipts);
-const livePreview = createLivePreview(env, logoNames, pluginVersion, demoData, () => settings, reactionsPreview);
+const livePreview = createLivePreview(env, logoNames, pluginVersion, demoData, () => settings, reactionsPreview,
+    (key): boolean => enabled(controlPreview.doc(), key));
 const clarificationPreview = createClarificationPreview(env, pluginVersion, (text) => {
     livePreview.hub.tickerMessage.createTemporaryFromInput({ type: 'text', part: 'long', periodMs: 30_000, text }, 5 * 60_000);
 });

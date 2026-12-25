@@ -198,6 +198,7 @@ export function applyScreens(ctx: Context, dependencies: {
                 tdoc: this.tdoc, codeBase,
                 runtimeJson: toScriptJson({
                     base: `${base}/screens`, contestUrl: base, links: screenLinks(base, doc.linkKey),
+                    canManageFeatures: this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
                     title: this.tdoc.title, config: doc.config, types: screenTypes, wallTypes: screenTypes.filter(type => routeAllowed(this.tdoc, 'screen/view/' + type)), wallSupport: true, labels: screenLabels, variants: screenVariants,
                     categories: screenCategories, groupSources, intervalTypes: [...intervalTypes],
                     reactionLayouts: await dependencies.screenLayouts?.(this.tdoc) ?? [],

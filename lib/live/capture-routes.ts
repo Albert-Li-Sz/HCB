@@ -555,8 +555,11 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const bySeat = new Map(teams.filter((team) => team.seat).map((team) => [team.seat.toLowerCase(), team]));
             this.response.body = {
                 relay: relayInfo,
+                allowLive: featureEnabled(this.tdoc, 'live'),
                 allowRecordings: featureEnabled(this.tdoc, 'recording') || featureEnabled(this.tdoc, 'reactions'),
-                allowArchive: featureEnabled(this.tdoc, 'recording'), rear: !!entryOf(this.tdoc).rear, settings, versions: revisions(settings), screenNow: streamAllowed('screen', 'overlay', settings, this.tdoc, now),
+                canManageFeatures: this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
+                allowClips: featureEnabled(this.tdoc, 'reactions'), allowArchive: featureEnabled(this.tdoc, 'recording'),
+                rear: !!entryOf(this.tdoc).rear, settings, versions: revisions(settings), screenNow: streamAllowed('screen', 'overlay', settings, this.tdoc, now),
                 contest: { beginAt: this.tdoc.beginAt, endAt: this.tdoc.endAt },
                 teams,
                 devices: list.sort(byLocation).map((doc) => {

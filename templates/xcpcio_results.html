@@ -91,9 +91,13 @@
       <a class="button" data-results-export href="{{ base }}/export/standings?{{ exportQuery }}">下载成绩 CSV</a>
       <a class="button" data-results-export href="{{ base }}/export/awards?{{ exportQuery }}">下载获奖名单 CSV</a>
       <a class="button" data-results-export href="{{ base }}/export/cdp?{{ exportQuery }}">下载 CDP 滚榜包（ZIP）</a>
-      {% if resolverEnabled != false %}<a class="button" data-results-export href="{{ contestUrl }}/resolver?{{ exportQuery }}">使用此版本滚榜</a>{% endif %}
+      {% if resolverEnabled == false and canManageFeatures %}<a class="button" data-hcb-service="resolver" href="{{ contestUrl }}/control?setup=resolver#results">开启滚榜与颁奖</a>{% endif %}
+      {% if resolverEnabled != false or canManageFeatures %}<a class="button" data-hcb-enabled="resolver" {% if resolverEnabled == false %}hidden{% endif %} data-results-export href="{{ contestUrl }}/resolver?{{ exportQuery }}">使用此版本滚榜</a>{% endif %}
       <small class="supplementary">CDP 含封榜后的真实判定，仅供后台滚榜。解压后打开 event-feed.ndjson。{% if afterId == 'current' %}本页下载链接有效期 30 分钟。{% endif %}</small>
       {% else %}<span class="supplementary">此版本没有该分榜</span>{% endif %}
+      {% if canManageFeatures and archiveEnabled == false %}
+      <a class="button" data-hcb-service="archive" data-recheck-permissions href="{{ contestUrl }}/control?setup=archive#results">开启比赛代码归档</a>
+      {% elif canManageFeatures and not canArchive %}<span class="supplementary">代码归档已开启，当前账号或比赛阶段不允许下载源码。</span>{% endif %}
       {% if canArchive %}
       <a class="button" href="{{ nativeCode }}" title="Hydro 原版导出，包含全场代码">下载全部代码</a>
       {% if exportable %}
@@ -195,6 +199,7 @@
 </aside>
 </div>
 <script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-service-links.js"></script>
 <script type="module" src="{{ codeBase }}/js/hydro-results.js"></script>
 <script type="module" src="{{ codeBase }}/js/hydro-reconcile.js"></script>
 {% endblock %}

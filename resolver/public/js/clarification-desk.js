@@ -2,7 +2,7 @@ const byId = (id) => document.getElementById(`desk-${id}`);
 const runtime = JSON.parse(document.getElementById('clarification-desk-runtime').textContent);
 const root = document.getElementById('clarification-desk');
 const states = { pending: '没有待回复的提问。', answered: '没有已回复的提问。', announcements: '暂无公告。' };
-const state = { tab: 'pending', selected: null, data: null, draftId: null, settingsDirty: false, busy: false, expired: false, reads: 0 };
+const state = { tab: 'pending', selected: null, data: null, draftId: null, settingsDirty: false, busy: false, replying: null, expired: false, reads: 0 };
 const tabs = [...root.querySelectorAll('[data-desk-tab]')];
 const clock = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const links = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -70,9 +70,14 @@ if (runtime.manager) byId('native').href = runtime.nativeUrl;
 byId('public-live-label').hidden = !runtime.live;
 if (runtime.manager) byId('announcement-live-label').hidden = !runtime.live;
 
+let lastQueue = 'pending';
 function setTab(tab) {
-    state.tab = tab;
     const questions = tab === 'pending' || tab === 'answered';
+    if (questions && lastQueue !== tab) {
+        lastQueue = tab;
+        state.selected = null;
+    }
+    state.tab = tab;
     byId('questions').hidden = !questions;
     byId('subject-label').hidden = !questions;
     byId('announcements').hidden = tab !== 'announcements';
@@ -167,7 +172,7 @@ const previewAnnouncement = previewEditor('announcement');
 // Private drafts live only in this page, keyed by question, never by the current row index.
 const drafts = new Map();
 function rememberReply() {
-    if (!state.draftId) return;
+    if (!state.draftId || byId('reply').hidden) return;
     const draft = {
         text: byId('reply-text').value, preset: byId('preset').value,
         share: byId('public').checked, announcement: byId('public-text').value, live: byId('public-live').checked,
@@ -180,13 +185,32 @@ byId('reply').addEventListener('input', rememberReply);
 window.addEventListener('beforeunload', (event) => {
     if (drafts.size || state.settingsDirty || byId('announcement-text')?.value.trim()) event.preventDefault();
 });
+byId('discard').onclick = () => {
+    if (byId('unsent').hidden || !confirm('丢弃这条提问的本地草稿？已有的裁判回复会保留。')) return;
+    drafts.delete(state.selected);
+    renderQueue();
+    byId('question-title').focus();
+};
+
+function updateActions() {
+    const blocked = state.busy || state.expired;
+    for (const button of root.querySelectorAll('form button, #desk-link-list button, #desk-announcement-history button')) {
+        button.disabled = blocked;
+    }
+    const row = state.data?.pending.find(item => item.id === state.selected);
+    byId('send').disabled = blocked || !row || !!row.claim && !row.claim.mine;
+    for (const field of byId('reply').querySelectorAll('textarea, select, input')) {
+        field.disabled = state.expired || !!state.replying && state.replying === state.selected;
+    }
+}
 
 function showQuestion(row) {
     byId('question-detail').hidden = !row;
     byId('no-selection').hidden = !!row;
     if (!row) {
         byId('question-title').textContent = '提问详情';
-        byId('no-selection').textContent = states[state.tab];
+        byId('no-selection').textContent = state.selected ? '这条提问已不在当前队列，请从列表重新选择。'
+            : state.data[state.tab].length ? '请更换分类或查看全部提问。' : states[state.tab];
         return;
     }
     const { team, claim, reply } = row;
@@ -197,15 +221,26 @@ function showQuestion(row) {
     byId('existing-reply').hidden = !reply;
     showMarkdown(byId('existing-text'), reply?.text);
     byId('reply').hidden = !!reply;
-    if (reply) return;
+    const unsent = byId('unsent');
+    const draft = drafts.get(row.id);
+    unsent.hidden = !reply || !draft;
+    if (unsent.dataset.draftId !== row.id) unsent.open = false;
+    unsent.dataset.draftId = row.id;
+    const unsentText = unsent.hidden ? '' : [
+        draft.text && '私下回复\n' + draft.text, draft.announcement && '公告草稿\n' + draft.announcement,
+    ].filter(Boolean).join('\n\n');
+    if (byId('unsent-text').textContent !== unsentText) byId('unsent-text').textContent = unsentText;
+    if (reply) {
+        if (state.draftId === row.id) state.draftId = null;
+        return;
+    }
     byId('claim').hidden = !!claim;
     byId('release').hidden = !claim || (!claim.mine && !runtime.manager);
     byId('release').textContent = claim && !claim.mine ? '解除认领' : '释放认领';
-    byId('send').disabled = state.busy || !!claim && !claim.mine || state.expired;
     if (state.draftId !== row.id) {
         state.draftId = row.id;
+        byId('reply').querySelector('.desk-post-error')?.remove();
         byId('reply').reset();
-        const draft = drafts.get(row.id);
         byId('draft').hidden = !draft;
         if (draft) {
             byId('reply-text').value = draft.text;
@@ -231,7 +266,8 @@ function noRows(columns, message) {
 function renderQueue() {
     const list = byId('queue');
     const filtered = rowsForTab();
-    if (!filtered.some(({ id }) => id === state.selected)) state.selected = filtered[0]?.id ?? null;
+    // A poll must never redirect a live reply editor to the next team.
+    state.selected ??= filtered[0]?.id ?? null;
     const focused = document.activeElement?.dataset?.question;
     list.replaceChildren(fragments(filtered, (row) => {
         const tr = element('tr');
@@ -248,9 +284,26 @@ function renderQueue() {
         tr.append(element('td', label), element('td', row.text, 'desk-preview'), element('td', meta, !reply && time > 5 * 60_000 ? 'text-red desk-delayed' : ''), action);
         return tr;
     }));
-    if (!filtered.length) list.append(noRows(4, states[state.tab]));
+    if (!filtered.length) {
+        const count = state.data[state.tab].length;
+        const row = noRows(4, count ? '当前分类' + states[state.tab] : states[state.tab]);
+        if (count) {
+            const all = element('button', '查看全部 ' + count + ' 条', 'button');
+            all.type = 'button';
+            all.onclick = () => {
+                byId('subject').value = '';
+                selectFirst();
+                byId('subject').focus();
+            };
+            row.firstElementChild.append(' ', all);
+        }
+        list.append(row);
+    }
     if (focused) [...list.querySelectorAll('[data-question]')].find((node) => node.dataset.question === focused)?.focus({ preventScroll: true });
-    showQuestion(filtered.find((row) => row.id === state.selected));
+    const row = filtered.find(item => item.id === state.selected) ||
+        (state.tab === 'pending' && state.data.answered.find(item => item.id === state.selected));
+    showQuestion(row);
+    updateActions();
 }
 
 function renderAnnouncementList() {
@@ -381,17 +434,27 @@ async function refresh({ sound = true } = {}) {
         if (read !== state.reads || !root.isConnected) return;
         const previous = state.data && new Set(state.data.pending.map(({ id }) => id));
         if (sound && previous && next.pending.some(({ id }) => !previous.has(id))) beep();
-        for (const row of next.answered) drafts.delete(row.id);
+        const visible = new Set([...next.pending, ...next.answered].map(row => row.id));
+        for (const id of drafts.keys()) if (!visible.has(id)) drafts.delete(id);
         state.data = next;
-        if (!state.busy) status(`已更新 ${links.format(next.now)}`);
+        if (!state.busy) status(`列表已更新 ${links.format(next.now)}`);
         render();
     } catch {
         if (read === state.reads && !state.busy && root.isConnected) status('暂时无法获取答疑数据，稍后自动重试。', true);
     }
 }
-async function send(payload, message, onSuccess) {
+async function send(payload, message, onSuccess, form) {
     if (state.busy || state.expired) return;
+    // Discard any earlier poll and only reset the fields that were actually sent.
+    ++state.reads;
     state.busy = true;
+    if (payload.action === 'reply') state.replying = payload.id;
+    const editor = form || (payload.action === 'reply' ? byId('reply') : null);
+    editor?.querySelector('.desk-post-error')?.remove();
+    updateActions();
+    let edited = false;
+    const markEdited = () => { edited = true; };
+    form?.addEventListener('input', markEdited);
     status('正在保存…');
     try {
         const response = await fetch(runtime.dataUrl, {
@@ -399,16 +462,31 @@ async function send(payload, message, onSuccess) {
             body: new URLSearchParams({ payload: JSON.stringify(payload) }),
         });
         const result = await response.json().catch(() => ({}));
-        if (!response.ok || !result.ok) throw new Error(typeof result.error === 'string' ? result.error : '操作未完成，请刷新后查看。');
-        onSuccess?.();
+        if (!response.ok || !result.ok) throw new Error(typeof result.error === 'string' ? result.error : '');
+        if (!edited) onSuccess?.();
         await refresh({ sound: false });
-        status(result.warning || message, !!result.warning);
+        if (!state.expired) status((result.warning || message) + (edited ? '后续修改已保留，尚未提交。' : ''), !!result.warning);
     } catch (error) {
         await refresh({ sound: false });
-        if (!state.expired) status(error.message || '操作未完成，请刷新后查看。', true);
+        if (state.expired) return;
+        const reason = error instanceof TypeError || !error.message
+            ? '未能确认提交结果，请先核对最新记录，避免重复提交。' : error.message;
+        // Polls replace the sync timestamp. Keep submission failures beside the original editor.
+        if (editor && (form || (state.selected === payload.id && !editor.hidden))) {
+            const detail = element('p', reason, 'text-red desk-post-error');
+            detail.setAttribute('role', 'alert');
+            editor.append(detail);
+            if (document.activeElement === document.body || document.activeElement?.type === 'submit') {
+                detail.scrollIntoView({ block: 'nearest' });
+            }
+            status('提交遇到问题，请查看表单提示。', true);
+        } else status(reason, true);
     } finally {
+        form?.removeEventListener('input', markEdited);
         state.busy = false;
+        state.replying = null;
         if (state.data && ['pending', 'answered'].includes(state.tab)) renderQueue();
+        else updateActions();
     }
 }
 
@@ -419,12 +497,24 @@ const tabFromHash = () => {
 for (const button of tabs) button.addEventListener('click', () => { location.hash = button.dataset.deskTab; });
 addEventListener('hashchange', tabFromHash);
 tabFromHash();
-byId('subject').addEventListener('change', renderQueue);
+function selectFirst() {
+    state.selected = null;
+    renderQueue();
+}
+byId('subject').addEventListener('change', selectFirst);
+byId('back-queue').onclick = () => {
+    const target = byId('queue').querySelector('[aria-current]') || byId('queue-title');
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+};
 byId('queue').addEventListener('click', (event) => {
     const button = event.target.closest('[data-question]');
     if (!button) return;
     state.selected = button.dataset.question;
     renderQueue();
+    const title = byId('question-title');
+    title.focus({ preventScroll: true });
+    title.closest('.section').scrollIntoView({ block: 'start' });
 });
 byId('preset').addEventListener('change', (event) => {
     if (event.target.value) byId('reply-text').value = event.target.value;
@@ -464,7 +554,7 @@ if (runtime.manager) {
         }, '已向全体发布。', () => {
             form.reset();
             previewAnnouncement();
-        });
+        }, form);
     });
     byId('settings-form').addEventListener('input', () => { state.settingsDirty = true; });
     byId('settings-form').addEventListener('submit', (event) => {
@@ -472,12 +562,12 @@ if (runtime.manager) {
         void send({ action: 'settings', settings: {
             replies: byId('reply-templates').value.split('\n').map((line) => line.trim()).filter(Boolean),
             freezeMinutes: Number(byId('freeze-minutes').value),
-        } }, '已保存设置。', () => { state.settingsDirty = false; });
+        } }, '已保存设置。', () => { state.settingsDirty = false; }, event.currentTarget);
     });
     byId('links-form').addEventListener('submit', (event) => {
         event.preventDefault();
         const form = event.currentTarget;
-        void send({ action: 'link-create', pid: Number(byId('link-subject').value), label: byId('link-name').value }, '已生成答疑员链接。', () => form.reset());
+        void send({ action: 'link-create', pid: Number(byId('link-subject').value), label: byId('link-name').value }, '已生成答疑员链接。', () => form.reset(), form);
     });
 }
 void refresh();

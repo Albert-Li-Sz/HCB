@@ -6,13 +6,13 @@ import type { BoardSettings } from './settings';
 import { hasAwardRules } from './results';
 
 export type Readiness = 'ok' | 'attention' | 'blocked' | 'unknown' | 'off';
-export type CheckItem = { title: string; detail: string; state: Readiness; page: string; section?: string };
+export type CheckItem = { title: string; detail: string; state: Readiness; page: string; section?: string; paused?: true };
 type Checks = Awaited<ReturnType<typeof inspectContest>>;
 export interface CheckInputs {
     problems: number | null;
     settings: BoardSettings | null;
     staff: number | null;
-    tickets: { enabled: boolean; available: number; blocked: number } | null;
+    tickets: { enabled: boolean; delivery: boolean; available: number; blocked: number } | null;
     capture: {
         enabled: boolean;
         recording: boolean;
@@ -43,7 +43,10 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
         items.push({ title, page, detail, state, section: sections.get(title) });
     };
     const unknown = (title: string, page: string) => add(title, page, '未能读取，请重新检查', 'unknown');
-    const disabled = (title: string, page = 'configuration') => add(title, page, '本场未启用', 'off');
+    const disabled = (title: string, page: string) => add(title, page, '本场未启用', 'off');
+    // A deliberate pause is not a readiness failure. Keep the off bucket for
+    // older clients, but distinguish it from a service missing from the contest.
+    const paused = (title: string, page: string, detail: string) => items.push({ title, page, detail, state: 'off', paused: true });
     const devices = (title: string, page: string, v: Checks['screens'], needed: boolean) => {
         if (!v) return unknown(title, page);
         add(
@@ -85,7 +88,7 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
     if (enabled(t, 'presence')) {
         if (!roster) unknown('机位分配', 'floor');
         else add('机位分配', 'floor', roster.missing + ' 队尚未安排座位', roster.missing ? 'attention' : 'ok');
-    } else disabled('机位监控');
+    } else disabled('机位监控', 'presence');
     if (staff === null) unknown('岗位分配', 'staff');
     else add('岗位分配', 'staff', staff + ' 个授权账号，不含默认管理权限', staff ? 'ok' : 'attention');
     if (enabled(t, 'board')) {
@@ -100,16 +103,20 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
                 missing || empty ? 'attention' : 'ok',
             );
         }
-    } else disabled('榜单');
+    } else disabled('榜单', 'ranking');
     if (!ended) {
         devices('评测机', 'monitor', judges, true);
-        if (enabled(t, 'print') && t.allowPrint) {
+        if (!enabled(t, 'print')) disabled('文档打印', 'devices');
+        else if (!t.allowPrint) paused('文档打印', 'devices', '已开启文档打印，暂不接受新申请');
+        else {
             if (printers == null) unknown('文档打印', 'devices');
             else add('文档打印', 'devices', printers + ' 台打印服务可用', printers ? 'ok' : 'blocked');
-        } else disabled('文档打印');
+        }
         const { tickets } = extra;
-        if (!enabled(t, 'balloons') || tickets?.enabled === false) disabled('气球小票');
+        if (!enabled(t, 'balloons')) disabled('气球小票', 'receipts');
         else if (!tickets) unknown('气球小票', 'receipts');
+        else if (!tickets.enabled) paused('气球小票', 'receipts', tickets.delivery
+            ? '气球配送中，未开启小票打印' : '已开启气球配置，暂不配送');
         else {
             const { available, blocked } = tickets;
             add(
@@ -120,7 +127,7 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
             );
         }
         if (enabled(t, 'screens')) devices('场馆大屏', 'screens', screens, false);
-        else disabled('场馆大屏');
+        else disabled('场馆大屏', 'screens');
     }
     if (!review) unknown('待评测与暂缓', 'jury');
     else
@@ -130,17 +137,12 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
             review.pending + ' 次待评测，' + review.holds + ' 项暂缓',
             review.pending || review.holds ? 'attention' : 'ok',
         );
-    if (!enabled(t, 'capture')) disabled('视频采集');
+    if (!enabled(t, 'capture')) disabled('视频采集', 'recording');
     else if (!policy) unknown('视频采集', 'recording');
     else {
         if (policy.enabled && !ended) devices('采集设备', 'recording', capture, now);
-        else if (!policy.enabled)
-            add(
-                '视频采集',
-                'recording',
-                policy.recording ? '尚未启用采集，录像不会开始' : '尚未启用采集',
-                policy.recording ? 'blocked' : 'off',
-            );
+        else if (!policy.enabled && policy.recording) add('视频采集', 'recording', '尚未启用采集，录像不会开始', 'blocked');
+        else if (!policy.enabled) paused('视频采集', 'recording', '已开启采集配置，尚未启动采集');
         const venue = capacity?.venue;
         if (venue && !ended) {
             const short = (venue.utilization || 0) > 1 || (venue.outputLoad || 0) > 1;

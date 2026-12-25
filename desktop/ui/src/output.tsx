@@ -1,3 +1,4 @@
+import { EnableService } from './service-access'
 import { copyText } from './clipboard'
 import { WallEditor, WallRemote, wallRequest, wallHint, layouts } from './screen-wall'
 import { cleanup, computed, effect, Storage, Scroll, signal, Text, View, WebView } from 'nsh'
@@ -121,6 +122,9 @@ export function ScreenDesk(props: Props) {
     code = signal(''),
     name = signal(''),
     board = signal('follow')
+  const unavailable = computed(() => ['resolver', 'balloons', 'reactions'].filter(id =>
+    (v().types || []).includes(id) && !d.feature(id)))
+  const showUnavailable = signal(false)
   const options = computed(() =>
     ((v().wallTypes || v().types || []) as string[])
       .filter((id) => !['resolver', 'reactions', 'balloons'].includes(id) || d.feature(id))
@@ -257,6 +261,16 @@ export function ScreenDesk(props: Props) {
               : '设置新设备的初始画面，已配对的设备可单独调整。'
         }
       />
+      <If when={d.manager() && unavailable().length > 0 && !draft()}>
+        <Line title="未开启的画面" hint={unavailable().map(id => v().labels?.[id] || id).join('、')}>
+          <Btn id="screen-services" label={showUnavailable() ? '收起' : '选择开启'} press={() => showUnavailable.set(!showUnavailable())} />
+        </Line>
+        <If when={showUnavailable()}>
+          <Each of={unavailable()} key={key => key}>
+            {key => <EnableService d={d} feature={key()} />}
+          </Each>
+        </If>
+      </If>
       <If when={s.area() !== 'switcher'}>
         <Pick
           title={s.area() === 'screens' ? '新设备初始画面' : '输出画面'}

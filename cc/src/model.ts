@@ -273,6 +273,8 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     printCode = signal(''),
     printName = signal(''),
     pendingPrint = signal('')
+  // Keep one local undo only until the next edit, send or end of access.
+  let previousPrint: { code: string; name: string } | undefined
   const unread = computed(() => exam().unread || 0)
   const filePath = signal(''),
     viewChanged = signal(''),
@@ -582,6 +584,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     refreshResultsAt = Date.now() + (result.records.some((r) => r.pending) ? 3000 : 60000)
   }
   function clearPrint() {
+    previousPrint = undefined
     tasks.set([])
     printCode.set('')
     printName.set('')
@@ -657,15 +660,20 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       await messages()
     })
   }
-  function previewPrint(code: string, name = '', editing = false) {
+  function previewPrint(code: string, name = '', source: 'file' | 'input' | 'clear' = 'file') {
     if (page() !== 'print' || stage() !== 'running' || revoked() || !exam().can?.print) return
     if (pendingPrint()) throw Error('请先查收上一份打印申请')
-    if ((!editing && !code.trim()) || /[\u0000\ufffd]/.test(code))
+    if ((source === 'file' && !code.trim()) || /[\u0000\ufffd]/.test(code))
       throw Error('请选择非空 UTF-8 文本文件或粘贴代码')
     if (code.length > 65535) throw Error('打印内容不能超过 65535 个字符')
+    previousPrint = source !== 'input' && printCode() && (code !== printCode() || name !== printName())
+      ? { code: printCode(), name: printName() } : undefined
     printName.set(code ? name || 'code.txt' : '')
     printCode.set(code)
     error.set('')
+  }
+  function undoPrintEdit() {
+    if (previousPrint && !pendingPrint()) previewPrint(previousPrint.code, previousPrint.name, 'input')
   }
   function print() {
     return run(async () => {
@@ -676,6 +684,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       // After a timeout this button can query the number, never resend text.
       const checking = pendingPrint()
       const id = checking || nonce()
+      previousPrint = undefined
       pendingPrint.set(id)
       const receipt = await call<{ queued?: boolean; taskId?: string; taskStatus?: string }>(
         checking ? 'printStatus' : 'print', checking ? { nonce: id } : { code, filename: printName(), nonce: id })
@@ -804,6 +813,8 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     ask,
     print,
     previewPrint,
+    printUndo: () => previousPrint ? (printCode() ? '撤销替换' : '撤销清空') : '',
+    undoPrintEdit,
     printCode,
     printName,
     pendingPrint,

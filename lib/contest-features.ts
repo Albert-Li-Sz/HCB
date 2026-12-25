@@ -2,9 +2,9 @@
 export const featureNames = {
     board: 'XCPCIO 榜单', resolver: '滚榜与颁奖', screens: '场馆大屏', results: '成绩快照与导出',
     archive: '比赛代码归档', overview: '赛况总览', monitor: '评测队列与监控', jury: '裁判操作',
-    desk: '答疑与公告', perspective: '选手视角', submit: '命令行 Submit', print: '现场打印',
+    desk: '答疑与公告', perspective: '选手视角', submit: '命令行提交', print: '文档打印',
     balloons: '气球配送', presence: '机位与在线状态', live: '直播导播与 OBS', capture: '实时画面采集',
-    reactions: 'Reaction', recording: '全程录制',
+    reactions: '反应视频', recording: '全程录制',
 };
 export type Feature = keyof typeof featureNames;
 export type Features = Record<Feature, boolean>;
@@ -35,6 +35,27 @@ export function parseProfile(input: unknown): ContestProfile {
         result.features[key] = features[key];
     }
     return result;
+}
+
+// A single enable request never accepts a client-supplied profile. In particular,
+// a service may be available while its operator has paused intake for the day.
+export function enableFeature(previous: ProfileDocument | undefined, input: Record<string, unknown>) {
+    const { feature, start } = input;
+    if (typeof feature !== 'string' || !Object.hasOwn(featureNames, feature)
+        || Object.keys(input).some(key => !['feature', 'revision', 'start'].includes(key)))
+        throw new Error('请选择本场要开启的单项功能');
+    const key = feature as Feature;
+    const intake = key === 'print' || key === 'balloons';
+    if (intake ? typeof start !== 'boolean' : start !== undefined) throw new Error('请核对现场服务的启用方式');
+    if (!previous || previous.features[key] !== false) throw new Error('这项功能已经开启，请刷新后核对当前设置');
+    const features = { ...previous.features, [key]: true };
+    const parent = prerequisites[key];
+    if (parent) features[parent] = true;
+    return {
+        profile: parseProfile({ kind: previous.kind, features }),
+        print: key === 'print' ? start as boolean : undefined,
+        balloons: key === 'balloons' ? start as boolean : undefined,
+    };
 }
 
 export function namedPreset(input: unknown) {

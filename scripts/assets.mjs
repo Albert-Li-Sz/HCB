@@ -102,6 +102,7 @@ const resolverCode = path.join(resolverTarget, assetDirectory);
 await mkdir(resolverCode, { recursive: true });
 await cp(path.join(root, 'resolver/public'), resolverTarget, { recursive: true, filter: (source) => !/\.css$/.test(source) && path.relative(path.join(root, 'resolver/public'), source).split(path.sep)[0] !== 'js' });
 await cp(path.join(root, 'resolver/public/js'), path.join(resolverCode, 'js'), { recursive: true });
+await cp(path.join(root, 'frontend/management-panel.js'), path.join(resolverCode, 'js/management-panel.js'));
 for (const file of await readdir(path.join(root, 'resolver/public'))) {
     if (file.endsWith('.css')) await cp(path.join(root, 'resolver/public', file), path.join(resolverCode, file));
 }

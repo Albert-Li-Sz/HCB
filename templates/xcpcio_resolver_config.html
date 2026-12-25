@@ -6,7 +6,9 @@
   <section class="section visible">
     <div class="section__header resolver-heading">
       <h1 class="section__title">滚榜预演与播放</h1>
-      <div class="xcpcio-actions"><a class="button" href="control#results">返回工作台</a>{% if resultsEnabled %}<a class="button" href="results/export/cdp?source={{ exportSource }}&amp;board=all" title="包含封榜后的真实判定，仅供后台滚榜">下载全场 CDP（ZIP）</a>{% endif %}<a class="button" id="back-link" href="{{ contestUrl }}">返回比赛</a></div>
+      <div class="xcpcio-actions"><a class="button" href="control#results">返回工作台</a>
+        {% if not resultsEnabled and canManageFeatures %}<a class="button" data-hcb-service="results" href="control?setup=results#results">开启成绩快照与导出</a>{% endif %}
+        {% if resultsEnabled or canManageFeatures %}<a class="button" data-hcb-enabled="results" {% if not resultsEnabled %}hidden{% endif %} href="results/export/cdp?source={{ exportSource }}&amp;board=all" title="包含封榜后的真实判定，仅供后台滚榜">下载全场 CDP（ZIP）</a>{% endif %}<a class="button" id="back-link" href="{{ contestUrl }}">返回比赛</a></div>
     </div>
     <div class="section__body">
       <p><span id="contest-title"></span> <strong id="rehearsal-note" class="warn" hidden>仅供彩排</strong></p>
@@ -133,6 +135,7 @@
 </aside>
 </div>
 <script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="module" src="{{ codeBase }}/js/hydro-service-links.js"></script>
 <script type="application/json" id="resolver-runtime">{{ runtimeJson | safe }}</script>
 <script type="module" src="{{ codeBase }}/js/hydro-config.js"></script>
 {% endblock %}

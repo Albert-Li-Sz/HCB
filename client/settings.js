@@ -193,9 +193,15 @@ if (root) {
         document.getElementById('xp-public-url-wrap').hidden = !ready;
         const unavailable = document.getElementById('xp-public-disabled');
         unavailable.hidden = ready;
-        unavailable.querySelector('td').textContent = data.boardEnabled === false ? '本场比赛未启用 XCPCIO 榜单。' : publicAccess.checked ? '请先保存“公开榜单”设置。'
+        unavailable.querySelector('td span').textContent = data.boardEnabled === false ? '本场比赛未启用 XCPCIO 榜单。' : publicAccess.checked ? '请先保存“公开榜单”设置。'
             : data.settings.publicAccess ? '保存后公开链接将失效。' : '尚未公开。';
     }
+    window.addEventListener('hcb:features', event => {
+        if (event.detail?.features?.board === true && data.boardEnabled === false) {
+            data.boardEnabled = true;
+            updatePublicLink();
+        }
+    });
     publicAccess.addEventListener('change', updatePublicLink); updatePublicLink();
     const publicLink = document.getElementById('xp-public-url');
     const copyButton = document.getElementById('xp-copy-url');
@@ -214,7 +220,7 @@ if (root) {
     let dirty = false;
     const saveHint = document.getElementById('xp-save-hint');
     const markDirty = () => {
-        dirty = true; savedNotice.hidden = true; saveHint.textContent = '有未保存的更改';
+        dirty = true; form.setAttribute('data-dirty', ''); savedNotice.hidden = true; saveHint.textContent = '有未保存的更改';
     };
     form.addEventListener('input', (event) => { if (!event.target.closest('.xp-search, .xp-value-search, .xp-filter-panel')) markDirty(); });
     form.addEventListener('change', (event) => { if (!event.target.closest('.xp-search, .xp-filter-panel')) markDirty(); });
@@ -815,7 +821,7 @@ if (root) {
     const reload = document.getElementById('xp-reload');
     reload.addEventListener('click', () => {
         if (!confirm('重新加载会丢弃本页未保存的输入，确认继续？')) return;
-        dirty = false;
+        dirty = false; form.removeAttribute('data-dirty');
         store.clear();
         location.reload();
     });
@@ -858,7 +864,7 @@ if (root) {
                 throw new Error(typeof message === 'string' ? message : response.status === 409 ? '其他管理员已修改设置，请重新加载后核对。' : '请检查登录状态或配置后重试。');
             }
             store.clear();
-            dirty = false;
+            dirty = false; form.removeAttribute('data-dirty');
             location.assign(saved.href + location.hash);
         } catch (error) {
             form.inert = false;

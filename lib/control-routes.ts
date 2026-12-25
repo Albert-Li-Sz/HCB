@@ -11,7 +11,7 @@ import { featureStore } from './feature-store';
 import { entryMatch, entryOf, nextEntry } from './contest-entry';
 import { checkRevision, contestFields, contestHistory, editReason, revisions } from './contest-ops';
 import type { ReviewState, inspectContest } from './contest-health';
-import { preflight } from './preflight';
+import { preflight, type CheckInputs } from './preflight';
 import { formatShortDateTime, timeZone, zoneLabel } from './time-zone';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,7 +46,7 @@ export function applyControl(ctx: Context, dependencies: {
     inspect(tdoc: Tdoc): Promise<ReviewState>;
     health(tdoc: Tdoc): ReturnType<typeof inspectContest>;
     balloons: { get: (tdoc: Tdoc) => Promise<BalloonSettings>;
-        checkTickets: (tdoc: Tdoc, now: number) => Promise<{ enabled: boolean; available: number; blocked: number }>;
+        checkTickets: (tdoc: Tdoc, now: number) => Promise<NonNullable<CheckInputs['tickets']>>;
         save: (tdoc: Tdoc, input: unknown, uid: number, base?: unknown, reason?: string) => Promise<BalloonSettings> };
     capture: { get: (tdoc: Tdoc) => Promise<CaptureSettings>;
         save: (tdoc: Tdoc, input: unknown, uid: number, base?: unknown, reason?: string) => Promise<CaptureSettings> } | null;
@@ -63,6 +63,11 @@ export function applyControl(ctx: Context, dependencies: {
     applyAutoUnfreeze(ctx, dependencies.inspect, tdoc => recordUnlock(tdoc, 0, '满足自动解封条件'));
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
     const contestBase = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}`;
+    const unavailable = {
+        ...(!dependencies.live ? { live: '站点未启用直播导播' } : {}),
+        ...(!dependencies.capture ? { capture: '站点未启用画面采集', recording: '站点未启用画面采集' } : {}),
+        ...(!dependencies.capture || !dependencies.reactions ? { reactions: '站点未启用画面采集或反应视频服务' } : {}),
+    };
 
     function contestInfo(tdoc: Tdoc) {
         return {
@@ -78,7 +83,7 @@ export function applyControl(ctx: Context, dependencies: {
         ]);
         const base = contestBase(tdoc);
         return {
-            services: await profiles.read(tdoc, canManage),
+            services: { ...await profiles.read(tdoc, canManage), unavailable },
             versions: {
                 board: revisions(board), balloons: revisions(balloons), capture: capture && revisions(capture),
                 print: revisions({ allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint }),
@@ -104,8 +109,13 @@ export function applyControl(ctx: Context, dependencies: {
             },
             balloons: { enabled: balloons.enabled, afterFreeze: balloons.afterFreeze, encourageCount: balloons.encourageCount, first: balloons.first, teamColors: balloons.teamColors, tickets: balloons.tickets.enabled },
             reactions,
-            capture: capture && { clips: capture.recording.clips.enabled, archive: capture.recording.archive.enabled, enabled: capture.enabled, screenDuringContest: capture.screenDuringContest, webcam: capture.webcam },
+            capture: capture && {
+                clips: capture.recording.clips.enabled, archive: capture.recording.archive.enabled,
+                enabled: capture.enabled, screenDuringContest: capture.screenDuringContest, webcam: capture.webcam,
+                monitorOnly: capture.monitorOnly, allowBroadcast: capture.allowBroadcast,
+            },
             links: {
+                submit: entryOf(tdoc).mode === 'web' ? base + '/submit-client' : null,
                 settings: `${base}/xcpcio-settings`, board: canBoard ? base + '/scoreboard/xcpcio-plus' : null, audience: canBoard ? base + '/xcpcio-audience' : null, publicBoard: board.publicAccess ? `${base}/xcpcio-public` : null,
                 results: `${base}/results`, perspective: `${base}/perspective`, jury: `${base}/jury`, resolver: `${base}/resolver`, screens: `${base}/screens`,
                 reactions: reactions ? base + '/reactions/manage' : null, balloons: `${base}/balloons`, live: dependencies.live ? `${base}/live` : null, capture: dependencies.capture ? `${base}/live/capture` : null,
@@ -243,17 +253,30 @@ export function applyControl(ctx: Context, dependencies: {
 
         @param('payload', Types.String)
         async postFeatures(_domainId: string, input: string) {
+            return this.updateFeatures(input, 'profile');
+        }
+
+        @param('payload', Types.String)
+        async postEnableFeature(_domainId: string, input: string) {
+            return this.updateFeatures(input, 'enable');
+        }
+
+        private async updateFeatures(input: string, mode: 'profile' | 'enable') {
+            if (!(this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
+                throw new ControlError('请使用本场管理员账号修改比赛功能', 403);
             const { patch, versions, reason } = this.input(input, '切换比赛功能');
             const tdoc = this.tdoc;
-            const balloons = await dependencies.balloons.get(tdoc);
+            if (mode === 'enable' && typeof patch.feature === 'string' && Object.hasOwn(unavailable, patch.feature))
+                throw new ControlError(unavailable[patch.feature as keyof typeof unavailable]!);
+            const balloons = mode === 'profile' || patch.feature === 'balloons' ? await dependencies.balloons.get(tdoc) : undefined;
             const updated = await profiles.apply(tdoc, patch, versions, balloons, enabled =>
-                dependencies.balloons.save(tdoc, { enabled }, this.user._id, versions.balloons, reason));
+                dependencies.balloons.save(tdoc, { enabled }, this.user._id, versions.balloons, reason), mode);
             ctx.broadcast('xcpcio/features', tdoc.domainId + '/' + tdoc.docId);
             const before = profileOf(tdoc);
             await history.write(tdoc, this.user._id, '比赛类型与功能', reason,
                 { kind: before?.kind ?? 'legacy', ...before?.features }, { kind: updated.kind, ...updated.features });
             ctx.broadcast('xcpcio/ccs-touch', tdoc.domainId + '/' + tdoc.docId);
-            this.response.body = { ok: true };
+            this.response.body = { ok: true, revision: updated.revision };
         }
 
         @param('payload', Types.String)
@@ -416,7 +439,7 @@ export function applyControl(ctx: Context, dependencies: {
             if (grant && !configuration && (!grant.roles.includes('control') || this.request.query?.view === 'profile')) {
                 // No standings, awards, history, media or domain preset queries for a station profile.
                 const { current } = featureState(profileOf(this.tdoc), [], false);
-                this.response.body = { contest: contestInfo(this.tdoc), services: { current }, manager, canGrant, jobs: grant.roles };
+                this.response.body = { contest: contestInfo(this.tdoc), services: { current, unavailable }, manager, canGrant, jobs: grant.roles };
                 return;
             }
             const value = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),

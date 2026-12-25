@@ -1,7 +1,7 @@
 import type { Tdoc } from 'hydrooj';
 import { preflight } from '../lib/preflight';
 import { auditFilter, auditScopes } from '../lib/operation-audit';
-import { featureState, namedPreset, parseProfile, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
+import { enableFeature, featureState, namedPreset, parseProfile, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
 import { emergencyEntry, entryOf, nextEntry } from '../lib/contest-entry';
 import { changesBetween, checkRevision, contestFields, editReason, revisions } from '../lib/contest-ops';
 import { timeZone } from '../lib/time-zone';
@@ -71,8 +71,13 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             },
             balloons: { enabled: balloons.enabled, afterFreeze: balloons.afterFreeze, encourageCount: balloons.encourageCount, first: balloons.first, teamColors: balloons.teamColors, tickets: balloons.tickets.enabled },
             reactions: reactions?.summary(),
-            capture: { clips:capture.recording.clips.enabled, archive:capture.recording.archive.enabled, enabled: capture.enabled, screenDuringContest: capture.screenDuringContest, webcam: capture.webcam },
+            capture: {
+                clips: capture.recording.clips.enabled, archive: capture.recording.archive.enabled,
+                enabled: capture.enabled, screenDuringContest: capture.screenDuringContest, webcam: capture.webcam,
+                monitorOnly: capture.monitorOnly, allowBroadcast: capture.allowBroadcast,
+            },
             links: {
+                submit: participation.mode === 'web' ? base + '/submit-client' : null,
                 settings: `${base}/xcpcio-settings`, board: `${base}/scoreboard/xcpcio-plus`, audience: `${base}/xcpcio-audience`, publicBoard: settings.publicAccess ? `${base}/xcpcio-public` : null,
                 results: `${base}/results`, perspective: `${base}/perspective`, jury: `${base}/jury`, resolver: `${base}/resolver`, screens: `${base}/screens`, balloons: `${base}/balloons`,
                 reactions: `${base}/reactions/manage`, live: `${base}/live`, capture: `${base}/live/capture`, presence: `${base}/presence`, monitor: `${base}/monitor`, overview: `${base}/overview`,
@@ -178,7 +183,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             const report = preflight({ ...times(phase), allowPrint, pids:Array.from({length:count}, (_,i)=>i+1),
                 xcpcioProfile:profile, hcbEntry:participation } as unknown as Tdoc, health as Parameters<typeof preflight>[1], {
                 problems:count,settings:board.get(),staff:1,
-                tickets:{enabled:balloons.enabled && balloons.tickets.enabled,available:1,blocked:0},
+                tickets:{enabled:balloons.enabled && balloons.tickets.enabled,delivery:balloons.enabled,available:1,blocked:0},
                 capture:{ enabled:capture.enabled,recording:capture.recording.archive.enabled,relay:true,online:true,
                     standby:true,standbyOnline:false,warning:'备用线路离线' },
             });
@@ -221,10 +226,18 @@ export function createControlPreview(env: Environment, version: string, demo: ()
                 return json(response, { ok: true, mode: outage.mode, revision: outage.revision });
             }
             const before = structuredClone(values());
-            const modulesChanged = (operation === 'preset' ? ['board', 'balloons'] : operation === 'features' ? ['balloons', 'print', 'features'] : [operation]) as (keyof typeof before)[];
+            const modulesChanged = (operation === 'preset' ? ['board', 'balloons'] : operation === 'features' ? ['balloons', 'print', 'features']
+                : operation === 'enable_feature' ? ['features', ...(['print', 'balloons'].includes(String(payload.feature)) ? [payload.feature] : [])]
+                    : [operation]) as (keyof typeof before)[];
             for (const key of modulesChanged) if (before[key]) checkRevision(before[key], (_versions as Record<string, unknown>)?.[key]);
             if (operation === 'participation') {
                 participation = nextEntry({ hcbEntry: participation }, payload);
+            } else if (operation === 'enable_feature') {
+                if (payload.revision !== (profile?.revision ?? 0)) return json(response, { error: '比赛功能已被修改，请重新加载' }, 409);
+                const next = enableFeature(profile, payload);
+                if (next.balloons !== undefined) modules.balloons.save({ enabled: next.balloons });
+                if (next.print !== undefined) allowPrint = next.print;
+                profile = { ...next.profile, revision: (profile?.revision ?? 0) + 1 };
             } else if (operation === 'features') {
                 if (payload.revision !== (profile?.revision ?? 0)) throw new Error('功能已变化，请刷新');
                 const proposed = parseProfile(payload);
@@ -258,7 +271,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             const changes = modulesChanged.flatMap(key => changesBetween(before[key], after[key]));
             if (changes.length) entries.unshift({ at: new Date(), action: '工作台设置', uid: 1, reason: editReason(_reason, '工作台快捷设置'), changes });
             entries.length = Math.min(entries.length, 100);
-            return json(response, { ok: true });
+            return json(response, { ok: true, revision: profile?.revision });
         } catch (error) {
             return json(response, { error: error instanceof Error ? error.message : '请求无效' }, (error as { status?: number }).status || 400);
         }

@@ -1,3 +1,4 @@
+import { EnableService } from './service-access'
 import { computed, signal, View } from 'nsh'
 import { Btn, fill, H2, Panel, row, Small } from './kit'
 import { Switch } from './preferences'
@@ -803,13 +804,16 @@ export function ContestSetup(p: Props) {
       <Tabs id="config" options={categories} active={tab()} select={(key) => f.leave(() => tab.set(key))} />
       <SettingsBody section={tab()}>
         <If when={blocked()}>
-          <Note text="请先在「比赛类型与功能」中开启相应服务，原有参数会保留。" />
+          <EnableService d={d} feature={section()} />
         </If>
         <If when={tab() === 'features'}>
           <Features f={f} s={s} />
         </If>
         <If when={tab() === 'schedule'}>
           <Schedule f={f} />
+        </If>
+        <If when={section() === 'board' && !d.feature('board')}>
+          <EnableService d={d} feature="board" />
         </If>
         <If when={tab() === 'board'}>
           <Board f={f} />
@@ -860,6 +864,20 @@ export function ContestSetup(p: Props) {
               />
             </If>
           </Panel>
+        </If>
+        <If when={tab() === 'participation' && f.get('mode') === 'web' && !d.feature('submit')}>
+          <EnableService d={d} feature="submit" />
+        </If>
+        <If when={tab() === 'participation' && f.get('mode') === 'web' && d.profile().services?.current?.features?.submit === true}>
+          <Note text="已允许使用 Agent 命令行交题，选手仍可直接在网页提交。" />
+        </If>
+        <If when={tab() === 'participation' && f.get('mode') === 'cc'}>
+          <If when={!d.feature('print') && !!f.get('cliPrint')}>
+            <EnableService d={d} feature="print" />
+          </If>
+          <If when={!d.feature('capture') && !!f.get('rear')}>
+            <EnableService d={d} feature="capture" />
+          </If>
         </If>
         <If when={tab() === 'print' && !blocked()}>
           <Panel>

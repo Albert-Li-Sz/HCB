@@ -111,6 +111,7 @@ export function MessageEditor(p: {
   set: (text: string) => void
   submit: () => void
   disabled: boolean
+  unchanged?: boolean
 }) {
   const notice = () => p.id === 'notice' || p.id === 'correction' || p.id === 'jury-correction'
   const limit = () => p.id === 'jury-correction' ? 1000 : 2000
@@ -154,7 +155,7 @@ export function MessageEditor(p: {
         <Btn
           id={p.id + '-send'}
           primary
-          disabled={p.disabled || !p.value.trim() || p.value.length > limit()}
+          disabled={p.disabled || p.unchanged || !p.value.trim() || p.value.length > limit()}
           label={p.id === 'jury-correction' ? '发布全场更正' : p.id === 'correction' ? '保存更正' : notice() ? '发布公告' : '发送回复'}
           press={p.submit}
         />

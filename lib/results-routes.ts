@@ -292,6 +292,8 @@ export function applyResults(ctx: Context, dependencies: {
             this.response.template = 'xcpcio_results.html';
             this.response.body = resultsPage({
                 canSeeDecisions: this.rights().dq,
+                canManageFeatures: this.user.role === 'root' || this.user.own(tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
+                archiveEnabled: enabled(tdoc, 'archive'),
                 tdoc, canArchive: this.canArchive(), resolverEnabled: enabled(tdoc, 'resolver'), codeBase: resolverCodeBase(pkg.version), contestUrl: baseFor(tdoc), submissionsUrl: `/d/${encodeURIComponent(tdoc.domainId)}/record/`,
                 exportSource: after === 'current' ? await store.pin(scopeFor(tdoc), await this.readCurrent()) : after,
                 selectedBoard: board, beforeId: before, afterId: after, options, before: earlier, after: later, allRows: filter === 'all', saved: saved === '1',

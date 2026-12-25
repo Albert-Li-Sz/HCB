@@ -1,3 +1,4 @@
+import { EnableService } from './service-access'
 import { localTime, parseSchedule } from './management'
 import { computed, signal, View } from 'nsh'
 import { Btn, H2, Panel, row, Small } from './kit'
@@ -305,6 +306,9 @@ export function Archive(props: Props) {
           d.file.set('')
         }}
       />
+      <If when={d.manager() && !d.feature('archive')}>
+        <EnableService d={d} feature="archive" />
+      </If>
       <H2>敏感内容</H2>
       <Panel>
         <Each of={sensitive} key={(k) => k}>
