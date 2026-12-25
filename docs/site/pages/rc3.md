@@ -2,18 +2,18 @@
 
 一队刚点完交题就掉线了。网络恢复后，选手能继续写题，可裁判怎么知道这份代码有没有收到？用两支测试队、两道题和一台备用机，把交题、监考和换机各查一遍。
 
-第一次办赛可先看[两队试办图解](rc1.md)。普通机房赛用浏览器、本地 IDE、Agent 和 Desktop，跳过下文的 CC 步骤。需要监考的校赛或线上赛再按要求打开共享。请在独立测试赛中演练断网和换机。
+第一次办赛可先看[两队试办图解](rc1.md)。本页沿用 RC3 的演练步骤，安装命令已更新到 RC4。要调整服务开关，见[在当前页面开启和配置功能](rc4.md)。普通机房赛用浏览器、本地 IDE、Agent 和 Desktop，跳过下文的 CC 步骤。需要监考的校赛或线上赛再按要求打开共享。请在独立测试赛中演练断网和换机。
 
 ## 先在测试站配好版本
 
-1. 备份数据库和原配置，按[预览版安装步骤](rc1.md#在测试站安装预览版)安装 **HCB Plugin 2.8.0-rc.3**。从 [V0.9.0-rc.3 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3)下载同版 Desktop 和本场需要的 CC。预览版机位请在入场前升级，稳定版仍为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)。
+1. 备份数据库和原配置，按[预览版安装步骤](rc1.md#在测试站安装预览版)安装 **HCB Plugin 2.8.0-rc.4**。从 [V0.9.0-rc.4 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4)下载同版 Desktop 和本场需要的 CC。预览版机位请在入场前升级，稳定版仍为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)。
 2. 需要录像时，保存原节点配置和录像卷。按 [Relay 部署说明](relay.md#固定镜像版本)准备安装脚本，指定本轮镜像。确认采集范围和录像授权后，先[试录并回放](recording.md#试录与回放)。
 
 ```bash
-bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.3
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.4
 ```
 
-机房不方便联网时，提前下载[离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/HCB-Handbook-0.9.0-rc.3.zip)，对照 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/SHA256SUMS) 核对文件。解压后打开 `index.html` 查阅，或直接打开 `rc3/index.html` 看本页。CC 入场仍需通过官方更新源或比赛服务器核验版本。
+机房不方便联网时，提前下载[离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.4/HCB-Handbook-0.9.0-rc.4.zip)，对照 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.4/SHA256SUMS) 核对文件。解压后打开 `index.html` 查阅，或直接打开 `rc3/index.html` 看本页。CC 入场仍需通过官方更新源或比赛服务器核验版本。
 
 ## 网络恢复后，还要再交一次吗
 

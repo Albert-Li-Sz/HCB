@@ -8,9 +8,11 @@ HCB CC 是给选手使用的比赛客户端。主办方在 Hydro 里按场选择
 
 请从 [V0.8.1 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 下载 CC 和对应架构的机房脚本。提交后未收到回执时，先点「核对回执」。重要公告由一名队员代表本队确认，内容更正后请重新阅读并确认。[管理员处置](../docs/operations.md#主备中转)
 
-## V0.9.0-rc.3 预览版
+## V0.9.0-rc.4 预览版
 
-[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3)，配套 HCB Plugin 2.8.0-rc.3。先看[两队试办指南](../docs/site/pages/rc1.md)，再按[监考赛彩排指南](../docs/site/pages/rc2.md)核对机位、交题、打印和录像。请在测试赛中演练[断线、换机与交接](../docs/site/pages/rc3.md)。使用 RC1 或 RC2 预览版的选手请在重新入场前升级 CC。
+[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4)，配套 HCB Plugin 2.8.0-rc.4。管理员可[分别授权命令行交题和打印](../docs/site/pages/rc4.md)。误清空或替换未提交的打印内容时，可以撤销最近一次操作。
+
+先看[两队试办指南](../docs/site/pages/rc1.md)，再按[监考赛彩排指南](../docs/site/pages/rc2.md)核对机位、交题、打印和录像。请在测试赛中演练[断线、换机与交接](../docs/site/pages/rc3.md)。使用较早预览版的选手请在重新入场前升级 CC。
 
 短暂断流时，题面、记录和回执查询可自动重试一次。后台刷新和核对回执时，各机位错开补读时间。补读等候期间可以交题或打印。若已离场、换队或更换命令窗口，旧请求会停止。
 

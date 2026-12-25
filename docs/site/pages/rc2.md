@@ -2,11 +2,11 @@
 
 180 名选手来参加校赛，三人共用一台电脑。技术组该按 180 路还是 60 路准备录像？如果一队点了打印却没收到回执，能不能再按一次？用两支测试队和一道能评测的 A 题，就能先把这些事走一遍。
 
-[V0.9.0-rc.3 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3) 配套 HCB Plugin 2.8.0-rc.3。先在独立测试站[安装预览版并试办两队赛](rc1.md#在测试站安装预览版)。使用 RC1 或 RC2 的电脑请先升级 CC 再入场。升级后的核对重点见[断线、换机与交接](rc3.md)。
+[V0.9.0-rc.4 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4) 配套 HCB Plugin 2.8.0-rc.4。先在独立测试站[安装预览版并试办两队赛](rc1.md#在测试站安装预览版)。使用较早预览版的电脑请先升级 CC 再入场。升级后的核对重点见[断线、换机与交接](rc3.md)。
 
 本页配图取自 RC2 的测试赛，人数、机位和故障均为演示数据。需要对照旧版时可查阅 [RC2 发行记录](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.2)。
 
-**带到机房。** 提前[下载离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/HCB-Handbook-0.9.0-rc.3.zip)，用同一发行页的 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/SHA256SUMS) 核对后解压，打开 `index.html`。手册可离线查阅和搜索。CC 入场仍需通过官方更新源或本站插件核验版本。
+**带到机房。** 提前[下载离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.4/HCB-Handbook-0.9.0-rc.4.zip)，用同一发行页的 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.4/SHA256SUMS) 核对后解压，打开 `index.html`。手册可离线查阅和搜索。CC 入场仍需通过官方更新源或本站插件核验版本。
 
 ## 先让两队用对入口
 

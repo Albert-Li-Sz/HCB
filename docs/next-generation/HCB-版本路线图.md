@@ -1,6 +1,6 @@
 # HCB 版本路线图
 
-当前稳定版为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，配套 HCB Plugin 2.7.1。[升级指南](../site/pages/install.md#版本升级) · [发行说明](../releases/v0.8.1.md) · [验收记录](../verification.md)。Desktop 与 CC 的预览通道为 [V0.9.0-rc.3](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3)。
+当前稳定版为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，配套 HCB Plugin 2.7.1。[升级指南](../site/pages/install.md#版本升级) · [发行说明](../releases/v0.8.1.md) · [验收记录](../verification.md)。Desktop 与 CC 的预览通道为 [V0.9.0-rc.4](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4)。
 
 ## V0.7.0-rc.2　Daybreak 安全修复
 
@@ -74,7 +74,9 @@
 
 ## V0.9　让学校独立办赛与复办（预览版）
 
-[V0.9.0-rc.3](v0.9/rc3.md) 已发布，并入原 0.9.1 两轮的安全加固、性能优化、故障恢复和升级回退。本轮先做小规模验证。大规模压测和整场模拟暂缓，100–200 人 CC 录像试办留待冻结候选包后另行安排。
+[V0.9.0-rc.4](../releases/v0.9.0-rc.4.md) 已发布。管理员可以[在当前页面开启和配置服务](../site/pages/rc4.md)，先核对设备，再向选手开放。另见[裁判、打印和选手端的易用性复测](v0.9/rc3-usability.md)。
+
+[V0.9.0-rc.3](v0.9/rc3.md) 并入原 0.9.1 两轮的安全加固、性能优化、故障恢复和升级回退。本轮先做小规模验证。大规模压测和整场模拟暂缓，100–200 人 CC 录像试办留待冻结候选包后另行安排。
 
 ## 仍需验证的现场环境和长期兼容性
 

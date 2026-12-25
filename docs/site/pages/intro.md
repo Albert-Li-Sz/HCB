@@ -12,9 +12,9 @@ HCB 把榜单、赛务和现场设备接入 Hydro。选手仍用原来的账号�
 
 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 配套 HCB Plugin 2.7.1，修复 [Desktop 授权](desktop.md)时可能出现的 `CsrfTokenError`，加快 [Relay](relay.md) 重启后的监看画面恢复。提交回执、重要公告、封榜和奖牌的核对方法见[办赛工作台](operations.md#赛中核对)。需要同屏显示多个页面时，请看[大屏分区](screens.md#给一台大屏分区)。
 
-想试用 V0.9.0-rc.3？先[用两支队伍试办](rc1.md)。已经在用预览版的老师，可以直接看[断线后查回执、换机和交班](rc3.md)。
+想试用 V0.9.0-rc.4？先[用两支队伍试办](rc1.md)。已经在用预览版的老师，可以看[如何在当前页面开启和配置功能](rc4.md)，或演练[断线后查回执、换机和交班](rc3.md)。
 
-正在准备监考赛？[按监考赛图解彩排](rc2.md)，看看 180 名选手共用 60 台机位时怎样估算带宽，断线后怎样查回打印任务，赛后在哪里核对成绩和录像。机房不方便联网时，提前[下载离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.3/HCB-Handbook-0.9.0-rc.3.zip)，解压后打开 `index.html`。
+正在准备监考赛？[按监考赛图解彩排](rc2.md)，看看 180 名选手共用 60 台机位时怎样估算带宽，断线后怎样查回打印任务，赛后在哪里核对成绩和录像。机房不方便联网时，提前[下载离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.4/HCB-Handbook-0.9.0-rc.4.zip)，解压后打开 `index.html`。
 
 ## 我需要安装什么
 

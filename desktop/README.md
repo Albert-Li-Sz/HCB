@@ -35,9 +35,11 @@
 
 **机位和打印权限。** 域 root 和本场比赛管理员可在网页或 Desktop 为个别机位覆盖全场登录方式，也可在 Desktop 管理本场所有打印主机。普通打印岗位只管理自己的主机。更改机房或座位号不打断提交与采集。更换账号、IP 或实际登录方式前，请通知选手重新确认机位。详见[多工作站办赛指南](../docs/workstations.md)。
 
-## V0.9.0-rc.3 预览版
+## V0.9.0-rc.4 预览版
 
-[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3)，配套 HCB Plugin 2.8.0-rc.3。先看[两队试办指南](../docs/site/pages/rc1.md)，再按[监考赛彩排指南](../docs/site/pages/rc2.md)核对机位、交题、打印和录像。请在测试赛中演练[断线、换机与交接](../docs/site/pages/rc3.md)。
+[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4)，配套 HCB Plugin 2.8.0-rc.4。管理员可在当前页直接开启服务。打印员可以[先配置本机和座区，试打后再开放申请](../docs/site/pages/rc4.md)。
+
+先看[两队试办指南](../docs/site/pages/rc1.md)，再按[监考赛彩排指南](../docs/site/pages/rc2.md)核对机位、交题、打印和录像。请在测试赛中演练[断线、换机与交接](../docs/site/pages/rc3.md)。
 
 监看名单刷新时只替换变更的画面。换名、重排或其他机位离线时，仍在当前分组的画面继续播放。
 

@@ -2,6 +2,20 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-26 V0.9.0-rc.4 预览版
+
+[下载 RC4](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4) · [跨平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51824693994) · [单项配置图解](site/pages/rc4.md) · [问题复现与验收方法](next-generation/v0.9/rc3-usability.md)
+
+**管理员入口**　把所有可选服务关掉，分别在网页和 Desktop 以管理员身份打开「现场服务」。在原页做好打印准备，确认选手此时无法申请，再开放申请。另测了气球配送、机位分配、全程录制和命令行权限。网页覆盖 18 个单项入口，检查开启所需的关联功能和其他设置是否保持原样。
+
+**回归结果**　配套 HCB Plugin 2.8.0-rc.4、Desktop 构建 25、CC 构建 18。73 个测试文件中 809 项通过，跳过 500 个模拟机位的性能采样。首轮并行构建期间，工作站授权测试在约 60 秒时未收到完成标记。保持原有时限复跑，完整测试及两次单项复测均通过。另通过 219 个页面视图和主要交互检查，第三方客户端检查通过，ICPC Live 前端与固定上游构建一致。
+
+**升级与回退**　在独立数据库上用 0.8.1、RC1、RC2 和 RC3 的已发布插件包演练升级、回退和再次升级。逐次核对原座位、公告、提交记录、打印任务和录像索引。RC3 的额外用例用已发布的 CC 构建 17 补齐测试版本表。安装脚本另用隔离的 Hydro 用户和模拟的服务重启验证备份、校验值和插件注册。两次从相同提交独立构建的插件包逐字节一致。
+
+**交付范围**　CC 六组和 Desktop 四组构建均来自 [ac77250](https://github.com/Albert-Li-Sz/HCB/commit/ac7725015f2bf853cf119d2bd5acd87746d3c1ed)。核对 54 个发行文件的大小和 SHA-256，总校验表覆盖其中另外 53 个文件。CC 和 Desktop 预览清单分别覆盖 12 和 10 个更新目标。稳定通道保持 V0.8.1。在线版和离线版手册各有 27 篇文档、170 个搜索入口和 40 张图片，按 1366、390、320 像素宽度核对了导航、搜索、版本提示与图片放大。
+
+**验证边界**　macOS 使用本地签名安装包。预览清单的签名验证独立于系统签名和公证。Linux 更新交接在隔离容器内完成。出纸、摄像头、真实评测队列、机房网络和百人试办仍需现场验收。
+
 ## 2026-12-25 V0.9.0-rc.3 预览版
 
 [下载 RC3](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3) · [跨平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51783515898) · [本轮验收和复现命令](next-generation/v0.9/rc3.md) · [改动说明](releases/v0.9.0-rc.3.md) · [岗位交接演练](site/pages/maintenance.md)
