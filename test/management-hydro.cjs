@@ -290,6 +290,35 @@ module.exports = async function management({ ctx, tid, path, request, app, brows
     assert.equal(withLive.settings.enabled, false);
     assert.equal(withLive.allowClips, false);
 
+    const editConfig = (operation, fields, versions) => request(admin, browser, {
+        operation, payload: JSON.stringify({ ...fields, _versions: versions }),
+    });
+    const saveFeatures = ({ services: { current }, versions }, changes) => editConfig('features', {
+        kind: current.kind, revision: current.revision, features: { ...current.features, ...changes },
+    }, versions);
+    const printing = await readConfig();
+    await editConfig('print', { allowPrint: false }, printing.versions);
+    // A different operator may still have the version from before the intake was paused.
+    await saveFeatures(printing, { overview: false });
+    const afterSave = await readConfig();
+    assert.deepEqual(afterSave.services.current.features, { ...printing.services.current.features, overview: false });
+    assert.equal(afterSave.contest.allowPrint, false);
+    assert.equal(afterSave.balloons.enabled, false);
+    await editConfig('print', { allowPrint: true }, afterSave.versions);
+    await editConfig('balloons', { enabled: true }, afterSave.versions);
+    await saveFeatures(await readConfig(), { print: false, balloons: false });
+    const disabled = await readConfig();
+    assert.equal(disabled.services.current.features.print, false);
+    assert.equal(disabled.services.current.features.balloons, false);
+    assert.equal(disabled.contest.allowPrint, false);
+    assert.equal(disabled.balloons.enabled, false);
+    await saveFeatures(disabled, { print: true, balloons: true });
+    const ready = await readConfig();
+    assert.equal(ready.services.current.features.print, true);
+    assert.equal(ready.services.current.features.balloons, true);
+    assert.equal(ready.contest.allowPrint, false);
+    assert.equal(ready.balloons.enabled, false);
+
     await ContestModel.edit('trial', rehearsal, { allowPrint: true, xcpcioProfile: { ...builtIn('onsite'), revision: 1 } });
     const key = 'trial/' + rehearsal;
     const checkPrinter = async (name) =>

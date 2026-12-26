@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type Context, DocumentModel, type Tdoc } from 'hydrooj';
-import { enableFeature, featureState, namedPreset, parseProfile, profileOf, type NamedPreset } from './contest-features';
+import { changeProfile, enableFeature, featureState, namedPreset, profileOf, type NamedPreset } from './contest-features';
 import { checkRevision, RevisionConflict } from './contest-ops';
 import type { BalloonSettings } from './balloons';
 
@@ -42,10 +42,7 @@ export function featureStore(ctx: Context) {
             const prev = profileOf(tdoc);
             const allowPrint = !!(tdoc as { allowPrint?: boolean }).allowPrint;
             if (input.revision !== (prev?.revision ?? 0)) throw new RevisionConflict('比赛功能已被修改，请重新加载');
-            const single = mode === 'enable' ? enableFeature(prev, input) : null;
-            const next = single?.profile ?? parseProfile(input);
-            const print = single ? single.print : next.features.print;
-            const delivery = single ? single.balloons : next.features.balloons;
+            const { profile: next, print, balloons: delivery } = mode === 'enable' ? enableFeature(prev, input) : changeProfile(prev, input);
             if (print !== undefined) {
                 if (!versions.print) throw new RevisionConflict('缺少打印配置版本');
                 checkRevision({ allowPrint }, versions.print);

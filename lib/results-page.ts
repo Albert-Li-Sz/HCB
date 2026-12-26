@@ -1,5 +1,6 @@
 import { awardList, unsetAwards, boardOptions, compareResults, resultBoard, settled, type ResultsData } from './results';
 import type { SnapshotMeta } from './results-store';
+import type { JuryPublication } from './jury';
 import { formatShortDateTime } from './time-zone';
 
 export interface ResultOption {
@@ -36,6 +37,7 @@ export function resultsPage(params: {
     archiveEnabled?: boolean;
     before?: ResultsData;
     after: ResultsData;
+    currentJury?: JuryPublication;
     allRows: boolean;
     saved: boolean;
 }) {
@@ -55,7 +57,7 @@ export function resultsPage(params: {
     return {
         ...params,
         winners, unsetAwards: unsetAwards(after, selectedBoard), selectedBoard, boards: [...boardMap.values()], result, comparison, changes,
-        isFinal: settled(after), exportQuery, exportable: afterBoards.some((board) => board.id === selectedBoard),
+        isFinal: settled(after, params.currentJury), exportQuery, exportable: afterBoards.some((board) => board.id === selectedBoard),
         base: `${contestUrl}/results`, nativeCode: `${contestUrl}/code?all=true`,
     };
 }

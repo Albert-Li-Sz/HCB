@@ -1,9 +1,9 @@
 import type { Tdoc } from 'hydrooj';
 import { preflight } from '../lib/preflight';
 import { auditFilter, auditScopes } from '../lib/operation-audit';
-import { enableFeature, featureState, namedPreset, parseProfile, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
+import { changeProfile, enableFeature, featureState, namedPreset, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
 import { emergencyEntry, entryOf, nextEntry } from '../lib/contest-entry';
-import { changesBetween, checkRevision, contestFields, editReason, revisions } from '../lib/contest-ops';
+import { changesBetween, checkRevision, contestFields, editReason, RevisionConflict, revisions } from '../lib/contest-ops';
 import { timeZone } from '../lib/time-zone';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Environment } from 'nunjucks';
@@ -226,24 +226,27 @@ export function createControlPreview(env: Environment, version: string, demo: ()
                 return json(response, { ok: true, mode: outage.mode, revision: outage.revision });
             }
             const before = structuredClone(values());
-            const modulesChanged = (operation === 'preset' ? ['board', 'balloons'] : operation === 'features' ? ['balloons', 'print', 'features']
-                : operation === 'enable_feature' ? ['features', ...(['print', 'balloons'].includes(String(payload.feature)) ? [payload.feature] : [])]
-                    : [operation]) as (keyof typeof before)[];
-            for (const key of modulesChanged) if (before[key]) checkRevision(before[key], (_versions as Record<string, unknown>)?.[key]);
+            const editingProfile = operation === 'features' || operation === 'enable_feature';
+            if (editingProfile && payload.revision !== (profile?.revision ?? 0))
+                throw new RevisionConflict('比赛功能已被修改，请重新加载');
+            const change = operation === 'features' ? changeProfile(profile, payload)
+                : operation === 'enable_feature' ? enableFeature(profile, payload) : undefined;
+            const intake = (['print', 'balloons'] as const).filter(key => change?.[key] !== undefined);
+            const modulesChanged = change ? ['features' as const, ...intake]
+                : (operation === 'preset' ? ['board', 'balloons'] : [operation]) as (keyof typeof before)[];
+            for (const key of modulesChanged) {
+                const version = (_versions as Record<string, unknown>)?.[key];
+                if (change && key === 'features') continue;
+                if (change && !version) throw new RevisionConflict(key === 'print' ? '缺少打印配置版本' : '缺少气球配置版本');
+                if (before[key]) checkRevision(before[key], version);
+            }
             if (operation === 'participation') {
                 participation = nextEntry({ hcbEntry: participation }, payload);
-            } else if (operation === 'enable_feature') {
-                if (payload.revision !== (profile?.revision ?? 0)) return json(response, { error: '比赛功能已被修改，请重新加载' }, 409);
-                const next = enableFeature(profile, payload);
-                if (next.balloons !== undefined) modules.balloons.save({ enabled: next.balloons });
-                if (next.print !== undefined) allowPrint = next.print;
-                profile = { ...next.profile, revision: (profile?.revision ?? 0) + 1 };
-            } else if (operation === 'features') {
-                if (payload.revision !== (profile?.revision ?? 0)) throw new Error('功能已变化，请刷新');
-                const proposed = parseProfile(payload);
-                modules.balloons.save({ enabled: proposed.features.balloons });
-                allowPrint = proposed.features.print;
-                profile = { ...proposed, revision: (profile?.revision || 0) + 1 };
+            } else if (change) {
+                if (change.balloons !== undefined && change.balloons !== before.balloons.enabled)
+                    modules.balloons.save({ enabled: change.balloons });
+                if (change.print !== undefined) allowPrint = change.print;
+                profile = { ...change.profile, revision: (profile?.revision ?? 0) + 1 };
             } else if (operation === 'feature_preset') {
                 const key = custom.findIndex(p => p.id === payload.id && p.revision === payload.revision);
                 if (payload.action !== 'create' && key < 0) throw new Error('预设已变化');

@@ -4,6 +4,7 @@ import { PassThrough, Readable, Writable } from 'node:stream';
 import { enhanceBoard } from './board';
 import { contestPackage } from './cdp';
 import { codeArchive, type SourceLoader } from './code-archive';
+import type { JuryPublication } from './jury';
 import { scoreData } from './qualification';
 import { awardsCsv, boardOptions, resultBoard, settled, standingsCsv, unsetAwards, type ResultsData } from './results';
 
@@ -40,6 +41,7 @@ interface Bundle {
     id: string;
     snapshot: string;
     source: ResultsData;
+    currentJury?: JuryPublication;
     excluded: ReadonlySet<string>;
     access: BundleAccess;
     qualificationRevision: number;
@@ -110,9 +112,12 @@ export function contestBundle(input: Bundle) {
             endAt: source.endAt,
             lockAt: source.lockAt,
             unlocked: source.unlocked,
-            final: settled(qualified),
+            final: settled(qualified, input.currentJury),
+            jury: source.jury,
+            publicationJury: input.currentJury,
             qualificationRevision: input.qualificationRevision,
         };
+        await recheck();
         await add(
             '成绩/快照.json',
             json({
@@ -136,7 +141,7 @@ export function contestBundle(input: Bundle) {
             await add('成绩/分榜-' + number + '.csv', standingsCsv(resultBoard(qualified, b.id, enhanced)));
         }
         await add('成绩/全场获奖名单.csv', awardsCsv(main, qualified));
-        await add('成绩/CDP.zip', contestPackage(id, qualified, main), true);
+        await add('成绩/CDP.zip', contestPackage(id, qualified, main, input.currentJury), true);
         if (access.dq) {
             await recheck();
             if (!input.decisions) throw Error('参赛资格记录不可用');
@@ -169,6 +174,7 @@ export function contestBundle(input: Bundle) {
                 await add('受限/录像/' + name, data);
             }
         }
+        await recheck();
         const manifest = {
             ...meta,
             format: 1,

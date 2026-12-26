@@ -312,7 +312,7 @@ async function loadSessions() {
             actions.className = 'resolver-actions';
             if (session.deleting || session.stale) {
                 const note = document.createElement('span');
-                note.textContent = session.deleting ? '删除未完成，请重试' : '参赛资格已变更，请新建会话';
+                note.textContent = session.deleting ? '删除未完成，请重试' : session.staleReason || '请重新创建滚榜会话';
                 actions.append(note);
             } else actions.append(link);
             actions.append(remove);

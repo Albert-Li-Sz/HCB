@@ -14,6 +14,10 @@ export function previewDatabase() {
     };
     const updateRow = (row: Record<string, any>, update: Record<string, any>) => {
         for (const [key, value] of Object.entries(update.$set || {})) changeField(row, key, value);
+        for (const [key, value] of Object.entries(update.$max || {})) {
+            const old = field(row, key);
+            if (old === undefined || comparable(old) < comparable(value)) changeField(row, key, value);
+        }
         for (const [key, value] of Object.entries(update.$inc || {})) changeField(row, key, (field(row, key) ?? 0) + (value as number));
         for (const key of Object.keys(update.$unset || {})) changeField(row, key, undefined, true);
         for (const [key, value] of Object.entries(update.$addToSet || {})) {

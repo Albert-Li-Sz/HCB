@@ -27,5 +27,7 @@ declare module 'hydrooj' {
         'xcpcio/judge-rules': () => unknown;
         /** A capture envelope for a device or viewer connected through this process. */
         'xcpcio/live-capture': (envelope: CaptureEnvelope) => unknown;
+        /** Re-read the contest schedule for connected capture devices. */
+        'xcpcio/capture-schedule': (contestKey: string) => unknown;
     }
 }

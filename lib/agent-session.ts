@@ -1,4 +1,5 @@
-import type { Context } from 'hydrooj';
+import type { Context, Tdoc } from 'hydrooj';
+import { entryOf, sameEntry } from './contest-entry';
 import { desktopId, isSecret } from './desktop-access';
 import { autoAccount, loginPolicy, venueKey } from './workstations';
 import { normalizeIp } from './onsite';
@@ -33,22 +34,44 @@ export function loginVenue(ctx: Context, key: string, address: string, spareUid?
     });
 }
 
-export async function agentSession(ctx: Context, proof: unknown, domain: string, ip: string) {
+export function agentContestLoader(host: Pick<typeof import('hydrooj'), 'ContestModel' | 'ObjectId' | 'NotFoundError'>) {
+    return (domain: string, tid: string) => host.ContestModel.get(domain, new host.ObjectId(tid)).catch((err: unknown) => {
+        if (err instanceof host.NotFoundError) return null;
+        throw err;
+    });
+}
+type AgentContestLoader = ReturnType<typeof agentContestLoader>;
+
+export async function agentSession(ctx: Context, proof: unknown, domain: string, ip: string, loadContest: AgentContestLoader) {
     if (!isSecret(proof)) return null;
-    return agentById(ctx, desktopId(proof), domain, ip);
+    return agentById(ctx, desktopId(proof), domain, ip, loadContest);
 }
 
-export async function agentById(ctx: Context, id: string, domain: string, ip: string) {
-    const auth = await ctx.db.collection('hcb.agents').findOne({ _id: id, domain, expires: { $gt: new Date() } });
+export async function agentById(ctx: Context, id: string, domain: string, ip: string, contest: Tdoc | AgentContestLoader) {
+    const agents = ctx.db.collection('hcb.agents');
+    const auth = await agents.findOne({ _id: id, domain, expires: { $gt: new Date() } });
     if (!auth?.uid || !auth.team || !auth.device || auth.ip !== ip) return null;
     const key = venueKey(domain, auth.tid);
-    const [machine, venue] = await Promise.all([
+    const [machine, venue, current] = await Promise.all([
         ctx.db
             .collection('hcb.machines')
             .findOne({ _id: key + '/' + auth.team, revision: auth.revision, device: auth.device, uid: auth.uid,
                 epoch: auth.epoch ?? { $exists: false } }, { projection: { _id: 1 } }),
         loginVenue(ctx, key, ip, auth.uid),
+        typeof contest === 'function' ? contest(domain, auth.tid) : contest,
     ]);
+    const now = new Date();
+    if (!current || current.domainId !== domain || String(current.docId) !== auth.tid || current.rule !== 'acm'
+        || entryOf(current).mode !== 'web' || !sameEntry(current, auth) || +current.endAt <= +now || +auth.expires <= +now) return null;
     if (!machine || (venue && loginPolicy(venue, ip, auth.uid) === 'ip' && autoAccount(venue, ip, 0) !== auth.uid)) return null;
-    return auth;
+    // An approval can finish after the schedule listener ran. Catch it up while
+    // its original authorization is still valid. Older readers cannot shorten it.
+    if (+auth.expires < +current.endAt) {
+        const update = await agents.updateOne({
+            _id: id, domain, tid: auth.tid, revision: auth.revision, device: auth.device,
+            expires: { $gt: now },
+        }, { $max: { expires: current.endAt } });
+        if (!update.matchedCount) return null;
+    }
+    return { auth, contest: current };
 }

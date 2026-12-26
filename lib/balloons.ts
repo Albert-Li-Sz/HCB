@@ -316,9 +316,8 @@ export function dispatchStopped(policy: BalloonSettings['afterFreeze'], contest:
     return policy === 'stop' && !!contest.lockAt && !contest.unlocked && now >= +contest.lockAt;
 }
 
-export interface ReconcileContext {
+export interface BalloonHoldContext {
     stopped?: boolean;
-    now: number;
     lockAt: number | null;
     /** The board is frozen now (Hydro ContestModel.isLocked). */
     locked: boolean;
@@ -327,6 +326,10 @@ export interface ReconcileContext {
     encourage?: number;
     /** 暂缓公布 (lib/jury.ts): problem id to the moment from which its balloons wait. */
     heldProblems?: Map<number, number>;
+}
+
+export interface ReconcileContext extends BalloonHoldContext {
+    now: number;
     tickets: boolean;
     /** Keys Hydro's own balloon page marked as sent. */
     hydroSent: Set<string>;
@@ -334,23 +337,28 @@ export interface ReconcileContext {
 
 export type NewBalloon = Omit<StoredBalloon, 'id' | 'seq'>;
 
+/** Apply jury holds and the dispatch policy to a snapshot of accepted balloons. */
+function heldBalloonKeys(balloons: DueBalloon[], context: BalloonHoldContext) {
+    if (context.stopped) return new Set(balloons.map((balloon) => balloon.key));
+    const lockAt = context.hold && context.locked ? context.lockAt : null;
+    const encourage = lockAt !== null ? context.encourage : 0;
+    // Use the journal order also when deciding from stored snapshots returned by MongoDB.
+    const ordered = encourage ? [...balloons].sort((a, b) => a.submittedAt - b.submittedAt || a.rid.localeCompare(b.rid)) : balloons;
+    const counts = new Map<number, number>();
+    const held = new Set<string>();
+    for (const balloon of ordered) {
+        const count = counts.get(balloon.uid) ?? 0;
+        if (encourage) counts.set(balloon.uid, count + 1);
+        const since = context.heldProblems?.get(balloon.pid);
+        if ((since !== undefined && balloon.submittedAt >= since)
+            || (lockAt !== null && balloon.submittedAt > lockAt && !(encourage && count < encourage))) held.add(balloon.key);
+    }
+    return held;
+}
+
 /** What must change so the stored balloons match the contest: new ones, revoked and restored ones. */
 export function reconcile(existing: StoredBalloon[], due: DueBalloon[], context: ReconcileContext) {
-    // Each team's balloons in order, for 封榜后的鼓励气球.
-    const order = new Map<string, number>();
-    const counts = new Map<number, number>();
-    for (const balloon of due) {
-        const count = counts.get(balloon.uid) ?? 0;
-        order.set(balloon.key, count);
-        counts.set(balloon.uid, count + 1);
-    }
-    const held = (balloon: DueBalloon) => {
-        if (context.stopped) return true;
-        const since = context.heldProblems?.get(balloon.pid);
-        if (since !== undefined && balloon.submittedAt >= since) return true;
-        if (!(context.hold && context.lockAt !== null && balloon.submittedAt > context.lockAt && context.locked)) return false;
-        return !(context.encourage && (order.get(balloon.key) ?? 0) < context.encourage);
-    };
+    const held = heldBalloonKeys(due, context);
     const byKey = new Map(existing.map((balloon) => [balloon.key, balloon]));
     const dueKeys = new Set(due.map((balloon) => balloon.key));
     const inserts: NewBalloon[] = [];
@@ -361,7 +369,7 @@ export function reconcile(existing: StoredBalloon[], due: DueBalloon[], context:
         if (!stored) {
             inserts.push({
                 key: balloon.key, uid: balloon.uid, pid: balloon.pid, rid: balloon.rid, submittedAt: balloon.submittedAt,
-                state: 'active', held: held(balloon),
+                state: 'active', held: held.has(balloon.key),
                 delivered: sent ? { at: context.now, by: 'Hydro 气球页' } : null,
                 ticket: { status: context.tickets && !sent ? 'pending' : 'none', attempts: 0, prints: 0 },
             });
@@ -373,7 +381,7 @@ export function reconcile(existing: StoredBalloon[], due: DueBalloon[], context:
             set.state = 'active';
             if (stored.ticket.status === 'none' && context.tickets && !stored.delivered) set.ticket = { ...stored.ticket, status: 'pending', attempts: 0 };
         }
-        const isHeld = held(balloon);
+        const isHeld = held.has(balloon.key);
         if (stored.held !== isHeld) set.held = isHeld;
         if (sent && !stored.delivered) {
             set.delivered = { at: context.now, by: 'Hydro 气球页' };
@@ -401,6 +409,23 @@ export function firstBalloons(balloons: Pick<StoredBalloon, 'uid' | 'pid' | 'sub
         && Math.floor(balloon.submittedAt / 1000) === earliest.get(balloon.pid)).map((balloon) => balloon.key));
 }
 
+/** Balloons that may appear on paper, using both stored holds and the current contest policy. */
+export function receiptBalloons<T extends DueBalloon & Pick<StoredBalloon, 'state' | 'held'>>(
+    balloons: T[], context: BalloonHoldContext, eligible: (uid: number) => boolean,
+) {
+    const active = balloons.filter((balloon) => balloon.state === 'active');
+    const held = heldBalloonKeys(active, context);
+    const visible = active.filter((balloon) => !balloon.held && !held.has(balloon.key));
+    // An earlier post-freeze solve may have waited while a later solve earned an encouragement balloon.
+    const { lockAt } = context;
+    const firstCandidates = context.hold && context.locked && context.encourage && lockAt !== null
+        ? visible.filter((balloon) => balloon.submittedAt <= lockAt) : visible;
+    const first = firstBalloons(firstCandidates, eligible);
+    // The contest-wide ordinal can depend on a different problem's held first solve.
+    const numberFirstBefore = Math.min(Infinity, ...(context.heldProblems?.values() ?? []));
+    return { visible, first, numberFirstBefore };
+}
+
 const letters = (n: number) => {
     let text = '';
     for (let value = n; value > 0; value = Math.floor((value - 1) / 26)) text = String.fromCharCode(65 + ((value - 1) % 26)) + text;
@@ -408,8 +433,9 @@ const letters = (n: number) => {
 };
 
 /** The how-manyth first solve of the contest each first balloon is, 1 the earliest (by accept, then by balloon number). */
-export function firstNumbers(balloons: Pick<StoredBalloon, 'key' | 'submittedAt' | 'seq'>[], first: Set<string>) {
-    const ordered = balloons.filter((balloon) => first.has(balloon.key)).sort((a, b) => a.submittedAt - b.submittedAt || a.seq - b.seq);
+export function firstNumbers(balloons: Pick<StoredBalloon, 'key' | 'submittedAt' | 'seq'>[], first: Set<string>, before = Infinity) {
+    const ordered = balloons.filter((balloon) => first.has(balloon.key) && balloon.submittedAt < before)
+        .sort((a, b) => a.submittedAt - b.submittedAt || a.seq - b.seq);
     return new Map(ordered.map((balloon, index) => [balloon.key, index + 1]));
 }
 

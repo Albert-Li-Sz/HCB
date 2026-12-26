@@ -31,7 +31,7 @@ const settings = {
 };
 const context = { contestId: 'contest-a', ended: true, capturedAt: new Date('2026-11-14T00:00:00Z'), logoNames: {} };
 const config = { ...defaultResolverConfig(settings, true), freezeMode: 'custom' as const, freezeAtSeconds: 2000 };
-function prepare(overrides = {}, data = demoData(), env = context) {
+function prepare(overrides = {}, data = demoData(), env: Parameters<typeof prepareResolver>[3] = context) {
     return prepareResolver(data, resolverBoards(data, settings, true), { ...config, ...overrides }, env);
 }
 
@@ -51,6 +51,36 @@ describe('v1.0.0 resolver saves', () => {
         }
         await store.remove(await store.get(scope, session._id, true));
         await expect(store.get(scope, session._id, true)).rejects.toThrow('不存在');
+    });
+
+    it('binds formal playback and the public display to the captured jury publication state', async () => {
+        const { db } = previewDatabase();
+        const store = new ResolverSessions(db);
+        const clear = { revision: 0, holdCount: 0 };
+        const hold = { revision: 1, holdCount: 1 };
+        const released = { revision: 2, holdCount: 0 };
+        const formal = await store.create(scope, prepare(), 0, { captured: clear });
+        const rehearsal = await store.create(scope, prepare({ rehearsal: true }), 0, { captured: hold });
+        await expect(store.find(scope.domainId, scope.contestId, formal._id, clear)).resolves.toBeTruthy();
+        for (const state of [hold, released]) {
+            await expect(store.get(scope, formal._id, false, state)).rejects.toThrow('裁判暂缓');
+            await expect(store.find(scope.domainId, scope.contestId, formal._id, state)).resolves.toBeNull();
+            await expect(store.find(scope.domainId, scope.contestId, rehearsal._id, state)).resolves.toBeNull();
+            await expect(store.get(scope, rehearsal._id, false, state)).resolves.toBeTruthy();
+        }
+        const next = await store.create(scope, prepare(), 0, { captured: released });
+        await expect(store.find(scope.domainId, scope.contestId, next._id, released)).resolves.toBeTruthy();
+    });
+
+    it('discards a formal session when publication changes during persistence', async () => {
+        const { db, tables } = previewDatabase();
+        const store = new ResolverSessions(db);
+        await expect(store.create(scope, prepare(), 0, {
+            captured: { revision: 0, holdCount: 0 },
+            verify: async () => { throw Error('裁判暂缓状态已变化'); },
+        })).rejects.toThrow('裁判暂缓状态已变化');
+        expect(tables.get('xcpcio.resolver.sessions')?.size).toBe(0);
+        expect(tables.get('xcpcio.resolver.chunks')?.size).toBe(0);
     });
 
     async function scriptSession(missing?: 'snapshot' | 'config', migrated = false) {
@@ -111,6 +141,19 @@ describe('v1.0.0 resolver saves', () => {
 });
 
 describe('Resolver Hydro data adapter', () => {
+    it('asks to release a jury hold before a formal reveal and allows a staff rehearsal', () => {
+        const juryBlock = '请先解除裁判暂缓';
+        const data = demoData();
+        const env = { ...context, juryBlock, juryRevision: 1 };
+        expect(() => prepare({}, data, env)).toThrow(juryBlock);
+        const rehearsal = prepare({ rehearsal: true }, data, env);
+        expect(rehearsal.config.rehearsal).toBe(true);
+        expect(rehearsal.snapshot.submissions.some(run => run.status === 'solved')).toBe(true);
+        const released = prepare({}, data, { ...context, juryRevision: 2 });
+        expect(released.config.rehearsal).toBe(false);
+        expect(released.version).not.toBe(prepare({}, data).version);
+    });
+
     it('retains only selected members and preserves starred identity', () => {
         const payload = prepare({ boardId: 'manual-mixed' });
         expect(payload.snapshot.teams.map((team) => team.id)).toEqual(['1', '4', '7']);

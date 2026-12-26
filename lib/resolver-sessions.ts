@@ -3,6 +3,7 @@ import type { Qualifications } from './qualification';
 import type { Context } from 'hydrooj';
 import type { ResolverConfig, ResolverOverview, ResolverPayload } from './resolver-types';
 import { buildResolverGame, ResolverError, resolverAssetBase, savedRenderer } from './resolver-data';
+import { juryReleasePending, type JuryPublication } from './jury';
 import { actionIndicesFor, startIndexFor } from '../resolver/public/js/playback-model.js';
 
 export interface ResolverScope {
@@ -13,6 +14,7 @@ export interface ResolverScope {
 
 export interface ResolverSession extends ResolverScope {
     qualificationRevision?: number;
+    jury?: JuryPublication;
     _id: string;
     ready: boolean;
     deleting?: boolean;
@@ -58,6 +60,10 @@ function savedConfig(config: ResolverConfig) {
     return { ...config, renderer: savedRenderer(config?.renderer) };
 }
 
+function juryChanged(session: ResolverSession, jury?: JuryPublication) {
+    return juryReleasePending(session.jury, jury);
+}
+
 export class ResolverSessions {
     private sessions;
     private chunks;
@@ -96,12 +102,14 @@ export class ResolverSessions {
         }
     }
 
-    async create(scope: ResolverScope, payload: ResolverPayload, qualificationRevision = 0) {
+    async create(scope: ResolverScope, payload: ResolverPayload, qualificationRevision = 0,
+        publication?: { captured?: JuryPublication; verify?: () => Promise<void> }) {
         const id = randomUUID();
         const game = { ...payload.game, id };
         const buffer = Buffer.from(JSON.stringify({ ...payload, game }));
         const session: ResolverSession = {
-            ...scope, _id: id, qualificationRevision, ready: false, controlToken: randomBytes(32).toString('hex'),
+            ...scope, _id: id, qualificationRevision, ...(publication?.captured ? { jury: publication.captured } : {}),
+            ready: false, controlToken: randomBytes(32).toString('hex'),
             createdAt: new Date(), updatedAt: new Date(), config: payload.config, overview: payload.overview,
             index: startIndexFor(game), revision: 0, actions: actionIndicesFor(game.steps),
             chunks: Math.ceil(buffer.length / resolverChunkBytes),
@@ -109,6 +117,7 @@ export class ResolverSessions {
         await this.sessions.insertOne(session);
         try {
             await this.writeChunks(id, buffer);
+            await publication?.verify?.();
             const published = await this.sessions.updateOne({ _id: id, ready: false, deleting: { $ne: true } }, { $set: { ready: true } });
             if (!published.matchedCount) throw new ResolverError('滚榜会话正在删除', 404);
             return { ...session, ready: true };
@@ -147,18 +156,22 @@ export class ResolverSessions {
         for (const row of rows) await this.remove(row as ResolverSession);
     }
 
-    async list(scope: ResolverScope) {
+    async list(scope: ResolverScope, jury?: JuryPublication, audience = false) {
         const [rows, ruling] = await Promise.all([
             this.sessions.find(scope, {
-                projection: { _id: 1, ready: 1, deleting: 1, createdAt: 1, label: 1, config: 1, overview: 1, index: 1, revision: 1, qualificationRevision: 1 },
+                projection: { _id: 1, ready: 1, deleting: 1, createdAt: 1, label: 1, config: 1, overview: 1, index: 1, revision: 1, qualificationRevision: 1, jury: 1 },
             }).sort({ createdAt: -1 }).toArray(),
             this.qualification?.({ domainId: scope.domainId, docId: scope.contestId }),
         ]);
-        return rows.filter((row) => row.ready || row.deleting).map((row) => ({
-            id: row._id, createdAt: row.createdAt, ...(row.label ? { label: row.label } : {}), config: savedConfig(row.config), overview: row.overview,
-            index: row.index, revision: row.revision, deleting: !!row.deleting,
-            stale: !!ruling && (row.qualificationRevision ?? 0) !== ruling.revision,
-        }));
+        return rows.filter((row) => row.ready || row.deleting).map((row) => {
+            const staleReason = ruling && (row.qualificationRevision ?? 0) !== ruling.revision
+                ? '参赛资格已变更，请新建会话'
+                : (audience || !row.config?.rehearsal) && juryChanged(row, jury) ? '裁判暂缓状态已变更，请新建会话' : '';
+            return {
+                id: row._id, createdAt: row.createdAt, ...(row.label ? { label: row.label } : {}), config: savedConfig(row.config), overview: row.overview,
+                index: row.index, revision: row.revision, deleting: !!row.deleting, stale: !!staleReason, staleReason,
+            };
+        });
     }
 
     private async current(session: ResolverSession) {
@@ -166,10 +179,12 @@ export class ResolverSessions {
             (await this.qualification({ domainId: session.domainId, docId: session.contestId })).revision;
     }
 
-    async header(scope: ResolverScope, id: string, forDeletion = false) {
+    async header(scope: ResolverScope, id: string, forDeletion = false, jury?: JuryPublication) {
         const session = await this.sessions.findOne({ domainId: scope.domainId, contestId: scope.contestId, ownerId: scope.ownerId, _id: id });
         if (session && !forDeletion && !await this.current(session))
             throw new ResolverError('参赛资格已调整，请重新预览并创建滚榜会话', 410);
+        if (session && !forDeletion && !session.config?.rehearsal && juryChanged(session, jury))
+            throw new ResolverError('裁判暂缓状态已变化，请重新预览并创建滚榜会话', 410);
         // Opening a session counts as use, so one being presented without moves is not pruned.
         // (At most hourly: the player polls this every two seconds.)
         if (session?.ready && Date.now() - new Date(session.updatedAt).getTime() > 3600_000) {
@@ -183,8 +198,8 @@ export class ResolverSessions {
         return session;
     }
 
-    async get(scope: ResolverScope, id: string, forDeletion = false) {
-        const session = await this.header(scope, id, forDeletion);
+    async get(scope: ResolverScope, id: string, forDeletion = false, jury?: JuryPublication) {
+        const session = await this.header(scope, id, forDeletion, jury);
         return forDeletion ? session : this.ensureSteps(session);
     }
 
@@ -273,9 +288,9 @@ export class ResolverSessions {
     }
 
     /** A session of this contest, whichever administrator created it (read-only audience view). */
-    async find(domainId: string, contestId: string, id: string) {
+    async find(domainId: string, contestId: string, id: string, jury?: JuryPublication) {
         const session = await this.sessions.findOne({ domainId, contestId, _id: id });
-        return session?.ready && await this.current(session) ? session : null;
+        return session?.ready && !juryChanged(session, jury) && await this.current(session) ? session : null;
     }
 
     /**

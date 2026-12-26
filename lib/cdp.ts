@@ -3,6 +3,7 @@ import { judgementTypes } from './ccs/judgement-types';
 import { abstime, reltime, SPEC_URL, SPEC_VERSION, stableId, teamId, type Judgement, type Submission } from './ccs/types';
 import { writeZip, type ZipEntry } from './ccs/zip';
 import { awardList, settled, type ResultBoard, type ResultsData } from './results';
+import type { JuryPublication } from './jury';
 import pkg from '../package.json';
 
 const verdicts: Record<string, string> = {
@@ -14,7 +15,7 @@ const teamKey = (id: string) => /^-\d+$/.test(id) ? teamId(Number(id)) : stableI
 
 /** An offline, staff-only replay of one results version. Never serialize Hydro documents,
  * profile fields, sources, account objects or stream URLs into a portable archive. */
-export function contestPackage(id: string, source: ResultsData, board: ResultBoard): Buffer {
+export function contestPackage(id: string, source: ResultsData, board: ResultBoard, currentJury?: JuryPublication): Buffer {
     const { at, beginAt, endAt, lockAt, data } = source;
     const freeze = lockAt !== null && lockAt > beginAt && lockAt < endAt ? lockAt : null;
     const name = data.contest.contest_name;
@@ -86,7 +87,7 @@ export function contestPackage(id: string, source: ResultsData, board: ResultBoa
             team_ids: award.teamIds.map(teamKey),
         };
     });
-    const final = settled(source);
+    const final = settled(source, currentJury);
     const state = {
         started: at >= beginAt ? abstime(beginAt) : null, ended: at >= endAt ? abstime(endAt) : null,
         frozen: freeze !== null && at > freeze ? abstime(freeze) : null,

@@ -16,6 +16,7 @@ import { resolverBoards, resolverCodeBase } from './resolver-data';
 import { awardsFor } from './settings';
 import type { Qualifications } from './qualification';
 import { ResolverSessions } from './resolver-sessions';
+import { juryPublication, juryReleasePending, type JuryLoader } from './jury';
 import type { BalloonScreenData } from './balloon-routes';
 import type { ContestLinks } from './links';
 import {
@@ -51,6 +52,7 @@ declare module 'hydrooj' {
 export function applyScreens(ctx: Context, dependencies: {
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
     qualification: Qualifications;
+    loadJury: JuryLoader;
     loadData: (tdoc: Tdoc, settings: BoardSettings) => Promise<BoardData>;
     screenVideos?: (tdoc: Tdoc, layoutId?: string) => Promise<(ScreenReaction & { id: string })[]>;
     screenLayouts?: (tdoc: Tdoc) => Promise<{ id: string; name: string }[]>;
@@ -71,6 +73,9 @@ export function applyScreens(ctx: Context, dependencies: {
     const collection = ctx.db.collection('xcpcio.screens');
     const media = ctx.db.collection('xcpcio.screens.media');
     const sessions = new ResolverSessions(ctx.db, dependencies.qualification);
+    const publication = async (tdoc: Tdoc) => juryPublication(await dependencies.loadJury(tdoc), tdoc.pids);
+    const findResolver = async (tdoc: Tdoc, id: string) =>
+        sessions.find(tdoc.domainId, String(tdoc.docId), id, await publication(tdoc));
     const logos = schoolLogos(ctx.db);
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
     const key = (tdoc: Tdoc) => `${tdoc.domainId}/${tdoc.docId}`;
@@ -203,7 +208,7 @@ export function applyScreens(ctx: Context, dependencies: {
                     categories: screenCategories, groupSources, intervalTypes: [...intervalTypes],
                     reactionLayouts: await dependencies.screenLayouts?.(this.tdoc) ?? [],
                     standingsTypes: [...standingsTypes], scalableTypes: [...scalableTypes], boards: boards.map(({ id, name }) => ({ id, name })),
-                    sessions: (await sessions.list(scope)).map((row) => ({
+                    sessions: (await sessions.list(scope, await publication(this.tdoc), true)).filter(row => !row.stale).map((row) => ({
                         id: row.id, createdAt: row.createdAt, title: row.overview.title,
                         board: boards.find((board) => board.id === row.config.boardId)?.name || row.config.boardId,
                         rehearsal: row.config.rehearsal,
@@ -233,8 +238,8 @@ export function applyScreens(ctx: Context, dependencies: {
             }
             if (Object.hasOwn(input as object, 'locale')) fields['config.locale'] = config.locale;
             const binding = String(fields['config.items.resolver.sessionId'] || '');
-            if (binding && !await sessions.find(this.tdoc.domainId, String(this.tdoc.docId), binding)) {
-                throw new ScreenError('该滚榜会话已删除，请重新选择', 409);
+            if (binding && !await findResolver(this.tdoc, binding)) {
+                throw new ScreenError('该滚榜会话已失效或仍有裁判暂缓，请重新选择', 409);
             }
             await collection.updateOne({ _id: doc._id }, { $set: { ...fields, updatedAt: new Date(), updatedBy: this.user._id } });
             if (binding) await this.verifyBinding(binding);
@@ -255,21 +260,23 @@ export function applyScreens(ctx: Context, dependencies: {
         // A concurrent delete can finish between validation and the screen update.
         private async verifyBinding(sessionId: string) {
             const domain = this.tdoc.domainId, contest = String(this.tdoc.docId);
-            if (await sessions.find(domain, contest, sessionId)) return;
+            if (await findResolver(this.tdoc, sessionId)) return;
             await sessions.unbind(domain, contest, sessionId);
-            throw new ScreenError('该滚榜会话已删除，请重新选择', 409);
+            throw new ScreenError('该滚榜会话已失效或仍有裁判暂缓，请重新选择', 409);
         }
 
         async postResolverSessions() {
             const doc = (await loadDoc(this.tdoc, this.user._id))!;
             const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: isDesk(this,this.tdoc) ? 0 : this.user._id };
-            this.response.body = { sessions: await sessions.list(scope), sessionId: doc.config.items.resolver.sessionId };
+            this.response.body = { sessions: (await sessions.list(scope, await publication(this.tdoc), true)).filter(row => !row.stale),
+                sessionId: doc.config.items.resolver.sessionId };
         }
 
         @param('sessionId', Types.String)
         async postBindResolver(_domainId: string, sessionId: string) {
             const scope = { domainId: this.tdoc.domainId, contestId: String(this.tdoc.docId), ownerId: isDesk(this,this.tdoc) ? 0 : this.user._id };
-            await sessions.get(scope, sessionId);
+            await sessions.get(scope, sessionId, false, await publication(this.tdoc));
+            if (!await findResolver(this.tdoc, sessionId)) throw new ScreenError('该滚榜会话暂时无法投屏，请核对裁判暂缓状态', 409);
             const doc = (await loadDoc(this.tdoc, this.user._id))!;
             await collection.updateOne({ _id: doc._id }, { $set: { 'config.items.resolver.sessionId': sessionId, updatedAt: new Date(), updatedBy: this.user._id } });
             await this.verifyBinding(sessionId);
@@ -425,11 +432,14 @@ export function applyScreens(ctx: Context, dependencies: {
         const item = override ?? deviceItem(type, items[type], boardId);
         const base = { type, locale, serverTime: Date.now() };
         if (type === 'resolver') {
-            const session = item.sessionId ? await sessions.find(tdoc.domainId, String(tdoc.docId), item.sessionId) : null;
+            const jury = item.sessionId ? await publication(tdoc) : undefined;
+            const session = item.sessionId ? await sessions.find(tdoc.domainId, String(tdoc.docId), item.sessionId, jury) : null;
             if (!session) {
-                return { ...base, notice: item.sessionId ? '滚榜会话已结束或删除，请重新投屏' : '等待主持人投到观众屏' };
+                return { ...base, notice: jury?.holdCount ? '裁判暂缓期间暂停滚榜投屏' : item.sessionId ? '滚榜会话已失效，请重新投屏' : '等待主持人投到观众屏' };
             }
-            return { ...base, renderer: item.variant, session: session._id, ...await sessions.audience(session, known, revision, index) };
+            const content = await sessions.audience(session, known, revision, index);
+            if (juryReleasePending(session.jury, await publication(tdoc))) return { ...base, notice: '裁判暂缓状态已变化，请重新投屏' };
+            return { ...base, renderer: item.variant, session: session._id, ...content };
         }
         const beforeStart = type === 'scoreboard' && Date.now() <= tdoc.beginAt.getTime();
         if (!beforeStart && hiddenBeforeStart.has(type) && !ContestModel.canShowScoreboard.call(handler, tdoc, false)) {

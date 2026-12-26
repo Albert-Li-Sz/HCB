@@ -12,6 +12,7 @@ export interface SnapshotMeta {
     createdAt: Date;
     eventAt: Date;
     final: boolean;
+    juryRevision?: number;
     label?: string;
     operator?: number;
 }
@@ -101,7 +102,7 @@ export class ResultsStore {
         const source = await read();
         const createdAt = new Date(source.at);
         const lifetime = expiresAt ? { expiresAt } : {};
-        const doc: SnapshotDoc = { ...scope, ...meta, ...lifetime, createdAt, final: settled(source) };
+        const doc: SnapshotDoc = { ...scope, ...meta, ...lifetime, createdAt, final: settled(source), juryRevision: source.jury?.revision };
         const encoded = await compress(JSON.stringify(source));
         if (encoded.length <= inlineBytes) doc.data = encoded.toString('base64');
         else {

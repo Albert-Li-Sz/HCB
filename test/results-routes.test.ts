@@ -2,6 +2,7 @@ import type { Context, Tdoc } from 'hydrooj';
 import { describe, expect, it, vi } from 'vitest';
 import { applyResults } from '../lib/results-routes';
 import { ResultsStore, resultKey } from '../lib/results-store';
+import type { JuryState } from '../lib/jury';
 import { defaultSettings } from '../lib/settings';
 import { previewDatabase } from '../preview/resolver-memory-db';
 import { demoData } from './fixture';
@@ -37,17 +38,26 @@ describe('automatic results snapshots', () => {
             expect(doc).toBe(tdoc);
             return demoData();
         });
-        applyResults(ctx, { qualification: async () => ({ revision: 0, excluded: new Set() }), loadData, loadSettings: async () => defaultSettings });
+        let jury: JuryState = { revision: 1, holds: [{ id: 'hold', pid: 101, since: 0, reason: '核对判定', by: 1, at: now }] };
+        const routes = applyResults(ctx, {
+            qualification: async () => ({ revision: 0, excluded: new Set() }),
+            loadData, loadSettings: async () => defaultSettings, loadJury: async () => jury,
+        });
         await hooks.get('app/started')!();
 
         expect(loadData).toHaveBeenCalledExactlyOnceWith(tdoc, true, true, true, defaultSettings);
         const store = new ResultsStore(db);
         const saved = await store.list(scope);
         expect(saved).toHaveLength(1);
-        expect(saved[0]).toMatchObject({ reason: 'end', eventAt: endAt });
-        expect((await store.read(scope, resultKey(scope, `end-${endAt.getTime()}`)))?.problemIds).toEqual(tdoc.pids);
+        expect(saved[0]).toMatchObject({ reason: 'end', eventAt: endAt, final: false, juryRevision: 1 });
+        expect(await store.read(scope, resultKey(scope, `end-${endAt.getTime()}`))).toMatchObject({
+            problemIds: tdoc.pids, jury: { revision: 1, holdCount: 1 },
+        });
         expect(await store.list({ ...scope, contestId: '2' })).toHaveLength(0);
         await hooks.get('app/started')!();
         expect(loadData).toHaveBeenCalledTimes(1);
+        jury = { revision: 2, holds: [] };
+        const released = await routes.snapshot(tdoc, '暂缓已解除', 1);
+        expect((await store.list(scope)).find(item => item._id === released)).toMatchObject({ final: true, juryRevision: 2 });
     });
 });

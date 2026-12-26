@@ -13,16 +13,18 @@ export async function contestFeatures(browser, base) {
     const picker = page.locator('select[aria-label="套用预设"]');
     const input = key => page.locator('[data-feature="' + key + '"]');
     const button = name => page.getByRole('button', { name, exact: true });
-    async function confirm(label, action) {
+    async function confirm(label, action, verify) {
         await button(label).click();
+        const dialog = page.locator('dialog[open]');
+        if (verify) await verify(await dialog.innerText());
         const saved = page.waitForResponse(response => response.url() === base + '/control' && response.request().method() === 'POST');
-        await page.locator('dialog[open]').getByRole('button', { name: action }).click();
+        await dialog.getByRole('button', { name: action }).click();
         const result = await saved;
         assert.ok(result.ok(), await result.text());
         await page.locator('dialog[open]').waitFor({ state: 'detached' });
         await picker.waitFor();
     }
-    const apply = () => confirm('应用到本场比赛', '确认应用');
+    const apply = verify => confirm('应用到本场比赛', '确认应用', verify);
     try {
         await page.goto(base + '/control#features');
         const before = await state();
@@ -84,7 +86,8 @@ export async function contestFeatures(browser, base) {
         assert.deepEqual(applied.participation, { mode: 'cc', editor: 'internal', revision: 1, cliSubmit: true, cliPrint: true });
         await entry.selectOption('web');
         await confirm('保存参赛方式', '确认保存');
-        assert.ok(applied.contest.allowPrint && applied.balloons.enabled);
+        assert.equal(applied.contest.allowPrint, before.contest.allowPrint);
+        assert.equal(applied.balloons.enabled, before.balloons.enabled);
         assert.deepEqual(applied.balloons.first, before.balloons.first);
         assert.deepEqual(applied.capture, before.capture);
         assert.deepEqual(applied.board, before.board);
@@ -96,6 +99,21 @@ export async function contestFeatures(browser, base) {
         await confirm('删除预设', '删除预设');
         assert.equal((await state()).services.presets.length, 0);
         assert.equal((await state()).services.current.kind, 'onsite');
+        await page.locator('#control-nav a[href="#venue"]').click();
+        await page.getByRole('checkbox', {name: '允许选手打印'}).uncheck();
+        await page.locator('#control-status').filter({ hasText: '已保存' }).waitFor();
+        await page.locator('#control-nav a[href="#features"]').click();
+        await input('overview').uncheck();
+        await apply(text => {
+            assert.match(text, /赛况总览 关闭/);
+            assert.doesNotMatch(text, /文档打印 开启|气球配送 开启/);
+        });
+        const paused = await state();
+        assert.equal(paused.services.current.features.overview, false);
+        assert.equal(paused.services.current.features.print, true);
+        assert.equal(paused.services.current.features.balloons, true);
+        assert.equal(paused.contest.allowPrint, false);
+        assert.equal(paused.balloons.enabled, false);
         await page.setViewportSize({ width: 390, height: 844 });
         await picker.selectOption('training');
         await apply();

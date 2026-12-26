@@ -53,6 +53,7 @@ export interface CaptureHelpers {
 }
 
 const MAX_DEVICES = 2500;
+const CAPTURE_STATUS_INTERVAL = 15_000;
 
 export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     const history = contestHistory(ctx);
@@ -596,6 +597,32 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         }
     }
 
+    const scheduleDevices = new Map<string, Set<DeviceConnectionHandler>>();
+    type ScheduleRead = { tdoc: Tdoc; revision: number };
+    const scheduleReads = new Map<string, Promise<ScheduleRead | null>>();
+    let scheduleRevision = 0;
+    function readDeviceSchedule(tdoc: Tdoc) {
+        const key = helpers.key(tdoc);
+        const pending = scheduleReads.get(key);
+        if (pending) return pending;
+        const revision = ++scheduleRevision;
+        const read = ContestModel.get(tdoc.domainId, tdoc.docId).then(current => ({ tdoc: current, revision }), () => null)
+            .finally(() => scheduleReads.delete(key));
+        scheduleReads.set(key, read);
+        return read;
+    }
+    ctx.on('contest/edit', (tdoc) => ctx.broadcast('xcpcio/capture-schedule', helpers.key(tdoc)));
+    ctx.on('xcpcio/capture-schedule', async (key) => {
+        // Do not reuse a read that may have started before this committed edit.
+        await scheduleReads.get(key);
+        const connected = scheduleDevices.get(key);
+        if (!connected) return;
+        const first = connected.values().next().value?.recordingContest;
+        if (!first) return;
+        const current = await readDeviceSchedule(first);
+        if (current) for (const device of connected) device.updateSchedule(current);
+    });
+
     /** A capture page's socket: by its link (secret) or by the signed-in contestant. */
     abstract class DeviceConnectionHandler extends ConnectionHandler {
         deviceId = '';
@@ -609,7 +636,9 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         endpoint?: Parameters<CaptureRelay['attachDevice']>[1];
         recheck?: NodeJS.Timeout;
         statusTimer?: NodeJS.Timeout;
-        /** Still allowed to capture (checked every minute; the bus usually ends it sooner). */
+        scheduleRevision = 0;
+        scheduleFromSocket = true;
+        /** Recheck the capture grant on the status interval. */
         abstract stillValid(doc: CaptureDevice | null): Promise<boolean>;
 
         async start(tdoc: Tdoc, doc: CaptureDevice, expectedTeam?: number) {
@@ -655,24 +684,49 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 await this.cleanup();
                 return;
             }
+            if (this.scheduleFromSocket) {
+                const current = await readDeviceSchedule(tdoc);
+                if (this.closed) { await this.cleanup(); return; }
+                if (current) {
+                    this.recordingContest = current.tdoc;
+                    this.scheduleRevision = current.revision;
+                }
+                if (!scheduleDevices.has(contestKey)) scheduleDevices.set(contestKey, new Set());
+                scheduleDevices.get(contestKey)!.add(this);
+            }
             relay.devicesChanged(contestKey);
+            const schedule = this.recordingContest ?? tdoc;
             this.send({ type: 'config', name: doc.name, seat: doc.seat, ...captureProfile(this.rear ? { ...settings, webcam: true, webcamAudio: false, monitorOnly: true,
                     recording: { ...settings.recording, clips: { ...settings.recording.clips, enabled: false },
                         archive: { ...settings.recording.archive, enabled: false } } } : settings),
-                viaRelay: relayEnabled(), stunPort, serverTime: Date.now(), beginAt: +tdoc.beginAt, endAt: +tdoc.endAt, deviceId: doc._id, teamUid: this.recordingTeam });
-            if (this.recordingTeam !== null) await recording.resume(tdoc, doc, this.recordingTeam, settings);
+                viaRelay: relayEnabled(), stunPort, serverTime: Date.now(), beginAt: +schedule.beginAt, endAt: +schedule.endAt,
+                scheduleRevision: this.scheduleRevision, deviceId: doc._id, teamUid: this.recordingTeam });
+            if (this.recordingTeam !== null) await recording.resume(schedule, doc, this.recordingTeam, settings);
             if (this.closed) { await this.cleanup(); return; }
             // An incoming socket event also works while the browser throttles background timers.
-            this.statusTimer = setInterval(() => this.send({ type: 'requestStatus' }), 15_000);
+            this.statusTimer = setInterval(() => this.send({ type: 'requestStatus' }), CAPTURE_STATUS_INTERVAL);
             this.statusTimer.unref?.();
             // Also for deployments whose processes do not share Hydro's broadcast bus.
             this.recheck = setInterval(async () => {
-                const current = await devices.findOne({ _id: doc._id }).catch(() => null) as CaptureDevice | null;
-                const enabled = (await loadSettings(contestKey).catch(() => settings)).enabled;
+                const [device, current] = await Promise.all([
+                    devices.findOne({ _id: doc._id }).catch(() => null) as Promise<CaptureDevice | null>,
+                    this.scheduleFromSocket ? readDeviceSchedule(tdoc) : null,
+                ]);
+                const { enabled } = await loadSettings(contestKey, current?.tdoc).catch(() => settings);
                 if (!enabled) this.close(4005, '本场比赛已停用画面采集，重新启用后会自动连接');
-                else if (!await this.stillValid(current).catch(() => true)) this.close(4004, '采集链接已失效');
-            }, 15000);
+                else if (!await this.stillValid(device).catch(() => true)) this.close(4004, '采集链接已失效');
+                else if (current) this.updateSchedule(current);
+            }, CAPTURE_STATUS_INTERVAL);
             this.recheck.unref?.();
+        }
+
+        updateSchedule({ tdoc: current, revision }: ScheduleRead) {
+            const previous = this.recordingContest;
+            if (this.closed || !previous || revision <= this.scheduleRevision) return;
+            this.scheduleRevision = revision;
+            this.recordingContest = current;
+            if (+current.beginAt !== +previous.beginAt || +current.endAt !== +previous.endAt)
+                this.send({ type: 'schedule', beginAt: +current.beginAt, endAt: +current.endAt, scheduleRevision: revision });
         }
 
         async message(input: unknown) {
@@ -718,6 +772,9 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             if (!this.endpoint) return;
             const ep = this.endpoint;
             this.endpoint = undefined;
+            const scheduled = scheduleDevices.get(ep.contestKey);
+            scheduled?.delete(this);
+            if (!scheduled?.size) scheduleDevices.delete(ep.contestKey);
             relay.detachDevice(this.deviceId, ep);
             const left = await devices.updateOne({ _id: this.deviceId, connection: ep.connection }, { $set: { connection: null, streams: [], offlineReason: this.closingReason, offlineAt: Date.now(), offlineTeam: this.recordingTeam } }).catch(() => null);
             if (left?.matchedCount && this.recordingContest && this.recordingTeam !== null) await recording.disconnect(this.recordingContest, this.deviceId, this.recordingTeam, this.closingReason);
@@ -917,6 +974,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     });
     class CCConnection extends DeviceConnectionHandler {
         noCheckPermView = true;
+        scheduleFromSocket = false;
         token = '';
         @param('tid', Types.ObjectId)
         @param('channel', Types.String)

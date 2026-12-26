@@ -1,3 +1,4 @@
+import type { Tdoc } from 'hydrooj';
 import type { BoardData } from './board';
 
 /** Hydro verdicts available for a manual decision. */
@@ -30,17 +31,43 @@ export interface ProblemHold {
 
 export interface JuryState {
     holds: ProblemHold[];
+    revision?: number;
+}
+
+export type JuryLoader = (tdoc: Pick<Tdoc, 'domainId' | 'docId'>) => Promise<JuryState>;
+
+export interface JuryPublication {
+    revision: number;
+    holdCount: number;
 }
 
 export const emptyJury = (): JuryState => ({ holds: [] });
 
+export function activeHolds(jury: JuryState | null | undefined, pids: number[]) {
+    return jury?.holds.filter(hold => pids.includes(hold.pid)) || [];
+}
+
+export function juryPublication(jury: JuryState | null | undefined, pids: number[]): JuryPublication {
+    return { revision: jury?.revision ?? 0, holdCount: activeHolds(jury, pids).length };
+}
+
+export function sameJuryPublication(before: JuryPublication | undefined, after: JuryPublication) {
+    return before?.revision === after.revision && before.holdCount === after.holdCount;
+}
+
+export function juryReleasePending(captured: JuryPublication | undefined, current?: JuryPublication) {
+    return !!(captured?.holdCount || current?.holdCount || (current && (captured?.revision ?? 0) !== current.revision));
+}
+
 /** A hold masks public results only. Scoring and freeze boundaries use the submission clock. */
 export function applyJury(data: BoardData, jury: JuryState | null | undefined, pids: number[], publicView: boolean): BoardData {
     if (!publicView || !jury?.holds.length) return data;
+    const holds = activeHolds(jury, pids);
+    if (!holds.length) return data;
     const heldSince = new Map<number, number>();
-    for (const hold of jury.holds) {
+    for (const hold of holds) {
         const index = pids.indexOf(hold.pid);
-        if (index >= 0) heldSince.set(index, Math.min(heldSince.get(index) ?? Infinity, hold.since * 1000));
+        heldSince.set(index, Math.min(heldSince.get(index) ?? Infinity, hold.since * 1000));
     }
     return {
         ...data,

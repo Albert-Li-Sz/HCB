@@ -15,8 +15,8 @@ import {
 } from 'hydrooj';
 import {
     BalloonError, balloonKey, balloonLook, defaultReceiptConfig, dueBalloons, firstBalloons, firstNumbers, normalizeBalloonSettings, pickTarget, problemColors,
-    dispatchStopped, reconcile, ticketLines, ticketReady, ticketTargets, testTicketLines, zoneOf,
-    type BalloonSettings, type ReceiptConfig, type ReceiptPrinter, type StoredBalloon, type TicketStatus,
+    dispatchStopped, receiptBalloons, reconcile, ticketLines, ticketReady, ticketTargets, testTicketLines, zoneOf,
+    type BalloonHoldContext, type BalloonSettings, type ReceiptConfig, type ReceiptPrinter, type StoredBalloon, type TicketStatus,
 } from './balloons';
 import { gbkAvailable, receiptJob, type ReceiptJob } from './escpos';
 import { ONLINE_MS, preferenceOf, seatOf, TICKET_CLAIM_MS, type PrinterPreference } from './print';
@@ -100,6 +100,15 @@ const newToken = () => randomBytes(24).toString('base64url');
 const contestKey = (tdoc: Tdoc) => `${tdoc.domainId}/${tdoc.docId}`;
 const contestBase = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}`;
 
+function holdContext(tdoc: Tdoc, settings: BalloonSettings, jury: JuryState | null, now = Date.now()): BalloonHoldContext {
+    return {
+        lockAt: tdoc.lockAt ? tdoc.lockAt.getTime() : null, locked: ContestModel.isLocked(tdoc, new Date(now)),
+        stopped: dispatchStopped(settings.afterFreeze, tdoc, now), hold: settings.afterFreeze !== 'continue',
+        encourage: settings.afterFreeze === 'encourage' ? settings.encourageCount : undefined,
+        heldProblems: heldProblems(jury, tdoc.beginAt.getTime()),
+    };
+}
+
 function toStored(doc: BalloonDoc): StoredBalloon {
     return {
         id: String(doc._id), key: doc.key, uid: doc.uid, pid: doc.pid, rid: doc.rid, submittedAt: new Date(doc.submittedAt).getTime(), seq: doc.seq,
@@ -157,9 +166,9 @@ export function applyBalloons(ctx: Context, dependencies: {
         return settingsColl.findOne({ _id: doc._id });
     }
     /** Colour and first-solve mark of every balloon in `stored`, as staff hand them out. */
-    function looks(tdoc: Tdoc, settings: BalloonSettings, doc: SettingsDoc, stored: { key: string; uid: number; pid: number; submittedAt: number; seq: number }[], first: Set<string>) {
+    function looks(tdoc: Tdoc, settings: BalloonSettings, doc: SettingsDoc, stored: { key: string; uid: number; pid: number; submittedAt: number; seq: number }[], first: Set<string>, numberFirstBefore?: number) {
         const context = { settings, pids: tdoc.pids, colors: problemColors(settings, tdoc.pids, tdoc.balloon as Record<string, unknown> | undefined),
-            seed: doc.seed || doc._id, first, numbers: firstNumbers(stored, first) };
+            seed: doc.seed || doc._id, first, numbers: firstNumbers(stored, first, numberFirstBefore) };
         return new Map(stored.map((balloon) => [balloon.key, balloonLook(balloon, context)]));
     }
     const bump = (key: string) => settingsColl.updateOne({ _id: key }, { $inc: { revision: 1 } });
@@ -254,9 +263,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             ]);
             const due = dueBalloons(key, tdoc, entries as never);
             const { inserts, updates } = reconcile(stored.map(toStored), due, {
-                now, lockAt: tdoc.lockAt ? tdoc.lockAt.getTime() : null, locked: ContestModel.isLocked(tdoc),
-                stopped: dispatchStopped(settings.afterFreeze, tdoc, now), hold: settings.afterFreeze !== 'continue', encourage: settings.afterFreeze === 'encourage' ? settings.encourageCount : undefined,
-                heldProblems: heldProblems(jury, tdoc.beginAt.getTime()), tickets: settings.tickets.enabled,
+                ...holdContext(tdoc, settings, jury), now, tickets: settings.tickets.enabled,
                 hydroSent: new Set(sent.map((row) => balloonKey(key, row.uid, row.pid))),
             });
             if (inserts.length) {
@@ -393,22 +400,28 @@ export function applyBalloons(ctx: Context, dependencies: {
         });
     }
 
-    /** What a ticket needs to print: the contest, its teams, problems, colours and every active balloon. */
+    /** The contest's dispatchable balloons and their paper appearance. */
     async function ticketContext(key: string) {
         const doc = await withSeed(await settingsColl.findOne({ _id: key }) as SettingsDoc | null);
         const [domainId, tid] = key.split('/');
         const tdoc = await ContestModel.get(domainId, new ObjectId(tid));
         if (!doc || !tdoc) return null;
         const settings = settingsOf(doc, tdoc);
-        const teams = await contestTeams(tdoc);
-        const pdict = await ProblemModel.getList(domainId, tdoc.pids, true, false, ['docId', 'title'] as never) as Record<number, { title?: string }>;
-        const active: BalloonDoc[] = await balloons.find({ contest: key, state: 'active' }).project({ key: 1, uid: 1, pid: 1, submittedAt: 1, state: 1, seq: 1 }).toArray();
-        const board = await dependencies.loadSettings(tdoc);
+        const [teams, pdict, active, board, jury] = await Promise.all([
+            contestTeams(tdoc),
+            ProblemModel.getList(domainId, tdoc.pids, true, false, ['docId', 'title'] as never) as Promise<Record<number, { title?: string }>>,
+            balloons.find({ contest: key, state: 'active' }).project({
+                key: 1, uid: 1, pid: 1, rid: 1, submittedAt: 1, state: 1, seq: 1, held: 1,
+            }).toArray() as Promise<Pick<BalloonDoc, 'key' | 'uid' | 'pid' | 'rid' | 'submittedAt' | 'state' | 'seq' | 'held'>[]>,
+            dependencies.loadSettings(tdoc),
+            dependencies.jury?.(tdoc) ?? null,
+        ]);
         const unofficialFirst = awardsFor(board, 'all').unofficialFirstSolve;
-        const first = firstBalloons(active.map((balloon) => ({ ...balloon, submittedAt: new Date(balloon.submittedAt).getTime() })),
+        const { visible, first, numberFirstBefore } = receiptBalloons(
+            active.map((balloon) => ({ ...balloon, submittedAt: new Date(balloon.submittedAt).getTime() })), holdContext(tdoc, settings, jury),
             (uid) => unofficialFirst || !teams.get(uid)?.unofficial);
-        const look = looks(tdoc, settings, doc, active.map((balloon) => ({ ...balloon, submittedAt: new Date(balloon.submittedAt).getTime() })), first);
-        return { tdoc, settings, teams, pdict, active, first, look };
+        const look = looks(tdoc, settings, doc, visible, first, numberFirstBefore);
+        return { tdoc, settings, teams, pdict, visible, look, visibleRecords: new Map(visible.map((balloon) => [balloon.key, balloon.rid])) };
     }
 
     function ticketFor(balloon: BalloonDoc, context: NonNullable<Awaited<ReturnType<typeof ticketContext>>>, target: ReceiptPrinter, now: number) {
@@ -416,11 +429,12 @@ export function applyBalloons(ctx: Context, dependencies: {
         const index = tdoc.pids.indexOf(balloon.pid);
         const team = context.teams.get(balloon.uid);
         const label = getAlphabeticId(index);
-        const solved = context.active.filter((other) => other.uid === balloon.uid).map((other) => tdoc.pids.indexOf(other.pid))
+        const appearance = context.look.get(balloon.key);
+        const solved = context.visible.filter((other) => other.uid === balloon.uid).map((other) => tdoc.pids.indexOf(other.pid))
             .filter((value) => value >= 0).sort((a, b) => a - b).map((value) => getAlphabeticId(value));
         const lines = ticketLines({
             contest: tdoc.title, seq: balloon.seq, seat: team?.seat || '', label, problemTitle: context.pdict[balloon.pid]?.title || '',
-            color: context.look.get(balloon.key)?.color ?? null, first: context.first.has(balloon.key), firstLabel: context.look.get(balloon.key)?.firstLabel || '', team: team?.name || `UID ${balloon.uid}`, school: team?.school || '',
+            color: appearance?.color ?? null, first: appearance?.first ?? false, firstLabel: appearance?.firstLabel || '', team: team?.name || `UID ${balloon.uid}`, school: team?.school || '',
             members: team?.members || [], unofficial: !!team?.unofficial, submittedAt: new Date(balloon.submittedAt).getTime(), beginAt: tdoc.beginAt.getTime(),
             solved, printedAt: now, copy: (balloon.ticket.prints || 0) + 1,
         }, context.settings.tickets);
@@ -445,12 +459,12 @@ export function applyBalloons(ctx: Context, dependencies: {
                     continue;
                 }
                 const context = await ticketContext(doc._id);
-                if (!context || dispatchStopped(context.settings.afterFreeze, context.tdoc, now)) continue;
+                if (!context?.settings.enabled || !context.settings.tickets.enabled || dispatchStopped(context.settings.afterFreeze, context.tdoc, now)) continue;
                 let taken = 0, after = 0;
                 for (const balloon of waiting) {
                     if (jobs.length >= limit) break;
                     after = balloon.seq;
-                    if (!ticketReady(toStored(balloon))) continue;
+                    if (!ticketReady(toStored(balloon)) || context.visibleRecords.get(balloon.key) !== balloon.rid) continue;
                     const seat = context.teams.get(balloon.uid)?.seat || '';
                     const manual = balloon.ticket.manualServer;
                     const options = manual ? printers.filter(p => p.usable && p.server === manual && p.contests.includes(doc._id))
@@ -458,7 +472,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                     const target = pickTarget(String(balloon._id), options);
                     if (!target || target.server !== serverId) continue;
                     if (dispatchStopped(context.settings.afterFreeze, context.tdoc)) break;
-                    const claimed = await balloons.findOneAndUpdate({ _id: balloon._id, ...pending, ...notStarted, 'ticket.manualServer': manual ?? null }, {
+                    const claimed = await balloons.findOneAndUpdate({ _id: balloon._id, rid: balloon.rid, ...pending, ...notStarted, 'ticket.manualServer': manual ?? null }, {
                         $set: { 'ticket.claim': String(new ObjectId()), 'ticket.status': 'printing', 'ticket.server': serverId, 'ticket.printer': target.printer, 'ticket.claimedAt': new Date(now) },
                         $unset: { 'ticket.report': '' },
                     }, { returnDocument: 'after' }) as BalloonDoc | null;

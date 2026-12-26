@@ -105,10 +105,12 @@ export function parseResolverConfig(raw: unknown, defaults: ResolverConfig): Res
 
 export function prepareResolver(
     data: BoardData, boards: ResolverBoard[], config: ResolverConfig,
-    context: { contestId: string; ended: boolean; capturedAt: Date; logoNames: Record<string, string>; photos?: Record<string, string>; opening?: string; special?: SpecialResult[]; result?: ResultBoard },
+    context: { contestId: string; ended: boolean; capturedAt: Date; logoNames: Record<string, string>; photos?: Record<string, string>; opening?: string; special?: SpecialResult[]; result?: ResultBoard; juryBlock?: string; juryRevision?: number },
 ): ResolverPayload & { version: string } {
     const board = boards.find((item) => item.id === config.boardId);
     if (!board) throw new ResolverError('所选分榜已不存在，请刷新配置页');
+    const rehearsal = !context.ended || config.rehearsal;
+    if (!rehearsal && context.juryBlock) throw new ResolverError(context.juryBlock, 409);
     // Shared rules are authoritative, including for stale pages and direct API callers. A ratio counts the
     // board's official teams with an accepted run in the final results, which the resolver reveals.
     config = { ...config, ...resolverAwardConfig(board.awards, board.pool ?? board.eligible) };
@@ -148,7 +150,6 @@ export function prepareResolver(
             status: (record.status === 'CORRECT' ? 'solved' : pendingStatuses.has(record.status) ? 'pending' : 'failed') as 'solved' | 'pending' | 'failed',
             penalty: !exemptStatuses.has(record.status),
         }));
-    const rehearsal = !context.ended || config.rehearsal;
     const unjudgedCount = submissions.filter((record) => record.status === 'pending').length;
     if (!rehearsal && unjudgedCount) throw new ResolverError(`还有 ${unjudgedCount} 条提交未完成评测，请等待评测完成或选择彩排`);
     const snapshot: ResolverContest = {
@@ -180,7 +181,7 @@ export function prepareResolver(
     const effectiveConfig = { ...config, rehearsal };
     const game = buildResolverGame(snapshot, effectiveConfig);
     // Two different judged errors can yield the very same playback. Check their original verdicts too.
-    const hash = createHash('sha256').update(JSON.stringify([snapshot, effectiveConfig]));
+    const hash = createHash('sha256').update(JSON.stringify([snapshot, effectiveConfig, context.juryRevision ?? 0]));
     for (const run of submissions) {
         const raw = journal.get(run.id)!;
         hash.update(JSON.stringify([raw.status, raw.score, raw.language]));

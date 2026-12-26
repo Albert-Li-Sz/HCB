@@ -102,6 +102,14 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     }
     const control = (p, mode, revision = 0, auth = browser, status = 200) => request(p + '/control', auth,
         { operation: 'participation', payload: JSON.stringify({ mode, editor: 'both', revision }) }, status);
+    async function startPrinting(p) {
+        const current = await request(p + '/control/data', browser);
+        assert.equal(current.services.current.features.print, true);
+        assert.equal(current.contest.allowPrint, false);
+        await request(p + '/control', browser, {
+            operation: 'print', payload: JSON.stringify({ allowPrint: true, _versions: current.versions }),
+        });
+    }
     async function pair(p, user) {
         const { proof, code, protocol } = await request(p + '/cc/connect', {}, { client: '0.6.0', protocol: 2, build: '7.000000000abc' });
         assert.equal(protocol, 2);
@@ -137,6 +145,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         payload: JSON.stringify({ kind: 'onsite', features: onsite.features,
             revision: settings.services.current.revision, _versions: settings.versions, _reason: '线下试赛' }),
     });
+    await startPrinting(path);
     assert.equal((await request(path + '/control/data', browser)).participation.mode, 'cc');
     const a = await pair(path, first);
     const concurrent = await pair(path, first);
@@ -457,6 +466,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         kind:'onsite', features:onsite.features, revision: launch.services.current.revision,
         _versions: launch.versions, _reason:'确认自测与监考协作',
     }) });
+    await startPrinting(future);
     const wait = await pair(future, first);
     const probe = (op, data = {}, expected = 200) => request(future + '/cc/' + op, wait.auth, data, expected);
     assert.equal(wait.state.contact, '举手');
@@ -575,6 +585,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         operation: 'features', payload: JSON.stringify({ kind: 'onsite', features: onsite.features,
             revision: printSetup.services.current.revision, _versions: printSetup.versions, _reason: '只开放命令行打印' }),
     });
+    await startPrinting(printOnly);
     const printing = await pair(printOnly, other);
     await printing.confirm();
     const terminal = (name, body = {}, status) => request(printOnly + '/cc/' + name, printing.auth, { ...body, origin: 'cli' }, status);

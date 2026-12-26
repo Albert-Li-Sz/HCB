@@ -19,6 +19,7 @@ import { toScriptJson } from './settings';
 import { defaultResolverConfig, parseResolverConfig, prepareResolver, verifyPreview, ResolverError, resolverAssetBase, resolverBoards, resolverCodeBase } from './resolver-data';
 import { ResolverSessions, ResolverSession, ResolverScope, ResolverRecreateRequired } from './resolver-sessions';
 import { ceremonyScript } from './ceremony';
+import { juryPublication, juryReleasePending, sameJuryPublication, type JuryLoader, type JuryPublication } from './jury';
 
 import type { ContestLinks } from './links';
 import { ResolverPhotos, photoUrl } from './resolver-photos';
@@ -27,6 +28,7 @@ export function applyResolver(ctx: Context, dependencies: {
     /** Sessions idle for longer than this are deleted together with their snapshots. */
     sessionDays: number;
     qualification: Qualifications;
+    loadJury: JuryLoader;
     links: ContestLinks<Tdoc>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
     loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean, saved?: BoardSettings) => Promise<BoardData>;
@@ -46,38 +48,52 @@ export function applyResolver(ctx: Context, dependencies: {
     const logos = schoolLogos(ctx.db);
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
     const sessionTtl = dependencies.sessionDays * 24 * 3600 * 1000;
+    const publication = async (tdoc: Tdoc) => juryPublication(await dependencies.loadJury(tdoc), tdoc.pids);
+    const verifyPublication = async (tdoc: Tdoc, expected: JuryPublication) => {
+        if (!sameJuryPublication(expected, await publication(tdoc))) {
+            throw new ResolverError('裁判暂缓状态已变化，请刷新预览后重新确认', 409);
+        }
+    };
     ctx.on('app/started', () => Promise.all([photos.ensureIndexes(), sessions.ensureIndexes(), sessions.prune(sessionTtl)]).catch((error) => console.warn('[xcpcio] 滚榜索引或清理失败', error)));
     ctx.on('contest/del', (domainId, tid) => { void sessions.removeByScope({ domainId, contestId: String(tid) }).catch(() => null); });
     ctx.on('domain/delete', (domainId) => { void sessions.removeByScope({ domainId }).catch(() => null); });
 
     async function sourceFor(tdoc: Tdoc, privateInfo: boolean, source = '') {
         if (source && !enabled(tdoc, 'results')) throw new ResolverError('成绩快照未启用', 404);
-        const fixed = source ? await versions.read({ domainId: tdoc.domainId, contestId: String(tdoc.docId) }, source) : null;
+        const [fixed, capturedJury] = await Promise.all([
+            source ? versions.read({ domainId: tdoc.domainId, contestId: String(tdoc.docId) }, source) : null,
+            publication(tdoc),
+        ]);
         if (source && !fixed) throw new ResolverError('成绩版本已过期或不存在，请从成绩页重新进入', 404);
         const settings = fixed?.settings ?? await dependencies.loadSettings(tdoc);
         const identity = settings.showIdentity || privateInfo;
         const state = await dependencies.qualification(tdoc);
         const data = scoreData(fixed?.data ?? await dependencies.loadData(tdoc, true, identity, true, settings), state);
         const results: ResultsData = fixed ? { ...fixed, data } : { settings, data, beginAt: tdoc.beginAt.getTime(), endAt: tdoc.endAt.getTime(),
-            lockAt: tdoc.lockAt?.getTime() ?? null, unlocked: !!tdoc.unlocked, coaches: {}, problemIds: tdoc.pids, at: Date.now() };
+            lockAt: tdoc.lockAt?.getTime() ?? null, unlocked: !!tdoc.unlocked, coaches: {}, problemIds: tdoc.pids, at: Date.now(), jury: capturedJury };
+        const jury = await publication(tdoc);
+        const juryBlock = jury.holdCount ? `尚有 ${jury.holdCount} 条裁判暂缓，请解除后再开始正式滚榜。`
+            : juryReleasePending(results.jury, jury) ? '成绩版本早于最新裁判暂缓状态，请用当前成绩重新预览。' : '';
         const boards = resolverBoards(data, settings, identity);
         const visible = fixed && !identity ? { ...data, teams: data.teams.map(team => ({ ...team, organization: '', members: [] })) } : data;
-        return { qualificationRevision: state.revision, settings, data: visible, boards, results, ended: results.at >= results.endAt && ContestModel.isDone(tdoc) };
+        return { qualificationRevision: state.revision, settings, data: visible, boards, results, jury, juryBlock,
+            ended: results.at >= results.endAt && ContestModel.isDone(tdoc) };
     }
 
     async function payloadFor(tdoc: Tdoc, input: unknown, privateInfo: boolean) {
         const source = (input as { source?: unknown })?.source;
         if (source !== undefined && typeof source !== 'string') throw new ResolverError('成绩版本无效');
-        const { settings, data, boards, ended, results, qualificationRevision } = await sourceFor(tdoc, privateInfo, source);
+        const { settings, data, boards, ended, results, qualificationRevision, jury, juryBlock } = await sourceFor(tdoc, privateInfo, source);
         const board = boards.find((item) => item.id === (input as { boardId?: unknown })?.boardId);
-        const defaults = defaultResolverConfig({ ...settings, medals: board?.medals || settings.medals }, ended);
+        const defaults = defaultResolverConfig({ ...settings, medals: board?.medals || settings.medals }, ended && !juryBlock);
         const config = parseResolverConfig(input, defaults);
         try {
             const prepared = prepareResolver(data, boards, config, {
                 contestId: String(tdoc.docId), ended, capturedAt: new Date(), logoNames: (await logos.registry()).names, photos: await photos.urls(key(tdoc), photoBase(tdoc)), opening: await openings.url(key(tdoc), photoBase(tdoc)),
-                result: resultBoard(results, config.boardId),
+                result: resultBoard(results, config.boardId), juryBlock, juryRevision: jury.revision,
             });
-            return { ...prepared, qualificationRevision };
+            if (!prepared.config.rehearsal) await verifyPublication(tdoc, jury);
+            return { ...prepared, qualificationRevision, jury, capturedJury: results.jury };
         } catch (error) {
             // Upstream validates input size before generating potentially large step sets.
             if (error instanceof Error && 'expose' in error && error.expose === true && 'status' in error) {
@@ -108,8 +124,11 @@ export function applyResolver(ctx: Context, dependencies: {
             this.tdoc = tdoc;
             this.scope = { domainId: this.domain._id, contestId: String(tdoc.docId), ownerId: isDesk(this, tdoc) ? 0 : this.user._id };
             this.base = `/d/${encodeURIComponent(this.domain._id)}/contest/${tdoc.docId}/resolver`;
-            if (sid) this.resolverSession = this.openingPlayer
-                ? await sessions.header(this.scope, sid) : await sessions.get(this.scope, sid, this.deletingSession);
+            if (sid) {
+                const jury = this.deletingSession ? undefined : await publication(tdoc);
+                this.resolverSession = this.openingPlayer
+                    ? await sessions.header(this.scope, sid, false, jury) : await sessions.get(this.scope, sid, this.deletingSession, jury);
+            }
         }
 
         async source(source = '') {
@@ -127,6 +146,14 @@ export function applyResolver(ctx: Context, dependencies: {
             if (!this.resolverSession) throw new ResolverError('滚榜会话不存在', 404);
             sessions.checkToken(this.resolverSession, this.request.headers['x-resolver-control']);
             return this.resolverSession;
+        }
+
+        async readSession(session: ResolverSession) {
+            const payload = await sessions.read(session);
+            if (!session.config?.rehearsal && juryReleasePending(session.jury, await publication(this.tdoc))) {
+                throw new ResolverError('裁判暂缓状态已变化，请重新预览并创建滚榜会话', 410);
+            }
+            return payload;
         }
 
         async onerror(error: Parameters<Handler['onerror']>[0] | ResolverError) {
@@ -147,13 +174,13 @@ export function applyResolver(ctx: Context, dependencies: {
         @param('source', Types.String, true)
         @param('board', Types.String, true)
         async get(_domain: string, source = '', board = 'all') {
-            const { settings, data, boards, ended, results } = await this.source(source);
+            const { settings, data, boards, ended, results, juryBlock } = await this.source(source);
             if (!boards.some(b => b.id === board)) throw new ResolverError('成绩版本中没有可见的所选榜单');
             const users = await UserModel.getList(this.tdoc.domainId, data.teams.map(team => Number(team.team_id)));
             this.response.template = 'xcpcio_resolver_config.html';
             this.response.body = {
                 canManageFeatures: this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
-                exportSource: encodeURIComponent(source || 'current'), resultsEnabled: enabled(this.tdoc, 'results'),
+                exportSource: encodeURIComponent(source || 'current'), resultsEnabled: enabled(this.tdoc, 'results'), juryBlock,
                 tdoc: this.tdoc, assetBase: resolverAssetBase, codeBase, settingsUrl: `${this.base.slice(0, -'/resolver'.length)}/xcpcio-settings`, contestUrl: this.base.slice(0, -'/resolver'.length),
                 runtimeJson: toScriptJson({
                     base: this.base, contestUrl: this.base.slice(0, -'/resolver'.length),
@@ -167,7 +194,7 @@ export function applyResolver(ctx: Context, dependencies: {
                     durationSeconds: data.contest.end_time - data.contest.start_time,
                     contestFreezeAtSeconds: Number(data.contest.frozen_time) > 0
                         ? data.contest.end_time - data.contest.start_time - Number(data.contest.frozen_time) : null,
-                    config: { ...defaultResolverConfig(settings, ended), boardId: board }, sessionDays: dependencies.sessionDays,
+                    config: { ...defaultResolverConfig(settings, ended && !juryBlock), boardId: board }, sessionDays: dependencies.sessionDays,
                 }),
             };
         }
@@ -239,7 +266,7 @@ export function applyResolver(ctx: Context, dependencies: {
 
     class ResolverSessionsHandler extends ResolverHandler {
         async get() {
-            this.response.body = { sessions: await sessions.list(this.scope) };
+            this.response.body = { sessions: await sessions.list(this.scope, await publication(this.tdoc)) };
         }
 
         @param('config', Types.String)
@@ -248,7 +275,11 @@ export function applyResolver(ctx: Context, dependencies: {
             const payload = await this.payload(config);
             verifyPreview(payload, version);
             await sessions.prune(sessionTtl);
-            const session = await sessions.create(this.scope, payload, payload.qualificationRevision);
+            const { jury, capturedJury, qualificationRevision, ...game } = payload;
+            const session = await sessions.create(this.scope, game, qualificationRevision, {
+                captured: capturedJury,
+                verify: game.config.rehearsal ? undefined : () => verifyPublication(this.tdoc, jury),
+            });
             this.response.body = { id: session._id, url: `${this.base}/sessions/${session._id}`, overview: session.overview };
         }
     }
@@ -272,7 +303,7 @@ export function applyResolver(ctx: Context, dependencies: {
     class ResolverDataHandler extends ResolverHandler {
         async get() {
             const session = this.controlledSession();
-            const payload = await sessions.read(session);
+            const payload = await this.readSession(session);
             this.response.body = { ...payload.game, playback: sessions.playback(session), overview: session.overview };
         }
     }
@@ -282,7 +313,7 @@ export function applyResolver(ctx: Context, dependencies: {
             const session = this.controlledSession();
             if (this.request.headers['x-hcb-watch'] === '1') {
                 const id = this.scope.domainId + '/' + this.scope.contestId;
-                return displays.watch(this, id, [playbackTopic(id, session._id)]);
+                return displays.watch(this, id, [id, playbackTopic(id, session._id)]);
             }
             this.response.body = { playback: sessions.playback(session), ...(this.args?.desktop === '1' ? { actions: session.actions } : {}) };
         }
@@ -304,7 +335,7 @@ export function applyResolver(ctx: Context, dependencies: {
             const session = this.resolverSession;
             if (!session) throw new ResolverError('滚榜会话不存在', 404);
             this.response.template = 'xcpcio_resolver_script.html';
-            this.response.body = { tdoc: this.tdoc, codeBase, playUrl: `${this.base}/sessions/${session._id}`, script: ceremonyScript(await sessions.read(session)) };
+            this.response.body = { tdoc: this.tdoc, codeBase, playUrl: `${this.base}/sessions/${session._id}`, script: ceremonyScript(await this.readSession(session)) };
         }
     }
 

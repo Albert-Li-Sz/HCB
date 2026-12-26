@@ -386,6 +386,16 @@ async function answer(message) {
 function connect() {
     if (state.stopped || (runtime.cc && !runtime.active)) return;
     const socket = new WebSocket(socketUrl);
+    // Revisions are ordered by the connected Hydro process. A new socket accepts
+    // its own initial schedule, even when its process has a lower revision.
+    let scheduleRevision = -1;
+    const acceptSchedule = ({ beginAt, endAt, scheduleRevision: revision = 0 }) => {
+        if (!Number.isSafeInteger(beginAt) || !Number.isSafeInteger(endAt) || beginAt >= endAt
+            || !Number.isSafeInteger(revision) || revision <= scheduleRevision) return false;
+        scheduleRevision = revision;
+        runtime.contestWindow = { beginAt, endAt };
+        return true;
+    };
     state.socket = socket;
     setStatus('正在连接 Hydro…');
     socket.onopen = () => {
@@ -401,6 +411,13 @@ function connect() {
         try { message = JSON.parse(event.data); } catch { return; }
         if (runtime.cc && ((message.type === 'test-start' && !runtime.consent.recording)
             || (message.type === 'clip-request' && !runtime.consent.clips))) return;
+        if (message.type === 'schedule') {
+            if (!runtime.cc && state.profile && acceptSchedule(message)) {
+                Object.assign(state.profile, runtime.contestWindow);
+                recorder.setSchedule(runtime.contestWindow);
+            }
+            return;
+        }
         if (['clock', 'test-start', 'clip-request', 'record-error'].includes(message.type)) {
             recorder.message(message).catch((error) => recorder.warn(error));
             return;
@@ -421,6 +438,7 @@ function connect() {
             state.retry = 0;
             state.connected = true;
             const previous = state.profile;
+            if (!runtime.cc) acceptSchedule(message);
             state.profile = { ...previous, ...message, ...runtime.contestWindow };
             if (typeof message.name === 'string') $('device-name').textContent = message.name;
             if (typeof message.seat === 'string') $('device-seat').textContent = message.seat ? `座位 ${message.seat}` : '';
@@ -580,9 +598,7 @@ function scheduleCC(result) {
     if (remaining <= 2147483647) runtime.deadline = setTimeout(() => stopCC('比赛已结束', true), Math.max(0, remaining));
     if (recorder && previous && (next.endAt !== previous.endAt || next.beginAt !== previous.beginAt)) {
         Object.assign(state.profile, next);
-        recorder.begin = next.beginAt;
-        recorder.end = next.endAt;
-        recorder.sync();
+        recorder.setSchedule(next);
     }
 }
 function stopCC(reason, naturalEnd = false) {

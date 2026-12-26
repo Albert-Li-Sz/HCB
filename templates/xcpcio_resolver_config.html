@@ -32,7 +32,7 @@
         <tr><th scope="row"><label for="resolver-input-freezeMode">封榜</label></th><td><select id="resolver-input-freezeMode" class="select" name="freezeMode"><option value="contest">比赛设置</option><option value="custom">本场滚榜自定义</option></select></td></tr>
         <tr id="freeze-minutes-field"><th scope="row"><label for="resolver-input-freezeMinutes">比赛最后多少分钟封榜</label></th><td><input id="resolver-input-freezeMinutes" class="textbox" name="freezeMinutes" type="number" min="1" step="1"></td></tr>
       </tbody></table></div>
-        <label class="checkbox"><input name="rehearsal" type="checkbox"><span>仅供彩排</span><small class="resolver-muted" id="rehearsal-hint" hidden></small></label>
+        <label class="checkbox"><input name="rehearsal" type="checkbox"{% if juryBlock %} disabled{% endif %}><span>仅供彩排</span><small class="resolver-muted" id="rehearsal-hint"{% if not juryBlock %} hidden{% endif %}>{{ juryBlock }}</small></label>
       </div>
       <footer class="section__footer resolver-actions"><a class="button primary" href="#preview">前往滚榜预览</a></footer>
     </section>

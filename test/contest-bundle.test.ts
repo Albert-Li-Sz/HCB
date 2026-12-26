@@ -36,6 +36,19 @@ const fixture = () => ({
     },
 });
 describe('一键归档', () => {
+    it('记录暂缓版本，成绩快照、归档清单与 CDP 保持同一暂定状态', async () => {
+        const input = fixture();
+        const jury = { revision: 4, holdCount: 1 };
+        const files = await unzip(await buffer(contestBundle({
+            ...input, source: { ...input.source, jury }, currentJury: jury,
+            access: { code: false, dq: false, recordings: false },
+        })));
+        for (const path of ['manifest.json', '成绩/快照.json']) {
+            expect(JSON.parse(files.get(path)!.toString())).toMatchObject({ final: false, jury, publicationJury: jury });
+        }
+        const cdp = await unzip(files.get('成绩/CDP.zip')!);
+        expect(JSON.parse(cdp.get('state.json')!.toString())).toMatchObject({ finalized: null, end_of_updates: null });
+    });
     it('交接岗位时中断导出，不再读取下一项受限内容', async () => {
         const load = vi.fn(async () => new Map());
         const media = vi.fn(async function* () { yield { name: '索引', data: 'private' }; });

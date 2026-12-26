@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    balloonKey, dispatchStopped, dueBalloons, firstBalloons, hydroColor, nearestColorName, normalizeBalloonSettings, pickTarget, problemColors, reconcile,
+    balloonKey, dispatchStopped, dueBalloons, firstBalloons, firstNumbers, hydroColor, nearestColorName, normalizeBalloonSettings, pickTarget, problemColors, receiptBalloons, reconcile,
     STATUS_ACCEPTED, ticketLines, ticketReady, ticketTargets, zoneOf, type ReceiptPrinter, type StoredBalloon,
 } from '../lib/balloons';
 import { encodeGbk, escposTicket, receiptJob, wrapColumns } from '../lib/escpos';
@@ -205,6 +205,34 @@ describe('tickets', () => {
         team: '星火队', school: '南京晓庄学院', members: ['林澈', '周宁'], unofficial: false,
         submittedAt: begin.getTime() + 83 * 60_000 + 5000, beginAt: begin.getTime(), solved: ['A', 'C'], printedAt: Date.now(), copy: 1,
     };
+
+    it('lists dispatchable solves on paper and defers post-freeze first-solve marks under encouragement', () => {
+        const rows = stored(dueBalloons(contest, tdoc, [
+            { uid: 1, journal: [{ rid: rid(40), pid: 1001, status: STATUS_ACCEPTED }, { rid: rid(250), pid: 1002, status: STATUS_ACCEPTED }] },
+            { uid: 2, journal: [{ rid: rid(260), pid: 1003, status: STATUS_ACCEPTED }] },
+        ]));
+        rows[0].delivered = { at: rows[0].submittedAt, by: '配送员' };
+        const dispatch = { lockAt: +lock, locked: true, hold: true };
+        const labels = (visible: StoredBalloon[]) => visible.filter((balloon) => balloon.uid === 1)
+            .map((balloon) => ['A', 'B', 'C'][tdoc.pids.indexOf(balloon.pid)]);
+        const ticket = (visible: StoredBalloon[]) => ticketLines({ ...input, solved: labels(visible) }, { solvedList: true, members: false }).map((line) => line.text);
+        expect(ticket(receiptBalloons(rows, dispatch, () => true).visible)).toContain('该队已通过：A');
+        expect(ticket(receiptBalloons(rows, { ...dispatch, hold: false }, () => true).visible)).toContain('该队已通过：A B');
+        expect(ticket(receiptBalloons(rows, { ...dispatch, locked: false }, () => true).visible)).toContain('该队已通过：A B');
+        expect(receiptBalloons(rows, { ...dispatch, stopped: true }, () => true).visible).toEqual([]);
+
+        const encouraged = receiptBalloons(rows, { ...dispatch, encourage: 2 }, () => true);
+        expect(ticket(encouraged.visible)).toContain('该队已通过：A B');
+        expect(encouraged.first).toEqual(new Set([rows[0].key]));
+
+        const jury = { ...dispatch, hold: false, heldProblems: new Map([[1002, +lock]]) };
+        const receipt = receiptBalloons(rows, jury, () => true);
+        expect(receipt.visible.map((balloon) => balloon.pid)).toEqual([1001, 1003]);
+        expect(receipt.first).toEqual(new Set([rows[0].key, rows[2].key]));
+        expect(firstNumbers(receipt.visible, receipt.first, receipt.numberFirstBefore)).toEqual(new Map([[rows[0].key, 1]]));
+        expect(ticket(receipt.visible)).toContain('该队已通过：A');
+        expect(ticket(receiptBalloons([{ ...rows[0], held: true }, ...rows.slice(1)], { ...dispatch, locked: false }, () => true).visible)).toContain('该队已通过：B');
+    });
 
     it('reads seat, problem and colour large, then the team', () => {
         const lines = ticketLines(input, { solvedList: true, members: true });

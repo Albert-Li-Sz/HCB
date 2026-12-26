@@ -2,6 +2,7 @@ import { enhanceBoard, type BoardData, type BoardSubmission } from './board';
 import { buildContestInfo, buildRuns, type LiveSource } from './live/model';
 import { computeScoreboard, runsByTeam } from './live/scoreboard';
 import { awardsFor, type BoardSettings } from './settings';
+import { juryReleasePending, type JuryPublication } from './jury';
 import { resultsFinal, specialAwardResults } from './special-awards';
 
 export interface ResultsData {
@@ -17,6 +18,8 @@ export interface ResultsData {
     endAt: number;
     lockAt: number | null;
     unlocked: boolean;
+    /** The jury release state when the journal was read. Absent on older snapshots. */
+    jury?: JuryPublication;
     /** Time at which the journal was read, in milliseconds. */
     at: number;
     coaches: Record<string, string[]>;
@@ -27,9 +30,9 @@ export const boardOptions = (source: ResultsData, enhanced = enhanceBoard(source
     ...Object.entries(enhanced.contest.group as Record<string, string>).map(([id, name]) => ({ id, name })),
 ];
 
-export const settled = (source: ResultsData) => {
+export const settled = (source: ResultsData, currentJury?: JuryPublication) => {
     const freezing = source.lockAt !== null && source.lockAt > source.beginAt && source.lockAt < source.endAt;
-    return resultsFinal(source.data, source.at >= source.endAt)
+    return !juryReleasePending(source.jury, currentJury) && resultsFinal(source.data, source.at >= source.endAt)
         && (source.unlocked || !freezing || source.lockAt! >= source.at);
 };
 

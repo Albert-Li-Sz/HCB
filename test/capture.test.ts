@@ -68,6 +68,50 @@ it('摄像头权限仍在等待时先采集屏幕，关闭摄像头后释放迟�
     expect(screen.track.stop).toHaveBeenCalledTimes(0);
 });
 
+it('网页采集通过当前连接应用赛程更新，保留屏幕轨道，重连后接受新进程的版本', async () => {
+    const script = readFileSync(new URL('../resolver/public/js/hydro-live-capture-device.js', import.meta.url), 'utf8');
+    const elements = new Map<string, { dataset: Record<string, string>; textContent: string }>();
+    const getElementById = (id: string) => {
+        if (!elements.has(id)) elements.set(id, {
+            dataset: {}, textContent: id === 'capture-runtime' ? JSON.stringify({ ws: '/device/ws' }) : '',
+        });
+        return elements.get(id);
+    };
+    const sockets: Socket[] = [];
+    class Socket {
+        static readonly OPEN = 1;
+        readonly readyState = Socket.OPEN;
+        onmessage!: (event: { data: string }) => Promise<void>;
+        constructor() { sockets.push(this); }
+        send() {}
+        receive(data: Record<string, unknown>) { return this.onmessage({ data: JSON.stringify(data) }); }
+    }
+    const screen = { getVideoTracks: () => [{ getSettings: () => ({}) }] };
+    const recorder = { config: vi.fn(), setSchedule: vi.fn(), sync: vi.fn() };
+    // Create a socket manually so the isolated DOM needs no browser media or module loader.
+    const page = runInNewContext(script + '\n({ state, connect, setRecorder: (value) => { recorder = value; } })', {
+        document: { title: '', body: { dataset: {} }, getElementById },
+        window: { isSecureContext: false }, navigator: {}, location: { protocol: 'http:' }, WebSocket: Socket,
+    });
+    page.setRecorder(recorder);
+    page.state.screen = screen;
+    page.connect();
+    await sockets[0].receive({ type: 'config', beginAt: 1000, endAt: 2000, scheduleRevision: 30 });
+    await sockets[0].receive({ type: 'schedule', beginAt: 1200, endAt: 3000, scheduleRevision: 31 });
+    await sockets[0].receive({ type: 'schedule', beginAt: 1200, endAt: 4000, scheduleRevision: 32 });
+    await sockets[0].receive({ type: 'schedule', beginAt: 1000, endAt: 2000, scheduleRevision: 30 });
+    expect(recorder.setSchedule.mock.calls).toEqual([[{ beginAt: 1200, endAt: 3000 }], [{ beginAt: 1200, endAt: 4000 }]]);
+    expect(recorder.config).toHaveBeenCalledTimes(1);
+    await sockets[0].receive({ type: 'record-config', recording: {} });
+    expect(recorder.config.mock.lastCall?.[0]).toMatchObject({ beginAt: 1200, endAt: 4000 });
+    page.connect();
+    await sockets[1].receive({ type: 'config', beginAt: 1000, endAt: 5000, scheduleRevision: 1 });
+    await sockets[0].receive({ type: 'schedule', beginAt: 1000, endAt: 6000, scheduleRevision: 33 });
+    expect(recorder.config.mock.lastCall?.[0]).toMatchObject({ beginAt: 1000, endAt: 5000 });
+    expect(recorder.setSchedule).toHaveBeenCalledTimes(2);
+    expect(page.state.screen).toBe(screen);
+});
+
 describe('画面采集设置与设备', () => {
     it('校验画质、STUN/TURN 与设备信息', () => {
         expect(normalizeCaptureSettings({ screenHeight: '1080', screenFps: 30, webcamAudio: true })).toMatchObject({ screenHeight: 1080, screenFps: 30, webcamAudio: true, enabled: false, screenDuringContest: true, webcam: true });

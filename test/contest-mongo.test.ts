@@ -238,20 +238,21 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         expect(stored).not.toHaveProperty('award');
         await expect(profiles.editPreset('other', { ...preset, action: 'delete' })).rejects.toMatchObject({ status: 409 });
         const contests = db.collection('document');
-        await contests.insertOne({ ...tdoc, docType: 30, allowPrint: false });
-        const balloons = defaultBalloonSettings();
-        const versions = { print: revisions({ allowPrint: false }), balloons: revisions(balloons) };
-        const request = { ...preset, revision: 0 };
-        await expect(profiles.apply(tdoc, request, versions, balloons, async () => { throw Error('conflict'); })).rejects.toThrow('conflict');
-        expect(await contests.findOne({ docId: tid })).not.toHaveProperty('xcpcioProfile');
+        const doc = { ...tdoc, allowPrint: true, xcpcioProfile: { ...builtIn('training'), revision: 1 } };
+        await contests.insertOne({ ...doc, docType: 30 });
+        const balloons = { ...defaultBalloonSettings(), enabled: true };
+        const versions = { print: revisions({ allowPrint: true }), balloons: revisions(balloons) };
+        const request = { ...preset, revision: 1 };
+        await expect(profiles.apply(doc, request, versions, balloons, async () => { throw Error('conflict'); })).rejects.toThrow('conflict');
+        expect(await contests.findOne({ docId: tid })).toMatchObject({ xcpcioProfile: doc.xcpcioProfile, allowPrint: true });
         const set = vi.fn(async () => undefined);
-        const profile = await profiles.apply(tdoc, request, versions, balloons, set);
-        expect(set).toHaveBeenCalledWith(true);
-        await expect(profiles.apply(tdoc, request, versions, balloons, set)).rejects.toMatchObject({ status: 409 });
+        const profile = await profiles.apply(doc, request, versions, balloons, set);
+        expect(set).toHaveBeenCalledWith(false);
+        await expect(profiles.apply(doc, request, versions, balloons, set)).rejects.toMatchObject({ status: 409 });
         await profiles.editPreset('demo', { ...preset, ...builtIn('training'), action: 'update' });
         await expect(profiles.editPreset('demo', { ...preset, action: 'delete' })).rejects.toMatchObject({ status: 409 });
         await profiles.editPreset('demo', { ...preset, revision: 2, action: 'delete' });
-        expect(await contests.findOne({ docId: tid })).toMatchObject({ xcpcioProfile: profile, allowPrint: true });
+        expect(await contests.findOne({ docId: tid })).toMatchObject({ xcpcioProfile: profile, allowPrint: false });
         expect(profile.features.balloons).toBe(true);
     });
     it('enables a single service without resuming other jobs, guards revisions and rolls back only its own writes', async () => {
@@ -867,14 +868,20 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         const jury = juryStore(db);
         const credits = [{ teamId: '1', from: 60, minutes: 20 }];
         await db.collection('xcpcio.jury').insertOne({ _id: key, credits, holds: [] });
-        expect(await jury.load(tdoc)).toEqual({ holds: [] });
+        expect(await jury.load(tdoc)).toEqual({ holds: [], revision: 0 });
         const hold = { pid: 100, since: 0, at: Date.now(), reason: 'data check', by: 1 };
-        for (const id of ['manual', 'a', 'b']) await jury.addHold(tdoc, { ...hold, id });
+        for (const [index, id] of ['manual', 'a', 'b'].entries()) {
+            await jury.addHold(tdoc, { ...hold, id });
+            expect((await jury.load(tdoc)).revision).toBe(index + 1);
+        }
         expect((await db.collection('xcpcio.jury').findOne({ _id: key })).credits).toEqual(credits);
-        await jury.removeHold(tdoc, 'a');
-        expect((await jury.load(tdoc)).holds.map((x) => x.id)).toEqual(['manual', 'b']);
+        const concurrent = await Promise.all([jury.removeHold(tdoc, 'a'), jury.removeHold(tdoc, 'a')]);
+        expect(concurrent.filter(Boolean)).toEqual([{ ...hold, id: 'a' }]);
+        const remaining = await jury.load(tdoc);
+        expect(remaining.holds.map((x) => x.id)).toEqual(['manual', 'b']);
+        expect(remaining.revision).toBe(4);
         await jury.removeHold(tdoc, 'b');
-        expect((await jury.load(tdoc)).holds.map((x) => x.id)).toEqual(['manual']);
+        expect(await jury.load(tdoc)).toEqual({ holds: [{ ...hold, id: 'manual' }], revision: 5 });
     });
     it('R16 keeps a newly reassigned address if the owner changes after selecting the rows', async () => {
         const { ctx } = context();

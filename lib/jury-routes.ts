@@ -12,6 +12,7 @@ import {
 import type { BoardData } from './board';
 import { emptyJury, JuryError, readHold, readReason, verdictChoices, type JuryState, type ProblemHold } from './jury';
 import { resolverCodeBase } from './resolver-data';
+import { displaySync } from './display-sync';
 import { VERDICT_CHANGED, verdictChange } from './verdict-event';
 import { toScriptJson } from './settings';
 import pkg from '../package.json';
@@ -63,17 +64,21 @@ export function juryStore(db: Context['db']) {
     const states = db.collection('xcpcio.jury');
     const logs = db.collection('xcpcio.jury.log');
     const load = async (tdoc: Pick<Tdoc, 'domainId' | 'docId'>): Promise<JuryState> => {
-        const doc = await states.findOne({ _id: idFor(scopeFor(tdoc)) }, { projection: { holds: 1 } });
-        return doc ? { holds: doc.holds || [] } : emptyJury();
+        const doc = await states.findOne({ _id: idFor(scopeFor(tdoc)) }, { projection: { holds: 1, revision: 1 } });
+        return doc ? { holds: doc.holds || [], revision: doc.revision ?? 0 } : emptyJury();
     };
     async function addHold(tdoc: Tdoc, hold: ProblemHold) {
         const scope = scopeFor(tdoc);
         const _id = idFor(scope);
-        await states.updateOne({ _id }, { $setOnInsert: scope, $push: { holds: hold } }, { upsert: true });
+        await states.updateOne({ _id }, { $setOnInsert: scope, $push: { holds: hold }, $inc: { revision: 1 } }, { upsert: true });
     }
     async function removeHold(tdoc: Tdoc, id: string) {
-        const before = await states.findOneAndUpdate({ _id: idFor(scopeFor(tdoc)), 'holds.id': id,
-            $or: [{ 'batchLease.hold': { $ne: id } }, { 'batchLease.until': { $lte: new Date() } }] }, { $pull: { holds: { id } } }, { returnDocument: 'before' });
+        const before = await states.findOneAndUpdate(
+            { _id: idFor(scopeFor(tdoc)), 'holds.id': id,
+                $or: [{ 'batchLease.hold': { $ne: id } }, { 'batchLease.until': { $lte: new Date() } }] },
+            { $pull: { holds: { id } }, $inc: { revision: 1 } },
+            { returnDocument: 'before' },
+        );
         return before?.holds.find((entry) => entry.id === id);
     }
     const log = async (tdoc: Pick<Tdoc, 'domainId' | 'docId'>, entry: Omit<JuryLog, '_id' | 'domainId' | 'contestId' | 'at'>) => {
@@ -91,6 +96,7 @@ export function applyJuryRoutes(ctx: Context, dependencies: {
     snapshot: (tdoc: Tdoc, label: string, operator: number) => Promise<string>;
 }) {
     const { store } = dependencies;
+    const displays = displaySync(ctx);
     const batches = juryBatches(ctx);
     const corrections = ctx.db.collection('hcb.jury.corrections');
     ctx.on('app/started', () => {
@@ -110,8 +116,10 @@ export function applyJuryRoutes(ctx: Context, dependencies: {
         ]).catch(() => null);
     });
     async function record(tdoc: Tdoc, entry: Parameters<typeof store.log>[1]) {
+        const contest = idFor(scopeFor(tdoc));
+        if (entry.action === 'hold' || entry.action === 'release') displays.publish(contest);
         await store.log(tdoc, entry);
-        ctx.broadcast('xcpcio/ccs-touch', idFor(scopeFor(tdoc)));
+        ctx.broadcast('xcpcio/ccs-touch', contest);
     }
 
     abstract class JuryBase extends Handler {

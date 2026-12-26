@@ -314,8 +314,8 @@ export function screenData(data: BoardData, members: Set<string> | null, context
     const visible = [...new Map(data.submissions.map((record) => [record.submission_id, record])).values()]
         .filter((record) => ids.has(record.team_id) && record.timestamp >= 0 && record.timestamp < durationMs
             && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problems.length)
-        .sort(compareSubmissions)
-        .map((record) => frozen && record.timestamp > durationMs - freezeMs ? { ...record, status: 'FROZEN' } : record);
+        .map((record) => frozen && record.timestamp > durationMs - freezeMs ? { ...record, status: 'FROZEN' } : record)
+        .sort(compareSubmissions);
     const submissions = visible.map((record) => {
             // The board already shows post-freeze results as FROZEN; they stay pending here.
             const pending = record.status === 'PENDING' || record.status === 'FROZEN';

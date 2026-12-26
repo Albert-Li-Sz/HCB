@@ -1,9 +1,10 @@
-import { agentById, agentSession, loginVenue } from './agent-session';
+import { agentById, agentContestLoader, agentSession, loginVenue } from './agent-session';
 import {
     type Context,
     ContestModel,
     ForbiddenError,
     Handler,
+    NotFoundError,
     ObjectId,
     PERM,
     PRIV,
@@ -88,19 +89,11 @@ export async function currentMachine(ctx: Context, t: Tdoc, team: number) {
 }
 export async function ownsMachine(ctx: Context, h: Handler | ConnectionHandler, t: Tdoc, team: number) {
     const window = windows.get(h);
-    if (
-        window &&
-        !(await ctx.db
-            .collection('hcb.agents')
-            .findOne({
-                _id: window.auth._id,
-                ...currentEpoch(t),
-                capture: window.window,
-                expires: { $gt: new Date() },
-                windowSeen: { $gte: new Date(Date.now() - 60000) },
-            }))
-    )
-        return false;
+    if (window) {
+        if (window.auth.team !== team || !enabled(t, 'capture')) return false;
+        const auth = (await agentById(ctx, window.auth._id, t.domainId, normalizeIp(h.request.ip), t))?.auth;
+        return !!auth && auth.capture === window.window && !!auth.windowSeen && +auth.windowSeen >= Date.now() - 60000;
+    }
     const current = await currentMachine(ctx, t, team);
     return current ? current.device === userDevice(h) : !t.allowTeam;
 }
@@ -109,12 +102,14 @@ export function applyVenue(ctx: Context) {
         machines = ctx.db.collection('hcb.machines');
     const agents = ctx.db.collection('hcb.agents'),
         codes = ctx.db.collection('hcb.seat.codes');
+    const loadAgentContest = agentContestLoader({ ContestModel, ObjectId, NotFoundError });
     ctx.on('app/started', async () => {
         await Promise.all([
             machines.createIndex({ key: 1, uid: 1, ip: 1 }),
             agents.createIndex({ ticket: 1 }, { sparse: true, unique: true }),
             agents.createIndex({ capture: 1 }, { sparse: true, unique: true }),
             agents.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+            agents.createIndex({ domain: 1, tid: 1, expires: 1 }),
             codes.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
             agents.createIndex({ domain: 1, code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } }),
         ]);
@@ -138,7 +133,27 @@ export function applyVenue(ctx: Context) {
             codes.deleteMany({ key }),
         ]);
     });
+    ctx.on('contest/edit', async (t) => {
+        const now = new Date();
+        if (t.rule !== 'acm' || entryOf(t).mode !== 'web' || +t.endAt <= +now) return;
+        // Approval codes and already expired grants keep their original lifetime.
+        await agents.updateMany({
+            domain: t.domainId, tid: String(t.docId), ...currentEpoch(t),
+            uid: { $exists: true }, device: { $exists: true }, code: { $exists: false },
+            expires: { $gt: now, $lt: t.endAt },
+        }, { $set: { expires: t.endAt } }).catch((err: unknown) => {
+            ctx.logger('hcb').warn('未能续期 Agent 授权 %s/%s %o', t.domainId, t.docId, err);
+        });
+    });
     const base = (domain: string, tid: string) => '/d/' + encodeURIComponent(domain) + '/contest/' + tid;
+    function setWindowCookie(h: Handler, tid: string, secret: string) {
+        // A schedule edit can move the deadline while Chromium is open. Let
+        // the server enforce the current deadline and the live Agent heartbeat.
+        h.context.cookies.set('hcb_agent_window', secret, {
+            signed: false, httpOnly: true, secure: h.context.secure, sameSite: 'strict',
+            path: base(h.domain._id, tid) + '/live-capture/me',
+        });
+    }
     const read = async (domain: string, tid: string) =>
         (await venues.findOne({ _id: venueKey(domain, tid) })) || emptyVenue(domain, tid);
     async function bind(h: Handler | ConnectionHandler, t: Tdoc, team: number, expected?: number, ccDevice?: string) {
@@ -194,17 +209,19 @@ export function applyVenue(ctx: Context) {
             return;
         const domain = h.domain._id;
         const t = await ContestModel.get(domain, new ObjectId(tid));
-        if (!t || t.rule !== 'acm' || Date.now() > +t.endAt || entryOf(t).mode === 'cc') return;
+        if (!t || t.rule !== 'acm' || Date.now() >= +t.endAt || entryOf(t).mode === 'cc') return;
         const rawWindow = /^live-capture\/me(?:\/|$)/.test(section) && h.context.cookies.get('hcb_agent_window', { signed: false });
         if (isSecret(rawWindow)) {
             const window = desktopId(rawWindow);
             const record = await agents.findOne({ domain, tid, capture: window, windowSeen: { $gte: new Date(Date.now() - 60000) } });
-            const auth = record && (await agentById(ctx, record._id, domain, normalizeIp(h.request.ip)));
-            if (!auth?.uid || !sameEntry(t, auth) || auth.ip !== normalizeIp(h.request.ip) || !auth.team) throw conflict();
+            const auth = record && (await agentById(ctx, record._id, domain, normalizeIp(h.request.ip), t))?.auth;
+            if (!auth?.uid || !auth.team || auth.capture !== window || !enabled(t, 'capture')) throw conflict();
             const actor = await UserModel.getById(domain, auth.uid);
             if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE) || (await teamOf(t, auth.uid)) !== auth.team) throw conflict();
             h.user = await actor.private();
             windows.set(h, { auth, window });
+            // Upgrade legacy fixed-expiry cookies during authenticated HTTP requests.
+            if (h instanceof Handler) setWindowCookie(h, tid, rawWindow);
             return;
         }
         if (h.user._id && (h.user.own(t) || h.user.hasPerm(PERM.PERM_EDIT_CONTEST))) return;
@@ -534,7 +551,7 @@ export function applyVenue(ctx: Context) {
     ctx.Route('hcb_machine', '/contest/:tid/machine', MachinePage);
 
     class AgentHandshake extends Handler {
-        heartbeatGrant?: AgentSession | null;
+        heartbeatGrant?: Awaited<ReturnType<typeof agentSession>>;
         noCheckPermView = true;
         async post() {
             const proof = this.request.headers['x-hcb-agent'];
@@ -566,17 +583,18 @@ export function applyVenue(ctx: Context) {
                 await agents.deleteOne({ _id, domain });
                 this.response.body = { ok: true };
             } else {
-                const grant = this.heartbeatGrant === undefined ? await agentSession(ctx, proof, domain, ip) : this.heartbeatGrant;
-                if (!grant) {
+                const authorization = this.heartbeatGrant === undefined
+                    ? await agentSession(ctx, proof, domain, ip, loadAgentContest) : this.heartbeatGrant;
+                if (!authorization) {
                     if (!(await agents.findOne({ _id, domain, code: { $exists: true }, expires: { $gt: new Date() } })))
                         throw conflict();
                     this.response.body = { active: false };
                     return;
                 }
+                const { auth: grant, contest: t } = authorization;
                 if (!['heartbeat', 'poll', 'window', 'close'].includes(action) || (tid && tid !== grant.tid)) throw conflict();
                 const key = venueKey(domain, grant.tid);
-                const t = await ContestModel.get(domain, new ObjectId(grant.tid));
-                if (!t || entryOf(t).mode === 'cc' || !sameEntry(t, grant) || !grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
+                if (!grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
                     throw conflict();
                 if (action === 'close') {
                     await agents.updateOne({ _id }, { $unset: { capture: '', ticket: '', until: '', windowSeen: '' } });
@@ -660,18 +678,11 @@ export function applyVenue(ctx: Context) {
                 { $set: { capture: desktopId(secret), windowSeen: new Date() }, $unset: { ticket: '', until: '' } },
                 { returnDocument: 'after' },
             );
-            if (!record || !(await agentById(ctx, record._id, domain, ip))) throw conflict();
-            const contest = await ContestModel.get(domain, new ObjectId(record.tid));
-            if (!contest || entryOf(contest).mode !== 'web' || !sameEntry(contest, record)) throw conflict();
+            if (!record) throw conflict();
+            const authorization = await agentById(ctx, record._id, domain, ip, loadAgentContest);
+            if (!authorization || !enabled(authorization.contest, 'capture') || authorization.auth.capture !== record.capture) throw conflict();
             const path = base(domain, record.tid) + '/live-capture/me';
-            this.context.cookies.set('hcb_agent_window', secret, {
-                signed: false,
-                httpOnly: true,
-                secure: this.context.secure,
-                sameSite: 'strict',
-                path,
-                maxAge: +record.expires - Date.now(),
-            });
+            setWindowCookie(this, record.tid, secret);
             this.response.body = { path };
         }
     }
@@ -732,8 +743,8 @@ export function applyVenue(ctx: Context) {
     // its own counter. Other requests retain Hydro's ordinary global limit.
     ctx.on('handler/create', async (h) => {
         if (!(h instanceof AgentHandshake) || h.request.method.toUpperCase() !== 'POST' || h.request.body?.action !== 'heartbeat') return;
-        const auth = await agentSession(ctx, h.request.headers['x-hcb-agent'], h.domain._id, normalizeIp(h.request.ip));
-        h.heartbeatGrant = auth;
+        h.heartbeatGrant = await agentSession(ctx, h.request.headers['x-hcb-agent'], h.domain._id, normalizeIp(h.request.ip), loadAgentContest);
+        const auth = h.heartbeatGrant?.auth;
         if (!auth || (h.request.body.tid && h.request.body.tid !== auth.tid)) return;
         await h.limitRate('hcb_agent_heartbeat', 60, 12, auth._id);
         h.notUsage = true;

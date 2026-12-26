@@ -26,12 +26,6 @@ const phases = { before: ['未开始', ''], running: ['进行中', 'manage-tag--
 let data = null;
 // A draft belongs to this page and revision only. Never persist a contest configuration in the browser.
 let featureDraft = null;
-function featureProfile({ services, contest, balloons }) {
-    const current = services.current;
-    return current.revision ? current : { ...current, features: {
-        ...current.features, print: contest.allowPrint, balloons: balloons.enabled,
-    } };
-}
 function showDraft() {
     const badge = $('control-draft');
     badge.hidden = !(featureDraft || entryDraft) || location.hash === '#features';
@@ -499,7 +493,7 @@ function entryPanel(entry) {
         explanation.textContent = mode === 'cc'
             ? '选手在 HCB CC 内查看题目和榜单。可在 Hydro 在线编程区直接编写、粘贴和修改代码，按题选择语言。编辑器不提供文件上传交题。打印时可粘贴文本或选择文件。'
             : '选手从网页答题。使用命令行等功能时按需安装 Agent。';
-        const f = featureProfile(data).features;
+        const f = data.services.current.features;
         settings.hidden = mode !== 'cc';
         limits.hidden = mode !== 'cc' || !entry.sharedLimit;
         limits.textContent = limits.hidden ? '' : '机房提醒：当前 Hydro 按 IP 限制提交，同一出口每分钟最多 ' + entry.sharedLimit
@@ -527,9 +521,8 @@ function entryPanel(entry) {
             : el('footer', { class: 'section__footer control-links' }, confirm, restoreEntry, note('只保存参赛方式，下方比赛功能需单独应用。')));
 }
 
-function featurePanel({ services, contest, balloons, participation }) {
-    const { presets, builtins, names, prerequisites, kinds, canManage } = services;
-    const current = featureProfile({ services, contest, balloons });
+function featurePanel({ services, contest, participation }) {
+    const { current, presets, builtins, names, prerequisites, kinds, canManage } = services;
     const choices = [...builtins, ...presets];
     let kind = featureDraft?.kind || current.kind;
     let selected = choices.find(p => p.id === featureDraft?.preset);
@@ -622,11 +615,12 @@ function featurePanel({ services, contest, balloons, participation }) {
     title.classList.add('control-preset-name');
     const apply = action('应用到本场比赛', () => {
         const features = read();
-        const changes = Object.keys(features).filter(k => features[k] !== current.features[k]
-            || k === 'print' && features.print !== contest.allowPrint || k === 'balloons' && features.balloons !== balloons.enabled);
+        const changes = Object.keys(features).filter(k => features[k] !== current.features[k]);
+        const paused = changes.filter(k => features[k] && (k === 'print' || k === 'balloons')).map(k => names[k]);
         openDialog({ title: '确认比赛功能', confirm: '确认应用', body: [
-            note('将按' + kinds[kind] + '保存本场配置，打印和气球同步切换。已关闭功能的访问链接将停止服务。'),
-            note(changes.map(k => names[k] + (features[k] ? ' 开启' : ' 关闭')).join('、') || '保留现有功能开关。')],
+            note('将按' + kinds[kind] + '保存本场配置。已关闭功能的访问链接将停止服务。'),
+            note(changes.map(k => names[k] + (features[k] ? ' 开启' : ' 关闭')).join('、') || '保留现有功能开关。'),
+            ...(paused.length ? [note(paused.join('、') + '开启后暂不接单，可在「现场服务」开启接单。')] : [])],
             submit: () => save('features', { kind, features, revision: current.revision }, '本场比赛功能已更新') });
     }, true);
     refresh();
@@ -1094,8 +1088,7 @@ function render() {
     phase.dataset.key = key;
     phase.replaceChildren(header, incident.panel);
     if (reopen) incident.toggle(true);
-    const { kinds } = data.services;
-    const profile = featureProfile(data);
+    const { kinds, current: profile } = data.services;
     $('control-draft').closest('a').hidden = !data.manager;
     showDraft();
     $('control-kind').textContent = kinds[profile.kind] + ' · 已启用 ' + Object.values(profile.features).filter(Boolean).length + ' 项功能';

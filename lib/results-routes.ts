@@ -13,6 +13,7 @@ import { scoreData, type Qualification, type Qualifications } from './qualificat
 import { enhanceBoard } from './board';
 import { archiveModes, codeArchive, type SourceLoader, type ArchiveMode } from './code-archive';
 import { dropAfterAccept } from './ccpc-board';
+import { juryPublication, sameJuryPublication, type JuryLoader, type JuryPublication } from './jury';
 import { contestPackage } from './cdp';
 import type { BoardData } from './board';
 import { resolverCodeBase } from './resolver-data';
@@ -30,6 +31,7 @@ interface BundlePreview {
     uid: number;
     station: string;
     version: number;
+    jury?: JuryPublication;
     access: BundleAccess;
     snapshot: string;
     at: number;
@@ -76,7 +78,7 @@ const warning = (error: unknown) => console.warn('[xcpcio] 成绩快照保存失
 
 // Both Desktop endpoints render the same table. Keep the display-only rows
 // outside resultBoard so they cannot enter awards, statistics or exports.
-function desktopStandings(original: ResultsData, state: Qualification, board: string) {
+function desktopStandings(original: ResultsData, state: Qualification, board: string, jury: JuryPublication) {
     const data = { ...original, data: scoreData(original.data, state) };
     const enhanced = enhanceBoard(data.data, data.settings);
     const result = resultBoard(data, board, enhanced);
@@ -86,12 +88,13 @@ function desktopStandings(original: ResultsData, state: Qualification, board: st
     return {
         boards: boardOptions(data, enhanced),
         rows: [...result.rows.map(({ cells: _cells, ...row }) => row), ...dq],
-        awards: result.awards, board: result.id, isFinal: settled(data),
+        awards: result.awards, board: result.id, isFinal: settled(data, jury),
     };
 }
 
 export function applyResults(ctx: Context, dependencies: {
     qualification: Qualifications;
+    loadJury: JuryLoader;
     loadData: (tdoc: Tdoc, realtime: boolean, identity: boolean, staffResults: boolean, saved?: BoardSettings) => Promise<BoardData>;
     loadProblems?: (tdoc: Tdoc) => Promise<ResultsData['problems']>;
     loadSettings: (tdoc: Tdoc) => Promise<BoardSettings>;
@@ -100,9 +103,10 @@ export function applyResults(ctx: Context, dependencies: {
     const store = new ResultsStore(ctx.db);
     const previews = ctx.db.collection('hcb.bundle.previews');
     const contests = ctx.db.collection('document');
+    const publication = async (tdoc: Tdoc) => juryPublication(await dependencies.loadJury(tdoc), tdoc.pids);
 
     async function load(tdoc: Tdoc): Promise<ResultsData> {
-        const settings = await dependencies.loadSettings(tdoc);
+        const [settings, jury] = await Promise.all([dependencies.loadSettings(tdoc), publication(tdoc)]);
         const [data, problems] = await Promise.all([
             dependencies.loadData(tdoc, true, true, true, settings.ignoreAfterAccept ? { ...settings, ignoreAfterAccept: false } : settings),
             dependencies.loadProblems?.(tdoc).catch(error => {
@@ -113,11 +117,16 @@ export function applyResults(ctx: Context, dependencies: {
         ]);
         if (data.contest.problem_quantity !== tdoc.pids.length) throw new Error('比赛题目数据不完整，无法读取成绩');
         const at = Date.now();
+        const [coaches, current] = await Promise.all([
+            loadCoaches(ctx.db, data.teams.map((team) => Number(team.team_id))),
+            publication(tdoc),
+        ]);
+        if (!sameJuryPublication(jury, current)) throw new ValidationError('source', '裁判暂缓状态已变化，请重新读取成绩');
         return {
             data: settings.ignoreAfterAccept ? dropAfterAccept(data) : data,
             ...(settings.ignoreAfterAccept ? { archiveJournal: data.submissions } : {}),
             settings, at, problems, problemIds: [...tdoc.pids], beginAt: tdoc.beginAt.getTime(), endAt: tdoc.endAt.getTime(),
-            lockAt: tdoc.lockAt?.getTime() ?? null, unlocked: !!tdoc.unlocked, coaches: await loadCoaches(ctx.db, data.teams.map((team) => Number(team.team_id))),
+            lockAt: tdoc.lockAt?.getTime() ?? null, unlocked: !!tdoc.unlocked, jury, coaches,
         };
     }
 
@@ -190,7 +199,10 @@ export function applyResults(ctx: Context, dependencies: {
         return result;
     }
     async function sources(tdoc: Tdoc): Promise<ResultOption[]> {
-        return [{ id: 'current', name: '当前成绩' }, ...(await store.list(scopeFor(tdoc))).map(snapshotOption)];
+        const [snapshots, jury] = await Promise.all([store.list(scopeFor(tdoc)), publication(tdoc)]);
+        return [{ id: 'current', name: '当前成绩' }, ...snapshots.map(snapshot => snapshotOption({
+            ...snapshot, final: snapshot.final && !jury.holdCount && (snapshot.juryRevision ?? 0) === jury.revision,
+        }))];
     }
 
     class ResultsHandler extends Handler {
@@ -283,7 +295,7 @@ export function applyResults(ctx: Context, dependencies: {
                 const [options, original, state] = await Promise.all([
                     sources(tdoc), this.readSource(after, true), this.qualification(),
                 ]);
-                this.response.body = { options, canArchive: this.canArchive(), ...desktopStandings(original, state, board) };
+                this.response.body = { options, canArchive: this.canArchive(), ...desktopStandings(original, state, board, await publication(tdoc)) };
                 return;
             }
             const [options, earlier, later] = await Promise.all([
@@ -296,7 +308,8 @@ export function applyResults(ctx: Context, dependencies: {
                 archiveEnabled: enabled(tdoc, 'archive'),
                 tdoc, canArchive: this.canArchive(), resolverEnabled: enabled(tdoc, 'resolver'), codeBase: resolverCodeBase(pkg.version), contestUrl: baseFor(tdoc), submissionsUrl: `/d/${encodeURIComponent(tdoc.domainId)}/record/`,
                 exportSource: after === 'current' ? await store.pin(scopeFor(tdoc), await this.readCurrent()) : after,
-                selectedBoard: board, beforeId: before, afterId: after, options, before: earlier, after: later, allRows: filter === 'all', saved: saved === '1',
+                selectedBoard: board, beforeId: before, afterId: after, options, before: earlier, after: later,
+                currentJury: await publication(tdoc), allRows: filter === 'all', saved: saved === '1',
             });
         }
 
@@ -350,13 +363,14 @@ export function applyResults(ctx: Context, dependencies: {
             const at = Date.now();
             const expires = new Date(at + 10 * 60_000);
             const _id = randomUUID();
-            await previews.insertOne({ _id, ...this.recipient(), at, expires, snapshot, access, version });
+            const jury = await publication(this.tdoc);
+            await previews.insertOne({ _id, ...this.recipient(), at, expires, snapshot, access, version, jury });
             this.response.body = {
                 id: _id,
                 snapshot,
                 expires,
                 at: data.at,
-                final: settled({ ...data, data: filtered }),
+                final: settled({ ...data, data: filtered }, jury),
                 teams: filtered.teams.length,
                 boards: data.settings.manualBoards.length + 1,
                 included: bundleItems.filter((k) => access[k]).map((k) => sensitiveNames[k]),
@@ -375,7 +389,7 @@ export function applyResults(ctx: Context, dependencies: {
             if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             const [original, state] = await Promise.all([load(tdoc), dependencies.qualification(tdoc)]);
             this.response.addHeader('Cache-Control', 'no-store');
-            this.response.body = { options: [{ id: 'current', name: '当前成绩' }], ...desktopStandings(original, state, board) };
+            this.response.body = { options: [{ id: 'current', name: '当前成绩' }], ...desktopStandings(original, state, board, await publication(tdoc)) };
         }
     }
 
@@ -390,20 +404,30 @@ export function applyResults(ctx: Context, dependencies: {
             }
             await this.limitRate('hcb_bundle', 60, 4);
             if (entry.access.code) await this.limitRate('contest_code', 60, 10);
-            const [source, state] = await Promise.all([this.readSource(entry.snapshot, true), this.qualify(entry.access.dq)]);
+            const [source, state, jury] = await Promise.all([this.readSource(entry.snapshot, true), this.qualify(entry.access.dq), publication(this.tdoc)]);
             if (entry.version !== (state?.revision || 0)) {
                 this.response.status = 409;
                 this.response.body = { error: '参赛资格已变化，请重新生成归档预览' };
                 return;
             }
+            if (!sameJuryPublication(entry.jury, jury)) {
+                this.response.status = 409;
+                this.response.body = { error: '裁判暂缓状态已变化，请重新生成归档预览' };
+                return;
+            }
             const key = entry.domain + '/' + entry.tid;
-            const checkAccess = this.archiveGuard(entry.access);
+            const checkRights = this.archiveGuard(entry.access);
+            const checkAccess = async () => {
+                await checkRights();
+                if (!sameJuryPublication(jury, await publication(this.tdoc))) throw new ForbiddenError('裁判暂缓状态已变化，请重新生成归档预览');
+            };
             auditBundleScope(this, entry.access);
             this.binary(
                 contestBundle({
                     id: entry.tid,
                     snapshot: entry.snapshot,
                     source,
+                    currentJury: jury,
                     access: entry.access,
                     checkAccess,
                     excluded: new Set(state?.active || []),
@@ -439,7 +463,8 @@ export function applyResults(ctx: Context, dependencies: {
             const group = boardOptions(payload).find((option) => option.id === board);
             if (!group) throw new NotFoundError('这个成绩版本没有所选分榜');
             const result = resultBoard(payload, board);
-            const state = settled(payload) ? '最终' : '暂定';
+            const jury = await publication(this.tdoc);
+            const state = settled(payload, jury) ? '最终' : '暂定';
             const label = [...`${this.tdoc.title}-${group.name}`.replace(/[\\/:*?"<>|\x00-\x1f]/gu, '-')].slice(0, 140).join('');
             if (format === 'code') {
                 const check = this.archiveGuard({ code: true, recordings: false, dq: false });
@@ -450,7 +475,7 @@ export function applyResults(ctx: Context, dependencies: {
             }
             if (format === 'cdp') {
                 const zipName = `${label}-${state}-CDP.zip`;
-                this.binary(contestPackage(String(this.tdoc.docId), payload, result));
+                this.binary(contestPackage(String(this.tdoc.docId), payload, result, jury));
                 this.response.type = 'application/zip';
                 this.response.disposition = `attachment; filename="cdp.zip"; filename*=UTF-8''${StorageService.encodeRFC5987ValueChars(zipName)}`;
                 return;

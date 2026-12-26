@@ -156,7 +156,7 @@ function Features(p: Props & { f: Draft }) {
         </View>
       </Panel>
       <View style={{ ...row, flexWrap: 'wrap' }}>
-        <Small>应用预设时同步调整打印和气球总开关。录像与公开直播需单独授权。</Small>
+        <Small>打印接单和气球配送在对应设置中单独开启。录像与公开直播需单独授权。</Small>
       </View>
       <View style={{ gap: 12 }}>
         <Each of={groups()} key={(g) => g.title}>
@@ -720,11 +720,9 @@ export function ContestSetup(p: Props) {
         const services = data().services
         const diff = Object.keys(v.features).filter((k) => v.features[k] !== services.current.features[k])
         detail = diff.map((k) => (v.features[k] ? '开启' : '关闭') + services.names[k]).join('，')
-        if (
-          v.features.print !== data().contest.allowPrint ||
-          v.features.balloons !== data().balloons?.enabled
-        )
-          detail += (detail ? '。' : '') + '同步本场打印与气球总开关。'
+        const paused = diff.filter((k) => v.features[k] && (k === 'print' || k === 'balloons'))
+        if (paused.length)
+          detail += '。' + paused.map((k) => services.names[k]).join('、') + '开启后暂不接单，可在对应设置中开启接单。'
       }
       if (op === 'schedule') {
         const now = data().schedule

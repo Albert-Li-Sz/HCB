@@ -1,5 +1,5 @@
 import { autoAccount, venueKey } from './workstations';
-import { agentSession, loginVenue } from './agent-session';
+import { agentContestLoader, agentSession, loginVenue } from './agent-session';
 import { enabled } from './contest-features';
 import { currentEpoch, entryOf, sameEntry } from './contest-entry';
 import type { Context, ContestStatusDoc, Handler as HydroHandler, Tdoc } from 'hydrooj';
@@ -20,6 +20,7 @@ const downloadPath = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/co
 export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loadJury: (tdoc: Tdoc) => Promise<JuryState | null>,
     onEntry?: (ctx: Context, tdoc: Tdoc) => Promise<void>) {
     const { ContestModel, DocumentModel, Handler, NotFoundError, ObjectId, PERM, PRIV, ProblemModel, RecordModel, SettingModel, SystemModel, UserModel } = host;
+    const loadAgentContest = agentContestLoader(host);
     const scoped = new WeakMap<object, {tid:string; team:number; epoch?:number}>();
     async function participantContests(handler: HydroHandler): Promise<Entry[]> {
         const domain = handler.domain._id, uid = handler.user._id, now = new Date();
@@ -65,7 +66,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
             const ip = normalizeIp(this.request.ip);
             const proof = this.request.headers['x-hcb-agent'];
             if (proof) {
-                const auth = await agentSession(ctx,proof,this.domain._id,ip);
+                const auth = (await agentSession(ctx, proof, this.domain._id, ip, loadAgentContest))?.auth;
                 if (!auth?.uid || !auth.team || this.request.headers.cookie || this.request.headers.authorization)
                     throw new SubmitError('授权已失效或机位已变更，请重新执行 submit login',403);
                 const account = await UserModel.getById(this.domain._id,auth.uid);

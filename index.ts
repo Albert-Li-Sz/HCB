@@ -30,7 +30,7 @@ import * as Hydro from 'hydrooj';
 import { createCcsSourceLoader } from './lib/ccs/source';
 import { applyResults } from './lib/results-routes';
 import { removeRetiredCertificates } from './lib/retired-certificates';
-import { applyJury } from './lib/jury';
+import { activeHolds, applyJury, type JuryState } from './lib/jury';
 import { applyJuryRoutes, juryStore } from './lib/jury-routes';
 import { applyCcs } from './lib/ccs/routes';
 import { applyManage } from './lib/manage-routes';
@@ -271,9 +271,9 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const jury = juryStore(ctx.db);
     const rawData = async (tdoc: Tdoc, realtime: boolean, identity = false, results: boolean | 'live' = false, saved?: BoardSettings) =>
         loadContestData(tdoc, realtime, identity, results, identity && (saved || await loadSettings(tdoc)).showIdentity ? ctx.db : undefined);
-    const loadData = async (tdoc: Tdoc, realtime: boolean, identity = false, results: boolean | 'live' = false, saved?: BoardSettings, mode: 'rank' | 'display' | 'archive' = 'rank') => {
+    const loadData = async (tdoc: Tdoc, realtime: boolean, identity = false, results: boolean | 'live' = false, saved?: BoardSettings, mode: 'rank' | 'display' | 'archive' = 'rank', savedJury?: JuryState) => {
         const settings = saved || await loadSettings(tdoc);
-        const [input, state, decision] = await Promise.all([rawData(tdoc, realtime, identity, results, settings), jury.load(tdoc),
+        const [input, state, decision] = await Promise.all([rawData(tdoc, realtime, identity, results, settings), savedJury ?? jury.load(tdoc),
             mode === 'archive' ? null : qualification(tdoc)]);
         const data = decision ? scoreData(input, decision, mode === 'display') : input;
         return applyBoardRules(applyJury(data, state, tdoc.pids, !realtime), settings, tdoc, Date.now(), realtime);
@@ -308,20 +308,22 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
         const identity = settings.showIdentity || (view !== 'contestant' && !publicView && handler.user.hasPerm(PERM.PERM_VIEW_USER_PRIVATE_INFO));
         const ended = ContestModel.isDone(tdoc);
         const frozen = ContestModel.isLocked(tdoc) && !realtime;
-        const board = async () => {
+        const board = async (savedJury?: JuryState) => {
             const data = beforeStart
                 ? beforeContestBoard(scoreData(await rawData(tdoc, false, identity, false, settings), await qualification(tdoc), true), settings)
-                : await loadData(tdoc, realtime, identity, false, settings, 'display');
+                : await loadData(tdoc, realtime, identity, false, settings, 'display', savedJury);
             return displaySpecialAwards(enhanceBoard(data, settings, { identity }), settings, ended && !beforeStart, frozen);
         };
         if (json || handler.request.json) {
             const ttl = publicView ? publicTtl : authTtl;
-            const key = `${settingsKey(tdoc.domainId, `${tdoc.docId}`)}@${settingsVersion.get(settings) ?? 0}:${audience ? 'audience' : publicView ? 'public' : 'member'}:${beforeStart}:${ended}:${frozen}:${realtime ? 1 : 0}:${identity ? 1 : 0}`;
+            const savedJury = realtime || beforeStart ? undefined : await jury.load(tdoc);
+            const juryRevision = savedJury?.revision ?? 0;
+            const key = `${settingsKey(tdoc.domainId, `${tdoc.docId}`)}@${settingsVersion.get(settings) ?? 0}:${audience ? 'audience' : publicView ? 'public' : 'member'}:${beforeStart}:${ended}:${frozen}:${realtime ? 1 : 0}:${identity ? 1 : 0}:${juryRevision}`;
             const now = Date.now();
             for (const [cached, entry] of publicCache) if (entry.expires <= now) publicCache.delete(cached);
             let entry = publicCache.get(key);
             if (!entry) {
-                entry = { expires: now + ttl, body: board() };
+                entry = { expires: now + ttl, body: board(savedJury) };
                 entry.body.catch(() => publicCache.delete(key));
                 publicCache.set(key, entry);
             }
@@ -519,7 +521,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
 
     ctx.Route('contest_xcpcio_plus_settings', '/contest/:tid/xcpcio-settings', SettingsHandler);
     const links = new ContestLinks<Tdoc>();
-    applyResolver(ctx, { links, loadSettings, loadData: archiveData, qualification, sessionDays: config.resolverSessionDays ?? 0 });
+    applyResolver(ctx, { links, loadSettings, loadData: archiveData, loadJury: jury.load, qualification, sessionDays: config.resolverSessionDays ?? 0 });
     const history = contestHistory(ctx);
     applyDesktop(ctx);
     const ccVenue = applyVenue(ctx);
@@ -530,12 +532,12 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const reactions = config.live !== false && config.liveCapture !== false ? applyReactions(ctx, {
         loadSettings, loadData: rawData, links, screenDuringContest: async (tdoc): Promise<boolean> => enabled(tdoc, 'live') && !!(await live?.capture?.get(tdoc))?.screenDuringContest,
     }) : undefined;
-    applyScreens(ctx, { loadSettings, loadData: (tdoc, settings) => loadData(tdoc, false, settings.showIdentity, false, settings, 'display'),
+    applyScreens(ctx, { loadSettings, loadJury: jury.load, loadData: (tdoc, settings) => loadData(tdoc, false, settings.showIdentity, false, settings, 'display'),
         qualification, machines: monitor.machines, balloons: balloons.screen, balloonColors: balloons.screenColors, links,
         screenVideos: reactions?.screenVideos, playScreenVideo: reactions?.playScreenVideo, screenLayouts: reactions?.screenLayouts });
     applyOverview(ctx, { loadSettings, loadData });
     const { contestProblems } = createCcsSourceLoader(Hydro);
-    const results = applyResults(ctx, { loadSettings, loadData: archiveData, qualification, loadProblems: async tdoc =>
+    const results = applyResults(ctx, { loadSettings, loadData: archiveData, loadJury: jury.load, qualification, loadProblems: async tdoc =>
         (await contestProblems(tdoc)).map(({ title, testCount, timeLimitMs, memoryMb, colorName }) => ({ title, testCount, timeLimitMs, memoryMb, colorName })),
     });
     ctx.on('app/started', () => removeRetiredCertificates(ctx.db));
@@ -568,6 +570,22 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     });
     ctx.Route('contest_xcpcio_plus_audience', '/contest/:tid/xcpcio-audience', AudienceBoardHandler, PERM.PERM_VIEW_CONTEST_SCOREBOARD);
     ctx.Route('contest_xcpcio_plus_public', '/contest/:tid/xcpcio-public', PublicBoardHandler);
+    // Hydro's native views read aggregate contest status without the jury's publication rules.
+    ctx.on('handler/before/ContestScoreboard#get', async (handler: Handler) => {
+        const { tdoc } = handler as Handler & { tdoc?: Tdoc };
+        const view = handler.args.view ?? 'default';
+        if (tdoc?.rule !== 'acm' || view === 'xcpcio-plus') return;
+        if (handler.user.own(tdoc) || handler.user.hasPerm(PERM.PERM_VIEW_CONTEST_HIDDEN_SCOREBOARD)) return;
+        if (ContestModel.isNotStarted(tdoc) || !ContestModel.canShowScoreboard.call(handler, tdoc, true)) return;
+        if (!activeHolds(await jury.load(tdoc), tdoc.pids).length) return;
+        if (view !== 'default' || !enabled(tdoc, 'board')) throw new ForbiddenError('部分题目的结果暂缓公布，暂无法查看此榜单');
+        const query = new URLSearchParams(handler.request.querystring);
+        query.delete('view');
+        query.delete('realtime');
+        handler.response.redirect = `${contestBase(tdoc)}/scoreboard/xcpcio-plus${query.size ? `?${query}` : ''}`;
+        handler.response.addHeader('Cache-Control', 'no-store');
+        return 'cleanup';
+    });
     // CCPC 新榜单模式: Hydro's own board views (HTML, CSV) show every label; until the freeze they are for staff only.
     ctx.on('handler/before-prepare', async (handler: Handler) => {
         const match = /\/contest\/([a-f\d]{24})\/scoreboard\/([^/?#]+)\/?$/i.exec(handler.context.originalPath || handler.request.path);

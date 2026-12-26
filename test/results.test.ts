@@ -94,6 +94,21 @@ describe('contest results and exports', () => {
         expect(settled(source)).toBe(true);
     });
 
+    it.each([true, false])('keeps jury-held results and CDP provisional with unlocked=%s', unlocked => {
+        const source = { ...fixture(), unlocked, jury: { revision: 1, holdCount: 1 } };
+        const released = { revision: 2, holdCount: 0 };
+        expect(settled(source)).toBe(false);
+        expect(settled(source, released)).toBe(false);
+        const state = (value: ResultsData, publication = released) => JSON.parse(
+            unzipPackage(contestPackage('contest', value, resultBoard(value, 'all'), publication)).get('state.json')!,
+        );
+        expect(state(source)).toMatchObject({ finalized: null, end_of_updates: null });
+        const fresh = { ...source, jury: released };
+        expect(settled(fresh, released)).toBe(true);
+        expect(Date.parse(state(fresh).finalized)).toBe(fresh.at);
+        expect(state(fresh, { revision: 3, holdCount: 1 })).toMatchObject({ finalized: null, end_of_updates: null });
+    });
+
     it('aggregates awards of automatic boards saved before manual boards existed', () => {
         const source = fixture();
         source.settings.participationBoards = true;

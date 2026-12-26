@@ -37,6 +37,14 @@ export function parseProfile(input: unknown): ContestProfile {
     return result;
 }
 
+export function changeProfile(previous: ProfileDocument | undefined, input: Record<string, unknown>) {
+    const profile = parseProfile(input);
+    // Changing a service's availability closes intake. Opening intake is a separate action.
+    const pause = (key: 'print' | 'balloons') =>
+        (previous?.features?.[key] !== false) !== profile.features[key] ? false : undefined;
+    return { profile, print: pause('print'), balloons: pause('balloons') };
+}
+
 // A single enable request never accepts a client-supplied profile. In particular,
 // a service may be available while its operator has paused intake for the day.
 export function enableFeature(previous: ProfileDocument | undefined, input: Record<string, unknown>) {

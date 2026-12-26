@@ -9,6 +9,7 @@ import type {
 import { hiddenFromOf, publicRunVerdict } from './model';
 import { awardPlaces, trophyWinners } from '../../resolver/public/js/trophies.js';
 import { honorsWinners } from '../../resolver/public/js/honors.js';
+import { compareSubmissionTies } from '../submission-order';
 
 const isJudged = (run: RunInfo) => run.result.type === 'ICPC';
 const isAccepted = (run: RunInfo) => run.result.type === 'ICPC' && run.result.verdict.isAccepted;
@@ -373,7 +374,7 @@ export function teamTrend(info: ContestInfo, runs: RunInfo[], teamId: string): T
         ? Math.max(0, Math.min(info.contestLengthMs, info.status.frozenAtUnixMs - info.status.startedAtUnixMs)) : null;
     const judged = runs
         .filter((run) => !run.isHidden && isJudged(run))
-        .sort((a, b) => a.time - b.time || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        .sort((a, b) => a.time - b.time || compareSubmissionTies(a.id, b.id, isAccepted(a), isAccepted(b)));
 
     const replay = standingsReplay(info);
     const targetTrack = replay.track(teamId)!;

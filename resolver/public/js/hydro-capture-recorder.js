@@ -88,6 +88,12 @@ export class CaptureRecorder {
     recordingError() {
         return [...this.blocked.values()].map((entry) => entry.message).join(' · ');
     }
+    setSchedule({ beginAt, endAt }) {
+        if (this.begin === beginAt && this.end === endAt) return;
+        this.begin = beginAt;
+        this.end = endAt;
+        this.sync();
+    }
     async config(profile) {
         this.settings = profile.recording;
         this.viaRelay = !!profile.viaRelay;
