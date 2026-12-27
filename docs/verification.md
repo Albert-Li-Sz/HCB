@@ -4,11 +4,16 @@
 
 ## 2026-12-28 V0.9.0-rc.6 多考点、分区报名和 IOI
 
-[配置指南](contest-sites.md) · [应急调区演练](../test/sites-hydro.cjs) · [得分制演练](../test/points-hydro.cjs)
+[下载 RC6](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.6) · [配置指南](contest-sites.md) · [应急调区演练](../test/sites-hydro.cjs) · [得分制演练](../test/points-hydro.cjs)
 
 本地用 Hydro 5.1.5、独立 MongoDB 测试库和解包后的插件验证。测试数据由脚本创建。[发行说明](releases/v0.9.0-rc.6.md) · [在线手册](https://albert-li-sz.github.io/HCB/rc6/)
 
-插件主测试 1,021 项通过，跳过大规模监看性能采样。完整页面回归检查 219 个视图和主要交互。Desktop 常规测试 121 项通过，另用 macOS 原生界面复查考点和机房设备。CC 常规测试 38 项通过，原生测试 28 项通过，发布渠道检查留待发布时执行。Agent 和打印客户端的下载、交题、打印与回执检查通过。
+插件主测试 1,021 项通过，跳过大规模监看性能采样。完整页面回归检查 219 个视图和主要交互。Desktop 通过 121 项常规测试和 94 项 macOS 原生界面测试，CC 通过 38 项常规测试和 28 项原生界面测试。Agent 和打印客户端的下载、交题、打印与回执检查通过。ICPC Live 管理页和叠加层与固定版本的重建结果一致。
+
+- **发行文件**　[同一提交的 20 项检查](https://github.com/Albert-Li-Sz/HCB/actions/runs/52134398426)全部通过，包含 Desktop 4 组和 CC 6 组。逐一核对 GitHub 上 54 个附件的文件名、大小和 SHA-256。[总校验表](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.6/SHA256SUMS)列出另外 53 个附件。54 个公开链接均可访问，重新下载的插件包及其校验文件、两份安装脚本、离线手册与总校验表均与本地一致。
+- **客户端更新**　用内置公钥验证 Desktop 和 CC 的预览清单及签名，分别核对 10 个和 12 个更新目标的下载地址、大小与摘要。发布后用 CC 的官方更新检查确认当前版本为 0.9.0-rc.6。两个稳定通道保留 V0.8.1。
+- **办赛手册**　[在线文档](https://albert-li-sz.github.io/HCB/rc6/)的 30 页与构建结果一致。[离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.6/HCB-Handbook-0.9.0-rc.6.zip)在 390 和 1366 像素宽度下断网打开，逐页检查图片和横向溢出，核对 RC6 的 6 张图均可放大。
+- **视频中转**　Linux amd64 和 arm64 的独立程序及离线 Docker 镜像均通过启动和健康检查。[镜像发布](https://github.com/Albert-Li-Sz/HCB/actions/runs/52139273406)后，核对 `ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.6` 包含两种架构，多架构索引摘要为 `sha256:6d8cecd07e6a0b7e8c2082d9a79b1c125ee0767b8c9095ba2e2bc941beb95bdf`。稳定版 `latest` 未变。
 
 | 演练 | 核对结果 |
 | --- | --- |
