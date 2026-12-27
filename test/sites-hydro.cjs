@@ -67,6 +67,16 @@ module.exports = async function sitesTrial(data) {
     const { ctx, host, request, browser, app, first, uid, connect } = data;
     const { ContestModel, UserModel, domain, pid, future, end, setup, vuid, captain, member,
         remote, west, challenger, manager, localCC, domainAdmin, eastAdmin } = await createCampus(data);
+    // All sites and Desktop sessions share one loopback IP. A fast runner can
+    // execute this entire scenario inside Hydro's 100-request/5-second window.
+    // Pause only between phases, leaving the concurrent last-seat claims intact.
+    async function nextPhase() {
+        const bucket = await ctx.db.collection('opcount').findOne({
+            op: 'global', expireAt: { $gt: new Date() }, opcount: { $gte: 45 },
+        });
+        if (bucket) await require('node:timers/promises').setTimeout(Math.max(0, +bucket.expireAt - Date.now()) + 10);
+    }
+    await nextPhase();
     const tid = await ContestModel.add(domain, 'Mixed campus', 'Trial', 82, 'acm', future, end, [pid], false,
         { _code: 'campus' });
     const { builtIn } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/contest-features.ts');
@@ -162,6 +172,7 @@ module.exports = async function sitesTrial(data) {
     await change(local, { action: 'save', sites: renamed }, first);
     assert.equal((await read()).sites.find(s => s.id === 'west').name, '西校区');
 
+    await nextPhase();
     // Use the original team/invitation flow, including a failed code after
     // reserving capacity. The applicant can choose a site, never a policy.
     assert.deepEqual((await choices(captain)).teams[vuid].map(s => s.id).sort(), ['main', 'west']);
@@ -251,6 +262,7 @@ module.exports = async function sitesTrial(data) {
     await request(download, member, undefined, 403);
     await request(download, remote, undefined, 403);
 
+    await nextPhase();
     const seats = path + '/workstations/seats';
     const map = path + '/workstations/map';
     const place = async (siteId, auth, id, status = 200) => {
@@ -333,6 +345,7 @@ module.exports = async function sitesTrial(data) {
     assert.equal(heartbeat.active, true);
     await request(path, winner === 904 ? west : challenger, undefined, 403);
 
+    await nextPhase();
     // Contest-wide changes must not silently bypass the route that a section
     // assigns. Exercise the native Web problem list and actual CC approval.
     await ContestModel.edit(domain, tid, { beginAt: new Date(Date.now() - 30000) });
@@ -375,6 +388,7 @@ module.exports = async function sitesTrial(data) {
     }
     state = await read();
     for (const id of [vuid, 903, 907, winner]) assert.ok(byUid(state, id).entered);
+    await nextPhase();
     // A warm full-contest cache must never be returned for a site administrator.
     const presence = path + '/presence/data';
     assert.equal((await request(presence, app)).total, 4);

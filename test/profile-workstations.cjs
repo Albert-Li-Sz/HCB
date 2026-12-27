@@ -68,9 +68,16 @@ module.exports = async function profile({ ctx, tid, request, app, browser, watch
                 const elapsed = performance.now() - then;
                 if (i >= 5) timings[index].push(elapsed);
                 sizes[index] = Buffer.byteLength(JSON.stringify(result));
-                if (name === 'relay') assert.deepEqual(result.relay, relay);
-                else assert.equal(digest(feeds(result)), expected);
-                if (name !== 'manage') assert.deepEqual(Object.keys(result), [name === 'watch' ? 'devices' : 'relay']);
+                if (name === 'relay') {
+                    assert.deepEqual(Object.keys(result), ['relay']);
+                    assert.deepEqual(result.relay, relay);
+                } else {
+                    assert.equal(digest(feeds(result)), expected);
+                    if (name === 'watch') {
+                        assert.deepEqual(Object.keys(result).sort(), ['coverage', 'devices']);
+                        assert.deepEqual(result.coverage, full.coverage);
+                    }
+                }
             }
         }
         for (const [i,[view]] of cases.entries()) {
