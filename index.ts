@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import './lib/events';
 import { applyDesktop } from './lib/desktop-routes';
-import { builtIn, enabled, routeAllowed, routeFeature } from './lib/contest-features';
+import { enabled, routeAllowed, routeFeature } from './lib/contest-features';
+import { applyScenarioCreation } from './lib/scenario-creation';
 import {
     type ConnectionHandler, ContestModel, Context, ForbiddenError, getAlphabeticId, Handler, NotFoundError, ObjectId,
     param, PERM, PRIV, Schema, STATUS, Tdoc, Types, UserModel, ValidationError,
@@ -103,7 +104,7 @@ export async function loadContestData(tdoc: Tdoc, realtime: boolean, identity = 
     // Team contests (Hydro 5.1): load the members along with the teams.
     const uids = entries.map((entry) => entry.uid);
     const [users, profiles] = await Promise.all([UserModel.getList(tdoc.domainId, [...uids, ...memberIds(tdoc, entries as TeamEntry[])]),
-        identity && profileDb ? loadBoardProfiles(profileDb, uids) : undefined]);
+        identity && profileDb ? loadBoardProfiles(profileDb, uids, tdoc) : undefined]);
     const ended = ContestModel.isDone(tdoc);
     const frozen = ContestModel.isLocked(tdoc) && !realtime;
     // School ranks need to know which teams share a school, also where the school name stays private.
@@ -189,9 +190,9 @@ export async function loadRoster(tdoc: Tdoc, fields: FilterField[] = defaultProf
 
 export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     if (!setTimeZone(config.timeZone)) ctx.logger('xcpcio').warn('timeZone %s is not a known IANA time zone; using Asia/Shanghai', config.timeZone);
-    // Existing contests lacking a profile keep their original behaviour.
-    ctx.on('contest/before-add', doc => {
-        if (doc.rule === 'acm') Object.assign(doc, { xcpcioProfile: { ...builtIn('training'), revision: 1 }, allowPrint: false });
+    applyScenarioCreation(ctx, {
+        ...(config.live === false ? { live: '站点未启用直播导播' } : {}),
+        ...(config.live === false || config.liveCapture === false ? { capture: '站点未启用画面采集' } : {}),
     });
     // Hydro sets handler.domain during handler/create. Run after that hook for HTTP and WebSockets.
     const checkFeatures = async (handler: Handler | ConnectionHandler) => {

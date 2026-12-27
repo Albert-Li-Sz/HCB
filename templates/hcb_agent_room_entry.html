@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HCB Agent · 比赛入场</title>
+  <style>
+    body { background: #fff; color: #000; min-height: 95vh; display: grid; place-content: center; text-align: center; font: 1.125rem/1.6 system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <main role="status">
+    <h1 id="title">正在核对本机座位</h1>
+    <p id="status" lang="en">Checking your assigned seat…</p>
+  </main>
+  <script type="module">
+    const ticket = location.hash.slice(1);
+    history.replaceState(null, '', location.pathname);
+    try {
+      if (!/^[a-f0-9]{64}$/.test(ticket)) throw Error();
+      const response = await fetch(location.pathname, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ ticket }), redirect: 'error', cache: 'no-store'
+      });
+      if (!response.ok) throw Error();
+      const { path, manualLogin } = await response.json();
+      if (typeof path !== 'string' || !/^\/d\/[^/?#\\]+\/contest\/[a-f0-9]{24}$/.test(path)) throw Error();
+      const target = new URL(path, location.origin);
+      if (target.origin !== location.origin || target.pathname !== path) throw Error();
+      location.replace(manualLogin ? path.split('/contest/')[0] + '/login?redirect=' + encodeURIComponent(path) : path);
+    } catch {
+      document.getElementById('title').textContent = '入场凭证已失效，请关闭此窗口后重新入场';
+      document.getElementById('status').textContent = 'Close this window and retry. Contact staff if the issue persists.';
+    }
+  </script>
+</body>
+</html>

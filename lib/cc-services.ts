@@ -142,7 +142,7 @@ export function ccServices(ctx: Context) {
             await printing.prepare.call(handler, { domainId: domain }, tid);
             const receipt = printReceipts.forUser(t, h.user._id, status.uid);
             if (action === 'printStatus') {
-                if (body.nonce !== undefined || body.origin === 'cli') return receipt.lookup(body.nonce);
+                if (body.nonce !== undefined) return receipt.lookup(body.nonce);
                 await printing.postGetPrintTask.call(handler, domain, tid);
                 type Task = { _id: { getTimestamp(): Date }; owner: number; title: string; status: string };
                 const rows = (h.response.body.tasks as Task[]).filter(row => row.owner === h.user._id).slice(-100).reverse();

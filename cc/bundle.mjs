@@ -123,7 +123,7 @@ export async function buildShell(inputs) {
   const meta = JSON.parse(file('nsh.json'))
   const hash = createHash('sha256')
   // A source fingerprint shared by all OS targets, even with CRLF checkouts.
-  for (const name of ['App.tsx','Cargo.toml','Cargo.lock','nsh.json','nsh.lock','bundle.mjs','cli/main.go',
+  for (const name of ['App.tsx','Cargo.toml','Cargo.lock','nsh.json','nsh.lock','bundle.mjs',
     ...['src','web'].flatMap(d => readdirSync(path.join(dir,d)).sort()
       .filter(n => /\.(js|css|ts|rs|html)$/.test(n) && !n.endsWith('.generated.ts')).map(n => d+'/'+n))])
     hash.update(name+'\0'+fingerprintText(name, file(name))+'\0')

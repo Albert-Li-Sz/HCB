@@ -188,10 +188,7 @@ function info() {
   )
   $('needHelp').hidden =
     !e.helpEnabled || !['waiting', 'running'].includes(status()) || s.revoked() || s.page() === 'exit'
-  const cli = running() && (e.cli?.submit || e.cli?.print)
-  const hint = cli ? e.commandReady ? '命令行 · submit info' : '命令行不可用' : ''
-  $('scope').title = cli ? [e.title, e.cli.submit && 'submit A.cpp', e.cli.print && 'hcb-print A.cpp'].filter(Boolean).join(' · ') : ''
-  textIfChanged($('scope'), hint || e.title || (status() === 'home' ? '' : 'Contest Center'))
+  textIfChanged($('scope'), e.title || (status() === 'home' ? '' : 'Contest Center'))
   const ending = running() && /^00:00:/.test(s.left()) && !s.revoked()
   $('save').classList.toggle('final-minute', ending)
   if (ending)

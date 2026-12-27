@@ -4,6 +4,8 @@
  * connection codes and which PC takes which request. Pure; lib/print-routes.ts applies them.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { labSeat, LabSeatingError } from './lab-seating';
+import type { SeatLookup } from './teams';
 
 export class PrintError extends Error {
     constructor(message: string, public status = 400) { super(message); }
@@ -47,14 +49,11 @@ export function normalizePrintSettings(input: unknown, base = defaultPrintSettin
     return settings;
 }
 
-/**
- * Seats come from Hydro's onsite-toolkit, which stores each team account's seat in the `seat`
- * field of the account (its quick import's `seat` column). A Hydro 5.1 team without a seat of
- * its own sits where its first seated member does.
- */
-export function seatOf(seats: Map<number, string>, uid: number, members: number[] = []) {
+/** Historical Hydro teams can use their first seated member's assignment. */
+export function seatOf(seats: SeatLookup, uid: number, members: number[] = []) {
     const own = seats.get(uid)?.trim();
     if (own) return own;
+    if (seats.labPublished) return '';
     for (const member of members) {
         const seat = seats.get(member)?.trim();
         if (seat) return seat;
@@ -248,21 +247,39 @@ export function parseConnectionCode(code: string) {
     } catch { throw new PrintError('连接信息格式无效'); }
 }
 
-export function matchesSeatPrefix(seat: string, prefixes: string[]) {
+export function publishedSeatZone(seat: string) {
+    if (!seat.trim()) return '';
+    try { return labSeat(seat).split('-')[0]; }
+    catch (error) {
+        if (!(error instanceof LabSeatingError)) throw error;
+        return '';
+    }
+}
+
+export function matchesSeatPrefix(seat: string, prefixes: string[], labPublished = false) {
     const value = seat.trim().toLowerCase();
-    return prefixes.some((prefix) => prefix === '*' || (!!value && value.startsWith(prefix.toLowerCase())));
+    const zone = labPublished ? publishedSeatZone(value).toLowerCase() : '';
+    return prefixes.some(prefix => {
+        if (prefix === '*') return true;
+        const match = prefix.toLowerCase();
+        if (labPublished) {
+            if (!zone) return false;
+            if (/^[a-z0-9]+-?$/.test(match)) return zone === match.replace(/-$/, '');
+        }
+        return !!value && value.startsWith(match);
+    });
 }
 
 // Offline stations still reserve their area. Only an operator can re-route a waiting job.
 export function serverTakes(
     server: Pick<PrintServerInput, 'contests' | 'seatPrefixes'> & { id: string },
-    request: { contest: string; seat: string },
+    request: { contest: string; seat: string; labPublished?: boolean },
     others: (Pick<PrintServerInput, 'contests' | 'seatPrefixes'> & { id: string })[],
 ) {
     type Candidate = Pick<PrintServerInput, 'contests' | 'seatPrefixes'>;
     const serves = (candidate: Candidate) => !candidate.contests.length || candidate.contests.includes(request.contest);
     if (!serves(server)) return false;
-    const claims = (candidate: Candidate) => serves(candidate) && matchesSeatPrefix(request.seat, candidate.seatPrefixes);
+    const claims = (candidate: Candidate) => serves(candidate) && matchesSeatPrefix(request.seat, candidate.seatPrefixes, request.labPublished);
     if (!server.seatPrefixes.length) return !others.some((other) => other.id !== server.id && claims(other));
     return claims(server);
 }

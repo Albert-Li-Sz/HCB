@@ -1,9 +1,11 @@
 import { SubmitError } from './submit';
 
-export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; epoch?: number; locked?: boolean; cliSubmit?: boolean; cliPrint?: boolean; rear?: boolean; warmup?: number; retention?: string; contact?: string };
+export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; epoch?: number; locked?: boolean; rear?: boolean; warmup?: number; retention?: string; contact?: string };
 const fallback: Participation = { mode: 'web', editor: 'both', revision: 0 };
 export function entryOf(doc: unknown): Participation {
-    const entry = (doc as { hcbEntry?: Participation } | null)?.hcbEntry || fallback;
+    const stored = (doc as { hcbEntry?: Participation & { cliSubmit?: unknown; cliPrint?: unknown } } | null)?.hcbEntry;
+    if (!stored) return fallback;
+    const { cliSubmit: _submit, cliPrint: _print, ...entry } = stored;
     // Old contests can still have the original 'file' or 'internal' setting.
     return entry.mode === 'cc' ? { ...entry, editor: 'internal' } : entry;
 }
@@ -17,11 +19,9 @@ export function nextEntry(doc: unknown, input: Record<string, unknown>): Partici
         throw new SubmitError('请核对参赛方式和代码来源');
     const result: Participation = { mode, editor: mode === 'cc' ? 'internal' : 'both', revision: current.revision + 1 };
     if (mode === 'cc') {
-        for (const key of ['cliSubmit', 'cliPrint', 'rear'] as const) {
-            const value = input[key] === undefined ? current[key] : input[key];
-            if (value !== undefined && typeof value !== 'boolean') throw new SubmitError(key === 'rear' ? '后置机位设置无效' : '命令行授权无效');
-            if (value) result[key] = true;
-        }
+        const rear = input.rear === undefined ? current.rear : input.rear;
+        if (rear !== undefined && typeof rear !== 'boolean') throw new SubmitError('后置机位设置无效');
+        if (rear) result.rear = true;
         if (input.warmup != null && input.warmup !== '') {
             if (!Number.isSafeInteger(input.warmup) || Number(input.warmup) < 1) throw new SubmitError('请填写公开自测题的数字编号');
             result.warmup = Number(input.warmup);
@@ -60,15 +60,13 @@ export function emergencyEntry(current: Participation, mode: unknown, choices: R
     if (!current.locked || (mode !== 'cc' && mode !== 'web') || mode === current.mode)
         throw new SubmitError('参赛入口已变化，请重新核对切换目标', 409);
     const revision = current.revision + 1;
-    // Never silently renew CLI, rear-camera or trial authorizations. Only carry
-    // forward organizer contact and retention notices, not an old consent.
+    // Carry forward organizer notices. Require an explicit choice for a rear camera.
     const next: Participation = { mode, editor: mode === 'cc' ? 'internal' : 'both', revision, epoch: revision, locked: true,
         ...(current.contact ? { contact: current.contact } : {}),
         ...(current.retention ? { retention: current.retention } : {}) };
-    for (const key of ['cliSubmit', 'cliPrint', 'rear'] as const) {
-        if (choices[key] === undefined || choices[key] === false) continue;
-        if (mode !== 'cc' || choices[key] !== true) throw new SubmitError('请核对本次 CC 入场的命令行和后置机位设置');
-        next[key] = true;
+    if (choices.rear !== undefined && choices.rear !== false) {
+        if (mode !== 'cc' || choices.rear !== true) throw new SubmitError('请核对本次 CC 入场的后置机位设置');
+        next.rear = true;
     }
     return next;
 }

@@ -2,6 +2,7 @@
 import { mount } from 'nsh'
 import { blank, createStore } from './src/model'
 import { Shell } from './src/shell'
+import type { Scenario, ScenarioOptions } from './src/contest-scenarios'
 import type { RecordData } from './src/workspace'
 
 const contest = {
@@ -17,12 +18,22 @@ const boards = [
   { id: 'all', name: '主榜' },
   { id: 'junior', name: '新生组' },
 ]
+const scenarios: Scenario[] = [
+  { id: 'xcpc-onsite', name: 'XCPC 线下赛', entry: 'web', participants: 'Web + Agent，支持本地 IDE',
+    staff: 'Desktop', media: '座位匹配、候赛、监看。Relay 可选' },
+  { id: 'xcpc-online', name: 'XCPC 网络赛', entry: 'cc', participants: 'CC 页面提交和打印',
+    staff: 'Desktop', media: '授权采集。录像需要 Relay' },
+  { id: 'daily-onsite', name: '日常线下赛', entry: 'web', participants: 'Web',
+    staff: 'Desktop', media: '默认无需额外设备' },
+  { id: 'casual', name: '普通测试赛、娱乐赛', entry: 'web', participants: 'Web',
+    staff: 'Web', media: '只部署 Hydro 和 HCB 插件' },
+]
 const control = {
   contest,
   canGrant:true,
   versions: { print: { allowPrint: 'v1' }, balloons: { enabled: 'v1' } },
   capture: { archive: true },
-  participation: { mode: 'web', revision: 0 },
+  participation: { mode: 'web', revision: 0, locked: false, canSwitch: false },
   schedule: {...contest,pids:[],lockAt:null,staged:true,restricted:true,locked:'',version:'future-1'},
   board: { tieBreak: 'hydro', ccpcBoard: { enabled: false, revealBasis: 'count', reveal: 50, revealPercent: 20 },
     honors: { enabled: false, highest: 25, high: 50, standard: 100 }, unfreezePolicy: 'scheduled',
@@ -40,6 +51,12 @@ const control = {
     },
     kinds: { online: '线上赛', onsite: '线下赛', training: '训练赛' },
     canManage: true,
+    scenarios: {
+      current: null,
+      canApply: true,
+      version: 'scenario-1',
+      presets: scenarios.map((item) => ({ ...item, changes: [], blockers: [], warnings: [] })),
+    } as ScenarioOptions,
     names: {
       board: 'XCPCIO 榜单',
       resolver: '滚榜与颁奖',
@@ -69,6 +86,8 @@ const control = {
 }
 const routes: RecordData = {
   '/hcb-desktop/contests': {
+    canCreate: true,
+    scenarios,
     contests: [
       contest,
       { ...contest, id: 'b'.repeat(24), title: '监考岗位演练', manager: false, jobs: ['watch'] },
@@ -456,20 +475,43 @@ function TestApp() {
         return JSON.stringify({error:'错误的机位变更'})
       if (key === 'control' && p.body?.operation === 'participation') {
         const body = JSON.parse(p.body.payload)
-        if (body.mode !== 'cc' || body.revision !== 0) return JSON.stringify({ error: '参赛方式已变化' })
+        if (body.mode !== 'cc' || body.revision !== 0 || 'cliSubmit' in body || 'cliPrint' in body)
+          return JSON.stringify({ error: '参赛方式已变化' })
         Object.assign(control.participation, { mode: body.mode, locked: true, canSwitch: true, revision: 1 })
+        return JSON.stringify({ data: { ok: true } })
+      }
+      if (key === 'control/data') {
+        const settings = control.services.scenarios, entry = control.participation
+        settings.presets = scenarios.map((item) => ({
+          ...item,
+          changes: item.id === settings.current ? [] : [
+            { label: '比赛设备', before: '当前配置', after: item.media },
+            { label: '工作人员', before: '当前配置', after: item.staff },
+          ],
+          warnings: item.id === 'xcpc-online' ? ['连接 Relay 后才能开始录像'] : [],
+          blockers: entry.locked && item.entry !== entry.mode ? ['已有队伍入场，改入口需应急交接。'] : [],
+        }))
+      }
+      if (key === 'control' && p.body?.operation === 'contest_scenario') {
+        const body = JSON.parse(p.body.payload), settings = control.services.scenarios, entry = control.participation
+        const selected = settings.presets.find((item) => item.id === body.id)
+        if (!selected || body.version !== settings.version || selected.blockers.length)
+          return JSON.stringify({ error: '比赛场景或权限变化，请重新预览' })
+        settings.current = selected.id
+        settings.version = 'scenario-2'
+        entry.mode = selected.entry
         return JSON.stringify({ data: { ok: true } })
       }
       if (key === 'control' && p.body?.operation === 'emergency') {
         const body = JSON.parse(p.body.payload), entry = control.participation
-        if (body.mode === entry.mode || body.revision !== entry.revision) return JSON.stringify({ error: '入口已变化' })
-        const version = JSON.stringify([body.mode, body.revision, !!body.cliSubmit, !!body.cliPrint, !!body.rear])
+        if (body.mode === entry.mode || body.revision !== entry.revision || 'cliSubmit' in body || 'cliPrint' in body)
+          return JSON.stringify({ error: '入口已变化' })
+        const version = JSON.stringify([body.mode, body.revision, !!body.rear])
         if (body.preview) return JSON.stringify({ data: {
           ...body, version, expires: Date.now() + 180000, attend: 128, machines: 115, agents: 3, cameras: 50, pending: 2, backlog: 5,
         } })
-        if (!body._reason || !body.confirm || body.version !== version ||
-            (body.mode === 'cc' && (!body.cliPrint || !body.rear || body.cliSubmit)))
-          return JSON.stringify({ error: '请重新预览终端权限' })
+        if (!body._reason || !body.confirm || body.version !== version || (body.mode === 'cc' && !body.rear))
+          return JSON.stringify({ error: '请重新预览后置机位设置' })
         Object.assign(entry, { mode: body.mode, revision: entry.revision + 1 })
         return JSON.stringify({ data: { ok: true } })
       }

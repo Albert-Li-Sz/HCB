@@ -158,11 +158,11 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
             .project<TeamEntry & { attend?: number }>({ uid: 1, members: 1, displayName: 1, attend: 1 }).toArray()).filter((entry) => !!entry.attend);
         const members = memberIds(tdoc, entries);
         const uids = [...entries.map((entry) => entry.uid), ...members];
-        const venueRead = ctx.db.collection('hcb.venues').findOne({ _id: contestKey(tdoc) }, { projection: { seats: 1 } });
+        const venueRead = ctx.db.collection('hcb.venues').findOne({ _id: contestKey(tdoc) }, { projection: { labPublished: 1, seats: 1 } });
         const cc = entryOf(tdoc);
         const [users, seatMap, docs, venue, machines, grants] = await Promise.all([
             UserModel.getList(tdoc.domainId, uids),
-            loadSeats(ctx.db, uids, tdoc, venueRead.then(doc => doc?.seats ?? [])),
+            loadSeats(ctx.db, uids, tdoc, venueRead),
             records.find({ contest: contestKey(tdoc) }).toArray(),
             venueRead,
             ctx.db.collection('hcb.machines').find({ key: contestKey(tdoc), ...currentEpoch(tdoc) }).toArray(),
@@ -173,6 +173,7 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
 
         ]);
         const assigned = new Map(venue?.seats.map(s => [s.uid,s]));
+        if (venue?.labPublished) for (const seat of venue.seats) if (seat.team) assigned.set(seat.team, seat);
         const active = new Map(machines.map(m => [m.team,m]));
         const latest = new Map<number, typeof grants[number]>();
         for (const grant of grants) {
@@ -198,7 +199,8 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
             if (!team) return [];
             const accounts = [entry.uid, ...isTeamEntry(entry) ? entry.members : []];
             const device = active.get(entry.uid);
-            const seat = assigned.get(device?.uid || entry.uid) || accounts.map(uid => assigned.get(uid)).find(Boolean);
+            const seat = venue?.labPublished ? assigned.get(entry.uid)
+                : assigned.get(device?.uid || entry.uid) || accounts.map(uid => assigned.get(uid)).find(Boolean);
             return [{
                 seatUid: seat?.uid, room: seat?.room, zone: seat?.zone, host: device?.host || seat?.host,
                 pendingConfirmation: device?.device === '',

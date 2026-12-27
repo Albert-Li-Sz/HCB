@@ -3,6 +3,7 @@ import { computed, signal, View } from 'nsh'
 import { Btn, fill, H2, Panel, row, Small } from './kit'
 import { Switch } from './preferences'
 import { Field, Line, Note, Pick, type Props } from './parts'
+import { ScenarioSettings, type ScenarioOptions } from './contest-scenarios'
 import {
   Actions,
   Choice,
@@ -18,7 +19,7 @@ import { localTime, parseSchedule } from './management'
 import { payload, rows, type RecordData } from './workspace'
 
 const categories = {
-  features: '比赛类型与功能',
+  features: '比赛场景与功能',
   schedule: '赛程与题单',
   participation: '参赛方式',
   board: '赛制与榜单',
@@ -43,13 +44,15 @@ const sections = [
   { title: '裁判与赛务', keys: ['monitor', 'jury', 'desk', 'perspective'] },
 ]
 const known = new Set(sections.flatMap((s) => s.keys))
-function Features(p: Props & { f: Draft }) {
+function Features(p: Props & { f: Draft; emergency: () => void }) {
   const f = p.f,
     d = f.d,
     services = () => d.data().services
+  const scenarios = () => services().scenarios as ScenarioOptions | undefined
   const name = signal(''),
     preset = signal(''),
-    managing = signal(false)
+    managing = signal(false),
+    advanced = signal(false)
   const groups = computed(() => {
     const names = services().names || {}
     const extra = Object.keys(names).filter((k) => !known.has(k))
@@ -91,7 +94,15 @@ function Features(p: Props & { f: Draft }) {
   }
   return (
     <View style={{ gap: 12 }}>
-      <Panel>
+      <If when={!!scenarios()}>
+        <ScenarioSettings d={d} options={scenarios()!} unsaved={!!f.base()} emergency={p.emergency} />
+        <View style={{ ...row, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <H2>自定义功能</H2>
+          <Btn ghost id="advanced-presets" label={advanced() ? '收起自定义预设' : '类型与域内预设'} press={() => advanced.set(!advanced())} />
+        </View>
+      </If>
+      <If when={!scenarios() || advanced()}>
+        <Panel>
         <Choice
           f={f}
           path="kind"
@@ -102,9 +113,11 @@ function Features(p: Props & { f: Draft }) {
         <View style={{ padding: 13, gap: 10 }}>
           <View style={{ ...row, flexWrap: 'wrap' }}>
             <H2>套用预设</H2>
-            <Each of={rows(services().builtins)} key={(x) => x.id}>
-              {(x) => <Btn id={'builtin-' + x().id} label={x().name} press={() => select(x())} />}
-            </Each>
+            <If when={!scenarios()}>
+              <Each of={rows(services().builtins)} key={(x) => x.id}>
+                {(x) => <Btn id={'builtin-' + x().id} label={x().name} press={() => select(x())} />}
+              </Each>
+            </If>
             <If when={services().canManage}>
               <Btn
                 ghost
@@ -154,7 +167,8 @@ function Features(p: Props & { f: Draft }) {
             <Small>只保存类型和功能开关。应用到本场请点「保存设置」。</Small>
           </If>
         </View>
-      </Panel>
+        </Panel>
+      </If>
       <View style={{ ...row, flexWrap: 'wrap' }}>
         <Small>打印接单和气球配送在对应设置中单独开启。录像与公开直播需单独授权。</Small>
       </View>
@@ -501,12 +515,9 @@ function EntryEmergency(p: { f: Draft }) {
   const mode = () => entry()?.mode === 'cc' ? 'web' : 'cc'
   const target = () => mode() === 'cc' ? 'HCB CC' : '浏览器'
   const preview = signal<RecordData | null>(null), reason = signal('')
-  const submit = signal(false), print = signal(false), rear = signal(false)
-  const options = () => mode() === 'cc' ? { cliSubmit: submit(), cliPrint: print(), rear: rear() } : {}
-  const extra = () => {
-    const names = [submit() && '终端交题', print() && '终端打印', rear() && '后置机位'].filter(Boolean)
-    return mode() !== 'cc' ? '' : names.length ? '本次额外允许' + names.join('、') + '。' : '终端交题、终端打印和后置机位均关闭。'
-  }
+  const rear = signal(false)
+  const options = () => mode() === 'cc' ? { rear: rear() } : {}
+  const extra = () => rear() ? '本次允许独立后置机位。' : '本次关闭独立后置机位。'
   const current = () => preview()?.revision === entry()?.revision && preview()?.mode === mode()
     && Object.entries(options()).every(([key, value]) => !!preview()?.[key] === value)
   const bound = () => '报名 ' + preview()?.attend + ' 队，已绑定 ' + preview()?.machines + ' 台，Agent 授权 ' +
@@ -533,8 +544,6 @@ function EntryEmergency(p: { f: Draft }) {
         const result = await d.post('control', request)
         if (!result.ok || result.warning) throw Error(result.warning || '请刷新核对当前入口')
         reason.set('')
-        submit.set(false)
-        print.set(false)
         rear.set(false)
       }, '已切换到' + name + '，请核对首队重新入场、交题和共享。')
     })
@@ -543,12 +552,6 @@ function EntryEmergency(p: { f: Draft }) {
     <View style={{ gap: 10 }}>
       <Panel>
         <If when={mode() === 'cc'}>
-          <Line title="本次允许终端交题" hint="默认关闭。允许选手从本机文件提交代码">
-            <Switch id="entry-submit" name="终端交题" value={submit()} press={() => submit.set(!submit())} />
-          </Line>
-          <Line title="本次允许终端打印" hint="本场还需开启打印服务">
-            <Switch id="entry-print" name="终端打印" value={print()} press={() => print.set(!print())} />
-          </Line>
           <Line title="本次允许后置机位" hint="本场还需开启画面采集，后置仅供实时监考">
             <Switch id="entry-rear" name="后置机位" value={rear()} press={() => rear.set(!rear())} />
           </Line>
@@ -739,8 +742,6 @@ export function ContestSetup(p: Props) {
         Object.assign(patch, {
           mode: v.mode,
           revision: v.revision,
-          cliSubmit: !!v.cliSubmit,
-          cliPrint: !!v.cliPrint,
           rear: !!v.rear,
           contact: v.contact,
           retention: v.retention,
@@ -749,7 +750,7 @@ export function ContestSetup(p: Props) {
             : null,
         })
         if (patch.mode !== data().participation.mode)
-          detail = '本场将使用' + (v.mode === 'cc' ? ' HCB CC' : '网页与 Agent') + ' 参赛，另一种入口将关闭。'
+          detail = '本场将使用' + (v.mode === 'cc' ? ' HCB CC' : '网页') + ' 参赛，另一种入口将关闭。'
       }
       if (op === 'board') {
         if (patch.ccpcBoard) {
@@ -805,7 +806,7 @@ export function ContestSetup(p: Props) {
           <EnableService d={d} feature={section()} />
         </If>
         <If when={tab() === 'features'}>
-          <Features f={f} s={s} />
+          <Features f={f} s={s} emergency={() => f.leave(() => tab.set('participation'))} />
         </If>
         <If when={tab() === 'schedule'}>
           <Schedule f={f} />
@@ -824,7 +825,7 @@ export function ContestSetup(p: Props) {
             text={
               data().participation
                 ? '已有选手入场，参赛方式锁定为' +
-                  (data().participation.mode === 'cc' ? ' HCB CC。' : '网页与 Agent。')
+                  (data().participation.mode === 'cc' ? ' HCB CC。' : '网页。')
                 : '请升级 HCB Plugin 后设置参赛方式。'
             }
           />
@@ -839,7 +840,7 @@ export function ContestSetup(p: Props) {
               path="mode"
               title="参赛入口"
               hint="每场选择一种。选手正式入场后锁定。"
-              options={{ web: '网页 + Agent', cc: 'HCB CC' }}
+              options={{ web: '网页', cc: 'HCB CC' }}
             />
             <If when={f.get('mode') === 'cc'}>
               <Entry
@@ -849,9 +850,7 @@ export function ContestSetup(p: Props) {
                 placeholder="可选"
                 hint="请使用本场之外的公开编程题。"
               />
-              <Flag f={f} path="cliSubmit" title="命令行交题" hint="允许通过 CC 的 submit 命令提交本地源码。图形界面仍只接受输入和粘贴。" />
               <Flag f={f} path="rear" title="独立后置机位" hint="允许入场后用手机扫码。先开启画面采集，后置仅供实时监考。" />
-              <Flag f={f} path="cliPrint" title="命令行打印" hint="允许通过 CC 申请打印。还需要开启本场文档打印。" />
               <Entry f={f} path="retention" title="录像保留期限" placeholder="例如赛后 30 天" width={260} />
               <Entry
                 f={f}
@@ -870,9 +869,6 @@ export function ContestSetup(p: Props) {
           <Note text="已允许使用 Agent 命令行交题，选手仍可直接在网页提交。" />
         </If>
         <If when={tab() === 'participation' && f.get('mode') === 'cc'}>
-          <If when={!d.feature('print') && !!f.get('cliPrint')}>
-            <EnableService d={d} feature="print" />
-          </If>
           <If when={!d.feature('capture') && !!f.get('rear')}>
             <EnableService d={d} feature="capture" />
           </If>

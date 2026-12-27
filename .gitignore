@@ -29,6 +29,7 @@ video-relay/dist/
 
 # NSH native app build outputs and local credentials
 /desktop/ui/.nsh/
+/desktop/ui/src/.nsh/
 /desktop/ui/target/
 /desktop/build/worker/
 /desktop/build/staging/

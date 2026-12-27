@@ -29,13 +29,16 @@ type client struct {
 	http     *http.Client
 	base     string
 	secret   string
+	lab      labBridge
 }
 type input struct {
-	Control string
-	Site    string
-	Domain  string
-	Path    string
-	Body    json.RawMessage
+	Control    string
+	Site       string
+	Domain     string
+	Path       string
+	Body       json.RawMessage
+	NativePick string
+	NativePath string
 }
 type response struct {
 	Data  json.RawMessage `json:"data,omitempty"`
@@ -98,16 +101,21 @@ func site(raw, domain string) (string, error) {
 func fail(message string, code int) response { return response{Error: message, Code: code} }
 func data(v any) response                    { b, _ := json.Marshal(v); return response{Data: b} }
 func (c *client) run(ctx context.Context, action string, in input) response {
+	if strings.HasPrefix(action, "lab") {
+		return c.runLab(ctx, action, in)
+	}
 	if action == "renderStart" || action == "renderStop" || action == "renderState" {
 		return c.rendering(ctx, action, in.Path)
 	}
 	if action == "expire" {
+		c.lab.clear()
 		c.renderer.stop()
 		c.secret = ""
 		c.base = ""
 		return data(map[string]bool{"ok": true})
 	}
 	if action == "end" {
+		c.lab.clear()
 		c.renderer.stop()
 	}
 	p := in.Path
@@ -183,6 +191,9 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode > 299 {
+		if action == "poll" && (r.StatusCode == 401 || r.StatusCode == 403) {
+			c.lab.clear()
+		}
 		msg := map[int]string{401: "请重新授权", 403: "没有操作权限或授权已失效", 404: "未启用此功能或服务器版本过旧", 409: "状态已变化，刷新后再操作", 429: "操作频繁，请稍后重试"}[r.StatusCode]
 		var detail struct {
 			Error   string `json:"error"`
@@ -235,6 +246,12 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 		x["base"] = base
 		x["ms"] = time.Since(t).Milliseconds()
 		return data(x)
+	}
+	if action == "poll" {
+		var poll struct{ Active bool }
+		if json.Unmarshal(body, &poll) != nil || !poll.Active {
+			c.lab.clear()
+		}
 	}
 	return response{Data: body}
 }
@@ -352,8 +369,13 @@ func saveWithBudget(r *http.Response, kind string, left int64) response {
 	return data(map[string]any{"path": name, "size": n})
 }
 
-func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
+func Serve(ctx context.Context, in io.Reader, out io.Writer, profile ...string) error {
 	c := client{http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	c.lab.ctx = ctx
+	if len(profile) != 0 {
+		c.lab.profile = profile[0]
+	}
+	defer c.lab.shutdown()
 	defer c.renderer.stop()
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 8192), 2<<20)

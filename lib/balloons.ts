@@ -5,7 +5,7 @@
  * deliver by room (seat prefix) and problem; with 小票机 a ticket is printed for every new balloon,
  * on the receipt printer the contest's plan assigns. Pure; lib/balloon-routes.ts stores and serves.
  */
-import { matchesSeatPrefix, serverTakes } from './print';
+import { matchesSeatPrefix, publishedSeatZone, serverTakes } from './print';
 import { formatTimeOfDay } from './time-zone';
 
 export class BalloonError extends Error {
@@ -227,7 +227,8 @@ export function problemColors(settings: BalloonSettings, pids: number[], hydro: 
 // ---------------------------------------------------------------- Seats
 
 /** The room of a seat as the screens group it: `A-01` and `A12` are in A, a bare number has none. */
-export function zoneOf(seat: string) {
+export function zoneOf(seat: string, labPublished = false) {
+    if (labPublished) return publishedSeatZone(seat);
     const trimmed = seat.trim();
     return trimmed ? trimmed.replace(/[\s_-]*\d+$/, '') : '';
 }
@@ -514,15 +515,15 @@ const fnv = (text: string) => {
  * rule, the receipt printers of the print servers that take the seat for this contest (as for
  * printouts, lib/print.ts serverTakes).
  */
-export function ticketTargets(balloon: { pid: number }, seat: string, contest: string, rules: TicketRule[], printers: ReceiptPrinter[]) {
+export function ticketTargets(balloon: { pid: number }, seat: string, contest: string, rules: TicketRule[], printers: ReceiptPrinter[], labPublished = false) {
     const usable = printers.filter((printer) => printer.usable);
-    const rule = rules.find((candidate) => (!candidate.zones.length || seatMatches(seat, candidate.zones))
+    const rule = rules.find((candidate) => (!candidate.zones.length || seatMatches(seat, candidate.zones, labPublished))
         && (!candidate.problems.length || candidate.problems.includes(balloon.pid)));
     if (rule) {
         return { rule: rule.name, printers: usable.filter((printer) => rule.printers.some((ref) => ref.server === printer.server && ref.printer === printer.printer)) };
     }
     const servers = [...new Map(printers.map((printer) => [printer.server, { id: printer.server, contests: printer.contests, seatPrefixes: printer.seatPrefixes }])).values()];
-    const taking = new Set(servers.filter((server) => serverTakes(server, { contest, seat }, servers)).map((server) => server.id));
+    const taking = new Set(servers.filter((server) => serverTakes(server, { contest, seat, labPublished }, servers)).map((server) => server.id));
     return { rule: null, printers: usable.filter((printer) => taking.has(printer.server)) };
 }
 

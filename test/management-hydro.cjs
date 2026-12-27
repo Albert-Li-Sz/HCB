@@ -266,13 +266,15 @@ module.exports = async function management({ ctx, tid, path, request, app, brows
     assert.match(configured.links.submit, /\/submit-client$/);
     const notices = { contact: '现场举手', retention: '赛后清理' };
     await request(admin, browser, participant(0, { ...notices, cliPrint: true, rear: true }));
-    const beforeCommand = await readConfig();
-    assert.equal(beforeCommand.links.submit, null);
+    const beforeLegacy = await readConfig();
+    assert.equal(beforeLegacy.links.submit, null);
+    assert.equal(beforeLegacy.participation.rear, true);
+    assert.ok(!('cliSubmit' in beforeLegacy.participation) && !('cliPrint' in beforeLegacy.participation));
     await request(admin, browser, participant(1, { ...notices, cliSubmit: true }));
-    const afterCommand = await readConfig();
-    assert.deepEqual(afterCommand.participation, { ...beforeCommand.participation, cliSubmit: true, revision: 2 });
-    assert.deepEqual(afterCommand.services.current, beforeCommand.services.current);
-    assert.equal(afterCommand.services.current.features.submit, false);
+    const afterLegacy = await readConfig();
+    assert.deepEqual(afterLegacy.participation, { ...beforeLegacy.participation, revision: 2 });
+    assert.deepEqual(afterLegacy.services.current, beforeLegacy.services.current);
+    assert.equal(afterLegacy.services.current.features.submit, false);
     await request(admin, browser, participant(1, { cliPrint: false }), 409);
 
     // The setup editor needs an explicit feature gate for each track and for live video.

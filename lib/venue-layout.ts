@@ -90,6 +90,7 @@ export function editLayout(doc: Venue, input: Record<string, unknown>) {
     const other = local.find((s) => s.row === row && s.column === column);
     if (other) Object.assign(other, { row: old.row, column: old.column });
     if (input.name != null && input.name !== old.seat) {
+        if (doc.labPublished) throw Error('受管座位编号请在机房管理中修改');
         if (occupied.has(key)) throw Error('请在机位分配中修改已绑定的座位号');
         old.seat = text(input.name);
     }

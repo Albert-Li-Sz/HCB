@@ -62,20 +62,11 @@ function includeNotices(folder) {
   assert.ok(text.includes(hydro + ' ') && text.includes('monaco-editor ') && text.includes('prismjs '))
   writeFileSync(path.join(dirs(folder), 'CC-Web-Licenses.txt'), text)
 }
-function commands(folder) {
-  const extension = platform === 'windows' ? '.exe' : ''
-  const bin = path.join(dirs(path.join(folder, 'bin')), 'submit' + extension)
-  run('go', ['build', '-trimpath', '-o', bin, 'main.go'], path.join(cwd, 'cli'), {
-    env: { ...process.env, CGO_ENABLED: '0', GOARCH: arch === 'arm64' ? 'arm64' : 'amd64' },
-  })
-  copyFileSync(bin, path.join(folder, 'bin', 'hcb-print' + extension))
-}
 function macos() {
   const bundle = name + '.app',
     app = path.join(raw, bundle)
   const payload = dirs(path.join(stage, 'image'))
   includeNotices(path.join(app, 'Contents', 'Resources'))
-  commands(path.join(app, 'Contents', 'MacOS'))
   const plist = path.join(app, 'Contents', 'Info.plist')
   run('plutil', [
     '-replace',
@@ -101,11 +92,6 @@ function macos() {
     run('xcrun', ['notarytool', 'submit', file, '--keychain-profile', profile, '--wait'])
     run('xcrun', ['stapler', 'staple', target])
     run('xcrun', ['stapler', 'validate', target])
-  }
-  for (const cli of ['submit', 'hcb-print']) {
-    const exe = path.join(app, 'Contents', 'MacOS', 'bin', cli)
-    run('codesign', ['--force', '--sign', identity || '-', ...(identity ? ['--options', 'runtime', '--timestamp'] : ['--timestamp=none']), exe])
-    run('codesign', ['--verify', '--strict', exe])
   }
   run('codesign', [
     '--force',
@@ -142,7 +128,6 @@ function windows() {
   assert.ok(dir)
   const app = path.join(raw, dir.name)
   includeNotices(app)
-  commands(app)
   const runner = readdirSync(app).find((f) => f.toLowerCase().endsWith('.exe'))
   assert.ok(runner)
   const binary = readFileSync(path.join(app, runner))
@@ -175,7 +160,6 @@ function linux() {
     runner = name.replace(/[^a-zA-Z0-9]/g, '')
   const bin = path.join(app, runner)
   includeNotices(app)
-  commands(app)
   assert.ok(existsSync(bin), 'Missing CC runner')
   assert.equal(JSON.parse(readFileSync(path.join(app, 'nsh/app.json'))).version, version)
   const assets = path.join(cwd, 'linux')

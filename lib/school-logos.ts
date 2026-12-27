@@ -78,6 +78,12 @@ export class SchoolLogos {
         const current = Math.max(1, Math.min(pages, Math.floor(page) || 1));
         return { revision, page: current, pages, total: rows.length, rows: rows.slice((current - 1) * 30, current * 30).map(row => ({ id: row.id, names: row.names, url: schoolLogoUrl(row.asset) })) };
     }
+    /** Store a public image without changing a single global school or alias. */
+    async storeImage(encoded: string) {
+        const { data, asset, png } = pngUpload(encoded);
+        await this.images.updateOne({ _id: asset }, { $setOnInsert: { data } }, { upsert: true });
+        return { asset, png };
+    }
     async save(input: { id?: string; names?: string[]; image?: string; revision: number }, remove = false) {
         const doc = await this.current();
         const conflict = () => new ManageError('校徽库已更新，请刷新后重试', 409);
@@ -96,9 +102,7 @@ export class SchoolLogos {
             if (!old && !input.image) throw new ManageError('请选择校徽图片');
             row = { ...old, id: old?.id || randomUUID(), names, asset: old?.asset || '' };
             if (input.image) {
-                const { data, asset, png } = pngUpload(input.image);
-                await this.images.updateOne({ _id: asset }, { $setOnInsert: { data } }, { upsert: true });
-                Object.assign(row, { asset, png });
+                Object.assign(row, await this.storeImage(input.image));
             }
         }
         const edits = doc.edits.filter(item => item.id !== row.id);

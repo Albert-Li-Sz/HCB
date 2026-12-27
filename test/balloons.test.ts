@@ -166,6 +166,22 @@ describe('ticket routing', () => {
         expect(ticketTargets({ pid: 1 }, 'A-01', contest, [], [{ ...north, usable: false }, spare]).printers).toEqual([]);
     });
 
+    it('keeps A and AA receipt rules separate for published seats', () => {
+        const aa = { ...south, seatPrefixes: ['AA-'] };
+        const rules = [
+            { id: 'a', name: 'A 区', zones: ['A'], problems: [], printers: [north] },
+            { id: 'aa', name: 'AA 区', zones: ['aa-'], problems: [], printers: [aa] },
+        ];
+        const targets = (seat: string, published = true) => ticketTargets({ pid: 1 }, seat, contest, rules, [north, aa, spare], published);
+        expect(targets('A-01')).toEqual({ rule: 'A 区', printers: [north] });
+        expect(targets('AA-01')).toEqual({ rule: 'AA 区', printers: [aa] });
+        expect(targets('AA-01', false)).toEqual({ rule: 'A 区', printers: [north] });
+        expect(ticketTargets({ pid: 1 }, 'AA-01', contest, [], [north, aa, spare], true).printers).toEqual([aa]);
+        expect(zoneOf('aa-01', true)).toBe('AA');
+        expect(zoneOf('A01', true)).toBe('');
+        expect(zoneOf('A01')).toBe('A');
+    });
+
     it('accepts a wildcard on the station or ticket rule even for an unassigned seat', () => {
         const all = { ...north, seatPrefixes: ['*'] };
         const rules = [{ id: 'all', name: '全场', zones: ['*'], problems: [], printers: [{ server: south.server, printer: 'South' }] }];

@@ -17,7 +17,7 @@ import type { ReceiptJob } from './escpos';
 import { printJob, type PrintSheet } from './print-render';
 import { resolverCodeBase } from './resolver-data';
 import { toScriptJson } from './settings';
-import { describeTeam, isTeamEntry, loadSeats, memberIds, type TeamEntry } from './teams';
+import { describeTeam, isTeamEntry, loadPrintSeats, memberIds, type TeamEntry } from './teams';
 
 const TYPE_CONTEST = 30;
 
@@ -156,13 +156,14 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             ? cursor.project({ uid: 1, members: 1, displayName: 1, unrank: 1 })
             : cursor).toArray();
         const uids = [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)];
-        const [users, seats] = await Promise.all([UserModel.getList(domainId, uids), loadSeats(ctx.db, uids, tdoc)]);
+        const [users, { seats, labels }] = await Promise.all([UserModel.getList(domainId, uids), loadPrintSeats(ctx.db, uids, tdoc)]);
         const byUid = new Map<number, { name: string; school: string; members: string[]; uname: string; seat: string; unofficial: boolean }>();
         for (const entry of entries) {
             const team = describeTeam(entry, users, true);
             if (!team) continue;
             const uname = users[entry.uid]?.uname || String(entry.uid);
-            const info = { name: team.name, school: team.school || '', members: team.members || [], uname, unofficial: !!entry.unrank,
+            const label = labels.get(entry.uid);
+            const info = { name: label?.name || team.name, school: label?.school || team.school || '', members: team.members || [], uname, unofficial: !!entry.unrank,
                 seat: seatOf(seats, entry.uid, isTeamEntry(entry) ? entry.members : []) };
             byUid.set(entry.uid, info);
             // Members send print requests for their team.
@@ -172,7 +173,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             name: users[uid]?.displayName || users[uid]?.uname || `UID ${uid}`, school: '', members: [], uname: users[uid]?.uname || String(uid),
             unofficial: false, seat: seatOf(seats, uid),
         };
-        return { tdoc, who };
+        return { tdoc, who, labPublished: seats.labPublished };
     }
 
     function contestInfo(domainId: string, tid: ObjectId) {
@@ -928,7 +929,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                     if (!info) continue;
                     const who = info.who(candidate.owner);
                     const manual = candidate.xcpcioManualServer;
-                    if (manual ? manual !== me.id : !serverTakes(me, { contest: key, seat: who.seat }, others)) continue;
+                    if (manual ? manual !== me.id : !serverTakes(me, { contest: key, seat: who.seat, labPublished: info.labPublished }, others)) continue;
                     const task = await documents.findOneAndUpdate(
                         { _id: candidate._id, status: 'pending', ...notStarted, xcpcioManualServer: manual ?? null },
                         { $set: { status: 'printing', xcpcioServer: me.id, xcpcioClaimedAt: new Date(), xcpcioClaim: String(new ObjectId()) },

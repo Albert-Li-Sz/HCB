@@ -16,6 +16,12 @@ export const jobs = {
     receipts: '气球小票',
     balloons: '气球配送',
     presence: '机位监控',
+    labPair: '机房配机与换机',
+    labRelease: '候赛放行',
+    labTerminal: '单机终端',
+    labCommand: '机房批量命令',
+    labDistribute: '机房文件分发',
+    labCollect: '机房文件收取',
     monitor: '评测监控',
     desk: '答疑公告',
     jury: '裁判操作',
@@ -26,6 +32,7 @@ export const jobKeys = Object.keys(jobs) as Job[];
 export type LoginPolicy = 'ip' | 'manual' | 'mixed';
 export interface Seat {
     uid: number;
+    team?: number;
     room: string;
     zone: string;
     seat: string;
@@ -40,6 +47,9 @@ export interface Venue {
     revision: number;
     policy: LoginPolicy;
     seats: Seat[];
+    lab?: import('./lab-state').LabState;
+    labPublished?: boolean;
+    labImport?: { id: string; until: Date };
     /** Physical positions are independent of login identities. Empty desks survive a copy. */
     layout?: VenuePosition[];
     hasLoginOverrides?: boolean;
@@ -204,7 +214,7 @@ export function requiredJobs(path: string, method: string, operation?: string): 
         case 'screens':
             return ['screens'];
         case 'workstations':
-            return ['presence'];
+            return sub === 'lab' ? ['labPair', 'labRelease', 'labTerminal', 'labCommand', 'labDistribute', 'labCollect'] : ['presence'];
         case 'presence':
         case 'monitor':
         case 'jury':

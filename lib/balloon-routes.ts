@@ -194,7 +194,8 @@ export function applyBalloons(ctx: Context, dependencies: {
     });
 
     /** Teams with what staff need: name, school, members, seat; members of a team map to it. */
-    const teamCache = new Map<string, { at: number; value: Promise<Map<number, { name: string; school: string; members: string[]; seat: string; unofficial: boolean }>> }>();
+    type BalloonTeams = Map<number, { name: string; school: string; members: string[]; seat: string; unofficial: boolean }>;
+    const teamCache = new Map<string, { at: number; value: Promise<{ teams: BalloonTeams; labPublished?: true }> }>();
     ctx.on('hcb/seats-changed', (key) => { teamCache.delete(key); });
     function contestTeams(tdoc: Tdoc) {
         const key = contestKey(tdoc);
@@ -207,7 +208,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                 .project<TeamEntry & { unrank?: boolean }>({ uid: 1, members: 1, displayName: 1, unrank: 1 }).toArray();
             const uids = [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)];
             const [users, seats] = await Promise.all([UserModel.getList(tdoc.domainId, uids), loadSeats(ctx.db, uids, tdoc)]);
-            const teams = new Map<number, { name: string; school: string; members: string[]; seat: string; unofficial: boolean }>();
+            const teams: BalloonTeams = new Map();
             for (const entry of entries) {
                 const team = describeTeam(entry, users, true);
                 if (!team) continue;
@@ -216,7 +217,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                     seat: seatOf(seats, entry.uid, isTeamEntry(entry) ? entry.members : []),
                 });
             }
-            return teams;
+            return { teams, labPublished: seats.labPublished };
         })();
         value.catch(() => { if (teamCache.get(key)?.value === value) teamCache.delete(key); });
         teamCache.set(key, { at: Date.now(), value });
@@ -407,7 +408,7 @@ export function applyBalloons(ctx: Context, dependencies: {
         const tdoc = await ContestModel.get(domainId, new ObjectId(tid));
         if (!doc || !tdoc) return null;
         const settings = settingsOf(doc, tdoc);
-        const [teams, pdict, active, board, jury] = await Promise.all([
+        const [{ teams, labPublished }, pdict, active, board, jury] = await Promise.all([
             contestTeams(tdoc),
             ProblemModel.getList(domainId, tdoc.pids, true, false, ['docId', 'title'] as never) as Promise<Record<number, { title?: string }>>,
             balloons.find({ contest: key, state: 'active' }).project({
@@ -421,7 +422,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             active.map((balloon) => ({ ...balloon, submittedAt: new Date(balloon.submittedAt).getTime() })), holdContext(tdoc, settings, jury),
             (uid) => unofficialFirst || !teams.get(uid)?.unofficial);
         const look = looks(tdoc, settings, doc, visible, first, numberFirstBefore);
-        return { tdoc, settings, teams, pdict, visible, look, visibleRecords: new Map(visible.map((balloon) => [balloon.key, balloon.rid])) };
+        return { tdoc, settings, teams, labPublished, pdict, visible, look, visibleRecords: new Map(visible.map((balloon) => [balloon.key, balloon.rid])) };
     }
 
     function ticketFor(balloon: BalloonDoc, context: NonNullable<Awaited<ReturnType<typeof ticketContext>>>, target: ReceiptPrinter, now: number) {
@@ -468,7 +469,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                     const seat = context.teams.get(balloon.uid)?.seat || '';
                     const manual = balloon.ticket.manualServer;
                     const options = manual ? printers.filter(p => p.usable && p.server === manual && p.contests.includes(doc._id))
-                        : ticketTargets(balloon, seat, doc._id, context.settings.tickets.rules, printers).printers;
+                        : ticketTargets(balloon, seat, doc._id, context.settings.tickets.rules, printers, context.labPublished).printers;
                     const target = pickTarget(String(balloon._id), options);
                     if (!target || target.server !== serverId) continue;
                     if (dispatchStopped(context.settings.afterFreeze, context.tdoc)) break;
@@ -556,7 +557,7 @@ export function applyBalloons(ctx: Context, dependencies: {
         const settings = settingsOf(doc, tdoc);
         const key = contestKey(tdoc);
         const now = Date.now();
-        const teams = await contestTeams(tdoc);
+        const { teams, labPublished } = await contestTeams(tdoc);
         const pdict = await ProblemModel.getList(tdoc.domainId, tdoc.pids, true, false, ['docId', 'title'] as never) as Record<number, { title?: string }>;
         const stored: BalloonDoc[] = await balloons.find({ contest: key }).sort({ seq: 1 }).toArray();
         const board = await dependencies.loadSettings(tdoc);
@@ -569,7 +570,7 @@ export function applyBalloons(ctx: Context, dependencies: {
         if (stopped) {
             for (const b of stored) {
                 if (b.state !== 'active' || b.delivered) continue;
-                const zone = zoneOf(teams.get(b.uid)?.seat || '') || '未分区';
+                const zone = zoneOf(teams.get(b.uid)?.seat || '', labPublished) || '未分区';
                 const row = backlog.get(zone) || { zone, count: 0, inTransit: 0, minutes: 0 };
                 row.count++;
                 if (b.ticket.status === 'printing' || b.ticket.status === 'printed') row.inTransit++;
@@ -591,7 +592,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             problems: tdoc.pids.map((pid, index) => ({
                 pid, label: getAlphabeticId(index), title: pdict[pid]?.title || '', color: colors[index],
             })),
-            teams: [...teams].map(([uid, team]) => ({ uid, name: team.name, school: team.school, seat: team.seat, zone: zoneOf(team.seat), unofficial: team.unofficial })),
+            teams: [...teams].map(([uid, team]) => ({ uid, name: team.name, school: team.school, seat: team.seat, zone: zoneOf(team.seat, labPublished), unofficial: team.unofficial })),
             balloons: stored.map((balloon) => ({
                 id: String(balloon._id), uid: balloon.uid, pid: balloon.pid, seq: balloon.seq, at: balloon.submittedAt, state: balloon.state, held: balloon.held || (stopped && !balloon.delivered),
                 first: first.has(balloon.key), delivered: balloon.delivered,

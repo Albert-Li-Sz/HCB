@@ -147,6 +147,15 @@
 .xcpcio-control .control-preset-picker { min-width: min(15rem, 100%); }
 .xcpcio-control .control-row:has(.control-preset-picker, .control-preset-name) .button { margin: 0; }
 .xcpcio-control .control-row .control-preset-name { width: min(100%, 18rem); margin: 0; }
+.xcpcio-control .control-scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .75rem; }
+.xcpcio-control .control-scenario { display: grid; grid-template-rows: auto 1fr auto; align-items: start; gap: .7rem; border: 1px solid var(--manage-line); padding: .85rem; min-width: 0; }
+.xcpcio-control .control-scenario-title { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+.xcpcio-control .control-scenario h3 { margin: 0; font-size: 1rem; }
+.xcpcio-control .control-scenario dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem .6rem; margin: 0; font-size: .9rem; line-height: 1.5; }
+.xcpcio-control .control-scenario dt { font-weight: 600; }
+.xcpcio-control .control-scenario dd { margin: 0; overflow-wrap: anywhere; }
+.xcpcio-control .control-scenario button { justify-self: start; margin: 0; white-space: normal; }
+.xcpcio-control .control-options label[hidden] { display: none !important; }
 .xcpcio-control .control-field--short { width: 8em; }
 .xcpcio-control .control-field :is(.select, .textbox) { margin: 0; }
 .xcpcio-control .control-field .textbox[aria-invalid=true] { border-color: #d74747; }
@@ -330,8 +339,8 @@
 .xcpcio-control .contest-impact .textbox { margin: 4px 0 0; width: 100%; }
 .xcpcio-control .contest-impact .impact-check:not([hidden]) { display: flex; align-items: baseline; gap: 8px; }
 .xcpcio-control .contest-impact .impact-check input { width: auto; margin: 0; flex: none; }
-.xcpcio-control .contest-impact .entry-warning { background: #fff7e0; border-left: 3px solid #d49324; padding: 8px 12px; color: #000; }
-.theme--dark .xcpcio-control .contest-impact .entry-warning { background: #403722; color: #f4e2b2; }
+.xcpcio-control .entry-warning { background: #fff7e0; border-left: 3px solid #d49324; padding: 8px 12px; color: #000; }
+.theme--dark .xcpcio-control .entry-warning { background: #403722; color: #f4e2b2; }
 
 /* Keep the action visible even when a person previously folded this service. */
 .xcpcio-control .control-inactive:not([hidden]) {

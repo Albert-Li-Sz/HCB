@@ -59,7 +59,7 @@ export function openManagementPanel(event, options = {}) {
     const receive = ({ origin, source, data }) => {
         if (origin !== location.origin || data?.type !== 'hcb:features' || typeof data.base !== 'string') return;
         const item = stack.find(entry => source === entry.frame.contentWindow);
-        if (item && new URL(data.base, location.href).pathname === item.url.pathname) item.onFeatures?.(data.features);
+        if (item && new URL(data.base, location.href).pathname === item.url.pathname) item.onFeatures?.(data.features, data.mode);
     };
     panel.showEditor = entry => {
         const frame = document.createElement('iframe');

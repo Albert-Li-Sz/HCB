@@ -40,6 +40,11 @@ declare module 'hydrooj' {
 }
 const reject = (message = '本机授权已失效，请重新连接并确认队伍'): never => { throw new SubmitError(message, 403); };
 const stale = () => new SubmitError('机位已变化，请刷新后重新确认', 409);
+const clientActions = new Set([
+    'connect', 'status', 'enter', 'exit', 'urgent', 'help', 'ping', 'check', 'trialConfig', 'trial', 'trialResult', 'trialPrint',
+    'capture', 'closeCapture', 'board', 'page', 'ask', 'messages', 'read', 'print', 'printStatus',
+    'receipt', 'history', 'source', 'problem', 'file', 'pretestResult', 'submit', 'pretest',
+]);
 
 export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVenue>['bind'], loadJury: (t: Tdoc) => Promise<JuryState | null>,
     scoreboard: (h: Handler, t: Tdoc, json: boolean) => Promise<void>, camera?: CCCamera) {
@@ -163,8 +168,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
     }
 
     class ContestClient extends Handler {
-        // A lab may have hundreds of PCs behind a single address. Bound the authenticated
-        // command stream by grant and rate-limit invalid credentials separately by IP.
+        // A lab may have hundreds of PCs behind a single address. Rate-limit authenticated
+        // requests by grant, and invalid credentials separately by IP.
         notUsage = true;
         noCheckPermView = true;
         async post() {
@@ -176,6 +181,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 || headers['content-type']?.split(';')[0] !== 'application/json' || !body || typeof body !== 'object'
                 || Array.isArray(body) || 'operation' in body || Object.keys(this.request.files || {}).length) return reject('请从 HCB CC 连接比赛');
             const domain = this.domain._id, tid = String(this.request.params.tid), action = this.request.params.action;
+            if (!clientActions.has(action)) throw new SubmitError('没有此操作', 404);
+            if (body.origin === 'cli') return reject('请在 HCB CC 页面操作');
             const ip = normalizeIp(this.request.ip);
             if (action !== 'connect' && !isSecret(headers['x-hcb-cc'])) {
                 await this.limitRate('hcb_cc_unknown', 60, 120);
@@ -217,7 +224,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 await this.limitRate('hcb_cc_unknown', 60, 120);
                 return reject();
             }
-            await this.limitRate('hcb_cc_commands', 10, 90, _id);
+            await this.limitRate('hcb_cc_requests', 10, 90, _id);
             if (action === 'exit') {
                 const exited = await grants.deleteOne({ _id });
                 if (exited.deletedCount && grant.machine && grant.team) await note(t, grant.team, 'exit');
@@ -359,18 +366,6 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 await note(t, team, current?.device ? 'replacement' : 'enter');
             }
             const running = clock.stage === 'running' && ContestModel.isOngoing(t, status);
-            const cli = { submit: entry.cliSubmit === true && this.user.hasPerm(PERM.PERM_SUBMIT_PROBLEM),
-                print: entry.cliPrint === true && services.availability(this, t, running).print };
-            if (action === 'cliInfo' || body.origin === 'cli') {
-                if (!grant.machine || !(cli.submit || cli.print)) return reject('本场未授权 CC 命令行');
-                if (action === 'cliInfo') {
-                    this.response.body = { title: t.title, team: status.displayName || this.user.uname, stage: clock.stage,
-                        cli, problems: running ? t.pids.map((_, i) => alphabeticId(i)) : [] };
-                    return;
-                }
-                if (action === 'print' || action === 'printStatus' ? !cli.print : !cli.submit || !['history', 'receipt', 'submit'].includes(action))
-                    return reject('本场未授权此命令');
-            }
             if (action === 'status' || action === 'enter') {
                 const can = services.availability(this, t, running);
                 const [inbox, summary, sharing] = await Promise.all([can.desk && clock.stage !== 'ended'
@@ -423,7 +418,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 }
                 this.response.body = { ...clock, ...detail, title: t.title, account: this.user.uname, team: status.displayName || this.user.uname,
                     sharing, mediaIssue: signal,
-                    seat, can, cli, summary, unread: inbox?.unread || 0,
+                    seat, can, summary, unread: inbox?.unread || 0,
                     notifications: inbox?.items.filter(m => m.unread && !m.delivered).slice(0, 10).map(m => ({
                         id: m.id, announcement: m.announcement, corrected: m.corrected, topic: m.topic,
                         text: (m.announcement ? m.text : m.replies.at(-1) || '').slice(0, 320),
@@ -454,7 +449,6 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (['ask', 'messages', 'read', 'print', 'printStatus'].includes(action)) {
                 if (clock.stage === 'ended') return reject('比赛已结束');
                 this.response.body = await services.service(this, t, status, action, running);
-                if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
                 return;
             }
             if (action === 'help') return reject('请从答疑与求助中选择技术问题');
@@ -469,12 +463,10 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     } }, { upsert: true, returnDocument: 'after', includeResultMetadata: false })
                     : await receipts.findOne({ _id: id });
                 this.response.body = await receiptStore.lookup(receipt, ContestModel.canShowSelfRecord.call(this, t));
-                if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
                 return;
             }
             if (action === 'history' || action === 'source') {
                 await this.history(t, action === 'source');
-                if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
                 return;
             }
             if (clock.stage !== 'running' || !ContestModel.isOngoing(t, status)) return reject('不在本队答题时间内');
@@ -541,7 +533,6 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             }
             if (action !== 'submit' && action !== 'pretest') throw new SubmitError('没有此操作', 404);
             await this.sendCode(t, team, _id, grant.machine!, problem.pid, action === 'pretest');
-            if (body.origin === 'cli') Object.assign(this.response.body, { title: t.title, team: status.displayName || this.user.uname });
         }
 
         async finish(t: Tdoc) {
@@ -608,21 +599,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         async sendCode(t: Tdoc, team: number, device: string, revision: number, pid: number, pretest: boolean) {
             this.checkPerm(PERM.PERM_SUBMIT_PROBLEM);
             const body = this.request.body;
-            const command = body.origin === 'cli' && !pretest && entryOf(t).cliSubmit === true;
-            if ((!command && !['internal', 'paste'].includes(body.origin)) || 'filename' in body || 'file' in body || 'files' in body)
+            if (!['internal', 'paste'].includes(body.origin) || 'filename' in body || 'file' in body || 'files' in body)
                 return reject('交题仅支持在线编写或粘贴的代码，不能上传文件');
-            const allowed = command ? await this.prepareSubmit(t, pid) : undefined;
-            let lang = body.lang;
-            if (allowed && !lang) {
-                const extensions = ['cc', 'cpp', 'cxx'].includes(body.ext) ? ['cc', 'cpp', 'cxx'] : [body.ext];
-                const options = allowed.filter(key => extensions.includes(describeLanguage(key, SettingModel.langs[key]).ext));
-                if (options.length !== 1) throw new SubmitError('请用 --lang 指定本题语言。可用值 ' + (options.length ? options : allowed).join('、'));
-                [lang] = options;
-            }
-            const input = parseSubmit({ ...body, lang }, SystemModel.get('limit.codelength') || 128 * 1024);
+            const input = parseSubmit(body, SystemModel.get('limit.codelength') || 128 * 1024);
             const domain = t.domainId, tid = String(t.docId);
             const h = this as unknown as ProblemSubmitHandler;
-            if (!(allowed ?? await this.prepareSubmit(t, pid)).includes(input.lang)) return reject('请重新选择 Hydro 允许的语言');
+            if (!(await this.prepareSubmit(t, pid)).includes(input.lang)) return reject('请重新选择 Hydro 允许的语言');
             if ((h.team ?? this.user._id) !== team || !h.tsdoc?.attend || (typeof h.pdoc.config === 'object' &&
                 ['objective', 'submit_answer'].includes(h.pdoc.config.type)) || SettingModel.langs[input.lang]?.isBinary)
                 return reject('请核对本场参赛队伍与单文件题类型');
@@ -685,7 +667,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             // A hidden verdict can also suppress rid. Do not guess from the last submission.
             const receivedAt = rid && objectIdPattern.test(rid) ? new ObjectId(rid).getTimestamp() : new Date();
             await receiptStore.confirm(_id, receivedAt, rid);
-            this.response.body = { state: 'received', rid, receivedAt: +receivedAt, ...(command ? { lang: input.lang } : {}) };
+            this.response.body = { state: 'received', rid, receivedAt: +receivedAt };
         }
 
         async onerror(error: any) {

@@ -3,17 +3,13 @@ import { currentEpoch, emergencyEntry, entryEpoch, sameEntry, ccUploadAllowed, c
 
 describe('HCB Contest Center entry', () => {
     const tid = '1234567890123456789abcde';
-    it('separates CC shell capabilities from the editor, preserves old client updates and drops them for web', () => {
-        const initial = nextEntry({}, { mode: 'cc', revision: 0, cliSubmit: true });
-        expect(initial).toMatchObject({ cliSubmit: true, editor: 'internal' });
-        expect(initial.cliPrint).toBeUndefined();
-        const doc = { hcbEntry: initial };
-        expect(nextEntry(doc, { mode: 'cc', revision: 1 }).cliSubmit).toBe(true);
-        const changed = nextEntry(doc, { mode: 'cc', revision: 1, cliSubmit: false, cliPrint: true });
-        expect(changed.cliPrint).toBe(true);
-        expect(changed.cliSubmit).toBeUndefined();
-        expect(nextEntry(doc, { mode: 'web', revision: 1 }).cliSubmit).toBeUndefined();
-        expect(() => nextEntry(doc, { mode: 'cc', revision: 1, cliSubmit: 'false' })).toThrow();
+    it('ignores retired CC command settings on stored contests and old settings requests', () => {
+        const legacy = { mode: 'cc', editor: 'file', revision: 1, rear: true, cliSubmit: true, cliPrint: true };
+        expect(entryOf({ hcbEntry: legacy })).toEqual({ mode: 'cc', editor: 'internal', revision: 1, rear: true });
+        expect(entryOf({ hcbEntry: { ...legacy, mode: 'web', editor: 'both' } })).toEqual({ mode: 'web', editor: 'both', revision: 1, rear: true });
+        expect(nextEntry({ hcbEntry: legacy }, { mode: 'cc', revision: 1, cliSubmit: true, cliPrint: true }))
+            .toEqual({ mode: 'cc', editor: 'internal', revision: 2, rear: true });
+        expect(legacy.cliSubmit && legacy.cliPrint).toBe(true);
     });
     it('rotates credentials for each emergency change and never renews a previous consent', () => {
         const first = { ...nextEntry({}, { revision: 0, mode: 'cc', rear: true, cliSubmit: true, cliPrint: true, warmup: 20,
@@ -30,10 +26,10 @@ describe('HCB Contest Center entry', () => {
         expect(sameEntry(doc, {})).toBe(false);
         expect(sameEntry(doc, second)).toBe(false);
         expect(sameEntry(doc, third)).toBe(true);
-        expect(third.cliSubmit || third.cliPrint || third.rear || third.warmup).toBeUndefined();
-        expect(emergencyEntry(second, 'cc', { cliPrint: true, cliSubmit: false, rear: true })).toEqual({ ...third, cliPrint: true, rear: true });
+        expect(third.rear || third.warmup).toBeUndefined();
+        expect(emergencyEntry(second, 'cc', { cliPrint: true, cliSubmit: true, rear: true })).toEqual({ ...third, rear: true });
         expect(() => emergencyEntry(first, 'web', { rear: true })).toThrow(/后置机位/);
-        expect(() => emergencyEntry(second, 'cc', { cliPrint: 'yes' })).toThrow(/命令行/);
+        expect(() => emergencyEntry(second, 'cc', { rear: 'yes' })).toThrow(/后置机位/);
         expect(() => emergencyEntry(first, 'cc')).toThrow(/切换目标/);
         expect(() => emergencyEntry(first, 'anything')).toThrow(/切换目标/);
         expect(() => emergencyEntry({ ...first, locked: false }, 'web')).toThrow(/切换目标/);

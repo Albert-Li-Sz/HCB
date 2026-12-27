@@ -379,7 +379,8 @@ export function applyResolver(ctx: Context, dependencies: {
         if (!handler.user.own(tdoc) && !handler.user.hasPerm(PERM.PERM_EDIT_CONTEST)) return;
         const features = profileOf(tdoc)?.features;
         const entry = entryOf(tdoc);
-        handler.UiContext.xcpcioFeatures = entry.mode === 'cc' ? { ...features, submit: !!entry.cliSubmit } : features;
+        handler.UiContext.xcpcioEntryMode = entry.mode;
+        handler.UiContext.xcpcioFeatures = entry.mode === 'cc' ? { ...features, submit: false } : features;
         handler.UiContext.xcpcioResolverUrl = `/d/${encodeURIComponent(handler.domain._id)}/contest/${tdoc.docId}/resolver`;
     });
     ctx.i18n.load('zh', { contest_resolver: '滚榜预演与播放', contest_resolver_play: '滚榜播放' });

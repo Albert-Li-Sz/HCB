@@ -509,6 +509,11 @@ describe('Hydro 数据与权限', () => {
             'manage_xcpcio_onsite', 'manage_xcpcio_onsite_data', 'manage_xcpcio_logos', 'manage_xcpcio_logos_data', 'xcpcio_school_logo',
             'manage_xcpcio_users', 'manage_xcpcio_users_data', 'manage_xcpcio_judges', 'manage_xcpcio_judges_data', 'manage_xcpcio_printers', 'manage_xcpcio_printers_data', 'xcpcio_print_heartbeat', 'xcpcio_print_next', 'xcpcio_print_report',
         ]));
+        const onsite = app.route('manage_xcpcio_onsite');
+        expect(onsite.postSaveOnsite).toBeTypeOf('function');
+        expect(onsite.postDeleteOnsite).toBeTypeOf('function');
+        expect(onsite.postPreviewOnsite).toBeUndefined();
+        expect(onsite.postImportOnsite).toBeUndefined();
         const calls = app.injectUI.mock.calls;
         expect(calls).toContainEqual(['ControlPanel', 'manage_xcpcio_users', { before: 'manage_user_priv' }, undefined]);
         expect(calls.map((call: unknown[]) => call[1])).toEqual(expect.arrayContaining(['manage_xcpcio_judges']));

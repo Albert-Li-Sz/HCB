@@ -1,8 +1,8 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,8 +15,9 @@ import (
 const configName = "submit-server.json"
 
 type config struct {
-	Server string `json:"server"`
-	Tid    string `json:"tid,omitempty"`
+	Server        string `json:"server"`
+	Tid           string `json:"tid,omitempty"`
+	PrintCommands bool   `json:"printCommands,omitempty"`
 }
 
 func configuredServer(explicit string) (string, error) {
@@ -190,54 +191,56 @@ func install(base, requested string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	binary := "submit"
+	suffix := ""
 	if runtime.GOOS == "windows" {
-		binary += ".exe"
+		suffix = ".exe"
 	}
-	target := filepath.Join(dir, binary)
 	configFile := filepath.Join(dir, configName)
 	current, err := os.Stat(source)
 	if err != nil {
 		return err
 	}
-	dest, err := os.Stat(target)
+	executable, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	var prior config
+	raw, err := os.ReadFile(configFile)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if dest == nil || !os.SameFile(current, dest) {
-		if dest != nil {
-			raw, err := os.ReadFile(configFile)
-			var prior config
-			if err != nil || json.Unmarshal(raw, &prior) != nil || prior.Server == "" {
-				return errors.New("安装目录已有同名程序，请用 --dir 选择其他目录")
-			}
+	knownInstall := json.Unmarshal(raw, &prior) == nil && prior.Server != ""
+	var updates []string
+	for index, name := range []string{"submit", "hcb-agent", "print", "hcb-print"} {
+		target := filepath.Join(dir, name+suffix)
+		dest, err := os.Lstat(target)
+		if os.IsNotExist(err) {
+			updates = append(updates, target)
+			continue
 		}
-		file, err := os.Open(source)
 		if err != nil {
 			return err
 		}
-		defer file.Close()
-		if err := atomicCopy(target, file, 0755); err != nil {
+		if dest.Mode().IsRegular() && os.SameFile(current, dest) {
+			continue
+		}
+		if dest.Mode().IsRegular() && dest.Size() == current.Size() {
+			binary, err := os.ReadFile(target)
+			if err == nil && bytes.Equal(executable, binary) {
+				continue
+			}
+		}
+		if !dest.Mode().IsRegular() || !knownInstall || (index >= 2 && !prior.PrintCommands) {
+			return fmt.Errorf("安装目录已有同名程序 %s，请用 --dir 选择其他目录", target)
+		}
+		updates = append(updates, target)
+	}
+	for _, target := range updates {
+		if err := atomicCopy(target, bytes.NewReader(executable), 0755); err != nil {
 			return err
 		}
 	}
-	agent := filepath.Join(dir, strings.Replace(binary, "submit", "hcb-agent", 1))
-	if previous, statErr := os.Stat(agent); statErr != nil || !os.SameFile(current, previous) {
-		if statErr == nil {
-			if _, e := os.Stat(configFile); e != nil {
-				return errors.New("安装目录包含其他 hcb-agent 程序")
-			}
-		}
-		src, e := os.Open(target)
-		if e != nil {
-			return e
-		}
-		defer src.Close()
-		if e = atomicCopy(agent, src, 0755); e != nil {
-			return e
-		}
-	}
-	raw, err := json.Marshal(config{Server: base, Tid: installedContest()})
+	raw, err = json.Marshal(config{Server: base, Tid: installedContest(), PrintCommands: true})
 	if err != nil {
 		return err
 	}
@@ -245,11 +248,21 @@ func install(base, requested string, out io.Writer) error {
 		return err
 	}
 	if err := addUserPath(dir); err != nil {
-		return fmt.Errorf("HCB Agent 与 Submit 已安装到 %s，添加到 PATH 失败：%w", dir, err)
+		return fmt.Errorf("HCB Agent、submit 与 print 已安装到 %s，添加到 PATH 失败：%w", dir, err)
 	}
-	fmt.Fprintf(out, "HCB Agent 与 Submit 已安装到 %s\n服务器：%s\n", target, base)
+	fmt.Fprintf(out, "HCB Agent、submit 与 print 已安装到 %s\n服务器：%s\n", dir, base)
 	if !inPath(dir) {
-		fmt.Fprintln(out, "重新打开终端后即可使用 submit。")
+		fmt.Fprintln(out, "请重新打开终端。")
+	}
+	fmt.Fprintln(out, "配机前运行 hcb-agent doctor，离线检查比赛配置、浏览器和终端命令。")
+	printCommand := filepath.Join(dir, "hcb-print"+suffix)
+	if runtime.GOOS == "windows" {
+		fmt.Fprintln(out, "在 PowerShell 中用 Get-Command print -All 核对命令，在 cmd 中用 where print 核对命令。")
+		fmt.Fprintf(out, "遇到 Windows 同名命令时，请用 hcb-print。也可在 PowerShell 中运行 & '%s'，在 cmd 中运行 \"%s\"。\n",
+			strings.ReplaceAll(printCommand, "'", "''"), printCommand)
+	} else {
+		fmt.Fprintln(out, "用 type -a print 核对命令。若 zsh 内建命令或其他程序优先，请用 hcb-print。")
+		fmt.Fprintf(out, "比赛打印的完整路径为 '%s'。\n", strings.ReplaceAll(printCommand, "'", "'\"'\"'"))
 	}
 	return nil
 }

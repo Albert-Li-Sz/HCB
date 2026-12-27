@@ -9,13 +9,32 @@ export const featureNames = {
 export type Feature = keyof typeof featureNames;
 export type Features = Record<Feature, boolean>;
 export const featureKeys = Object.keys(featureNames) as Feature[];
-export const kinds = { online: '线上赛', onsite: '线下赛', training: '训练赛', legacy: '原有比赛' };
+export const scenarioKinds = {
+    'xcpc-onsite': 'XCPC 线下赛', 'xcpc-online': 'XCPC 网络赛', 'daily-onsite': '日常线下赛', casual: '普通测试赛、娱乐赛',
+};
+export type ScenarioId = keyof typeof scenarioKinds;
+const legacyKinds = { online: '线上赛', onsite: '线下赛', training: '训练赛', legacy: '原有比赛' };
+export const kinds = { ...legacyKinds, ...scenarioKinds };
 export type ContestKind = keyof typeof kinds;
 export interface ContestProfile { kind: ContestKind; features: Features }
 export type ProfileDocument = ContestProfile & { revision: number };
 export interface NamedPreset extends ContestProfile { id: string; name: string; revision: number }
 export const prerequisites: Partial<Record<Feature, Feature>> = { archive: 'results', reactions: 'capture', recording: 'capture' };
+
+const common: Feature[] = ['board', 'results', 'overview'];
+const contestStaff: Feature[] = [...common, 'archive', 'monitor', 'jury', 'desk', 'perspective'];
+const xcpcStaff: Feature[] = [...contestStaff, 'resolver', 'screens', 'print', 'live', 'capture'];
+const scenarioFeatures: Record<ScenarioId, Feature[]> = {
+    'xcpc-onsite': [...xcpcStaff, 'submit', 'balloons', 'presence'],
+    'xcpc-online': xcpcStaff,
+    'daily-onsite': contestStaff,
+    casual: common,
+};
 export function builtIn(kind: ContestKind): ContestProfile {
+    if (Object.hasOwn(scenarioFeatures, kind)) {
+        const selected = scenarioFeatures[kind as ScenarioId];
+        return { kind, features: Object.fromEntries(featureKeys.map(key => [key, selected.includes(key)])) as Features };
+    }
     const enabled: Feature[] = ['board', 'resolver', 'screens', 'results', 'archive', 'overview'];
     if (kind !== 'training') enabled.push('monitor', 'jury', 'desk', 'perspective', 'live');
     if (kind === 'onsite') enabled.push('submit', 'print', 'balloons', 'presence');
@@ -69,13 +88,17 @@ export function enableFeature(previous: ProfileDocument | undefined, input: Reco
 export function namedPreset(input: unknown) {
     const name = (input as { name?: unknown })?.name;
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 48) throw new Error('请填写 1 至 48 个字符的预设名称');
-    return { name: name.trim(), ...parseProfile(input) };
+    const profile = parseProfile(input);
+    const baseKinds = { 'xcpc-onsite': 'onsite', 'xcpc-online': 'online', 'daily-onsite': 'training', casual: 'training' } as const;
+    const kind = Object.hasOwn(baseKinds, profile.kind) ? baseKinds[profile.kind as ScenarioId] : profile.kind;
+    return { name: name.trim(), ...profile, kind };
 }
 
 export function featureState(profile: ProfileDocument | undefined, presets: NamedPreset[], canManage: boolean) {
     return {
         current: profile || { ...builtIn('legacy'), revision: 0 },
-        names: featureNames, prerequisites, canManage, kinds, presets,
+        names: featureNames, prerequisites, canManage, presets,
+        kinds: profile && Object.hasOwn(scenarioKinds, profile.kind) ? { ...legacyKinds, [profile.kind]: kinds[profile.kind] } : legacyKinds,
         builtins: (['online', 'onsite', 'training'] as const).map(kind => ({ ...builtIn(kind), name: kinds[kind], id: kind })),
     };
 }
@@ -106,7 +129,7 @@ export function routeFeature(path: string): Feature | undefined {
 }
 
 export function routeAllowed(doc: unknown, path: string) {
-    if (/^submit-client(?:\/|$)/.test(path)) return enabled(doc,'submit') || enabled(doc,'presence') || enabled(doc,'capture');
+    if (/^submit-client(?:\/|$)/.test(path)) return enabled(doc,'submit') || enabled(doc,'print') || enabled(doc,'presence') || enabled(doc,'capture');
     const feature = routeFeature(path);
     if (feature && !enabled(doc, feature)) return false;
     const screen = /^screen\/[^/]+\/([^/]+)/.exec(path)?.[1];

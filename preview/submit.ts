@@ -14,6 +14,8 @@ export async function createSubmitPreview(env: Environment, title: string, bound
     const { db } = previewDatabase();
     const table = (name: string) => db.collection(name as never) as any;
     const domain = 'system', tid = submitPreviewTid, uid = 101;
+    const listeners = new Map<string, ((doc: any) => Promise<void>)[]>();
+    const submitPermission = 1n;
     const tdoc = { domainId: domain, docId: tid, title, rule: 'acm', beginAt: new Date(Date.now() - 3600000),
         endAt: new Date(Date.now() + 24 * 3600000), pids: [107, 203, 42], allowPrint: true, allowTeam: true };
     await table('iplogin').insertOne({ _id: normalizeIp(boundIp), uid });
@@ -36,7 +38,10 @@ export async function createSubmitPreview(env: Environment, title: string, bound
         session: any;
         response: any;
         constructor(public context: any) { Object.assign(this, context); }
-        checkPerm() { if (!this.user._id) throw new SubmitError('请登录', 403); }
+        checkPerm(perm?: bigint) {
+            if (!this.user._id) throw new SubmitError('请登录', 403);
+            if (perm === submitPermission && this.user.canSubmit === false) throw new SubmitError('没有提交权限', 403);
+        }
         checkPriv() { this.checkPerm(); }
     }
     class NativeSubmission extends Handler {
@@ -58,19 +63,26 @@ export async function createSubmitPreview(env: Environment, title: string, bound
     class NativePrint extends NativeSubmission {
         async prepare() { if (!tdoc.allowPrint) throw new SubmitError('比赛未开放打印', 403); }
         async postPrint(domainId: string, docId: string, title: string, content: string) {
-            await table('print').insertOne({ _id: id(), domainId, docId, uid: this.user._id, title, content });
+            const taskId = id();
+            const doc = { _id: taskId, domainId, docId: taskId, parentId: docId, docType: 32, parentType: 30,
+                uid: this.user._id, owner: this.user._id, title, content, status: 'pending' };
+            await Promise.all((listeners.get('document/add') || []).map(fn => fn(doc)));
+            await table('print').insertOne(doc);
         }
     }
     const host = {
         Handler, ObjectId: Id, NotFoundError: class extends SubmitError { constructor() { super('比赛不存在', 404); } },
-        PERM: {}, PRIV: {}, SystemModel: { get: () => 128 * 1024 }, SettingModel: { langs },
+        PERM: { PERM_SUBMIT_PROBLEM: submitPermission }, PRIV: {}, SystemModel: { get: () => 128 * 1024 }, SettingModel: { langs },
         ContestModel: { RULES: { acm: {} }, getMulti: (domainId: string, query: any) => table('document').find({ domainId, ...query }),
             getMultiStatus: (domainId: string, query: any) => table('status').find({ domainId, ...query }),
             get: (domainId: string, docId: unknown) => table('document').findOne({ domainId, docId: String(docId) }),
+            getMultiPrintTask(domainId: string, contest: unknown, { owner, docId }: { owner: number; docId: unknown }) {
+                return { project: () => ({ next: () => table('print').findOne({ domainId, parentId: String(contest), owner, docId: String(docId) }) }) };
+            },
             canShowSelfRecord: (c: { hideSelfRecord?: boolean }) => !c.hideSelfRecord, canShowScoreboard: () => true, isOngoing: (c: any, s: any) =>
                 c.beginAt <= new Date() && new Date() < c.endAt && (!s.endAt || new Date() < s.endAt) },
         DomainModel: { get: async () => ({}) }, ProblemModel: { get: async () => ({ config: { type: 'default' } }) },
-        DocumentModel: { TYPE_CONTEST: 30, collStatus: table('status') },
+        DocumentModel: { TYPE_CONTEST: 30, TYPE_CONTEST_PRINT: 32, collStatus: table('status') },
         RecordModel: { getMulti(domainId: string, query: any) {
             const cursor = table('record').find({ domainId, ...query });
             return { sort(order: any) { cursor.sort(order); return this; }, limit(count: number) { cursor.limit(count); return this; },
@@ -78,7 +90,8 @@ export async function createSubmitPreview(env: Environment, title: string, bound
         } },
     } as unknown as typeof import('hydrooj');
     const routes = new Map<string, any>();
-    const ctx = { db, Route: (name: string, _path: string, cls: any) => routes.set(name, cls), on() {},
+    const ctx = { db, Route: (name: string, _path: string, cls: any) => routes.set(name, cls),
+        on: (event: string, fn: (doc: any) => Promise<void>) => listeners.set(event, [...(listeners.get(event) || []), fn]),
         withHandlerClass: (name: string, collect: (cls: any) => void) => collect(name === 'ContestPrint' ? NativePrint : NativeSubmission) } as unknown as Context;
     applySubmitApi(host, ctx, async () => null);
     return {
@@ -89,7 +102,7 @@ export async function createSubmitPreview(env: Environment, title: string, bound
             if (!api && !download) return false;
             const ip = normalizeIp(request.socket.remoteAddress || '');
             const mapping = await table('iplogin').findOne({ _id: ip });
-            const user = { _id: mapping?.uid || 0, uname: 'team01', hasPriv: () => false, hasPerm: () => false, own: () => false };
+            const user = { _id: mapping?.uid || 0, uname: 'team01', canSubmit: mapping?.canSubmit, hasPriv: () => false, hasPerm: () => false, own: () => false };
             const headers: Record<string, string> = {};
             const res: any = { headers, addHeader(name: string, value: string) { headers[name] = value; } };
             const routeName = api ? 'xcpcio_submit_api' : download?.[1] ? 'contest_xcpcio_submit_download' : 'contest_xcpcio_submit_client';

@@ -152,12 +152,12 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
                 .project<TeamEntry>({ _id: 0, uid: 1, members: 1, displayName: 1 }).toArray(),
             ctx.db.collection('hcb.venues').findOne({ _id: helpers.key(tdoc) },
-                { projection: { _id: 0, 'seats.uid': 1, 'seats.seat': 1 } }),
+                { projection: { _id: 0, labPublished: 1, 'seats.uid': 1, 'seats.team': 1, 'seats.seat': 1 } }),
         ]);
         const uids = entries.map(entry => entry.uid);
         const missing = entries.filter(entry => !entry.displayName).map(entry => entry.uid);
         const [mapped, users] = await Promise.all([
-            loadSeats(ctx.db, [...uids, ...memberIds(tdoc, entries)], tdoc, Promise.resolve(venue?.seats || [])),
+            loadSeats(ctx.db, [...uids, ...memberIds(tdoc, entries)], tdoc, Promise.resolve(venue)),
             UserModel.getList(tdoc.domainId, missing),
         ]);
         const seats = new Map(entries.map(e => [e.uid, seatOf(mapped, e.uid, isTeamEntry(e) ? e.members : [])]));

@@ -22,9 +22,11 @@ export async function submitDownload(platform: string, baseURL: string, publicRo
     const key = JSON.stringify([url.href, tid, file, attributes.size, attributes.mtimeMs]);
     const previous = cached.get(platform);
     if (previous?.key === key) return previous.result;
-    const result = readFile(file).then(binary => writeZip([
+    const result = readFile(file).then(async binary => writeZip([
         { name: platform.endsWith('.exe') ? 'hcb-agent.exe' : 'hcb-agent', data: binary, mode: 0o755 },
         { name: 'submit-server.json', data: Buffer.from(JSON.stringify({ tid, server: url.href.replace(/\/$/, '') }) + '\n') },
+        ...(platform.startsWith('linux-') ? [{ name: 'hcb-session', mode: 0o755,
+            data: await readFile(path.resolve(__dirname, '../submit-client/hcb-session')) }] : []),
     ]));
     cached.set(platform, { key, result });
     try { return await result; } catch (error) {

@@ -6,7 +6,8 @@ import nunjucks from 'nunjucks';
 import { describe, expect, it } from 'vitest';
 import type { Context } from 'hydrooj';
 import { applySubmitApi } from '../lib/submit-api';
-import { alphabeticId, parsePrint, parseSubmit, problemByLabel, requireIpLogin, statusOf } from '../lib/submit';
+import { builtIn, routeAllowed } from '../lib/contest-features';
+import { alphabeticId, parsePrint, parsePrintReceipt, parseSubmit, problemByLabel, requireIpLogin, statusOf } from '../lib/submit';
 import { createSubmitPreview, submitPreviewTid } from '../preview/submit';
 
 describe('contestant commands', () => {
@@ -16,12 +17,20 @@ describe('contestant commands', () => {
         const framework = createRequire(hydro.resolve('@hydrooj/framework/package.json'));
         const Router = framework('@koa/router');
         const router = new Router();
-        const context = { db: { collection: () => ({}) }, on() {}, withHandlerClass() {},
+        const listeners = new Map<string, (h: any) => void>();
+        const context = { db: { collection: () => ({}) }, on: (name: string, fn: (h: any) => void) => listeners.set(name, fn), withHandlerClass() {},
             Route: (name: string, path: string) => router.get(name, path, () => {}) } as unknown as Context;
         applySubmitApi({ Handler: class {}, PERM: { PERM_VIEW_CONTEST: 1n } } as unknown as typeof import('hydrooj'), context, async () => null);
         for (const url of ['/xcpcio-submit/info', '/contest/demo/submit-client', '/contest/demo/submit-client/linux-amd64']) {
             expect(router.match(url, 'GET').path).toHaveLength(1);
         }
+        const handler = {
+            UiContext: {},
+            response: { body: { tdoc: { rule: 'acm', domainId: 'school', docId: submitPreviewTid,
+                xcpcioProfile: { features: { ...builtIn('training').features, print: true } } } } },
+        };
+        listeners.get('handler/after/ContestProblemList')!(handler);
+        expect(handler.UiContext).toEqual({ xcpcioSubmitClient: '/d/school/contest/' + submitPreviewTid + '/submit-client' });
     });
 
     it('matches the current normalized IP binding and refuses supplied credentials', () => {
@@ -38,6 +47,10 @@ describe('contestant commands', () => {
         expect(problemByLabel([304, 99], '304')).toBeNull();
         expect(parsePrint({ filename: 'folder/name.cpp', code: '  test  ' })).toMatchObject({ filename: 'name.cpp', code: 'test' });
         expect(() => parsePrint({ code: 'x'.repeat(65536) })).toThrow(/64 K/);
+        expect(() => parsePrintReceipt(submitPreviewTid)).toThrow(/回执号/);
+        expect(routeAllowed({ xcpcioProfile: {
+            features: { ...builtIn('training').features, print: true },
+        } }, 'submit-client')).toBe(true);
         expect(() => parseSubmit({ problem: 'A', lang: 'cpp', code: 'xxxx' }, 3)).toThrow(/限制/);
         expect(statusOf(1, false).code).toBe('HIDDEN');
     });
@@ -79,8 +92,43 @@ describe('contestant commands', () => {
             expect((await api('print', { operation: 'delete', code: 'paper' })).code).toBe(405);
             await table('document').updateOne({ _id: submitPreviewTid }, { $set: { hideSelfRecord: true } });
             expect((await api('status')).data).toEqual({ hidden: true, records: [] });
+
+            // This contest offers only printing from the terminal. The current
+            // participant also lacks Hydro's submission permission.
+            await table('document').updateOne({ _id: submitPreviewTid }, { $set: { xcpcioProfile: { features: { submit: false, print: true } } } });
+            await table('iplogin').updateOne({ _id: '127.0.0.1' }, { $set: { canSubmit: false } });
+            await table('user').insertOne({ _id: 101, seat: 'A-01' });
+            await table('status').updateOne({ _id: 'team' }, { $set: { displayName: '测试队' } });
+            expect((await api('info')).data.contests).toEqual([]);
+            expect((await api('submit', sample)).code).toBe(403);
+            expect((await api('print-info')).data.contests).toMatchObject([{ tid: submitPreviewTid, canPrint: true }]);
+            const nonce = '1'.repeat(32), receipt = submitPreviewTid + '-' + nonce;
+            const request = { tid: submitPreviewTid, code: 'to print', filename: 'B.cpp', nonce };
+            const statusPath = 'print-status?receipt=' + receipt;
+            expect((await api(statusPath)).data).toEqual({ state: 'unknown', queued: false });
+            const printed = await Promise.all([api('print', request), api('print', request)]);
+            const queued = printed.find(res => res.data.queued);
+            expect(queued?.data).toMatchObject({ receipt, filename: 'B.cpp', team: '测试队', seat: 'A-01' });
+            expect(await table('print').countDocuments({ title: 'B.cpp' })).toBe(1);
+            expect((await api('print', { ...request, code: 'other content' })).code).toBe(409);
+
+            const taskId = queued?.data.taskId;
+            expect(taskId).toMatch(/^[a-f0-9]{24}$/);
+            expect((await api(statusPath)).data).toEqual({ state: 'queued', queued: true, taskId, taskStatus: 'pending' });
+            await table('print').updateOne({ _id: taskId }, { $set: { status: 'printed' } });
+            await table('document').updateOne({ _id: submitPreviewTid }, { $set: { allowPrint: false } });
+            expect((await api('print-info')).data.contests).toEqual([]);
+            expect((await api('print', { ...request, nonce: '2'.repeat(32) })).code).toBe(403);
+            expect((await api(statusPath)).data.taskStatus).toBe('printed');
+            expect((await api('print-status?receipt=invalid')).code).toBe(400);
+            expect((await api('print-status?receipt=' + '2'.repeat(24) + '-' + nonce)).code).toBe(403);
+            await table('iplogin').updateOne({ _id: '127.0.0.1' }, { $set: { uid: 102 } });
+            expect((await api(statusPath)).data).toEqual({ state: 'unknown', queued: false });
+            await table('iplogin').updateOne({ _id: '127.0.0.1' }, { $set: { uid: 101, canSubmit: true } });
+            await table('document').updateOne({ _id: submitPreviewTid }, { $set: { allowPrint: true }, $unset: { xcpcioProfile: '' } });
             await table('status').updateOne({ _id: 'team' }, { $set: { endAt: new Date(Date.now() - 500) } });
             expect((await api('submit', sample)).code).toBe(403);
+            expect((await api(statusPath)).code).toBe(403);
             await table('status').updateOne({ _id: 'team' }, { $set: { attend: 0, endAt: null } });
             expect((await api('info')).data.contests).toEqual([]);
             expect((await api('print', { code: 'paper' })).code).toBe(403);

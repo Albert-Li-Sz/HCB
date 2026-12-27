@@ -48,14 +48,14 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
             state.team = await session(801);
             state.submission = { problem: 'A', lang: 'cc', code: 'int main() {}', origin: 'internal', nonce: randomBytes(16).toString('hex') };
         }
-        const request = async (route, headers, body) => {
+        const request = async (route, headers, body, expected = 200) => {
             const response = await fetch(host + '/d/trial/contest/' + state.tid + '/' + route, {
                 method: body ? 'POST' : 'GET', redirect: 'manual',
                 headers: { Accept: 'application/json', Referer: host + '/', 'Content-Type': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest', ...headers },
                 body: body && JSON.stringify(body),
             });
-            assert.equal(response.status, 200, phase + ' ' + route + ' HTTP ' + response.status);
+            assert.equal(response.status, expected, phase + ' ' + route + ' HTTP ' + response.status);
             return response.json();
         };
         const admin = () => request('control/data', state.admin);
@@ -89,7 +89,7 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         const { participation, services } = await admin();
         assert.equal(participation.mode, 'cc');
         assert.equal(participation.locked, true);
-        assert.equal(participation.cliPrint === true, build >= 15);
+        assert.equal(participation.cliPrint === true, previous && build >= 15);
         assert.equal(participation.cliSubmit === true, false);
         const segment = await segments.findOne({ contestKey: domain + '/' + state.tid, _id: segmentId(state.segment) });
         assert.deepEqual(segment, state.segment);
@@ -99,6 +99,12 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         const clock = await cc('status');
         assert.equal(clock.stage, 'running');
         assert.equal(clock.plugin, version);
+        if (!previous) {
+            const auth = { 'X-HCB-CC': state.proof };
+            assert.ok(!('cli' in clock) && !('cliSubmit' in participation) && !('cliPrint' in participation));
+            await request('cc/cliInfo', auth, {}, 404);
+            await request('cc/print', auth, { origin: 'cli', filename: 'retired.cpp', code: 'never printed' }, 403);
+        }
         assert.ok((await cc('messages')).items.some(i => i.announcement && i.text === '原场公告'));
         assert.equal((await cc('receipt', { nonce: state.submission.nonce })).rid, state.rid);
         assert.equal((await cc('submit', state.submission)).rid, state.rid);

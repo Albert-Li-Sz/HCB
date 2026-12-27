@@ -9,7 +9,7 @@ import { venueKey } from './workstations';
 
 const label = (p: Participation) => p.mode === 'cc' ? 'HCB CC' : '浏览器';
 const summary = (p: Participation) => ({
-    mode: label(p), revision: p.revision, cliSubmit: !!p.cliSubmit, cliPrint: !!p.cliPrint, rear: !!p.rear,
+    mode: label(p), revision: p.revision, rear: !!p.rear,
 });
 
 // Only run when the organizer opens the incident panel. Match a CC heartbeat
@@ -70,7 +70,7 @@ export async function handover(ctx: Context, t: Tdoc, user: Handler['user'], inp
     const evidence = {
         from: before.mode, mode: next.mode, revision: before.revision, attend: t.attend || 0,
         machines, agents, pending, cameras: cameras.length, backlog,
-        cliSubmit: !!next.cliSubmit, cliPrint: !!next.cliPrint, rear: !!next.rear,
+        rear: !!next.rear,
     };
     // Re-preview on changed risks or schedule, without making a changing frame
     // count an obstacle for the organizer during a network failure.

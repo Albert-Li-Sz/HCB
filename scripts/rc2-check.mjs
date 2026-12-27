@@ -104,11 +104,11 @@ export async function rc2Workflows(browser, base, { open, checkLayout }) {
         await incident.getByText(/本场用浏览器参赛/).waitFor();
         assert.equal(await incident.getByText(/台已同步/).count(), 0);
         await click(control, '收起处理步骤');
-        await control.getByText(/重新选择 CC 权限/).click();
-        await control.getByLabel('本次允许终端打印').check();
+        await control.getByText(/重新选择 CC 采集权限/).click();
+        assert.equal(await control.getByLabel(/本次允许终端/).count(), 0);
         await control.getByLabel('本次允许后置机位').check();
         await click(control, '预览全场切换');
-        await control.getByText(/本次额外允许终端打印、后置机位/).waitFor();
+        await control.getByText(/本次允许后置机位/).waitFor();
         await compact(control, 'restore CC');
         await control.getByLabel(/切换原因/).fill('恢复监考');
         await ack.check();

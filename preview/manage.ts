@@ -1,4 +1,4 @@
-import { importOnsite, onsiteMailKey, type OnsiteContext } from '../lib/manage/onsite-import';
+import { onsiteMailKey, saveOnsiteAccount, type OnsiteContext } from '../lib/manage/onsite-account';
 import type { SchoolLogos } from '../lib/school-logos';
 import { timeZone } from '../lib/time-zone';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -51,7 +51,7 @@ export function createManagePreview(env: Environment, version: string, demoLinks
     ];
 
     const menu = [['manage_dashboard', '控制面板', '#'], ['manage_script', '脚本管理', '#'], ['manage_user_import', '导入用户', '#'],
-        ['manage_xcpcio_users', '用户配置', '/manage/xcpcio-users'], ['manage_xcpcio_onsite', 'Onsite 名单管理', '/manage/xcpcio-onsite'], ['manage_xcpcio_logos', '校徽管理', '/manage/xcpcio-logos'], ['manage_user_priv', '用户权限', '#'], ['manage_setting', '系统设置', '#'],
+        ['manage_xcpcio_users', '用户配置', '/manage/xcpcio-users'], ['manage_xcpcio_onsite', 'Onsite 账号管理', '/manage/xcpcio-onsite'], ['manage_xcpcio_logos', '校徽管理', '/manage/xcpcio-logos'], ['manage_user_priv', '用户权限', '#'], ['manage_setting', '系统设置', '#'],
         ['manage_config', '配置管理', '#'], ['manage_xcpcio_judges', '评测机控制', '/manage/xcpcio-judges'], ['manage_xcpcio_printers', '打印服务器管理', '/manage/xcpcio-printers']];
 
     // Judge health: the built-in judge of this server, judge-1 connected, judge-2 known only from its last report.
@@ -281,6 +281,7 @@ export function createManagePreview(env: Environment, version: string, demoLinks
                 for await (const chunk of request) { text += chunk; if (text.length > 3000000) throw new ManageError('请求内容过大'); }
                 const body = JSON.parse(text || '{}');
                 if (url.pathname === '/manage/xcpcio-onsite') {
+                    if (!['save_onsite', 'delete_onsite'].includes(body.operation)) throw new ManageError('未知操作', 405);
                     const payload = JSON.parse(body.payload);
                     if (body.operation === 'delete_onsite') {
                         verify(payload.password);
@@ -290,8 +291,7 @@ export function createManagePreview(env: Environment, version: string, demoLinks
                         users.splice(users.indexOf(user), 1);
                         json({ deleted: true }); return true;
                     }
-                    if (!['preview_onsite','import_onsite'].includes(body.operation)) throw new ManageError('未知操作');
-                    json(await importOnsite(payload, onsiteAdapter, body.operation === 'import_onsite')); return true;
+                    json(await saveOnsiteAccount(payload, onsiteAdapter)); return true;
                 }
                 if (logos && url.pathname === '/manage/xcpcio-logos') {
                     if (!['save_logo', 'delete_logo'].includes(body.operation)) throw new ManageError('未知操作');

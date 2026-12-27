@@ -9,9 +9,12 @@ import { createCcsSourceLoader } from './ccs/source';
 import { heldProblems, type JuryState } from './jury';
 import { workerOrigin } from './reactions-connection';
 import { IP_LOGIN, type IpLoginDoc, normalizeIp } from './onsite';
-import { alphabeticId, describeLanguage, labelOf, parsePrint, parseSubmit, pickContest, problemByLabel, requireIpLogin, statusOf, SubmitError } from './submit';
+import { seatOf } from './print';
+import { printReceipts } from './print-receipts';
+import { alphabeticId, describeLanguage, labelOf, parseAgentPrint, parsePrintReceipt, parseSubmit, pickContest, problemByLabel, requireIpLogin, statusOf, SubmitError } from './submit';
 import { submitDownload, submitDownloads } from './submit-download';
 import { resolverCodeBase } from './resolver-data';
+import { loadPrintSeats } from './teams';
 import pkg from '../package.json';
 
 interface Entry { title: string; tid: string; tdoc: Tdoc; status: ContestStatusDoc }
@@ -21,15 +24,16 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
     onEntry?: (ctx: Context, tdoc: Tdoc) => Promise<void>) {
     const { ContestModel, DocumentModel, Handler, NotFoundError, ObjectId, PERM, PRIV, ProblemModel, RecordModel, SettingModel, SystemModel, UserModel } = host;
     const loadAgentContest = agentContestLoader(host);
+    const printingReceipts = printReceipts(ctx, host, 'hcb.agents.printReceipts');
     const scoped = new WeakMap<object, {tid:string; team:number; epoch?:number}>();
-    async function participantContests(handler: HydroHandler): Promise<Entry[]> {
+    async function participantContests(handler: HydroHandler, feature: 'submit' | 'print'): Promise<Entry[]> {
         const domain = handler.domain._id, uid = handler.user._id, now = new Date();
         const contests = await ContestModel.getMulti(domain, { beginAt: { $lte: now }, endAt: { $gt: now }, rule: { $ne: 'homework' } }).toArray();
         const statuses = await ContestModel.getMultiStatus(domain, { docId: { $in: contests.map(c => c.docId) }, $or: [{ uid }, { members: uid }] }).toArray();
         const groups = contests.some(c => c.assign?.length) ? (await UserModel.listGroup(domain, uid)).map(g => g.name) : [];
         const entries: Entry[] = [];
         for (const tdoc of contests) {
-            if (entryOf(tdoc).mode === 'cc' || !enabled(tdoc, 'submit')) continue;
+            if (entryOf(tdoc).mode === 'cc' || !enabled(tdoc, feature)) continue;
             const binding = scoped.get(handler);
             if (binding && (binding.tid !== String(tdoc.docId) || !sameEntry(tdoc, binding))) continue;
             if (!binding) {
@@ -100,9 +104,24 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
         }
 
         async get() {
-            const entries = await participantContests(this);
             const domain = this.domain._id;
             const { action } = this.request.params;
+            if (action === 'print-info') {
+                const entries = await participantContests(this, 'print');
+                this.response.body = {
+                    account: { uid: this.user._id, name: this.user.uname },
+                    contests: entries.filter(({ tdoc }) => tdoc.allowPrint).map(({ title, tid }) => ({ title, tid, canPrint: true })),
+                };
+                return;
+            }
+            if (action === 'print-status') {
+                const { tid, nonce } = parsePrintReceipt(this.request.query.receipt);
+                const { tdoc, status } = pickContest(await participantContests(this, 'print'), tid, '查询打印回执');
+                this.response.body = await printingReceipts.forUser(tdoc, this.user._id, status.uid).lookup(nonce);
+                return;
+            }
+            if (action !== 'info' && action !== 'status') throw new SubmitError('没有这个读操作', 404);
+            const entries = await participantContests(this, 'submit');
             if (action === 'info') {
                 const contests = await Promise.all(entries.map(async ({ title, tid, tdoc }) => ({
                     title, tid, canPrint: enabled(tdoc, 'print') && !!tdoc.allowPrint,
@@ -115,7 +134,6 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                 this.response.body = { account: { uid: this.user._id, name: this.user.uname }, contests };
                 return;
             }
-            if (action !== 'status') throw new SubmitError('没有这个读操作', 404);
             const { tdoc, status } = pickContest(entries, this.request.query.tid || null, '查看');
             if (!ContestModel.canShowSelfRecord.call(this, tdoc) || !ContestModel.canShowScoreboard.call(this, tdoc)) {
                 this.response.body = { hidden: true, records: [] };
@@ -138,11 +156,10 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
             // Invoke only the requested native methods; no web form operations are exposed by this route.
             const { action } = this.request.params;
             const domain = this.domain._id;
-            const entries = await participantContests(this);
             if (action === 'submit') {
                 this.checkPerm(PERM.PERM_SUBMIT_PROBLEM);
                 const input = parseSubmit(this.request.body, SystemModel.get('limit.codelength') || 128 * 1024);
-                const { tdoc, status } = pickContest(entries, input.tid);
+                const { tdoc, status } = pickContest(await participantContests(this, 'submit'), input.tid);
                 const problem = problemByLabel(tdoc.pids, input.problem);
                 if (!problem) throw new SubmitError('该比赛没有这个题号');
                 if (!submission) throw new SubmitError('Hydro 提交服务尚未就绪', 503);
@@ -161,15 +178,27 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                 const rid = this.response.body?.rid;
                 this.response.body = { submitted: true, problem: problem.label, rid: rid ? String(rid) : null };
             } else if (action === 'print') {
-                const input = parsePrint(this.request.body);
-                const { tdoc } = pickContest(entries, input.tid, '打印');
-                if (!enabled(tdoc, 'print')) throw new SubmitError('本场比赛未开放打印', 403);
+                const input = parseAgentPrint(this.request.body);
+                const entries = await participantContests(this, 'print');
+                const { tdoc, tid, status } = pickContest(input.tid ? entries : entries.filter(({ tdoc }) => tdoc.allowPrint), input.tid, '打印');
+                if (!tdoc.allowPrint) throw new SubmitError('本场比赛未开放打印', 403);
                 if (!printing) throw new SubmitError('Hydro 打印服务尚未就绪', 503);
                 const handler = this as unknown as ContestPrintHandler;
                 await printing.__prepare.call(handler, domain, tdoc.docId);
                 await printing.prepare.call(handler, { domainId: domain }, tdoc.docId);
-                await printing.postPrint.call(handler, domain, tdoc.docId, input.filename, input.code);
-                this.response.body = { queued: true, filename: input.filename };
+                const members = tdoc.allowTeam && status.members?.includes(this.user._id) ? status.members : [this.user._id];
+                // Supply only the requesting team's venue information. Legacy clients
+                // keep their original response and do not need seat lookups.
+                const published = input.nonce ? await loadPrintSeats(ctx.db, [status.uid, ...members], tdoc) : null;
+                const details = published ? {
+                    receipt: tid + '-' + input.nonce, team: published.labels.get(status.uid)?.name || status.displayName || this.user.displayName || this.user.uname,
+                    seat: seatOf(published.seats, status.uid, members),
+                } : {};
+                const result = await printingReceipts.forUser(tdoc, this.user._id, status.uid).send(
+                    input.nonce, input.filename, input.code,
+                    () => printing.postPrint.call(handler, domain, tdoc.docId, input.filename, input.code),
+                );
+                this.response.body = { ...result, ...details, filename: input.filename };
             } else throw new SubmitError('没有这个写操作', 404);
             delete this.response.redirect;
             delete this.response.template;
@@ -223,6 +252,9 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
     ctx.Route('contest_xcpcio_submit_download', '/contest/:tid/submit-client/:platform', SubmitDownloadHandler, PERM.PERM_VIEW_CONTEST);
     ctx.on('handler/after/ContestProblemList', (h: HydroHandler) => {
         const tdoc: Tdoc | undefined = h.response.body?.tdoc;
-        if (tdoc && entryOf(tdoc).mode === 'web' && tdoc.rule !== 'homework' && (enabled(tdoc, 'submit') || enabled(tdoc,'presence') || enabled(tdoc,'capture'))) h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
+        if (tdoc && entryOf(tdoc).mode === 'web' && tdoc.rule !== 'homework'
+            && (enabled(tdoc, 'submit') || enabled(tdoc, 'print') || enabled(tdoc, 'presence') || enabled(tdoc, 'capture'))) {
+            h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
+        }
     });
 }

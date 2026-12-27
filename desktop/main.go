@@ -41,7 +41,7 @@ func run() error {
 	case "--service":
 		return agent.Serve(ctx, dir, station.Keyring{}, station.Native{})
 	case "--desk":
-		return desk.Serve(ctx, os.Stdin, os.Stdout)
+		return desk.Serve(ctx, os.Stdin, os.Stdout, dir)
 	case "--bridge":
 		return agent.Bridge(ctx, dir, os.Stdin, os.Stdout)
 	case "--status", "--stop-service":

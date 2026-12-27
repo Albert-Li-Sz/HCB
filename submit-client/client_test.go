@@ -14,6 +14,28 @@ import (
 	"testing"
 )
 
+func TestHydroSourceAliases(t *testing.T) {
+	c := contest{Problems: []problem{{Label: "A", Languages: []language{
+		{Key: "cc", Ext: "cc"}, {Key: "java.java17", Ext: "java17"}, {Key: "py.py3", Ext: "py3"}, {Key: "c", Ext: "c"},
+	}}}}
+	for _, tc := range []struct{ file, lang, expected string }{
+		{"A.cpp", "", "cc"}, {"A.cc", "", "cc"}, {"A.CXX", "", "cc"}, {"A.cpp", "cpp", "cc"},
+		{"A.java", "", "java.java17"}, {"A.py", "", "py.py3"}, {"A.c", "", "c"},
+	} {
+		_, lang, err := submissionTarget(c, tc.file, "", tc.lang)
+		if err != nil || tc.expected != lang {
+			t.Fatalf("target %+v: %q, %v", tc, lang, err)
+		}
+	}
+	c.Problems[0].Languages = append(c.Problems[0].Languages, language{Key: "cc.cc20", Ext: "cpp"})
+	if _, _, err := submissionTarget(c, "A.cpp", "", ""); err == nil {
+		t.Fatal("ambiguous C++ versions must require a full key")
+	}
+	if _, lang, err := submissionTarget(c, "A.cpp", "", "cc"); err != nil || lang != "cc" {
+		t.Fatal("exact language key must take priority")
+	}
+}
+
 func TestFileTargetsAndArgs(t *testing.T) {
 	c := contest{Problems: []problem{{Label: "B", Languages: []language{{Key: "cc.cc17o2", Ext: "cpp"}, {Key: "py3", Ext: "py"}}}, {Label: "AA", Languages: []language{{Key: "_", Ext: ""}}}}}
 	for _, tc := range []struct{ file, p, l, wp, wl string }{
@@ -30,6 +52,10 @@ func TestFileTargetsAndArgs(t *testing.T) {
 	}
 	if _, _, err := submissionTarget(c, "B.java", "", "java"); err == nil {
 		t.Fatal("disallowed language accepted")
+	}
+	c.Problems[0].Languages = append(c.Problems[0].Languages, language{Key: "cc.cc20", Ext: "cpp"})
+	if _, _, err := submissionTarget(c, "B.cpp", "", ""); err == nil || !strings.Contains(err.Error(), "cc.cc17o2, cc.cc20") {
+		t.Fatal("ambiguous language was not listed", err)
 	}
 	o, err := parseArgs([]string{"sol.cpp", "-p", "B", "-l", "cpp", "--tid", "abc"})
 	if err != nil || o.file != "sol.cpp" || o.problem != "B" || o.lang != "cpp" || o.tid != "abc" {
@@ -115,12 +141,14 @@ func TestInstallInExistingPath(t *testing.T) {
 	if err := install("https://oj.example/d/demo", dir, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	name := "submit"
+	suffix := ""
 	if runtime.GOOS == "windows" {
-		name += ".exe"
+		suffix = ".exe"
 	}
-	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"submit", "hcb-agent", "print", "hcb-print"} {
+		if _, err := os.Stat(filepath.Join(dir, name+suffix)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, configName))
 	if err != nil || !strings.Contains(string(raw), "https://oj.example/d/demo") {
@@ -130,10 +158,24 @@ func TestInstallInExistingPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	unrelated := t.TempDir()
-	if err := os.WriteFile(filepath.Join(unrelated, name), []byte("existing"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(unrelated, "submit"+suffix), []byte("existing"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := install("https://oj.example/d/demo", unrelated, io.Discard); err == nil {
 		t.Fatal("replaced unrelated executable")
+	}
+	upgrade := t.TempDir()
+	if err := os.WriteFile(filepath.Join(upgrade, configName), []byte(`{"server":"https://oj.example/d/demo"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	systemPrint := filepath.Join(upgrade, "print"+suffix)
+	if err := os.WriteFile(systemPrint, []byte("unrelated system print"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := install("https://oj.example/d/demo", upgrade, io.Discard); err == nil {
+		t.Fatal("replaced another print in existing Agent directory")
+	}
+	if present, err := os.ReadFile(systemPrint); err != nil || string(present) != "unrelated system print" {
+		t.Fatal("modified unrelated print", err)
 	}
 }

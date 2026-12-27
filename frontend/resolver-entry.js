@@ -5,7 +5,7 @@ const sections = {
     live: 'media', capture: 'media', recording: 'recording', reactions: 'media',
 };
 
-function entries(url, { live = true, capture = false, features = {}, openPanel }, updateFeatures) {
+function entries(url, { live = true, capture = false, features = {}, mode, openPanel }, updateFeatures) {
     const base = url.replace(/\/resolver$/, '');
     const refresh = [];
     function item(id, path, iconName, label) {
@@ -28,7 +28,11 @@ function entries(url, { live = true, capture = false, features = {}, openPanel }
             badge.style.cssText = 'margin-inline-start:.45em;white-space:nowrap;';
             link.append(badge);
             const unavailable = service === 'live' ? !live : ['capture', 'recording', 'reactions'].includes(service) && !capture;
-            const render = flags => {
+            const render = (flags, entryMode) => {
+                if (service === 'submit') {
+                    li.hidden = entryMode === 'cc';
+                    link.hidden = li.hidden;
+                }
                 const off = flags[service] === false;
                 const setup = off || unavailable || !path;
                 const status = unavailable ? '站点未提供' : off ? '未开启' : '';
@@ -44,7 +48,7 @@ function entries(url, { live = true, capture = false, features = {}, openPanel }
                     link.onclick = null;
                 }
             };
-            render(features);
+            render(features, mode);
             refresh.push(render);
         } else link.href = base + '/' + path;
         return li;
@@ -79,7 +83,7 @@ function entries(url, { live = true, capture = false, features = {}, openPanel }
         group('现场服务',
             item('print', null, 'print', '文档打印'),
             item('balloons', 'balloons', 'balloon', '气球配送与小票'),
-            item('submit', null, 'code', '命令行提交')),
+            item('submit', null, 'code', 'Agent 命令行提交')),
         group('成绩与颁奖',
             item('awards', 'xcpcio-settings', 'award', '榜单规则与奖项'),
             item('results', 'results', 'download', '成绩快照与导出'),
@@ -92,15 +96,15 @@ function entries(url, { live = true, capture = false, features = {}, openPanel }
             item('recording', null, 'play', '全程录制'),
             item('reactions', 'reactions/manage', 'play', '反应视频与渲染')),
     ].filter(Boolean);
-    return { items, render: flags => refresh.forEach(update => update(flags)) };
+    return { items, render: (flags, entryMode) => refresh.forEach(update => update(flags, entryMode)) };
 }
 
 /** Add the entries after CCS, including when CCS finishes loading later. */
 export function installResolverEntry(url, options = {}) {
-    const { items, render } = entries(url, options, flags => { if (!stopped && flags) render(flags); });
+    const { items, render } = entries(url, options, (flags, mode) => { if (!stopped && flags) render(flags, mode); });
     const control = url.replace(/\/resolver$/, '/control');
     const sync = ({ detail }) => {
-        if (detail?.features && new URL(detail.base, location.href).pathname === control) render(detail.features);
+        if (detail?.features && new URL(detail.base, location.href).pathname === control) render(detail.features, detail.mode);
     };
     window.addEventListener('hcb:features', sync);
     const removeEntries = () => items.forEach(item => item.remove());

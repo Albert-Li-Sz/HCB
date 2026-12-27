@@ -160,7 +160,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(path + '/cc/status', { ...first, ...a.auth }, {}, 403);
     await control(path, 'web', 3, browser, 409);
     const action = (op, data, status = 200, auth = a.auth) => request(path + '/cc/' + op, auth, data, status);
-    await action('cliInfo', {}, 403);
+    await action('cliInfo', {}, 404);
     await action('submit', { origin: 'cli', problem: 'A', ext: 'cpp', code: 'int main(){}' }, 403);
     await action('print', { origin: 'cli', filename: 'A.cpp', code: 'int main(){}' }, 403);
     await action('page', { view: 'admin' }, 403);
@@ -510,17 +510,20 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(future + '/cc/history', wait.auth, {}, 403);
     await request(future + '/cc/board', wait.auth, {}, 403);
     await request(future + '/file/private/test.pdf', first, undefined, 403);
-    // HCB CC uses a one-time camera-only capability, separate from all participant and browser credentials.
+    // Keep a real legacy entry in the database to verify that historical flags are inert.
     const withCli = await create(Date.now() - 1000);
     await request(withCli + '/control', browser, {
         operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0, cliSubmit: true }),
     });
-    const fromTerminal = await pair(withCli, other);
-    const beforeClock = await fromTerminal.confirm();
+    const pageStation = await pair(withCli, other);
+    const beforeClock = await pageStation.confirm();
+    assert.ok(!('cli' in beforeClock));
+    await ctx.db.collection('document').updateOne({ domainId: domain, docType: 30, docId: new (require('hydrooj').ObjectId)(withCli.split('/')[2]) },
+        { $set: { 'hcbEntry.cliSubmit': true, 'hcbEntry.cliPrint': true } });
     const inspectTime = () => request(withCli + '/control/checks?view=incident', browser);
     const heartbeat = ({ begin, end }) =>
-        request(withCli + '/cc/status', fromTerminal.auth, { knownBegin: begin, knownEnd: end });
-    await heartbeat(beforeClock);
+        request(withCli + '/cc/status', pageStation.auth, { knownBegin: begin, knownEnd: end });
+    assert.ok(!('cli' in await heartbeat(beforeClock)));
     assert.equal((await inspectTime()).synced, 1);
     const activeGrant = await ctx.db.collection('hcb.cc.grants').findOne({ tid: withCli.split('/')[2], domain, machine: { $exists: true } });
     const labKey = domain + '/' + activeGrant.tid;
@@ -562,51 +565,51 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal((await inspectTime()).synced, 0);
     await heartbeat(extended);
     assert.equal((await inspectTime()).synced, 1);
-    const cli = (name, body = {}, status) => request(withCli + '/cc/' + name, fromTerminal.auth, { ...body, origin: 'cli' }, status);
-    assert.deepEqual((await cli('cliInfo')).cli, { submit: true, print: false });
-    await cli('print', { filename: 'A.cpp', code: code.code }, 403);
-    await cli('printStatus', { nonce: randomBytes(16).toString('hex') }, 403);
-    const attempt = { nonce: randomBytes(16).toString('hex'), problem: 'A', ext: 'cpp', code: code.code };
-    const result = await cli('submit', attempt);
-    assert.equal(result.lang, 'cc');
+    const pageRequest = (name, body = {}, status) => request(withCli + '/cc/' + name, pageStation.auth, body, status);
+    const attempt = { ...code, nonce: randomBytes(16).toString('hex') };
+    for (const [name, body] of Object.entries({
+        history: {}, receipt: { nonce: attempt.nonce }, submit: { ...attempt, ext: 'cpp' },
+        print: { filename: 'A.cpp', code: code.code }, printStatus: { nonce: attempt.nonce },
+    })) await pageRequest(name, { ...body, origin: 'cli' }, 403);
+    await pageRequest('cliInfo', {}, 404);
+    assert.equal((await pageRequest('history')).records.length, 0);
+    const result = await pageRequest('submit', attempt);
     assert.ok(result.rid);
-    assert.equal((await cli('submit', attempt)).rid, result.rid);
-    assert.equal((await cli('receipt', { nonce: attempt.nonce })).rid, result.rid);
-    assert.equal((await cli('history')).records.length, 1);
-    await request(withCli + '/cc/exit', fromTerminal.auth, {});
-    await cli('cliInfo', {}, 403);
+    assert.equal((await pageRequest('submit', attempt)).rid, result.rid);
+    assert.equal((await pageRequest('receipt', { nonce: attempt.nonce })).rid, result.rid);
+    assert.equal((await pageRequest('history')).records.length, 1);
+    await pageRequest('exit');
+    await pageRequest('cliInfo', {}, 404);
 
     const printOnly = await create(Date.now() - 1000);
     await request(printOnly + '/control', browser, {
-        operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0, cliPrint: true }),
+        operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0 }),
     });
     const printSetup = await request(printOnly + '/control/data', browser);
     await request(printOnly + '/control', browser, {
         operation: 'features', payload: JSON.stringify({ kind: 'onsite', features: onsite.features,
-            revision: printSetup.services.current.revision, _versions: printSetup.versions, _reason: '只开放命令行打印' }),
+            revision: printSetup.services.current.revision, _versions: printSetup.versions, _reason: '检验 CC 页面打印' }),
     });
     await startPrinting(printOnly);
     const printing = await pair(printOnly, other);
     await printing.confirm();
-    const terminal = (name, body = {}, status) => request(printOnly + '/cc/' + name, printing.auth, { ...body, origin: 'cli' }, status);
-    assert.deepEqual((await terminal('cliInfo')).cli, { submit: false, print: true });
-    await terminal('submit', attempt, 403);
-    await terminal('history', {}, 403);
+    const printPage = (name, body = {}, status) => request(printOnly + '/cc/' + name, printing.auth, body, status);
+    await printPage('print', { origin: 'cli', filename: 'denied.txt', code: 'never queued' }, 403);
     const printJobs = ['first', 'second'].map(code => ({ filename: 'A.cpp', code, nonce: randomBytes(16).toString('hex') }));
-    const tasks = await Promise.all(printJobs.map(job => terminal('print', job)));
+    const tasks = await Promise.all(printJobs.map(job => printPage('print', job)));
     assert.ok(tasks.every(item => item.queued && /^[0-9a-f]{24}$/.test(item.taskId)));
     assert.notEqual(tasks[0].taskId, tasks[1].taskId);
-    await terminal('printStatus', {}, 400);
-    assert.equal((await terminal('printStatus', { nonce: 'd'.repeat(32) })).state, 'unknown');
-    const saved = await terminal('printStatus', { nonce: printJobs[0].nonce });
+    await printPage('printStatus', { nonce: 'invalid' }, 400);
+    assert.equal((await printPage('printStatus', { nonce: 'd'.repeat(32) })).state, 'unknown');
+    const saved = await printPage('printStatus', { nonce: printJobs[0].nonce });
     assert.equal(saved.taskId, tasks[0].taskId);
     assert.equal(saved.taskStatus, 'pending');
     assert.ok(!saved.code && !saved.tasks && !saved.content);
-    assert.equal((await terminal('print', printJobs[0])).taskId, saved.taskId);
-    await terminal('print', { ...printJobs[0], code: 'different' }, 409);
+    assert.equal((await printPage('print', printJobs[0])).taskId, saved.taskId);
+    await printPage('print', { ...printJobs[0], code: 'different' }, 409);
     const samePrint = { ...printJobs[0], nonce: randomBytes(16).toString('hex') };
-    const competingPrints = await Promise.all([terminal('print', samePrint), terminal('print', samePrint)]);
-    const actual = await terminal('printStatus', { nonce: samePrint.nonce });
+    const competingPrints = await Promise.all([printPage('print', samePrint), printPage('print', samePrint)]);
+    const actual = await printPage('printStatus', { nonce: samePrint.nonce });
     assert.ok(actual.queued && actual.taskId && actual.taskId !== saved.taskId);
     for (const item of competingPrints) assert.ok(item.state === 'pending' || item.taskId === actual.taskId);
     tasks.push(actual);
@@ -617,7 +620,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await otherPrinter.confirm();
     assert.equal((await request(printOnly + '/cc/printStatus', otherPrinter.auth, { nonce: samePrint.nonce })).state, 'unknown');
     await request(printOnly + '/cc/exit', printing.auth, {});
-    await terminal('printStatus', { nonce: samePrint.nonce }, 403);
+    await printPage('printStatus', { nonce: samePrint.nonce }, 403);
 
     const online = await create(Date.now() - 1000);
     const onlineId = online.split('/')[2];
@@ -824,12 +827,11 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(web + '/machine', labAccount, { nonce: renewed.nonce, revision: renewed.old.revision });
     await request(web + '/problems', labAccount);
     const final = await transfer({ preview: true, mode: 'cc', revision: 2, cliPrint: true, rear: true });
-    assert.equal(final.cliPrint, true);
-    assert.equal(final.cliSubmit, false);
+    assert.ok(!('cliPrint' in final) && !('cliSubmit' in final));
     assert.equal(final.rear, true);
-    await transfer({ ...final, cliSubmit: true, confirm: true, _reason: '未预览就增加命令' }, 409);
+    await transfer({ ...final, rear: false, confirm: true, _reason: '改变后置机位' }, 409);
     assert.equal(final.pending, 1);
-    await transfer({ ...final, confirm: true, _reason: '恢复监考' });
+    await transfer({ ...final, cliSubmit: true, cliPrint: true, confirm: true, _reason: '恢复监考' });
     await request(web + '/cc/status', ccAgain.auth, {}, 403);
     const activeCC = await pair(web, labAccount);
     assert.equal((await activeCC.confirm()).stage, 'running');
@@ -840,7 +842,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.equal(emergencyHistory.filter(e => e.action === '应急切换参赛入口' && !e.failed).length, 3);
     assert.equal(emergencyHistory[0].reason, '恢复监考');
     const restored = (await request(web + '/control/data', browser)).participation;
-    assert.ok(restored.cliPrint && restored.rear && !restored.cliSubmit);
+    assert.ok(restored.rear && !('cliPrint' in restored) && !('cliSubmit' in restored));
+    assert.ok(emergencyHistory.every(e => e.changes.every(change => !['终端交题', '终端打印'].includes(change.label))));
     console.log('OK emergency entry CAS, concurrent confirmation, stale Agent and CC revocation, receipts and history');
     await require('./reconciliation-hydro.cjs')({ ctx, request, browser, first, withCli, printOnly, future, path, domain, result, attempt, web });
     await require('./jury-hydro.cjs')({ ctx, request, browser, first, domain, pid, warmup, onsite });

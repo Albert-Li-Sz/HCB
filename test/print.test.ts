@@ -126,6 +126,23 @@ describe('打印服务器', () => {
         expect(serverTakes(rest, { contest, seat: 'C-01' }, [...others, other])).toBe(true);
     });
 
+    it('受管比赛的区域编号精确匹配，历史前缀保持原行为', () => {
+        const contest = 'system/6740a0000000000000000001';
+        const a = { id: 'a', contests: [], seatPrefixes: ['a'] };
+        const aa = { id: 'aa', contests: [], seatPrefixes: ['AA-'] };
+        const rest = { id: 'rest', contests: [], seatPrefixes: [] };
+        const stations = [a, aa, rest];
+        const takes = (station: typeof a, seat: string, labPublished = true) => serverTakes(station, { contest, seat, labPublished }, stations);
+        expect(takes(a, 'A-01')).toBe(true);
+        expect(takes(a, 'AA-01')).toBe(false);
+        expect(takes(aa, 'aa-01')).toBe(true);
+        expect(takes(aa, 'A-01')).toBe(false);
+        expect(takes(rest, 'AA-01')).toBe(false);
+        expect(takes(rest, '')).toBe(true);
+        expect(takes(a, 'AA-01', false)).toBe(true);
+        expect(takes(a, 'A01', false)).toBe(true);
+    });
+
     it('所有打印服务器都设了座位范围时，未覆盖的座位保留在队列等待人工接管', () => {
         const contest = 'system/6740a0000000000000000001';
         const a = { id: 'a', contests: [], seatPrefixes: ['A'] };

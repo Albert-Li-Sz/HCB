@@ -1,9 +1,10 @@
 import { BlockedService, EnableService } from './service-access'
 import { Incident } from './incident'
 import { ContestSetup, Publication } from './contest-setup'
+import { ScenarioCards, type Scenario, type ScenarioId } from './contest-scenarios'
 import { Recording } from './recording'
 import { copyText } from './clipboard'
-import { computed, Image, Scroll, Text, View } from 'nsh'
+import { computed, Image, openUrl, Scroll, signal, Text, View } from 'nsh'
 import brand from './brand.png'
 import { Dialog } from 'nsh/base'
 import { Icon } from 'nsh-icon'
@@ -40,6 +41,7 @@ import { Workbench, Preflight } from './workbench'
 import { Qualification } from './qualification'
 import { Staff, Audit } from './staff'
 import { CopyContest, Archive } from './transfer'
+import { Lab } from './lab'
 import { Floor } from './floor'
 import { Seats } from './seats'
 import { Operations, Service } from './operations'
@@ -218,14 +220,23 @@ function Connection(props: Props) {
 function Events(props: Props) {
   const s = props.s
   const d = s.d
+  const creating = signal(false)
+  const scenarios = () => rows(d.data().scenarios) as Scenario[]
+  const canCreate = () => d.data().canCreate === true && scenarios().length > 0
   const matches = computed(() =>
     d.list().filter((v) => (v.title + v.id).toLowerCase().includes(s.query().trim().toLowerCase())),
   )
   return (
     <View style={{ gap: 14 }}>
       <Head title="比赛列表" hint={d.user() + ' · ' + d.base() + ' · 有权限管理的 ACM 比赛'}>
+        <If when={canCreate()}>
+          <Btn primary id="new-contest" label="新建比赛" press={() => creating.set(true)} />
+        </If>
         <Btn label="管理授权" press={() => s.go('services')} />
       </Head>
+      <If when={creating() && canCreate()}>
+        <CreateContest s={s} scenarios={scenarios()} close={() => creating.set(false)} />
+      </If>
       <View style={row}>
         <Field
           id="find-contest"
@@ -270,6 +281,13 @@ function Events(props: Props) {
                   icon={ChevronRight}
                   press={() => d.select(v())}
                 />
+                <If when={v().manager === true}>
+                  <Btn
+                    id={'edit-event-' + v().id}
+                    label="编辑比赛"
+                    press={() => d.select(v(), 'features')}
+                  />
+                </If>
               </Line>
             )}
           </Each>
@@ -287,6 +305,45 @@ function Events(props: Props) {
         />
       </If>
     </View>
+  )
+}
+
+function CreateContest(p: Props & { scenarios: Scenario[]; close: () => void }) {
+  const selected = signal<ScenarioId | ''>(''), opening = signal(false), error = signal('')
+  async function create() {
+    const d = p.s.d, id = selected()
+    if (!d.base() || !d.user() || opening() || !p.scenarios.some((item) => item.id === id)) return
+    opening.set(true)
+    error.set('')
+    try {
+      await openUrl(d.base() + '/contest/create?scenario=' + encodeURIComponent(id))
+      p.close()
+      p.s.say('在 Hydro 完成创建后，刷新比赛列表。')
+    } catch {
+      error.set('无法打开系统浏览器，请检查默认浏览器后重试。')
+    } finally {
+      opening.set(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      class="bg-card border border-border"
+      backdropStyle={{ backgroundColor: '#00000055' }}
+      style={{ width: 600, alignSelf: 'center', marginVertical: 'auto', borderRadius: 14, padding: 20, gap: 12 }}
+      onOpenChange={(event) => { if (!event.open && !opening()) p.close() }}
+    >
+      <Head title="这场比赛怎么办？" hint="选择场景后，在 Hydro 填写赛程和题单。" />
+      <Scroll style={{ maxHeight: 365 }} contentStyle={{ gap: 8 }}>
+        <ScenarioCards items={p.scenarios} selected={selected()} select={selected.set} prefix="create-scenario" />
+      </Scroll>
+      <If when={!!error()}><Note warn text={error()} /></If>
+      <View style={{ ...row, justifyContent: 'flex-end' }}>
+        <Btn id="create-cancel" label="取消" press={p.close} disabled={opening()} />
+        <Btn id="create-in-hydro" primary label="在 Hydro 创建" press={() => void create()}
+          disabled={!selected() || opening()} />
+      </View>
+    </Dialog>
   )
 }
 export function checks(d: Desk) {
@@ -714,6 +771,7 @@ function WorkspaceContent(props: Props & { mode: string }) {
           <If when={['watch', 'patrol', 'replay', 'reactions'].includes(p())}>
             <Media s={s} />
           </If>
+          <If when={p() === 'lab'}><Lab s={s} /></If>
           <If when={p() === 'floor'}><Floor s={s} /></If>
           <If when={p() === 'seats'}>
             <Seats s={s} />

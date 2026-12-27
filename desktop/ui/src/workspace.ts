@@ -127,7 +127,22 @@ export function workspace(
     polling = false,
     checkingOutputs = false,
     active = false
+  // Bind native jobs and local file-pickers to the page and contest. Serialize
+  // scope changes so a delayed grant cannot re-open a scope after navigation.
+  let labScope = '', labQueue = Promise.resolve()
+  function enterLab(id: string) {
+    if (id === labScope) return labQueue
+    labScope = id
+    const apply = labQueue.catch(() => {}).then(async () => {
+      if (id && labScope !== id) return
+      await rpc('labScope', { path: id })
+    })
+    labQueue = apply
+    void apply.catch(() => { if (apply === labQueue) labScope = '' })
+    return apply
+  }
   const clear = () => {
+    if (labScope) void enterLab('').catch(() => {})
     seq++
     unsaved.set(false)
     data.set({})
@@ -275,19 +290,22 @@ export function workspace(
       target = r.contests?.find((item: Contest) => item.id === id && item.manager)
       if (!target) throw Error('当前账号无法管理目标比赛，请刷新比赛列表后核对。')
     }, '', false)
-    if (found && target) select(target, true)
+    if (found && target) select(target, 'schedule')
   }
-  function select(item: Contest, editSchedule = false) {
+  function select(item: Contest, configurationTab?: 'features' | 'schedule') {
     if (busy()) return
+    const enter = () => {
+      if (configurationTab) go('configuration', configurationTab)
+      else go(landing(item.jobs))
+    }
     if (item.id === owner()) {
-      go(landing(item.jobs))
+      enter()
       return
     }
     const change = () => {
       reset()
       contest.set(item)
-      if (editSchedule) go('configuration','schedule')
-      else go(landing(item.jobs))
+      enter()
     }
     const effects = []
     if (projection().length || award()) effects.push('停止当前比赛的本机投屏和颁奖画面')
@@ -332,6 +350,12 @@ export function workspace(
         return get('control/divisions')
       case 'staff':
         return get('workstations/staff')
+      case 'lab': {
+        const id = owner()
+        await enterLab(id)
+        if (owner() !== id || page() !== 'lab') return {}
+        return get('workstations/lab')
+      }
       case 'floor': {
         const previous = data()
         const version = background && previous.layout && Array.isArray(previous.positions) ? previous.layout : ''
@@ -485,7 +509,7 @@ export function workspace(
         (readProfile || !profile().contest || (printPage(p) && !background) || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
       ) {
         const settings = p === 'configuration' || (manager() && ['balloons', 'receipts', 'devices'].includes(p))
-        const view = settings ? '?view=settings' : printPage(p) || configurationPage(p) || ['workbench', 'floor', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
+        const view = settings ? '?view=settings' : printPage(p) || configurationPage(p) || ['workbench', 'floor', 'lab', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
         const state = await get('control/data' + view)
         if (gen !== seq) return
         // Do not mount the newly available feature with the previous empty payload.
@@ -528,11 +552,12 @@ export function workspace(
         }
         // Clearing updated unmounts the editor and its unsaved input. Keep it
         // only after a successful read on this page, never after access is lost.
-        if (temporary && updated() && (configurationPage(p) || ['devices', 'documents', 'jobs', 'receipts', 'seats', 'director', 'desk', 'floor', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
+        if (temporary && updated() && (configurationPage(p) || ['devices', 'documents', 'jobs', 'receipts', 'seats', 'director', 'desk', 'floor', 'lab', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
           error.set('同步中断，当前显示上次读取的数据，请刷新后核对。' + message)
           return
         }
         error.set(message)
+        if (p === 'lab') void enterLab('').catch(() => {})
         if (p === 'events') list.set([])
         data.set({})
         updated.set(0)
@@ -724,6 +749,7 @@ export function workspace(
         'balloons',
         'presence',
         'floor',
+        'lab',
         'obs',
         'watch',
         'patrol',
@@ -758,6 +784,7 @@ export function workspace(
     })
   }
   return {
+    rpc,
     site,
     domain,
     base,

@@ -3,6 +3,8 @@ import { type Context, DocumentModel, type Tdoc } from 'hydrooj';
 import { changeProfile, enableFeature, featureState, namedPreset, profileOf, type NamedPreset } from './contest-features';
 import { checkRevision, RevisionConflict } from './contest-ops';
 import type { BalloonSettings } from './balloons';
+import type { Participation } from './contest-entry';
+import { isScenarioId } from './contest-scenarios';
 
 interface PresetDoc extends NamedPreset { _id: string; domainId: string }
 declare module 'hydrooj' {
@@ -38,11 +40,13 @@ export function featureStore(ctx: Context) {
         },
 
         async apply(tdoc: Tdoc, input: Record<string, unknown>, versions: Record<string, unknown>, balloons: BalloonSettings | undefined,
-            saveBalloons: (enabled: boolean) => Promise<unknown>, mode: 'profile' | 'enable' = 'profile') {
+            saveBalloons: (enabled: boolean) => Promise<unknown>, mode: 'profile' | 'enable' = 'profile', scenario?: { entry?: Participation }) {
             const prev = profileOf(tdoc);
             const allowPrint = !!(tdoc as { allowPrint?: boolean }).allowPrint;
             if (input.revision !== (prev?.revision ?? 0)) throw new RevisionConflict('比赛功能已被修改，请重新加载');
             const { profile: next, print, balloons: delivery } = mode === 'enable' ? enableFeature(prev, input) : changeProfile(prev, input);
+            if (isScenarioId(next.kind) && next.kind !== prev?.kind && !scenario)
+                throw new RevisionConflict('请预览并确认所选比赛场景');
             if (print !== undefined) {
                 if (!versions.print) throw new RevisionConflict('缺少打印配置版本');
                 checkRevision({ allowPrint }, versions.print);
@@ -53,18 +57,26 @@ export function featureStore(ctx: Context) {
             }
             const profile = { ...next, revision: (prev?.revision ?? 0) + 1 };
             const scope = { docType: DocumentModel.TYPE_CONTEST, domainId: tdoc.domainId, docId: tdoc.docId };
+            const beforeEntry = (tdoc as Tdoc & { hcbEntry?: Participation }).hcbEntry;
+            const entry = scenario?.entry;
+            const phase = scenario ? {
+                rule: 'acm', beginAt: { $eq: tdoc.beginAt, $gt: new Date() }, endAt: tdoc.endAt, hcbEntry: beforeEntry ?? null,
+                owner: tdoc.owner, maintainer: tdoc.maintainer ?? null,
+            } : {};
             const applied = await contests.updateOne({ ...scope, 'xcpcioProfile.revision': prev?.revision ?? { $exists: false },
-                ...(print === undefined ? {} : { allowPrint: allowPrint ? true : { $ne: true } }) },
-            { $set: { xcpcioProfile: profile, ...(print === undefined ? {} : { allowPrint: print }) } });
-            if (!applied.matchedCount) throw new RevisionConflict('比赛功能或打印设置已变化，请重新加载');
+                ...(print === undefined && !scenario ? {} : { allowPrint: allowPrint ? true : { $ne: true } }), ...phase },
+            { $set: { xcpcioProfile: profile, ...(print === undefined ? {} : { allowPrint: print }), ...(entry ? { hcbEntry: entry } : {}) } });
+            if (!applied.matchedCount) throw new RevisionConflict(scenario ? '比赛赛程、权限、入口或功能已变化，请重新预览' : '比赛功能或打印设置已变化，请重新加载');
             try {
                 if (delivery !== undefined && balloons?.enabled !== delivery) await saveBalloons(delivery);
             } catch (error) {
                 // Only reverse this version. Never undo a newer admin's edits.
                 const rolled = await contests.updateOne({ ...scope, 'xcpcioProfile.revision': profile.revision,
-                    ...(print === undefined ? {} : { allowPrint: print }) },
-                { $set: { ...(print === undefined ? {} : { allowPrint }), ...(prev ? { xcpcioProfile: prev } : {}) },
-                    ...(!prev ? { $unset: { xcpcioProfile: '' } } : {}) });
+                    ...(print === undefined ? {} : { allowPrint: print }), ...(entry ? { hcbEntry: entry } : {}) },
+                { $set: { ...(print === undefined ? {} : { allowPrint }), ...(prev ? { xcpcioProfile: prev } : {}),
+                    ...(entry && beforeEntry ? { hcbEntry: beforeEntry } : {}) },
+                    ...(!prev || (entry && !beforeEntry)
+                        ? { $unset: { ...(!prev ? { xcpcioProfile: '' } : {}), ...(entry && !beforeEntry ? { hcbEntry: '' } : {}) } } : {}) });
                 if (!rolled.matchedCount) throw new RevisionConflict('同步气球失败且配置又有更新，请核对现场服务');
                 throw error;
             }

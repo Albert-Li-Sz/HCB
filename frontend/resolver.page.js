@@ -7,5 +7,6 @@ addPage(new AutoloadPage('xcpcioResolver', () => {
     cleanup?.();
     cleanup = undefined;
     const url = window.UiContext?.xcpcioResolverUrl;
-    if (typeof url === 'string') cleanup = installResolverEntry(url, { openPanel: openManagementPanel, features: window.UiContext?.xcpcioFeatures, live: window.UiContext?.xcpcioLiveEnabled === true, capture: window.UiContext?.xcpcioCaptureEnabled === true });
+    if (typeof url === 'string') cleanup = installResolverEntry(url, { openPanel: openManagementPanel, features: window.UiContext?.xcpcioFeatures,
+        mode: window.UiContext?.xcpcioEntryMode, live: window.UiContext?.xcpcioLiveEnabled === true, capture: window.UiContext?.xcpcioCaptureEnabled === true });
 }));

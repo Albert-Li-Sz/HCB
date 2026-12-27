@@ -104,7 +104,7 @@ const actions: Record<string, string> = {
 };
 const areas: [RegExp, AuditScope, string][] = [
     [/^control(?:\/copy)?$|^xcpcio-settings$/, 'setup', '比赛设置'],
-    [/^workstations(?:\/(?:seats|staff|map|data))?$/, 'seats', '机位配置'],
+    [/^workstations(?:\/(?:seats|staff|map|data|lab))?$/, 'seats', '机位配置'],
     [/^presence\/data$/, 'seats', '机位监控'],
     [/^qualification$/, 'qualification', '参赛资格'],
     [/^results(?:\/reconcile|\/export\/(?:code|awards|standings|cdp|bundle|reconcile))?$/, 'results', '成绩快照'],
@@ -139,7 +139,7 @@ export function auditDetail(
             /* record only the route */
         }
     }
-    const op = input.operation || input.action || payload.action;
+    const op = path === 'workstations/lab' && input.action === 'devices' ? input.deviceAction : input.operation || input.action || payload.action;
     if (
         (path === 'control/copy' && input.action === 'preview') ||
         (path === 'screens' && op === 'resolver_sessions') ||
@@ -148,6 +148,20 @@ export function auditDetail(
     )
         return null;
     if (path === 'workstations/seats' && op === 'preview_seats') return null;
+    if (path === 'workstations/lab') {
+        if (op === 'logo' || op === 'logo-search' || op === 'roster-preview') return null;
+        const labActions: Record<string, string> = {
+            areas: '维护区域', team: '编辑队伍资料', 'remove-team': '移出机房名单', sync: '同步报名', 'logo-set': '调整本场候赛校徽',
+            'roster-apply': '确认导入名单', manual: input.action === 'devices' ? '允许本机手动登录' : '手动排座',
+            join: '分配区域', 'random-area': '区内随机排座', 'random-all': '全场随机排座', fixed: '调整固定座位',
+            undo: '撤销草稿修改', publish: '发布座位表', unpublish: '撤下座位表', settings: '调整候赛设置',
+            pairing: input.minutes === 0 ? '关闭配机' : '开启配机', replace: '更换备用机', assets: '维护远程资产',
+            approve: '批准设备', revoke: '撤销设备', unbind: '设备解绑', hold: '暂缓放行', release: '立即放行', follow: '恢复放行计划',
+        };
+        const label = typeof op === 'string' && Object.hasOwn(labActions, op) ? labActions[op] : '更改机房设置';
+        const target = Array.isArray(input.ids) ? input.ids.length + ' 台设备' : undefined;
+        return { scope: 'seats', action: label, target };
+    }
     let action = verb(op);
     const uid = input.uid ?? payload.uid;
     const numeric = typeof uid === 'string' && /^[1-9]\d{0,14}$/.test(uid) ? Number(uid) : uid;

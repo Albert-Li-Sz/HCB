@@ -37,8 +37,8 @@ type records struct {
 	Records []record
 }
 type receipt struct {
-	Rid, Problem, Filename string
-	Submitted, Queued      bool
+	Rid, Problem string
+	Submitted    bool
 }
 
 func serverURL(value string) (string, error) {
@@ -66,6 +66,14 @@ func newClient(base string) *apiClient {
 }
 
 func (c *apiClient) request(action, tid string, data, out any) error {
+	query := url.Values{}
+	if tid != "" {
+		query.Set("tid", tid)
+	}
+	return c.requestQuery(action, query, data, out)
+}
+
+func (c *apiClient) requestQuery(action string, query url.Values, data, out any) error {
 	endpoint := c.base + "/xcpcio-submit/" + action
 	var payload []byte
 	method := http.MethodGet
@@ -76,8 +84,8 @@ func (c *apiClient) request(action, tid string, data, out any) error {
 			return err
 		}
 		method = http.MethodPost
-	} else if tid != "" {
-		endpoint += "?" + url.Values{"tid": {tid}}.Encode()
+	} else if len(query) != 0 {
+		endpoint += "?" + query.Encode()
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		req, err := http.NewRequest(method, endpoint, bytes.NewReader(payload))
@@ -144,12 +152,40 @@ func (i info) choose(tid string) (contest, error) {
 		}
 	}
 	if tid == "" {
-		return contest{}, errors.New("同时参加多场比赛，请运行 submit info 并用 --tid 指定比赛编号")
+		names := make([]string, 0, len(i.Contests))
+		for _, contest := range i.Contests {
+			names = append(names, contest.Tid+"（"+contest.Title+"）")
+		}
+		return contest{}, fmt.Errorf("同时参加多场比赛，请用 --tid 指定比赛编号：%s", strings.Join(names, "、"))
 	}
 	return contest{}, errors.New("指定比赛未在进行，或本机账号没有参加")
 }
 
 var filenameLabel = regexp.MustCompile(`(?i)^([a-z]+)($|[-_.])`)
+
+// Hydro sites can expose only the language key when code_file is missing.
+// Compare both sides using the same aliases, then require a single choice.
+func sourceLanguage(extension string) string {
+	switch name := strings.ToLower(extension); name {
+	case "cc", "cxx", "c++", "cpp":
+		return "cpp"
+	case "py", "pyw", "py3", "python", "python3":
+		return "py"
+	default:
+		return name
+	}
+}
+
+func supportsSource(l language, wanted string) bool {
+	if wanted == "" {
+		return false
+	}
+	if sourceLanguage(l.Ext) == wanted || sourceLanguage(l.Key) == wanted {
+		return true
+	}
+	family, _, qualified := strings.Cut(l.Key, ".")
+	return qualified && (wanted == "cpp" || wanted == "java" || wanted == "py") && sourceLanguage(family) == wanted
+}
 
 func submissionTarget(c contest, file, label, lang string) (string, string, error) {
 	base := filepath.Base(file)
@@ -176,16 +212,18 @@ func submissionTarget(c contest, file, label, lang string) (string, string, erro
 		if wanted == "" {
 			wanted = ext
 		}
-		switch wanted {
-		case "cc", "cxx", "c++":
-			wanted = "cpp"
-		case "pyw":
-			wanted = "py"
-		}
+		wanted = sourceLanguage(wanted)
+		var matches []string
 		for _, l := range p.Languages {
-			if wanted != "" && (strings.EqualFold(wanted, l.Ext) || strings.EqualFold(wanted, l.Key)) {
-				return p.Label, l.Key, nil
+			if supportsSource(l, wanted) {
+				matches = append(matches, l.Key)
 			}
+		}
+		if len(matches) == 1 {
+			return p.Label, matches[0], nil
+		}
+		if len(matches) > 1 {
+			return "", "", fmt.Errorf("题目 %s 有多种匹配语言，请用 -l 指定完整标识：%s", p.Label, strings.Join(matches, ", "))
 		}
 		var choices []string
 		for _, l := range p.Languages {

@@ -10,9 +10,9 @@ export const shiftTime = 8 * 3600_000;
 // A workstation is never a general Hydro login. No wildcard access to /manage,
 // user credentials, print-worker pairing, arbitrary contests or the public API.
 const reads =
-    /^(?:qualification|workstations\/(?:seats|map|staff)|station|control\/(?:data|checks|history|divisions|copy|audit)|overview\/data|desktop-board|results(?:\/reconcile|\/bundle|\/export\/(?:standings|awards|cdp|code|bundle|reconcile))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
+    /^(?:qualification|workstations\/(?:seats|map|staff|lab)|station|control\/(?:data|checks|history|divisions|copy|audit)|overview\/data|desktop-board|results(?:\/reconcile|\/bundle|\/export\/(?:standings|awards|cdp|code|bundle|reconcile))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:qualification|presence\/data|workstations\/(?:seats|map|staff)|station|control|control\/copy|results\/(?:bundle|reconcile)|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:qualification|presence\/data|workstations\/(?:seats|map|staff|lab)|station|control|control\/copy|results\/(?:bundle|reconcile)|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -50,7 +50,7 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
     return (method === 'GET' && reads.test(match[2])) || (method === 'POST' && writes.test(match[2]));
 }
 
-const controlSettings = ['schedule', 'divisions', 'features', 'enable_feature', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation', 'emergency'];
+const controlSettings = ['schedule', 'divisions', 'features', 'enable_feature', 'feature_preset', 'preset', 'board', 'balloons', 'print', 'participation', 'emergency', 'contest_scenario'];
 
 // A settings request is authorized independently of operational jobs. A contest
 // owner can configure recording without gaining access to a camera or replay.
@@ -73,6 +73,13 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
     const resource = path.split('/').slice(3).join('/');
     const op = body.operation;
     switch (resource) {
+        case 'workstations/lab':
+            if (!Number.isSafeInteger(body.revision) || Number(body.revision) < 0 || typeof body.action !== 'string') return false;
+            if (body.action === 'devices') return op === undefined && typeof body.deviceAction === 'string'
+                && ['approve', 'revoke', 'unbind', 'release', 'hold', 'follow', 'manual'].includes(body.deviceAction) && Array.isArray(body.ids);
+            return op === undefined && ['areas', 'team', 'remove-team', 'sync', 'roster-preview', 'roster-apply', 'manual', 'join',
+                'random-area', 'random-all', 'fixed', 'undo', 'publish', 'unpublish', 'settings', 'pairing', 'replace',
+                'logo', 'logo-search', 'logo-set', 'assets'].includes(body.action);
         case 'presence/data':
             return op === undefined && body.action === 'review' && typeof body.ref === 'string' && /^[a-f0-9]{24}$/.test(body.ref);
         case 'control':

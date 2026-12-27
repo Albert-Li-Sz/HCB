@@ -1,6 +1,33 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ZipReader, Uint8ArrayReader, TextWriter } from '@zip.js/zip.js';
+
+// Exercise the page registration on a minimal Hydro contest_create form.
+// The real HTTP creator is covered separately in test/scenario-hydro.cjs.
+async function checkScenarioCreator(context, presets) {
+    const form = await context.newPage();
+    try {
+        await form.setContent('<form method="post"><div class="section__body"><select name="rule"><option>oi</option><option>acm</option></select></div></form>');
+        await form.evaluate(hcbScenarios => {
+            window.UiContext = { hcbScenarios, hcbScenario: 'xcpc-online' };
+            window.NamedPage = class { constructor(name, apply) { this.name = name; this.apply = apply; } };
+            window.addPage = page => { if (page.name === 'contest_create') { page.apply(); page.apply(); } };
+        }, presets);
+        const source = await readFile(new URL('../frontend/contest-scenario.page.js', import.meta.url), 'utf8');
+        await form.addScriptTag({ content: source.replace(/^import .+;/, '') });
+        const submitted = () => form.evaluate(() => Object.fromEntries(new FormData(document.querySelector('form'))));
+        assert.equal(await form.getByRole('radio').count(), 4);
+        assert.deepEqual(await submitted(), { rule: 'acm', hcbScenario: 'xcpc-online' });
+        await form.setViewportSize({ width: 360, height: 780 });
+        await form.getByRole('radio', { name: 'XCPC 线下赛' }).check();
+        assert.deepEqual(await submitted(), { rule: 'acm', hcbScenario: 'xcpc-onsite' });
+        assert.ok(await form.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        await form.locator('select').selectOption('oi');
+        assert.deepEqual(await submitted(), { rule: 'oi' });
+        assert.equal(await form.getByRole('radio').count(), 0);
+    } finally { await form.close(); }
+}
 
 // Always run on a fresh preview contest so no previous saves affect the feature defaults.
 export async function contestFeatures(browser, base) {
@@ -9,7 +36,7 @@ export async function contestFeatures(browser, base) {
     page.setDefaultTimeout(9000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    const state = async () => (await context.request.get(base + '/control/data')).json();
+    const state = async () => (await context.request.get(base + '/control/data?phase=before')).json();
     const picker = page.locator('select[aria-label="套用预设"]');
     const input = key => page.locator('[data-feature="' + key + '"]');
     const button = name => page.getByRole('button', { name, exact: true });
@@ -17,7 +44,7 @@ export async function contestFeatures(browser, base) {
         await button(label).click();
         const dialog = page.locator('dialog[open]');
         if (verify) await verify(await dialog.innerText());
-        const saved = page.waitForResponse(response => response.url() === base + '/control' && response.request().method() === 'POST');
+        const saved = page.waitForResponse(response => response.url().split('?')[0] === base + '/control' && response.request().method() === 'POST');
         await dialog.getByRole('button', { name: action }).click();
         const result = await saved;
         assert.ok(result.ok(), await result.text());
@@ -26,47 +53,51 @@ export async function contestFeatures(browser, base) {
     }
     const apply = verify => confirm('应用到本场比赛', '确认应用', verify);
     try {
-        await page.goto(base + '/control#features');
+        const setup = base + '/control?phase=before#features';
+        await page.goto(setup);
         const before = await state();
+        await checkScenarioCreator(context, before.services.scenarios.presets);
         const entry = page.getByLabel('参赛方式', { exact: true });
         assert.equal(await entry.inputValue(), 'web');
-        for (const [label, mode, kind, phone] of [['首次小赛', 'web', 'training', false], ['标准机房赛', 'web', 'onsite', false],
-            ['线上监考', 'cc', 'online', true], ['校赛监考', 'cc', 'onsite', false]]) {
-            await button(label).click();
-            assert.equal(await entry.inputValue(), mode);
-            assert.equal(await picker.inputValue(), kind);
-            if (process.env.CC_REVIEW_DIR && label === '线上监考') {
-                await page.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, 'scenario.png'), animations: 'disabled' });
+        if (process.env.CC_REVIEW_DIR) await page.locator('.control-scenarios').screenshot({
+            path: path.join(process.env.CC_REVIEW_DIR, 'scenarios.png'), animations: 'disabled',
+        });
+        for (const [id, mode] of [['xcpc-onsite', 'web'], ['xcpc-online', 'cc'], ['daily-onsite', 'web'], ['casual', 'web']]) {
+            const preset = before.services.scenarios.presets.find(preset => preset.id === id);
+            assert.equal(preset.entry, mode);
+            const card = page.locator(`[data-scenario="${id}"]`);
+            await card.getByRole('heading', { name: preset.name, exact: true }).waitFor();
+            const preview = card.getByRole('button', { name: '预览' + preset.name });
+            await preview.click();
+            const dialog = page.getByRole('dialog', { name: preset.name + ' · 变更预览' });
+            await dialog.getByRole('columnheader', { name: '应用后' }).waitFor();
+            if (id === 'xcpc-online') {
+                assert.match(await dialog.innerText(), /Relay/);
+                if (process.env.CC_REVIEW_DIR) await page.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, 'scenario.png'), animations: 'disabled' });
                 await page.setViewportSize({ width: 390, height: 844 });
                 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-                await page.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, 'scenario-narrow.png'), animations: 'disabled' });
+                if (process.env.CC_REVIEW_DIR) await page.screenshot({ path: path.join(process.env.CC_REVIEW_DIR, 'scenario-narrow.png'), animations: 'disabled' });
                 await page.setViewportSize({ width: 1280, height: 720 });
             }
-            assert.equal(await page.locator('[data-entry=rear]').isChecked(), phone);
-            if (mode === 'cc') {
-                assert.ok(await input('capture').isChecked() && await input('presence').isChecked());
-                assert.equal(await input('submit').isChecked(), false);
-            }
+            await dialog.getByRole('button', { name: '取消' }).click();
         }
-        assert.equal((await state()).participation.mode, 'web');
-        await page.locator('[data-entry=cliSubmit]').check();
-        await page.locator('[data-entry=cliPrint]').check();
+        assert.deepEqual((await state()).participation, before.participation);
+        assert.deepEqual((await state()).services.current, before.services.current);
+        await entry.selectOption('cc');
+        await page.locator('[data-entry=rear]').check();
         await button('恢复参赛方式').click();
         assert.equal(await entry.inputValue(), 'web');
-        assert.equal(await page.locator('[data-entry=cliPrint]').isChecked(), false);
-        assert.equal(await picker.inputValue(), 'onsite');
-        await button('校赛监考').click();
-        await page.locator('[data-entry=cliSubmit]').check();
-        await page.locator('[data-entry=cliPrint]').check();
-        await button('恢复当前功能').click();
-        assert.equal(await entry.inputValue(), 'cc');
+        await entry.selectOption('cc');
+        await page.locator('[data-entry=rear]').check();
         await page.locator('a[href="#work"]').first().click();
         await page.locator('#control-draft').waitFor();
         await page.locator('#control-draft').click();
-        assert.equal(await page.locator('[data-entry=cliPrint]').isChecked(), true);
+        assert.equal(await page.locator('[data-entry=rear]').isChecked(), true);
+        assert.equal(await page.getByLabel(/允许 CC 命令行/).count(), 0);
         assert.equal(await page.getByLabel('编写代码', { exact: true }).count(), 0);
         await confirm('保存参赛方式', '确认保存');
-        assert.deepEqual((await state()).participation, { mode: 'cc', editor: 'internal', revision: 1, cliSubmit: true, cliPrint: true });
+        const ccEntry = { mode: 'cc', editor: 'internal', revision: 1, rear: true };
+        assert.deepEqual((await state()).participation, ccEntry);
         await picker.selectOption('online');
         assert.equal(await input('recording').isChecked(), false);
         await input('capture').uncheck();
@@ -83,7 +114,7 @@ export async function contestFeatures(browser, base) {
         await picker.selectOption(preset.id);
         await apply();
         const applied = await state();
-        assert.deepEqual(applied.participation, { mode: 'cc', editor: 'internal', revision: 1, cliSubmit: true, cliPrint: true });
+        assert.deepEqual(applied.participation, ccEntry);
         await entry.selectOption('web');
         await confirm('保存参赛方式', '确认保存');
         assert.equal(applied.contest.allowPrint, before.contest.allowPrint);
@@ -229,6 +260,21 @@ export async function contestFeatures(browser, base) {
         const game = await page.evaluate(() => window.ICPCResolver.game);
         assert.deepEqual(game.contest.awards.map(a => [a.citation, a.teamIds]), [['新秀奖', ['3']]]);
         assert.equal(game.contest.teams.filter(t => !t.unrank).length, 2);
+        await page.goto(setup);
+        const scenario = (await state()).services.scenarios.presets.find(preset => preset.id === 'xcpc-online');
+        await confirm('预览' + scenario.name, '确认应用场景');
+        const online = await state();
+        assert.equal(online.services.scenarios.current, scenario.id);
+        assert.equal(online.participation.mode, 'cc');
+        assert.equal(online.services.current.features.submit, false);
+        await page.goto(base + '/control?drill=entry#features');
+        const onsite = page.locator('[data-scenario="xcpc-onsite"] button');
+        await onsite.click();
+        assert.equal(await button('确认应用场景').count(), 0);
+        await page.locator('dialog[open] .entry-warning').filter({ hasText: /应急交接/ }).waitFor();
+        await button('前往应急交接').click();
+        assert.equal(await page.locator('dialog[open]').count(), 0);
+        assert.equal(await button('预览全场切换').evaluate(element => element === document.activeElement), true);
         assert.deepEqual(errors, []);
         console.log('Domain preset lifecycle, service gating, source ZIP and pinned single-board ceremony passed');
     } finally { await context.close(); }

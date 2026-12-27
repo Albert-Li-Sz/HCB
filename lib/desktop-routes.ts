@@ -18,6 +18,7 @@ import { auditDeskDenial } from './audit-routes';
 import { resolverCodeBase } from './resolver-data';
 import { toScriptJson } from './settings';
 import { formatDateTime, zoneLabel } from './time-zone';
+import { contestScenarios } from './contest-scenarios';
 import pkg from '../package.json';
 
 interface Lens {
@@ -113,7 +114,7 @@ export function applyDesktop(ctx: Context) {
             const manager = canManage || !!(contest && user.own(contest));
             const roles = permissions(doc, user._id, user.role, manager);
             if (config) return manager ? roles : [];
-            if ((bundle || probe || route[2] === 'control/checks') && manager) return roles;
+            if ((bundle || probe || route[2] === 'control/checks' || route[2] === 'workstations/lab') && manager) return roles;
             if (route[2] === 'live/capture/data') {
                 // Never fall through to the unrestricted browser configuration response.
                 const job = h.request.query?.view === 'relay' ? 'storage' : 'watch';
@@ -346,9 +347,12 @@ export function applyDesktop(ctx: Context) {
                 .limit(51)
                 .toArray();
             this.response.addHeader('Cache-Control', 'no-store');
+            const canCreate = this.user.hasPerm(PERM.PERM_CREATE_CONTEST);
             this.response.body = {
                 page,
                 more: list.length > 50,
+                canCreate,
+                scenarios: canCreate ? contestScenarios : [],
                 contests: list
                     .slice(0, 50)
                     .map((t) => ({

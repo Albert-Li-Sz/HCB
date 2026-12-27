@@ -3,6 +3,7 @@ import { preflight } from '../lib/preflight';
 import { auditFilter, auditScopes } from '../lib/operation-audit';
 import { changeProfile, enableFeature, featureState, namedPreset, type NamedPreset, type ProfileDocument } from '../lib/contest-features';
 import { emergencyEntry, entryOf, nextEntry } from '../lib/contest-entry';
+import { isScenarioId, scenarioEntry, scenarioPlan, scenarioState } from '../lib/contest-scenarios';
 import { changesBetween, checkRevision, contestFields, editReason, RevisionConflict, revisions } from '../lib/contest-ops';
 import { timeZone } from '../lib/time-zone';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -31,7 +32,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
     const custom: NamedPreset[] = [];
     let profile: ProfileDocument | undefined;
     let participation = entryOf(null);
-    let outage = { ...nextEntry({}, { mode: 'cc', revision: 0, cliSubmit: true }), locked: true, canSwitch: true };
+    let outage = { ...nextEntry({}, { mode: 'cc', revision: 0 }), locked: true, canSwitch: true };
     let nextId = 1;
     const values = () => ({
         participation,
@@ -49,12 +50,21 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         return { beginAt: new Date(at), endAt: new Date(at + 5 * hour), lockAt: new Date(at + 4 * hour), unlocked: phase === 'ended' || unlocked };
     }
 
-    function state(phase: string) {
+    function scenarioInput(contest: ReturnType<typeof times>, entry = participation) {
+        return {
+            contest: { ...contest, allowPrint, xcpcioProfile: profile, hcbEntry: entry },
+            options: { canApply: true, relayAvailable: false, participantsEntered: !!entry.locked,
+                capture: modules.capture.get(), balloonsEnabled: modules.balloons.get().enabled },
+        };
+    }
+
+    function state(phase: string, entry = participation) {
         const settings = board.get();
         const balloons = modules.balloons.get(), capture = modules.capture.get();
         const contest = times(phase);
+        const scenario = scenarioInput(contest, entry);
         return {
-            services: featureState(profile, custom, true), participation,
+            services: { ...featureState(profile, custom, true), scenarios: scenarioState(scenario.contest, scenario.options) }, participation: entry,
             manager: true, canGrant: true, canInspectIncidents: true, fields: contestFields, canVerdict: true, systemAdmin: true,
             versions: Object.fromEntries(Object.entries(values()).map(([key, value]) => [key, revisions(value)])),
             contest: { title: demo().contest.contest_name, ...contest, phase: contestPhase(contest, Date.now()), allowPrint },
@@ -77,7 +87,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
                 monitorOnly: capture.monitorOnly, allowBroadcast: capture.allowBroadcast,
             },
             links: {
-                submit: participation.mode === 'web' ? base + '/submit-client' : null,
+                submit: entry.mode === 'web' ? base + '/submit-client' : null,
                 settings: `${base}/xcpcio-settings`, board: `${base}/scoreboard/xcpcio-plus`, audience: `${base}/xcpcio-audience`, publicBoard: settings.publicAccess ? `${base}/xcpcio-public` : null,
                 results: `${base}/results`, perspective: `${base}/perspective`, jury: `${base}/jury`, resolver: `${base}/resolver`, screens: `${base}/screens`, balloons: `${base}/balloons`,
                 reactions: `${base}/reactions/manage`, live: `${base}/live`, capture: `${base}/live/capture`, presence: `${base}/presence`, monitor: `${base}/monitor`, overview: `${base}/overview`,
@@ -117,8 +127,8 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             return true;
         }
         if (url.pathname === `${base}/control/data`) {
-            const source = state(phase);
-            if (!clock) return json(response, drill ? { ...source, participation: outage } : source);
+            const source = state(phase, drill ? outage : participation);
+            if (!clock) return json(response, source);
             const phaseNow = contestPhase(clock, Date.now());
             return json(response, {
                 ...source, contest: { ...source.contest, ...clock, phase: phaseNow },
@@ -215,7 +225,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
             if (operation === 'emergency' && drill) {
                 const next = emergencyEntry(outage, payload.mode, payload);
                 if (payload.revision !== outage.revision) throw Error('入口已变化，请刷新');
-                const choices = { cliSubmit: !!next.cliSubmit, cliPrint: !!next.cliPrint, rear: !!next.rear };
+                const choices = { rear: !!next.rear };
                 const version = 'drill-' + outage.revision + JSON.stringify(choices);
                 if (payload.preview === true) return json(response, {
                     version, ...choices, revision: outage.revision, mode: next.mode, attend: 120, machines: 113, agents: 0,
@@ -226,6 +236,27 @@ export function createControlPreview(env: Environment, version: string, demo: ()
                 return json(response, { ok: true, mode: outage.mode, revision: outage.revision });
             }
             const before = structuredClone(values());
+            if (operation === 'contest_scenario') {
+                const { id, version } = payload;
+                if (!isScenarioId(id)) throw Error('请选择比赛场景');
+                const scenario = scenarioInput(times(phase), drill ? outage : participation);
+                const plan = scenarioPlan(scenario.contest, id, scenario.options);
+                if (plan.blockers.length) throw new RevisionConflict(plan.blockers.join('。'));
+                if (scenarioState(scenario.contest, scenario.options).version !== version)
+                    throw new RevisionConflict('比赛配置有变化，请重新预览');
+                const entry = scenarioEntry(scenario.contest, plan.entry);
+                const change = changeProfile(profile, plan.profile as unknown as Record<string, unknown>);
+                if (change.balloons !== undefined && change.balloons !== before.balloons.enabled)
+                    modules.balloons.save({ enabled: change.balloons });
+                if (change.print !== undefined) allowPrint = change.print;
+                profile = { ...change.profile, revision: (profile?.revision ?? 0) + 1 };
+                if (entry) participation = entry;
+                const after = values();
+                const changes = (['features', 'participation', 'print', 'balloons'] as const).flatMap(key => changesBetween(before[key], after[key]));
+                if (changes.length) entries.unshift({ at: new Date(), action: '应用比赛场景', uid: 1, reason: editReason(_reason, '应用比赛场景'), changes });
+                entries.length = Math.min(entries.length, 100);
+                return json(response, { ok: true });
+            }
             const editingProfile = operation === 'features' || operation === 'enable_feature';
             if (editingProfile && payload.revision !== (profile?.revision ?? 0))
                 throw new RevisionConflict('比赛功能已被修改，请重新加载');

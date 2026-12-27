@@ -741,7 +741,7 @@ test('monitor refresh only reuses the live page after an exact revision match', 
 const groupFeeds = (devices: RecordData[], stream: string, prefix: string, group: number, limit: number) =>
   feedPage(matchingFeeds(devices, stream, prefix), stream, group, limit)
 
-test('48 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
+test('49 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
   const pages = nav.flatMap((g) => g.tabs.map((t) => t.id))
   expect(nav.length).toBe(10)
   const changed = rebindKeys(defaultKeys, 0, 'screens')
@@ -749,9 +749,9 @@ test('48 native destinations and output-only URLs, camera groups are disjoint an
   expect(changed[6]).toBe('home')
   expect(defaultKeys[0]).toBe('home')
   expect(validKeys(['unknown', ...changed.slice(1)])).toBe(false)
-  expect(new Set(pages).size).toBe(48)
-  expect(pages.length).toBe(48)
-  for (const page of ['workbench','qualification','divisions','floor','copy','audit','staff','archive'] as const)
+  expect(new Set(pages).size).toBe(49)
+  expect(pages.length).toBe(49)
+  for (const page of ['workbench','qualification','divisions','lab','floor','copy','audit','staff','archive'] as const)
     expect(pages.includes(page)).toBe(true)
   const id = 'a'.repeat(24),
     origin = 'https://oj.example',
@@ -1186,6 +1186,33 @@ for (const width of [820, 1200]) {
     await app.waitFor('id:alerts')
     return { app, click }
   }
+  test('contest scenario selection at creation and versioned edit preview on ' + width, async () => {
+    const app = await open('./EventHarness.tsx', { width, height: width === 820 ? 620 : 790 })
+    const click = async (id: string) => {
+      await app.waitFor('id:' + id)
+      await app.press('id:' + id)
+    }
+    await click('new-contest')
+    await app.waitFor('这场比赛怎么办？')
+    for (const id of ['xcpc-onsite', 'xcpc-online', 'daily-onsite', 'casual'])
+      await app.waitFor('id:create-scenario-' + id)
+    await click('create-scenario-xcpc-online')
+    await app.waitFor('id:create-in-hydro')
+    await click('create-cancel')
+    expect(app.shows('id:edit-event-' + 'b'.repeat(24))).toBe(false)
+    await click('edit-event-' + 'a'.repeat(24))
+    expect(app.shows('id:builtin-online')).toBe(false)
+    await click('scenario-xcpc-online')
+    await app.waitFor('连接 Relay 后才能开始录像')
+    await click('scenario-apply')
+    await app.waitFor('套用「XCPC 网络赛」')
+    await click('cancel-action')
+    await app.waitFor('当前 · 既有配置')
+    await click('scenario-daily-onsite')
+    await click('scenario-apply')
+    await click('do-action')
+    await app.waitFor('当前 · 日常线下赛')
+  })
   test('contest configuration and leaving with unsaved changes on ' + width, async () => {
     const { app, click } = await openSettingsDesk()
     await click('nav-events')
@@ -1220,20 +1247,28 @@ for (const width of [820, 1200]) {
     await click('do-action')
     await app.waitFor('id:page-recording')
   })
-  test('restore CC after an emergency with only the permissions just previewed on ' + width, async () => {
+  test('restore CC after an emergency with the rear camera setting just previewed on ' + width, async () => {
     const { app, click } = await openSettingsDesk()
     await click('nav-events')
     await click('page-configuration')
     await click('config-participation')
     await click('set-mode-cc')
+    expect(app.shows('id:set-cliSubmit')).toBe(false)
+    expect(app.shows('id:set-cliPrint')).toBe(false)
     await click('settings-save')
     await click('do-action')
+    await click('config-features')
+    await click('scenario-xcpc-onsite')
+    await app.waitFor('已有队伍入场，改入口需应急交接。')
+    await click('scenario-emergency')
     await click('entry-preview')
     await app.type('id:entry-reason', '临时机房故障')
     await click('entry-confirm')
     await app.waitFor('确认全场改用浏览器')
     await click('do-action')
-    await click('entry-print')
+    await app.waitFor('id:entry-rear')
+    expect(app.shows('id:entry-submit')).toBe(false)
+    expect(app.shows('id:entry-print')).toBe(false)
     await click('entry-preview')
     await app.waitFor('id:entry-confirm')
     await click('entry-rear')

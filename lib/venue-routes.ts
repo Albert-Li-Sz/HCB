@@ -1,3 +1,5 @@
+import { applyLab } from './lab-routes';
+import { roomDevice } from './lab-room';
 import { agentById, agentContestLoader, agentSession, loginVenue } from './agent-session';
 import {
     type Context,
@@ -9,6 +11,7 @@ import {
     PERM,
     PRIV,
     UserModel,
+    RecordModel,
     ValidationError,
     type Tdoc,
     type ConnectionHandler,
@@ -37,6 +40,7 @@ interface Machine {
     previousIp?: string;
 }
 export interface AgentSession {
+    labDevice?: string;
     epoch?: number;
     _id: string;
     domain: string;
@@ -71,6 +75,8 @@ export function isAgentWindow(h: object) {
     return windows.has(h);
 }
 const userDevice = (h: Handler | ConnectionHandler) => {
+    const room = roomDevice(h);
+    if (room) return room;
     const agent = windows.get(h);
     if (agent?.auth.device) return agent.auth.device;
     const s = session(h);
@@ -102,6 +108,7 @@ export function applyVenue(ctx: Context) {
         machines = ctx.db.collection('hcb.machines');
     const agents = ctx.db.collection('hcb.agents'),
         codes = ctx.db.collection('hcb.seat.codes');
+    const roomLogin = applyLab(ctx, invalidateSeats);
     const loadAgentContest = agentContestLoader({ ContestModel, ObjectId, NotFoundError });
     ctx.on('app/started', async () => {
         await Promise.all([
@@ -194,19 +201,30 @@ export function applyVenue(ctx: Context) {
     // never map a contest-management account, and never select a team by an ambiguous IP.
     const participant = new WeakMap<object, { t: Tdoc; team: number; old?: Machine; needsCode?: boolean }>();
     ctx.on('handler/create', async (h) => {
-        const path = (h.context.originalPath || h.request.path).replace(/^\/d\/[^/]+/, '');
-        const route = /^\/contest\/([a-f0-9]{24})(?:\/(.*))?$/.exec(path);
-        const problem = /^\/p\/[^/]+(?:\/submit)?\/?$/.test(path);
-        const tid = route?.[1] || (problem ? String(h.args?.tid || h.request.query?.tid || h.request.body?.tid || '') : '');
-        if (!idFormat.test(tid) || h.request.headers['x-hcb-desktop']) return;
-        const section = route?.[2] || '';
-        if (
+        if (h.request.headers['x-hcb-desktop']) return;
+        let path = (h.context.originalPath || h.request.path).replace(/^\/d\/[^/]+/, '');
+        try { path = decodeURIComponent(path); } catch { return; }
+        const route = /^\/contest\/([a-f0-9]{24})(?:\/(.*))?$/i.exec(path);
+        const problem = /^\/p\/[^/]+(?:\/submit)?\/?$/i.test(path);
+        const records = /^\/record(?:-conn)?\/?$/i.test(path);
+        const detail = /^\/record\/([a-f0-9]{24})\/?$/i.exec(path)?.[1] ||
+            (/^\/record-detail-conn\/?$/i.test(path) && String(h.args?.rid || h.request.query?.rid || ''));
+        let tid = route?.[1] || (problem || records ? String(h.args?.tid || h.request.query?.tid || h.request.body?.tid || '') : '');
+        if (detail && idFormat.test(detail.toLowerCase()) && h.request.headers.cookie?.includes('hcb_lab_')) {
+            const record = await RecordModel.getMulti(h.domain._id, { _id: new ObjectId(detail) }, { projection: { contest: 1 } }).next();
+            if (record?.contest) tid = String(record.contest);
+        }
+        tid = tid.toLowerCase();
+        if (!idFormat.test(tid)) return;
+        const section = (route?.[2] || '').toLowerCase();
+        const roomOnly = !!(records || detail || /^(?:scoreboard|file|clarification)(?:\/|$)/.test(section));
+        if (roomOnly && !h.request.headers.cookie?.includes('hcb_lab_')) return;
+        if (!roomOnly && (
             section &&
             !/^(?:problems|problem|print|api\/printing\/team|presence\/beat|live-capture\/me|machine|agent|submit-client)(?:\/|$)/.test(
                 section,
             )
-        )
-            return;
+        )) return;
         const domain = h.domain._id;
         const t = await ContestModel.get(domain, new ObjectId(tid));
         if (!t || t.rule !== 'acm' || Date.now() >= +t.endAt || entryOf(t).mode === 'cc') return;
@@ -225,8 +243,18 @@ export function applyVenue(ctx: Context) {
             return;
         }
         if (h.user._id && (h.user.own(t) || h.user.hasPerm(PERM.PERM_EDIT_CONTEST))) return;
+        if (h.request.headers.cookie?.includes('hcb_lab_') && await roomLogin(h, t)) {
+            if (/^(?:agent|machine)(?:\/|$)/.test(section)) throw new ForbiddenError('机房设备请由技术组在 Desktop 管理');
+            return;
+        }
+        if (roomOnly) return;
         const venue = await loginVenue(ctx, venueKey(domain, tid), h.request.ip, h.user._id)
             ?? emptyVenue(domain, tid);
+        if (venue.labPublished && venue.lab?.epoch === (entryOf(t).epoch || 0)) {
+            if (h.user._id && await teamOf(t, h.user._id))
+                throw new ForbiddenError('本场使用机房配机，请从获准的候赛电脑入场');
+            return;
+        }
         const auto = autoAccount(venue, h.request.ip, h.user._id);
         let needsCode = false;
         let autoTeam: number | undefined;
@@ -443,12 +471,12 @@ export function applyVenue(ctx: Context) {
                     }
                 }
                 const venue = await read(domain,tid);
-                this.response.body = { ...floorPlan(venue, this.manager), layout:version(venue.revision) };
+                this.response.body = { ...floorPlan(venue, this.manager), layout:version(venue.revision), labPublished: !!venue.labPublished };
                 return;
             }
             const doc = await read(domain, tid);
             if (this.seatsOnly || !this.canGrant) {
-                this.response.body = { policy: doc.policy, revision: doc.revision, seats: doc.seats, canGrant: false };
+                this.response.body = { policy: doc.policy, revision: doc.revision, seats: doc.seats, labPublished: !!doc.labPublished, canGrant: false };
                 return;
             }
             const users = await UserModel.getList(
@@ -456,7 +484,9 @@ export function applyVenue(ctx: Context) {
                 doc.staff.map((r) => r.uid),
             );
             this.response.body = {
-                ...(this.staffOnly ? { revision: doc.revision } : doc),
+                ...(this.staffOnly ? { revision: doc.revision } : {
+                    revision: doc.revision, policy: doc.policy, seats: doc.seats, layout: doc.layout, labPublished: !!doc.labPublished,
+                }),
                 jobs,
                 staff: doc.staff.map((s) => ({ ...s, name: users[s.uid]?.uname || String(s.uid) })),
             };
@@ -470,6 +500,10 @@ export function applyVenue(ctx: Context) {
             if ((this.staffOnly && input.action !== 'grant') || (this.mapOnly && input.action !== 'layout'))
                 throw new ValidationError('action', '请核对操作范围');
             if (input.revision !== doc.revision) throw new ValidationError('revision', '设置已变更，请刷新后重试');
+            if (doc.labPublished && input.action !== 'grant' && !(input.action === 'layout' &&
+                (input.mode === 'arrange' || (input.mode === 'move' && (input.name == null || input.name === input.seat)))))
+                throw new ValidationError('action', '本场座位已由机房管理发布，请在 Desktop 的机房管理中修改并重新发布');
+            if (doc.labImport && +doc.labImport.until > Date.now()) throw new ValidationError('revision', '正在导入名单，请稍后重试');
             const uid = Number(input.uid);
             const next: Venue = { ...doc, revision: doc.revision + 1, updatedAt: new Date(), updatedBy: this.user._id };
             if (input.action === 'grant') {
@@ -530,7 +564,9 @@ export function applyVenue(ctx: Context) {
                 return;
             } else throw new ValidationError('action');
             const result = await venues
-                .replaceOne({ _id: doc._id, revision: doc.revision }, next, { upsert: doc.revision === 0 })
+                .replaceOne({ _id: doc._id, revision: doc.revision,
+                    $or: [{ labImport: { $exists: false } }, { 'labImport.until': { $lt: new Date() } }],
+                }, next, { upsert: doc.revision === 0 })
                 .catch((e) => {
                     if (e.code === 11000) throw new ValidationError('revision', '设置已变更，请刷新后重试');
                     throw e;
@@ -594,7 +630,8 @@ export function applyVenue(ctx: Context) {
                 const { auth: grant, contest: t } = authorization;
                 if (!['heartbeat', 'poll', 'window', 'close'].includes(action) || (tid && tid !== grant.tid)) throw conflict();
                 const key = venueKey(domain, grant.tid);
-                if (!grant.uid || !grant.team || (!enabled(t, 'submit') && !enabled(t, 'capture') && !enabled(t, 'presence')))
+                const print = enabled(t, 'print') && !!t.allowPrint;
+                if (!grant.uid || !grant.team || (!enabled(t, 'submit') && !print && !enabled(t, 'capture') && !enabled(t, 'presence')))
                     throw conflict();
                 if (action === 'close') {
                     await agents.updateOne({ _id }, { $unset: { capture: '', ticket: '', until: '', windowSeen: '' } });
@@ -648,6 +685,7 @@ export function applyVenue(ctx: Context) {
                     tid: grant.tid,
                     seat: seat ? [seat.room, seat.zone, seat.seat].filter(Boolean).join(' · ') : '',
                     submit: !!enabled(t, 'submit'),
+                    print,
                     account: grant.uid,
                     team: grant.team,
                     title: t.title,

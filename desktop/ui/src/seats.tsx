@@ -1,4 +1,4 @@
-import { cleanup, computed, signal, View } from 'nsh'
+import { cleanup, computed, effect, signal, View } from 'nsh'
 import { Input } from 'nsh/base'
 import { Btn, fill, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Table, type Props } from './parts'
@@ -44,18 +44,26 @@ export function Seats(p: Props) {
   const s = p.s,
     d = s.d,
     data = d.data
+  const managed = () => data().labPublished === true
+  const publishedLabel = (v: RecordData) => [v.seat, v.room, v.zone].filter(Boolean).join(' · ')
   const editing = signal(false),
     draft = signal<RecordData>({}),
     previous = signal<RecordData>({})
   const revision = signal(-1)
-  const items = computed(() => rows(data().seats).map((v) => ({ ...v, id: v.uid })))
+  const items = computed(() => rows(data().seats).map((v) => ({
+    ...v, id: v.uid, ...(managed() ? { search: publishedLabel(v) } : {}),
+  })))
   const importing = signal(false), bulk = signal(''), preview = signal<RecordData | null>(null)
   const code = signal(''), codeFor = signal(0)
   const update = (k: string, v: string) => {
     draft.set({ ...draft(), [k]: v })
     d.unsaved.set(true)
   }
-  cleanup(() => d.unsaved.set(false))
+  let active = true
+  cleanup(() => {
+    active = false
+    d.unsaved.set(false)
+  })
   const finish = () => {
     d.unsaved.set(false)
     editing.set(false)
@@ -63,29 +71,41 @@ export function Seats(p: Props) {
     preview.set(null)
     bulk.set('')
   }
+  effect(() => {
+    if (!managed()) return
+    queueMicrotask(() => {
+      if (!active || !managed()) return
+      if (editing() || importing()) finish()
+      if (code()) code.set('')
+      if (codeFor()) codeFor.set(0)
+    })
+  })
   function cancel() {
     if (d.unsaved()) d.question('放弃机位修改', '当前填写的内容尚未保存。',finish)
     else finish()
   }
   async function importList() {
-    if (d.busy() || revision() !== data().revision) return
+    if (managed() || d.busy() || revision() !== data().revision) return
     const input = {policy: data().policy, seats:bulk(), revision:revision()}
     if (!preview()) {
       await d.perform(async () => {
         const result = await d.post(api,{action:'preview_seats',...input})
         if (!result.preview || !result.total) throw Error('未读到有效机位，请核对表格。')
-        preview.set(result)
+        if (!managed()) preview.set(result)
       },'',false)
     } else if (await d.act(api,{action:'venue',...input},'已更新全场机位')) finish()
   }
   async function seatCode(item: RecordData) {
+    if (managed()) return
     await d.perform(async () => {
       const result = await d.post(api,{action:'code',uid:item.uid,revision:data().revision})
+      if (managed()) return
       code.set(result.code)
       codeFor.set(item.uid)
     },'',false)
   }
   const start = (item: RecordData = {}) => {
+    if (managed()) return
     previous.set(item)
     draft.set({ ...item, uid: String(item.uid || '') })
     revision.set(data().revision)
@@ -94,19 +114,22 @@ export function Seats(p: Props) {
   const initial = d.seatToEdit()
   if (initial) {
     d.seatToEdit.set(null)
-    if (initial.revision !== data().revision) d.error.set('机房图已更新，请重新选择机位。')
-    else start(initial.position)
+    if (!managed()) {
+      if (initial.revision !== data().revision) d.error.set('机房图已更新，请重新选择机位。')
+      else start(initial.position)
+    }
   }
   const change = (policy: string) => {
-    if (policy === data().policy || d.busy()) return
+    if (managed() || policy === data().policy || d.busy()) return
     const body = { action: 'policy', revision: data().revision, policy }
     d.question(
       '全场改为' + names[policy],
       '已单独设置的机位继续沿用原方式。其余登录方式发生变化的机位需重新确认，旧授权将失效。',
-      () => void d.act(api, body, '已更改全场登录方式'),
+      () => { if (!managed()) void d.act(api, body, '已更改全场登录方式') },
     )
   }
   const save = () => {
+    if (managed()) return
     const v = draft(),
       old = previous()
     if (
@@ -131,7 +154,7 @@ export function Seats(p: Props) {
       login: v.login || '',
     }
     const apply = async () => {
-      if (await d.act(api, body, '已保存机位')) finish()
+      if (!managed() && await d.act(api, body, '已保存机位')) finish()
     }
     if (
       old.uid &&
@@ -147,32 +170,45 @@ export function Seats(p: Props) {
     else void apply()
   }
   const remove = (item: RecordData) => {
+    if (managed()) return
     const body = { action: 'unassign', originalUid: item.uid, revision: data().revision }
-    d.question('移除机位', title(item) + '。' + warning, () => void d.act(api, body, '已移除机位'))
+    d.question('移除机位', title(item) + '。' + warning,
+      () => { if (!managed()) void d.act(api, body, '已移除机位') })
   }
   return (
     <View style={{ gap: 12, paddingBottom: 20 }}>
-      <Head title="机位分配" hint="点击登录方式可修改全场默认值。单台机位可独立设置，或恢复跟随全场。">
+      <Head title="机位分配" hint={managed() ? '查看本场已发布的座位号、机房和座区。'
+        : '点击登录方式可修改全场默认值。单台机位可独立设置，或恢复跟随全场。'}>
         <If when={!editing() && !importing()}>
           <Btn label="机房图" id="seat-map" press={() => s.go('floor')} />
+        </If>
+        <If when={managed() && d.allowed('lab')}>
+          <Btn id="seat-lab" label="机房管理" primary press={() => s.go('lab')} />
+        </If>
+        <If when={!managed() && !editing() && !importing()}>
           <Btn label="批量导入" id="seat-import" press={() => {revision.set(data().revision);importing.set(true)}} />
         </If>
-        <Btn
-          id="seat-new"
-          label="分配机位"
-          primary
-          disabled={editing() || importing() || data().revision === undefined}
-          press={() => start()}
-        />
+        <If when={!managed()}>
+          <Btn
+            id="seat-new"
+            label="分配机位"
+            primary
+            disabled={editing() || importing() || data().revision === undefined}
+            press={() => start()}
+          />
+        </If>
       </Head>
-      <If when={!!code()}>
+      <If when={managed()}>
+        <Note text="本场已发布座位表。调整座位、队伍、登录或配机，请前往 Desktop「现场服务 → 机房管理」。" />
+      </If>
+      <If when={!managed() && !!code()}>
         <Panel>
           <Line title={'UID ' + codeFor() + '　机位码　' + code()} hint="生成后 10 分钟内有效，仅交给对应选手。">
             <Btn label="隐藏" press={() => code.set('')} />
           </Line>
         </Panel>
       </If>
-      <If when={importing()}>
+      <If when={!managed() && importing()}>
         <Panel>
           <View style={{gap:10,padding:14}}>
             <H2>粘贴完整机位表</H2>
@@ -195,7 +231,7 @@ export function Seats(p: Props) {
           </View>
         </Panel>
       </If>
-      <If when={!editing() && !importing()}>
+      <If when={!managed() && !editing() && !importing()}>
         <Panel>
           <View style={{ gap: 10, padding: 14 }}>
             <H2>{'全场默认 · ' + (names[data().policy] || '读取中')}</H2>
@@ -203,7 +239,7 @@ export function Seats(p: Props) {
           </View>
         </Panel>
       </If>
-      <If when={editing()}>
+      <If when={!managed() && editing()}>
         <Panel>
           <View style={{ gap: 12, padding: 14 }}>
             <H2>{previous().uid ? '编辑机位 · UID ' + previous().uid : '分配新机位'}</H2>
@@ -253,13 +289,13 @@ export function Seats(p: Props) {
       </If>
       <Table
         items={items()}
-        empty="暂无机位，点击右上角分配或批量导入。"
-        hint="搜索 UID、机房、座位号、IP 或计算机名"
+        empty={managed() ? '已发布座位表中暂无已分配机位。' : '暂无机位，点击右上角分配或批量导入。'}
+        hint={managed() ? '搜索机房、座区或完整座位号' : '搜索 UID、机房、座位号、IP 或计算机名'}
       >
         {(item) => (
           <Line
-            title={title(item())}
-            hint={[
+            title={managed() ? publishedLabel(item()) : title(item())}
+            hint={managed() ? undefined : [
               item().ip || '未指定 IP',
               item().host,
               (item().login ? '本机 · ' : '全场 · ') + names[item().login || data().policy],
@@ -267,14 +303,16 @@ export function Seats(p: Props) {
               .filter(Boolean)
               .join('　')}
           >
-            <Btn id={'seat-code-' + item().uid} label="机位码" disabled={editing() || importing() || d.busy()} press={() => void seatCode(item())} />
-            <Btn id={'seat-edit-' + item().uid} label="编辑" disabled={editing() || importing()} press={() => start(item())} />
-            <Btn
-              id={'seat-remove-' + item().uid}
-              label="移除"
-              disabled={editing() || importing()}
-              press={() => remove(item())}
-            />
+            <If when={!managed()}>
+              <Btn id={'seat-code-' + item().uid} label="机位码" disabled={editing() || importing() || d.busy()} press={() => void seatCode(item())} />
+              <Btn id={'seat-edit-' + item().uid} label="编辑" disabled={editing() || importing()} press={() => start(item())} />
+              <Btn
+                id={'seat-remove-' + item().uid}
+                label="移除"
+                disabled={editing() || importing()}
+                press={() => remove(item())}
+              />
+            </If>
           </Line>
         )}
       </Table>

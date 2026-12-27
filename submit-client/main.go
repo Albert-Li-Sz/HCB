@@ -12,15 +12,23 @@ import (
 
 var version = "dev"
 
-const usage = `HCB Agent · 机位与命令行提交
+const usage = `HCB Agent · 机位、命令行提交与打印
 hcb-agent start [--tid 比赛编号]
+hcb-agent doctor [--kiosk] [--tid 比赛编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
+hcb-agent room [--kiosk] [--tid 比赛编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
+--kiosk 仅在授权机房使用。Windows 使用独立候赛桌面，Ubuntu 从 GDM 的 HCB 会话启动。
 submit login [--tid 比赛编号] | submit logout
 submit 文件 [-p 题号] [-l 语言] [--tid 比赛编号]
-submit print 文件 [--tid 比赛编号]
+print 文件 [--tid 比赛编号] | print status <回执号>
+hcb-print 文件 | hcb-print status <回执号>
+submit print 文件 [--tid 比赛编号]（兼容旧命令）
 submit info | submit status [--tid 比赛编号]
 submit install [--server 比赛站点地址] [--dir 安装目录]`
 
-type options struct{ action, file, problem, lang, tid, server, dir string }
+type options struct {
+	action, file, problem, lang, tid, server, dir, receipt, browser string
+	kiosk                                                           bool
+}
 
 func parseArgs(args []string) (options, error) {
 	o := options{action: "submit"}
@@ -28,9 +36,13 @@ func parseArgs(args []string) (options, error) {
 		return o, errors.New(usage)
 	}
 	switch args[0] {
-	case "info", "status", "print", "install", "start", "login", "logout":
+	case "info", "status", "print", "install", "start", "login", "logout", "room", "doctor":
 		o.action = args[0]
 		args = args[1:]
+		if o.action == "print" && len(args) != 0 && args[0] == "status" {
+			o.action = "print-status"
+			args = args[1:]
+		}
 	case "help", "-h", "--help":
 		o.action = "help"
 		return o, nil
@@ -38,10 +50,15 @@ func parseArgs(args []string) (options, error) {
 		o.action = "version"
 		return o, nil
 	}
-	flags := map[string]*string{"-p": &o.problem, "-l": &o.lang, "--tid": &o.tid, "--dir": &o.dir, "--server": &o.server}
+	flags := map[string]*string{"-p": &o.problem, "-l": &o.lang, "--tid": &o.tid, "--dir": &o.dir, "--server": &o.server, "--browser": &o.browser}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if flag, ok := flags[arg]; ok {
+		if arg == "--kiosk" {
+			if o.kiosk || (o.action != "room" && o.action != "doctor") {
+				return o, errors.New(usage)
+			}
+			o.kiosk = true
+		} else if flag, ok := flags[arg]; ok {
 			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
 				return o, fmt.Errorf("%s 缺少参数", arg)
 			}
@@ -55,12 +72,21 @@ func parseArgs(args []string) (options, error) {
 			o.file = arg
 		}
 	}
-	fileCommand := o.action == "submit" || o.action == "print"
+	fileCommand := o.action == "submit" || o.action == "print" || o.action == "print-status"
 	if fileCommand != (o.file != "") {
 		return o, errors.New(usage)
 	}
 	if (o.problem != "" || o.lang != "") && o.action != "submit" || o.dir != "" && o.action != "install" || o.tid != "" && (o.action == "info" || o.action == "install") {
 		return o, errors.New(usage)
+	}
+	if o.browser != "" && o.action != "room" && o.action != "doctor" {
+		return o, errors.New(usage)
+	}
+	if o.action == "print-status" {
+		if o.tid != "" || !printReceiptPattern.MatchString(o.file) {
+			return o, errors.New("请使用 print status <完整回执号>，回执号中已包含比赛编号")
+		}
+		o.receipt, o.file = o.file, ""
 	}
 	return o, nil
 }
@@ -89,7 +115,23 @@ func sourceFile(name string) (string, error) {
 }
 
 func run(args []string, out io.Writer) error {
-	if len(args) == 0 && strings.HasPrefix(filepath.Base(os.Args[0]), "hcb-agent") {
+	return runCommand(os.Args[0], args, out)
+}
+
+func runCommand(executable string, args []string, out io.Writer) error {
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(executable)), ".exe")
+	if name == "print" || name == "hcb-print" {
+		if len(args) == 0 {
+			args = []string{"help"}
+		} else {
+			switch args[0] {
+			case "help", "-h", "--help", "--version":
+			default:
+				args = append([]string{"print"}, args...)
+			}
+		}
+	}
+	if len(args) == 0 && strings.HasPrefix(name, "hcb-agent") {
 		args = []string{"start"}
 	}
 	o, err := parseArgs(args)
@@ -103,6 +145,8 @@ func run(args []string, out io.Writer) error {
 	case "version":
 		fmt.Fprintln(out, version)
 		return nil
+	case "doctor":
+		return roomDoctor(o, out)
 	}
 	base, err := configuredServer(o.server)
 	if err != nil {
@@ -112,6 +156,9 @@ func run(args []string, out io.Writer) error {
 		return install(base, o.dir, out)
 	}
 	api := newClient(base)
+	if o.action == "room" {
+		return runRoom(api, o, out)
+	}
 	if o.action == "start" || o.action == "login" || o.action == "logout" {
 		return runAgent(api, o, out)
 	}
@@ -133,20 +180,8 @@ func run(args []string, out io.Writer) error {
 		}
 		return nil
 	}
-	if o.action == "print" {
-		code, err := sourceFile(o.file)
-		if err != nil {
-			return err
-		}
-		var r receipt
-		if err := api.request("print", "", map[string]string{"tid": o.tid, "filename": filepath.Base(o.file), "code": code}, &r); err != nil {
-			return err
-		}
-		if !r.Queued {
-			return errors.New("打印服务器未返回回执")
-		}
-		fmt.Fprintf(out, "已加入打印队列：%s\n", r.Filename)
-		return nil
+	if o.action == "print" || o.action == "print-status" {
+		return runPrint(api, o, out)
 	}
 	var i info
 	if err := api.request("info", "", nil, &i); err != nil {

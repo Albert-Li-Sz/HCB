@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>比赛候赛 · Contest waiting room</title>
+    <style nonce="__HCB_ROOM_CSP__">
+        :root {
+            color: #000;
+            background: #fff;
+            font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+            color-scheme: light;
+        }
+        *, *::before, *::after { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        body { margin: 0; }
+        .room {
+            width: min(100%, 76rem);
+            min-height: 100vh;
+            min-height: 100svh;
+            margin-inline: auto;
+            padding: clamp(1.6rem, 5.5vh, 4rem) clamp(1rem, 5vw, 3rem) clamp(1.75rem, 6vh, 4rem);
+            display: grid;
+            grid-template-rows: auto 1fr auto;
+            text-align: center;
+        }
+        h1, p { margin: 0; overflow-wrap: anywhere; }
+        [lang="en"] { font-family: Georgia, "Times New Roman", serif; }
+        .contest h1 {
+            font: 700 clamp(1.65rem, 4.2vw, 3.4rem)/1.24 "Noto Serif CJK SC", "Songti SC", SimSun, serif;
+        }
+        .contest p { margin-top: .45rem; font-size: clamp(1.15rem, 2.8vw, 2.3rem); line-height: 1.2; }
+        .contest .long { font-size: clamp(1.12rem, 3.1vw, 2.65rem); }
+        .contest p.long { font-size: clamp(1rem, 2vw, 1.75rem); }
+        .center {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: clamp(.7rem, 2.4vh, 1.65rem);
+            padding-block: clamp(1.15rem, 3vh, 2.35rem);
+        }
+        .emblem {
+            display: grid;
+            place-items: center;
+            width: min(100%, 26rem);
+            min-height: clamp(5.5rem, 24vh, 15rem);
+        }
+        .emblem img {
+            display: block;
+            width: clamp(5.5rem, 24vh, 15rem);
+            height: clamp(5.5rem, 24vh, 15rem);
+            object-fit: contain;
+        }
+        #school { font-size: clamp(1.2rem, 3.5vw, 2.35rem); font-weight: 700; }
+        .message { display: grid; gap: .55rem; }
+        .message p, .bind-label { font-size: clamp(1rem, 1.9vw, 1.35rem); line-height: 1.35; }
+        .message [lang="en"], .bind-label [lang="en"] { font-size: clamp(.95rem, 1.55vw, 1.2rem); }
+        .message span, .bind-label span, .bind-error span { display: block; }
+        #help { font-size: .9rem; }
+        .identity {
+            display: grid;
+            justify-items: center;
+            gap: .3rem;
+        }
+        .identity::before { content: ""; width: 2.75rem; height: 2px; background: #000; margin-bottom: .65rem; }
+        .identity p { font-size: clamp(1.65rem, 4.6vw, 3.1rem); font-weight: 750; line-height: 1.13; }
+        .identity p[lang="en"] { font-size: clamp(1.25rem, 3vw, 2.55rem); font-weight: 400; line-height: 1.2; }
+        .identity p.long { font-size: clamp(1.05rem, 3.15vw, 2.4rem); }
+        .identity p.long[lang="en"] { font-size: clamp(1.05rem, 2.6vw, 2.05rem); }
+        .bind { width: min(100%, 27rem); display: grid; gap: .85rem; }
+        #correct, #cancel-correction { width: auto; min-height: 2.2rem; padding: .35rem .8rem; font-size: .95rem; }
+        .bind-label { font-weight: 600; }
+        .bind-label [lang="en"] { font-weight: 400; }
+        .bind-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .65rem; }
+        input, button {
+            width: 100%;
+            min-height: 3.3rem;
+            border: 1px solid #000;
+            border-radius: .4rem;
+            color: #000;
+            background: #fff;
+            font: inherit;
+            padding: .65rem .9rem;
+        }
+        input { text-align: center; font-size: 1.25rem; font-weight: 650; }
+        input::placeholder { color: #000; opacity: 1; }
+        input:focus-visible, button:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+        button { cursor: pointer; font-weight: 650; }
+        button:disabled { border-style: dashed; cursor: default; }
+        .bind-error { line-height: 1.35; }
+        @media (max-width: 375px) {
+            .bind-actions { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <main class="room">
+        <header class="contest">
+            <h1 id="contest-title">比赛候赛</h1>
+            <p id="contest-english" lang="en">Contest waiting room</p>
+        </header>
+        <section class="center" aria-label="候赛状态 / Waiting room status">
+            <div id="emblem" class="emblem" hidden>
+                <p id="school" hidden></p>
+            </div>
+            <div class="message" role="status" aria-live="polite" aria-atomic="true">
+                <p><span id="state-zh">正在连接比赛服务</span><span id="state-en" lang="en">Connecting to the contest</span></p>
+                <p id="schedule" hidden><span id="schedule-zh"></span><span id="schedule-en" lang="en"></span></p>
+                <p id="maintenance" hidden><span>如长时间无法恢复，请联系工作人员检查本机。</span><span lang="en">If the connection stays down, ask staff to check this computer.</span></p>
+                <p id="help" hidden><span id="help-zh"></span><span id="help-en" lang="en"></span></p>
+            </div>
+            <button type="button" id="correct" hidden>更正座位 <span lang="en">Correct seat</span></button>
+            <form id="bind" class="bind" novalidate hidden>
+                <label class="bind-label" for="seat">
+                    <span>请输入完整座位号，例如 A-01</span>
+                    <span lang="en">Enter the full seat number, e.g. A-01</span>
+                </label>
+                <div class="bind-actions">
+                    <input id="seat" name="seat" type="text" placeholder="A-01" maxlength="81" autocomplete="off"
+                           autocapitalize="characters" spellcheck="false" required aria-describedby="bind-error">
+                    <button id="bind-submit" type="submit">绑定 <span lang="en">Bind</span></button>
+                </div>
+                <p id="bind-error" class="bind-error" role="alert" hidden><span id="bind-error-zh"></span><span id="bind-error-en" lang="en"></span></p>
+                <button type="button" id="cancel-correction" hidden>保留原座位 <span lang="en">Keep current seat</span></button>
+            </form>
+        </section>
+        <footer class="identity" id="identity" hidden>
+            <p id="team-zh"></p>
+            <p id="team-en" lang="en"></p>
+        </footer>
+    </main>
+    <script nonce="__HCB_ROOM_CSP__">
+        'use strict';
+
+        const element = id => document.getElementById(id);
+        const form = element('bind'), seatInput = element('seat'), submit = element('bind-submit');
+        const emblem = element('emblem'), school = element('school');
+        const contestTitle = element('contest-title'), contestEnglish = element('contest-english');
+        const teamZh = element('team-zh'), teamEn = element('team-en');
+        const messages = {
+            pending: ['等待工作人员批准本机', 'Waiting for staff to approve this computer'],
+            unbound: ['工作人员配机', 'Staff workstation setup'],
+            waiting: ['等待裁判开放桌面', 'Waiting for contest staff to open the desktop'],
+            held: ['本机暂缓放行，请等候工作人员通知', 'Entry is on hold. Please wait for staff instructions.'],
+            released: ['已放行，正在打开比赛页面', 'Entry released. Opening the contest page.'],
+            opened: ['比赛页面已打开', 'The contest page is open'],
+            offline: ['比赛服务已断开，正在自动重连', 'Connection to the contest lost. Reconnecting automatically.'],
+            revoked: ['本机的比赛授权已撤销', 'Contest access on this computer has been revoked'],
+            ended: ['本场比赛已结束', 'This contest has ended'],
+        };
+        const identityStates = new Set(['waiting', 'held', 'released', 'opened']);
+        const seatPattern = /^([a-zA-Z0-9]{1,64})-(0[1-9]|[1-9]\d{1,15})$/;
+        const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+        const pollInterval = 2500;
+        const networkError = ['连接失败，请稍后重试。输入已保留。', 'Connection failed. Please try again. Your entry has been kept.'];
+        let timer;
+        let polling = false;
+        let binding = false;
+        let correcting = '';
+        let setupView = null;
+        let allowedArea = '';
+        let initializationFailed = false;
+        let logoKey = '';
+        let launchedSeat = '';
+        let retryEntryAt = 0;
+        let entryError = false;
+        let offlineSince = 0;
+
+        function text(value, max = 180) {
+            return typeof value === 'string' ? value.trim().slice(0, max) : '';
+        }
+
+        function setText(node, value) {
+            if (node.textContent !== value) node.textContent = value;
+        }
+
+        function setPair(id, lines) {
+            setText(element(id + '-zh'), lines?.[0] || '');
+            setText(element(id + '-en'), lines?.[1] || '');
+            element(id).hidden = !lines;
+        }
+
+        function label(node, value, longAt) {
+            setText(node, value);
+            node.hidden = !value;
+            node.classList.toggle('long', value.length > longAt);
+        }
+
+        function seatNumber(value) {
+            const match = seatPattern.exec(text(value, 82));
+            return match && Number.isSafeInteger(Number(match[2])) ? match[0].toUpperCase() : '';
+        }
+
+        function time(value) {
+            return Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000 ? timeFormat.format(value) : '';
+        }
+
+        function showEmblem(data, seat) {
+            const name = data ? text(data.school) : '';
+            const version = typeof data?.logoVersion === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(data.logoVersion) ? data.logoVersion : '';
+            const source = data?.logo === '/logo' ? '/logo' : '';
+            const key = source ? JSON.stringify([seat, name, text(data.teamName), text(data.teamEnglish), version]) : '';
+            setText(school, name);
+            if (key === logoKey) {
+                const image = emblem.querySelector('img');
+                emblem.hidden = !name && !image;
+                school.hidden = !name || !!image && !image.hidden;
+                return;
+            }
+            logoKey = key;
+            emblem.querySelector('img')?.remove();
+            emblem.hidden = !name && !source;
+            school.hidden = !name;
+            if (!source) return;
+            const img = document.createElement('img');
+            img.hidden = true;
+            img.alt = name || '学校校徽 / School emblem';
+            img.addEventListener('load', () => {
+                if (!img.isConnected) return;
+                img.hidden = false;
+                school.hidden = true;
+            }, { once: true });
+            img.addEventListener('error', () => {
+                if (!img.isConnected) return;
+                img.remove();
+                school.hidden = !name;
+                emblem.hidden = !name;
+            }, { once: true });
+            emblem.append(img);
+            img.src = version ? source + '?v=' + encodeURIComponent(version) : source;
+        }
+
+        function showSchedule(data, state) {
+            const unlock = state === 'waiting' ? time(data.unlockAt) : '';
+            const begin = time(data.beginAt);
+            const zh = [unlock && unlock + ' 开放桌面', begin && begin + ' 开赛'].filter(Boolean);
+            const en = [unlock && 'Desktop opens at ' + unlock, begin && 'Contest starts at ' + begin].filter(Boolean);
+            setPair('schedule', zh.length ? [zh.join(' · '), en.join(' · ')] : null);
+        }
+
+        function show(data) {
+            const online = data?.online === true && typeof data.state === 'string' && Object.hasOwn(messages, data.state);
+            let state = initializationFailed ? 'revoked' : online ? data.state : 'offline';
+            if (state === 'waiting' && data.override === 'hold') state = 'held';
+            if (online) {
+                const title = text(data.title), english = text(data.english);
+                label(contestTitle, title || (english ? '' : '比赛候赛'), 21);
+                label(contestEnglish, english || (title ? '' : 'Contest waiting room'), 58);
+            }
+            const seat = identityStates.has(state) ? seatNumber(data.seat) : '';
+            const names = seat ? [text(data.teamName), text(data.teamEnglish)] : ['', ''];
+            label(teamZh, seat ? ['座位 ' + seat, names[0]].filter(Boolean).join(' · ') : '', 24);
+            label(teamEn, seat ? ['Seat ' + seat, names[1]].filter(Boolean).join(' · ') : '', 55);
+            element('identity').hidden = !seat;
+            showEmblem(seat ? data : null, seat);
+            showSchedule(identityStates.has(state) ? data : {}, state);
+            let stateLines = messages[state];
+            if (initializationFailed)
+                stateLines = ['请联系工作人员重新打开候赛页面', 'Ask staff to reopen this waiting room'];
+            else if (data?.needsKiosk)
+                stateLines = ['请技术组启动强制全屏候赛', 'Ask staff to start the managed waiting session'];
+            else if (state === 'unbound' && !data.canBind)
+                stateLines = ['等待工作人员开启配机', 'Waiting for staff to enable workstation setup'];
+            else if (state === 'released' && seat && launchedSeat === seat)
+                stateLines = ['比赛浏览器已启动，等待 Hydro 确认入场', 'The contest browser has started. Waiting for Hydro to confirm entry.'];
+            setText(element('state-zh'), stateLines[0]);
+            setText(element('state-en'), stateLines[1]);
+            offlineSince = state === 'offline' ? offlineSince || Date.now() : 0;
+            element('maintenance').hidden = !offlineSince || Date.now() - offlineSince < 10000;
+
+            let help;
+            if (state === 'released' && entryError) {
+                help = ['未能打开比赛，稍后自动重试。请联系工作人员。', 'Could not open the contest. Retrying shortly. Contact staff for help.'];
+            } else if (state === 'released' && data.manualLogin) {
+                help = ['请使用本队账号登录。', 'Sign in with your team account.'];
+            } else if (['offline', 'revoked', 'held', 'pending', 'unbound'].includes(state) || seat && state === 'waiting') {
+                const code = typeof data?.id === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(data.id) ? data.id.slice(0, 8) : '';
+                help = state === 'waiting'
+                    ? ['座位或队名有误，请联系工作人员。', 'If your seat or team is incorrect, contact staff.']
+                    : ['请联系工作人员。', 'Contact staff for help.'];
+                if (state === 'pending' || state === 'unbound') help = code ? ['本机编号 ' + code, 'Device ' + code] : null;
+                else if (code) help = [help[0] + ' 本机编号 ' + code, help[1] + ' Device ' + code];
+            }
+            setPair('help', help);
+
+            setupView = data;
+            const mayCorrect = state === 'waiting' && data.canCorrect === true && !!seat;
+            if (correcting && (!mayCorrect || correcting !== seat)) {
+                correcting = '';
+                seatInput.value = '';
+                bindFeedback(null);
+            }
+            allowedArea = online && /^[A-Z0-9]{1,64}$/.test(data.pairArea || '') ? data.pairArea : '';
+            const allowBind = (state === 'unbound' && data.canBind === true) || !!correcting;
+            element('correct').hidden = !mayCorrect || !!correcting;
+            element('cancel-correction').hidden = !correcting;
+            element('cancel-correction').disabled = binding;
+            if (allowBind && allowedArea) setPair('help', [
+                '本机只可绑定 ' + allowedArea + ' 区座位，请输入完整桌签。',
+                'Enter the full seat number for area ' + allowedArea + '.',
+            ]);
+            const previous = !form.hidden;
+            form.hidden = !allowBind;
+            seatInput.disabled = submit.disabled = binding;
+            if (allowBind && !previous) seatInput.focus();
+            return { state, seat };
+        }
+
+        function request(path, body) {
+            const options = {
+                credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000),
+            };
+            if (body) Object.assign(options, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+            });
+            return fetch(path, options);
+        }
+
+        async function enter(data, seat) {
+            try {
+                const reply = await request('/enter', {});
+                if (!reply.ok) throw new Error();
+                launchedSeat = seat;
+                entryError = false;
+                show(data);
+            } catch {
+                entryError = true;
+                retryEntryAt = Date.now() + 6000;
+                show(data);
+            }
+        }
+
+        function schedulePoll(delay = pollInterval) {
+            clearTimeout(timer);
+            timer = setTimeout(poll, delay);
+        }
+
+        async function poll() {
+            if (polling) return;
+            polling = true;
+            try {
+                const reply = await request('/status');
+                if (reply.status === 401 || reply.status === 403) {
+                    initializationFailed = true;
+                    show(null);
+                    return;
+                }
+                if (!reply.ok) throw new Error();
+                initializationFailed = false;
+                const data = await reply.json();
+                const { state, seat } = show(data);
+                if (['revoked', 'unbound', 'ended'].includes(state) || seat && launchedSeat && seat !== launchedSeat) {
+                    launchedSeat = '';
+                    retryEntryAt = 0;
+                    entryError = false;
+                }
+                if ((state === 'released' || state === 'opened') && seat && seat !== launchedSeat && !binding && Date.now() >= retryEntryAt)
+                    await enter(data, seat);
+            } catch {
+                show(null);
+            } finally {
+                polling = false;
+                schedulePoll();
+            }
+        }
+
+        function bindFeedback(lines) {
+            seatInput.setAttribute('aria-invalid', String(!!lines));
+            setPair('bind-error', lines);
+        }
+
+        seatInput.addEventListener('input', () => bindFeedback(null));
+        element('correct').addEventListener('click', () => {
+            if (binding || !setupView?.canCorrect || !setupView.seat) return;
+            correcting = setupView.seat;
+            seatInput.value = '';
+            bindFeedback(null);
+            show(setupView);
+        });
+        element('cancel-correction').addEventListener('click', () => {
+            if (binding) return;
+            correcting = '';
+            seatInput.value = '';
+            bindFeedback(null);
+            show(setupView);
+        });
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (binding || form.hidden) return;
+            const seat = seatNumber(seatInput.value);
+            if (!seat) {
+                bindFeedback(/^[a-zA-Z0-9]{1,64}-[1-9]$/.test(seatInput.value.trim())
+                    ? ['请核对桌签上的完整座位号。', 'Check the full seat number on the desk label.']
+                    : ['请输入完整座位号，例如 A-01。', 'Enter the full seat number, e.g. A-01.']);
+                seatInput.focus();
+                return;
+            }
+            if (allowedArea && !seat.startsWith(allowedArea + '-')) {
+                bindFeedback(['本机只可绑定 ' + allowedArea + ' 区座位。', 'Only seats in area ' + allowedArea + ' are allowed.']);
+                seatInput.focus();
+                return;
+            }
+            if (seat === correcting) {
+                element('cancel-correction').click();
+                return;
+            }
+            binding = seatInput.disabled = submit.disabled = true;
+            bindFeedback(null);
+            try {
+                const reply = await request('/bind', correcting ? { seat, fromSeat: correcting } : { seat });
+                if (reply.ok) {
+                    correcting = '';
+                    form.hidden = true;
+                    seatInput.value = '';
+                } else if (reply.status === 401 || reply.status === 403) {
+                    bindFeedback(['本机暂未获准配机，请联系工作人员。', 'Setup is unavailable. Ask staff to approve this computer.']);
+                } else if (reply.status === 409) {
+                    bindFeedback(['座位已占用或配机状态有变化，请核对后重试。', 'This seat is taken or the assignment changed. Check the desk label and retry.']);
+                } else if (reply.status === 400 || reply.status === 404) {
+                    bindFeedback(['该座位尚未发布或未安排队伍，请核对桌签。', 'No team is assigned to this published seat. Check the desk label.']);
+                } else bindFeedback(networkError);
+            } catch {
+                bindFeedback(networkError);
+            } finally {
+                binding = seatInput.disabled = submit.disabled = false;
+                if (!form.hidden) seatInput.focus();
+                schedulePoll(0);
+            }
+        });
+
+        async function start() {
+            const token = location.hash.slice(1);
+            if (location.hash) history.replaceState(null, '', location.pathname);
+            if (/^[a-f0-9]{64}$/.test(token)) {
+                try {
+                    const reply = await request('/init', { token });
+                    initializationFailed = !reply.ok;
+                } catch {
+                    initializationFailed = true;
+                }
+            }
+            await poll();
+        }
+        void start();
+    </script>
+</body>
+</html>

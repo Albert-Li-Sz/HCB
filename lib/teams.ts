@@ -1,5 +1,6 @@
 import type { Context } from 'hydrooj';
 import { profileValues } from './roster';
+import type { Seat, Venue } from './workstations';
 
 /**
  * Hydro team contests (Hydro 5.1, `tdoc.allowTeam`): a team is a virtual user whose contest status
@@ -31,22 +32,28 @@ export function memberIds(tdoc: object, entries: TeamEntry[]) {
     return [...new Set(entries.flatMap((entry) => (isTeamEntry(entry) ? entry.members : [])))];
 }
 
-/** Contest seats take priority over the historical site-level seat. */
+type ContestRef = { domainId: string; docId: unknown };
+type SeatVenue = { labPublished?: Venue['labPublished']; seats: Pick<Seat, 'uid' | 'team' | 'seat'>[] };
+export type SeatLookup = Map<number, string> & { labPublished?: true };
+
+function loadSeatVenue(db: Context['db'], contest: ContestRef) {
+    return db.collection('hcb.venues').findOne({ _id: contest.domainId + '/' + contest.docId },
+        { projection: { labPublished: 1, 'seats.uid': 1, 'seats.team': 1, 'seats.seat': 1 } });
+}
+
+/** A managed publication supplies both the login account and its Hydro team alias. */
 export async function loadSeats(
-    db: Context['db'], uids: number[], contest?: { domainId: string; docId: unknown },
-    venueSeats?: Promise<{ uid: number; seat: string }[]>,
-) {
+    db: Context['db'], uids: number[], contest?: ContestRef, venueRead?: Promise<SeatVenue | null>,
+): Promise<SeatLookup> {
     const distinct = new Set(uids);
-    const result = new Map<number, string>();
-    if (!distinct.size) return result;
-    const configured = venueSeats ? await venueSeats : contest && (await db.collection('hcb.venues').findOne(
-        { _id: contest.domainId + '/' + contest.docId },
-        { projection: { 'seats.uid': 1, 'seats.seat': 1 } },
-    ))?.seats;
-    for (const row of configured || []) {
+    const result: SeatLookup = new Map();
+    const configured = venueRead ? await venueRead : contest ? await loadSeatVenue(db, contest) : null;
+    if (configured?.labPublished === true) result.labPublished = true;
+    for (const row of configured?.seats || []) {
         if (distinct.delete(row.uid)) result.set(row.uid, row.seat);
+        if (result.labPublished && row.team && distinct.delete(row.team)) result.set(row.team, row.seat);
     }
-    if (!distinct.size) return result;
+    if (result.labPublished || !distinct.size) return result;
     const read = (name: 'user' | 'vuser', ids: number[]) => ids.length
         ? db.collection(name).find({ _id: { $in: ids }, seat: { $exists: true } } as never)
             .project<{ _id: number; seat?: unknown }>({ _id: 1, seat: 1 }).toArray()
@@ -61,17 +68,41 @@ export async function loadSeats(
     return result;
 }
 
-/** Read the identity fields stored by onsite-toolkit on the account that entered the contest. */
-export async function loadBoardProfiles(db: Context['db'], uids: number[]) {
+/** Staff print headers and the issuing team's receipt use the same published
+ * names as the waiting screen. Keep draft and private roster fields out. */
+export async function loadPrintSeats(db: Context['db'], uids: number[], contest: ContestRef) {
+    const venue = await db.collection('hcb.venues').findOne({ _id: contest.domainId + '/' + contest.docId }, {
+        projection: { labPublished: 1, 'seats.uid': 1, 'seats.team': 1, 'seats.seat': 1,
+            'lab.published.teams.uid': 1, 'lab.published.teams.team': 1, 'lab.published.teams.seat': 1,
+            'lab.published.teams.name': 1, 'lab.published.teams.school': 1 },
+    });
+    const seats = await loadSeats(db, uids, contest, Promise.resolve(venue));
+    const labels = new Map<number, { name: string; school: string }>();
+    if (venue?.labPublished) for (const row of venue.lab?.published?.teams ?? []) {
+        if (!row.seat) continue;
+        for (const id of [row.uid, row.team]) {
+            if (seats.get(id) === row.seat) labels.set(id, { name: row.name, school: row.school });
+        }
+    }
+    return { seats, labels };
+}
+
+/** Read the account's identity fields and use published locations for a managed contest. */
+export async function loadBoardProfiles(db: Context['db'], uids: number[], contest?: ContestRef) {
     const ids = [...new Set(uids)];
     type Profile = { _id: number; coach?: unknown; coaches?: unknown; girl?: unknown; isGirl?: unknown; 女队?: unknown; seat?: unknown };
     const read = (name: 'user' | 'vuser', subset: number[]) => subset.length
         ? db.collection(name).find({ _id: { $in: subset } } as never)
             .project<Profile>({ _id: 1, coach: 1, coaches: 1, girl: 1, isGirl: 1, 女队: 1, seat: 1 }).toArray() : [];
-    const [users, teams] = await Promise.all([read('user', ids.filter((id) => id > 0)), read('vuser', ids.filter((id) => id < 0))]);
+    const venueRead = contest ? loadSeatVenue(db, contest) : Promise.resolve(null);
+    const [users, teams, venue] = await Promise.all([
+        read('user', ids.filter((id) => id > 0)), read('vuser', ids.filter((id) => id < 0)), venueRead,
+    ]);
+    const published = venue?.labPublished === true ? await loadSeats(db, ids, contest, venueRead) : null;
     return new Map([...users, ...teams].map((account) => {
         const coaches = [...new Set([...profileValues(account.coach), ...profileValues(account.coaches)])];
-        const seat = typeof account.seat === 'string' || typeof account.seat === 'number' ? String(account.seat).trim() : '';
+        const seat = published ? published.get(account._id)
+            : typeof account.seat === 'string' || typeof account.seat === 'number' ? String(account.seat).trim() : '';
         const girl = [account.girl, account.isGirl, account.女队].some((v) => /^(?:true|1|yes|y|是|女|女队)$/i.test(String(v ?? '').trim()));
         return [account._id, { ...(girl ? { girl: true as const } : {}), ...(coaches.length ? { coaches } : {}), ...(seat ? { location: seat } : {}) }];
     }));

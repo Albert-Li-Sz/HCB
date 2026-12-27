@@ -1,0 +1,255 @@
+import { type ConnectionHandler, type Context, ForbiddenError, type Handler, PERM, PRIV, type Tdoc, UserModel } from 'hydrooj';
+import { entryEpoch, entryOf, sameEntry } from './contest-entry';
+import { desktopId, desktopSecret, isSecret } from './desktop-access';
+import { LabRosterError } from './lab-roster';
+import { LabSeatingError } from './lab-seating';
+import { bindSeat, canCorrectSeat, correctSeat, deviceIdentity, deviceState, roomGuard, type LabDevice, type LabState, unlockAt } from './lab-state';
+import { labLogo } from './lab-emblems';
+import { labActive, labClock, labConflict, labKey, type LabRoster, type LabSession } from './lab-store';
+import { normalizeIp } from './onsite';
+
+const denied = () => new LabSeatingError('本机未获准入场，请联系机房技术组', 403);
+const cookieName = (tid: string) => 'hcb_lab_' + tid;
+const scopedDevices = new WeakMap<object, string>();
+export const roomDevice = (h: object) => scopedDevices.get(h);
+export const roomDeviceId = (t: Tdoc, secret: string) => desktopId('HCB room/' + labKey(t) + '/' + secret).slice(0, 24);
+const current = (t: Tdoc) => ({ _id: labKey(t), labPublished: true, 'lab.epoch': entryOf(t).epoch || 0 });
+
+// A polling Agent gets one binding and, at most, one team. Large rosters,
+// previous drafts, remote assets and other devices stay on the database server.
+async function snapshot(ctx: Context, t: Tdoc, id: string, label?: string) {
+    const filter = { $filter: { input: '$lab.devices', as: 'd', cond: { $eq: ['$$d.id', { $literal: id }] } } };
+    const seat = label !== undefined ? { $literal: label } :
+        { $let: { vars: { device: { $arrayElemAt: [filter, 0] } }, in: '$$device.seat' } };
+    const row = await ctx.db.collection('hcb.venues').findOne(current(t), {
+        projection: {
+            'lab.settings': 1, 'lab.pairingUntil': 1, 'lab.publishedVersion': 1, 'lab.devices': filter,
+            'lab.published.teams': { $let: { vars: { seat }, in: { $filter: {
+                input: '$lab.published.teams', as: 'team',
+                cond: { $and: [{ $ne: ['$$seat', ''] }, { $eq: ['$$team.seat', '$$seat'] }] },
+            } } } },
+        },
+    });
+    const lab = row?.lab;
+    return { lab, device: lab?.devices.find(d => d.id === id) };
+}
+
+// Match the previously seen binding and its admission state, not a global
+// revision. Two different desks can enter together without invalidating one another.
+async function replaceDevice(ctx: Context, t: Tdoc, lab: LabState, before: LabDevice, after: LabDevice, binding = false) {
+    const fields = {
+        id: before.id, status: before.status, seat: before.seat, override: before.override, opened: before.opened, manual: before.manual,
+        pairArea: before.pairArea ?? { $exists: false },
+        binding: before.binding ?? { $exists: false }, session: before.session ?? { $exists: false },
+    };
+    const result = await ctx.db.collection('hcb.venues').updateOne({
+        ...current(t), 'lab.publishedVersion': lab.publishedVersion, 'lab.devices': { $elemMatch: fields },
+        'lab.settings.gate': lab.settings.gate, 'lab.settings.minutes': lab.settings.minutes, 'lab.settings.policy': lab.settings.policy,
+        'lab.settings.kiosk': lab.settings.kiosk || { $ne: true },
+        ...(binding ? {
+            'lab.pairingUntil': { $gt: Date.now() }, 'lab.devices.seat': { $ne: after.seat },
+            'lab.devices.uid': { $ne: after.uid }, 'lab.devices.team': { $ne: after.team },
+        } : {}),
+    }, { $set: { 'lab.devices.$[selected]': after }, $inc: { revision: 1 } },
+    { arrayFilters: [{ 'selected.id': before.id }] });
+    if (!result.matchedCount) throw labConflict();
+}
+
+async function observe(ctx: Context, t: Tdoc, device: LabDevice, ip: string, input: Record<string, unknown>) {
+    const at = Date.now();
+    const { id, session } = device;
+    const _id = labKey(t) + '/' + id;
+    // Only record advisory launch telemetry for the currently issued ticket.
+    // It can never authenticate a user or count as an actual Hydro login.
+    const stage = input.launch;
+    const launch = input.action === 'status' && session && input.attempt === session
+        && (stage === 'browser' || stage === 'desktop' || stage === 'failed') ? { session, stage } as const : null;
+    // Expire stale network metadata independently of the contest seating plan.
+    await ctx.db.collection('hcb.lab.presence').updateOne({ _id }, { $set: {
+        domain: t.domainId, tid: String(t.docId), id, ip, launch, lastSeen: new Date(at), expires: new Date(at + 86400000),
+        guard: roomGuard(device.os, input.guard),
+    } }, { upsert: true });
+}
+
+async function issue(ctx: Context, t: Tdoc, roster: LabRoster, lab: LabState, d: LabDevice, ip: string, guarded: boolean) {
+    if (!d.binding || !d.uid || !d.team || !['released', 'opened'].includes(deviceState(d, lab.settings, labClock(t)))) throw denied();
+    await roster.validateParticipants(t, [{ uid: d.uid, team: d.team }]);
+    if (Date.now() >= +t.endAt) throw denied();
+    const ticket = desktopSecret();
+    const proof = d.manual ? '' : desktopSecret();
+    const record: LabSession = {
+        _id: desktopId(ticket), domain: t.domainId, tid: String(t.docId), id: d.id, binding: d.binding, ip,
+        uid: d.uid, team: d.team, seat: d.seat, manual: d.manual, guarded, ...entryEpoch(t),
+        until: new Date(Math.min(+t.endAt, Date.now() + 45000)), expires: t.endAt,
+        ...(proof ? { grant: desktopId(proof) } : {}),
+    };
+    const sessions = ctx.db.collection('hcb.lab.sessions');
+    await sessions.insertOne(record);
+    try {
+        await replaceDevice(ctx, t, lab, d, { ...d, session: record._id, opened: false, override: d.opened ? 'release' : d.override });
+    } catch (error) {
+        await sessions.deleteOne({ _id: record._id });
+        throw error;
+    }
+    if (d.session) await Promise.all([
+        sessions.deleteOne({ _id: d.session }),
+        ctx.db.collection('hcb.agents').deleteMany({ domain: t.domainId, tid: record.tid, device: d.session }),
+    ]);
+    return { ticket, ...(proof ? { proof } : {}) };
+}
+
+export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, input: Record<string, unknown>, secret: string, address: string) {
+    const id = roomDeviceId(t, secret);
+    const { action } = input;
+    const clock = labClock(t);
+    const ip = normalizeIp(address);
+    const inactive = { id, state: clock.now >= clock.endAt ? 'ended' : 'revoked', canBind: false, now: clock.now, beginAt: clock.beginAt };
+    if (!isSecret(secret) || !ip) throw denied();
+    if (clock.now >= clock.endAt || !labActive(t)) {
+        if (action === 'status' || action === 'register') return inactive;
+        throw denied();
+    }
+    const pairing = action === 'bind' || action === 'correct';
+    const label = pairing && typeof input.seat === 'string' ? input.seat.trim().toUpperCase() : undefined;
+    let { lab, device } = await snapshot(ctx, t, id, label);
+    if (!lab) {
+        if (action === 'status') return inactive;
+        throw denied();
+    }
+    if (!device && action === 'register') {
+        const candidate = deviceIdentity(id, input.host, input.os);
+        const result = await ctx.db.collection('hcb.venues').updateOne({
+            ...current(t), 'lab.pairingUntil': { $gt: Date.now() }, 'lab.devices.id': { $ne: id },
+            'lab.devices.4999': { $exists: false },
+        }, { $push: { 'lab.devices': candidate }, $inc: { revision: 1 } });
+        if (result.matchedCount) device = candidate;
+        else ({ lab, device } = await snapshot(ctx, t, id));
+    }
+    if (!lab || !device) {
+        if (action === 'status') return inactive;
+        throw denied();
+    }
+    if (device.status === 'revoked') return inactive;
+    const guarded = !!roomGuard(device.os, input.guard);
+    // Changing the requirement never dislodges a team that is already in Hydro.
+    // Pairing and newly issued tickets must always satisfy the current setting.
+    if (lab.settings.kiosk && !guarded && (!device.opened || pairing || action === 'enter')) {
+        if (pairing || action === 'enter') throw new LabSeatingError('本场需要强制全屏候赛，请联系技术组重新启动机房会话', 403);
+        await observe(ctx, t, device, ip, input);
+        return { id, state: 'pending', title: lab.settings.title || t.title, english: lab.settings.english, needsKiosk: true,
+            canBind: false, canCorrect: false, now: clock.now, beginAt: clock.beginAt };
+    }
+    if (pairing) {
+        if (action === 'correct' && (!device.binding || input.bindingRevision !== desktopId(device.binding))) throw labConflict();
+        const next = action === 'correct' ? correctSeat(lab, device, input.seat, labClock(t)) : bindSeat(lab, device, input.seat, Date.now());
+        await roster.validateParticipants(t, [{ uid: next.uid!, team: next.team! }]);
+        if (Date.now() >= +t.endAt || (action === 'correct' && !canCorrectSeat(lab, device, labClock(t)))) throw denied();
+        await replaceDevice(ctx, t, lab, device, next, true);
+        device = next;
+    }
+    const team = device.seat && lab.published?.teams.find(row => row.seat === device!.seat);
+    if (device.seat && (!team || team.uid !== device.uid || team.team !== device.team)) throw denied();
+    const tokens = action === 'enter' ? await issue(ctx, t, roster, lab, device, ip, guarded) : {};
+    await observe(ctx, t, device, ip, input);
+    return {
+        id, state: deviceState(device, lab.settings, clock), title: lab.settings.title || t.title, english: lab.settings.english,
+        beginAt: clock.beginAt, unlockAt: unlockAt(lab.settings, clock.beginAt), now: clock.now,
+        canBind: device.status === 'approved' && !device.seat && lab.pairingUntil > clock.now,
+        canCorrect: canCorrectSeat(lab, device, clock), pairArea: device.pairArea || '',
+        ...(team && device.binding ? {
+            seat: team.seat, teamName: team.name, teamEnglish: team.english, school: team.school, logo: await labLogo(ctx, team.school, team.emblem),
+            manualLogin: device.manual, override: device.override, bindingRevision: desktopId(device.binding),
+        } : {}),
+        ...tokens,
+    };
+}
+
+async function verifyDevice(ctx: Context, t: Tdoc, record: LabSession) {
+    if (!labActive(t) || !sameEntry(t, record) || Date.now() >= +t.endAt || Date.now() >= +record.expires) throw denied();
+    const { device, lab } = await snapshot(ctx, t, record.id);
+    if (!device || !lab || device.binding !== record.binding || device.session !== record._id || device.seat !== record.seat
+        || (lab.settings.kiosk && !device.opened && !record.guarded)
+        || device.uid !== record.uid || device.team !== record.team || device.manual !== record.manual
+        || !['released', 'opened'].includes(deviceState(device, lab.settings, labClock(t)))) throw denied();
+    return { device, lab };
+}
+
+export async function roomExchange(
+    ctx: Context, h: Handler, ticket: string, roster: LabRoster, contest: (domain: string, tid: string) => Promise<Tdoc>,
+) {
+    const domain = h.domain._id;
+    const ip = normalizeIp(h.request.ip);
+    const secret = desktopSecret();
+    const now = new Date();
+    const record = await ctx.db.collection('hcb.lab.sessions').findOneAndUpdate(
+        { _id: desktopId(ticket), domain, ip, until: { $gt: now }, expires: { $gt: now }, browser: { $exists: false } },
+        { $set: { browser: desktopId(secret) }, $unset: { until: '' } }, { returnDocument: 'after' },
+    );
+    if (!record) throw denied();
+    const t = await contest(domain, record.tid);
+    await verifyDevice(ctx, t, record);
+    await roster.validateParticipants(t, [record]);
+    // One private cookie per contest. Hydro itself remains logged out in auto
+    // mode: no global session UID, no password, no authority on unrelated routes.
+    h.context.cookies.set(cookieName(record.tid), secret, {
+        signed: false, httpOnly: true, secure: h.context.secure, sameSite: 'strict', path: '/',
+    });
+    return { path: '/d/' + encodeURIComponent(domain) + '/contest/' + record.tid, manualLogin: record.manual };
+}
+
+async function installSession(ctx: Context, t: Tdoc, record: LabSession, lab: LabState, device: LabDevice) {
+    const key = labKey(t);
+    const _id = key + '/' + record.team;
+    const machines = ctx.db.collection('hcb.machines');
+    const prev = await machines.findOne({ _id });
+    if (prev && (prev.epoch || 0) > (entryOf(t).epoch || 0)) throw denied();
+    if (prev?.device === record._id && prev.uid === record.uid && sameEntry(t, prev) && device.opened) return;
+    if (!device.opened) await replaceDevice(ctx, t, lab, device, { ...device, opened: true });
+    const { uid, team, ip, tid, domain } = record;
+    const now = new Date();
+    const machine = await machines.findOneAndUpdate(
+        { _id, ...(prev ? { revision: prev.revision } : { revision: { $exists: false } }) },
+        { $set: { key, device: record._id, uid, team, ip, host: device.host, updatedAt: now, ...entryEpoch(t) },
+            $inc: { revision: 1 }, $unset: { agentSeen: '', previousIp: '' } },
+        { upsert: !prev, returnDocument: 'after' },
+    ).catch((e: { code?: number }) => {
+        if (e.code === 11000) throw labConflict();
+        throw e;
+    });
+    if (!machine) throw labConflict();
+    if (record.grant) {
+        await ctx.db.collection('hcb.agents').updateOne({ _id: record.grant }, { $set: {
+            domain, tid, ip, uid, team, host: device.host, device: record._id, revision: machine.revision,
+            expires: t.endAt, ...entryEpoch(t), labDevice: device.id,
+        } }, { upsert: true });
+    }
+    await verifyDevice(ctx, t, record);
+}
+
+export function conditionalRoomLogin(ctx: Context, roster: () => LabRoster) {
+    return async (h: Handler | ConnectionHandler, t: Tdoc) => {
+        const tid = String(t.docId);
+        const secret = h.context.cookies.get(cookieName(tid), { signed: false });
+        if (!isSecret(secret)) return false;
+        const fail = () => new ForbiddenError('机房入场凭证已失效或账号不符，请联系技术组重新入场');
+        const record = await ctx.db.collection('hcb.lab.sessions').findOne({
+            tid, domain: t.domainId, browser: desktopId(secret), ip: normalizeIp(h.request.ip), expires: { $gt: new Date() },
+        });
+        const session = h.session as { ipLoggedIn?: string; sudoUid?: number } | undefined;
+        if (!record || session?.ipLoggedIn || session?.sudoUid || ((record.manual || h.user._id) && h.user._id !== record.uid)) throw fail();
+        try {
+            const { device, lab } = await verifyDevice(ctx, t, record);
+            const actor = await UserModel.getById(t.domainId, record.uid);
+            if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE) || actor.own(t) || actor.role === 'root' || actor.hasPerm(PERM.PERM_EDIT_CONTEST)
+                || actor.hasPriv(PRIV.PRIV_EDIT_SYSTEM)) throw fail();
+            await roster().validateParticipants(t, [record]);
+            await installSession(ctx, t, record, lab, device);
+            h.user = await actor.private();
+            scopedDevices.set(h, record._id);
+            return true;
+        } catch (error) {
+            if (error instanceof LabSeatingError || error instanceof LabRosterError) throw fail();
+            throw error;
+        }
+    };
+}

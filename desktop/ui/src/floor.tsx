@@ -1,6 +1,6 @@
 import { EnableService } from './service-access'
 import { mapRooms, roomWindow, roomKey } from './management'
-import { computed, signal, Text, View } from 'nsh'
+import { cleanup, computed, effect, signal, Text, View } from 'nsh'
 import { blue, Btn, cut, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
 import { Field, Head, Line, Note, Pick, Stats, Table, type Props } from './parts'
 import { draft, Entry, numberField, Tabs } from './settings-form'
@@ -19,6 +19,8 @@ export function Floor(props: Props) {
   const s = props.s,
     d = s.d,
     data = d.data
+  const managed = () => data().labPublished === true
+  const canLayout = (op: string) => d.manager() && (!managed() || op === 'move' || op === 'arrange')
   const group = signal(''),
     status = signal(''),
     search = signal(''),
@@ -63,6 +65,17 @@ export function Floor(props: Props) {
     }),
     () => ({ revision: data().revision }),
   )
+  let active = true
+  cleanup(() => { active = false })
+  effect(() => {
+    if (!managed()) return
+    queueMicrotask(() => {
+      if (active && managed() && mode() === 'generate') {
+        f.reset()
+        mode.set('')
+      }
+    })
+  })
   function focus(v: RecordData) {
     group.set(v.group)
     block.set(v.tile)
@@ -71,7 +84,7 @@ export function Floor(props: Props) {
     search.set('')
   }
   function assign(v: RecordData) {
-    if (!v || !d.allowed('seats') || d.busy()) return
+    if (managed() || !v || !d.allowed('seats') || d.busy()) return
     d.seatToEdit.set({
       revision: data().revision,
       position: v.assignment || { room: v.room, zone: v.zone, seat: v.seat },
@@ -79,7 +92,7 @@ export function Floor(props: Props) {
     s.go('seats')
   }
   function layout(op: string) {
-    if (d.busy() || f.stale()) return
+    if (!canLayout(op) || d.busy() || f.stale()) return
     const body: RecordData = {
       action: 'layout',
       mode: op,
@@ -99,13 +112,15 @@ export function Floor(props: Props) {
       if (op === 'move') {
         body.row = numberField(f.get('row'), '行号', 1, 5000, true)
         body.column = numberField(f.get('column'), '列号', 1, 64, true)
-        body.name = f.get('name').trim()
+        if (!managed()) body.name = f.get('name').trim()
       }
     } catch (e) {
       d.error.set((e as Error).message)
       return
     }
     const send = async () => {
+      if (!canLayout(op) || body.revision !== data().revision
+          || (managed() && body.name !== undefined && body.name !== body.seat)) return
       if (!(await d.perform(() => d.post('workstations/map', body), '机房布局已更新', false))) return
       f.reset()
       mode.set('')
@@ -113,7 +128,7 @@ export function Floor(props: Props) {
       await d.refresh()
       group.set(roomKey(body))
       const first = body.prefix + String(body.start).padStart(2, '0')
-      const updated = positions().find((v) => v.seat === (op === 'generate' ? first : body.name))
+      const updated = positions().find((v) => v.seat === (op === 'generate' ? first : body.name || body.seat))
       if (updated && ['move', 'generate'].includes(op)) focus(updated)
       else block.set(0)
     }
@@ -134,19 +149,29 @@ export function Floor(props: Props) {
       <Head
         title="可视化机房"
         hint={
-          d.manager()
+          managed()
+            ? '选择座位查看状态。管理员可调整座位在图上的位置。'
+            : d.manager()
             ? '选择座位查看在线状态、分配账号或移动位置。'
             : '选择座位查看状态。机位调整需本场管理员操作。'
         }
       >
         <If when={!mode() && d.allowed('seats')}>
-          <Btn id="floor-seats" label="机位分配" press={() => s.go('seats')} />
+          <Btn id="floor-seats" label={managed() ? '查看已发布机位' : '机位分配'} press={() => s.go('seats')} />
+        </If>
+        <If when={!mode() && !managed() && d.allowed('seats')}>
           <Btn id="floor-generate" primary label="添加座位" press={() => mode.set('generate')} />
+        </If>
+        <If when={managed() && !mode() && d.allowed('lab')}>
+          <Btn id="floor-lab" primary label="机房管理" press={() => s.go('lab')} />
         </If>
         <If when={!!mode()}>
           <Btn label="取消" id="floor-cancel" press={() => f.leave(() => mode.set(''))} />
         </If>
       </Head>
+      <If when={managed()}>
+        <Note text="本场已发布座位表。机房图可移动或重排现有座位。调整编号、队伍或配机，请前往 Desktop「现场服务 → 机房管理」。" />
+      </If>
       <If when={d.manager() && !d.feature('presence')}>
         <EnableService d={d} feature="presence" />
       </If>
@@ -156,7 +181,7 @@ export function Floor(props: Props) {
           text={data().presence?.error || '本场未启用机位监控，当前只显示座位安排。'}
         />
       </If>
-      <If when={!!mode() && d.manager()}>
+      <If when={!!mode() && canLayout(mode())}>
         <If when={f.stale()}>
           <Note warn text="机位表已变化，请取消后重新选择。" />
         </If>
@@ -173,7 +198,7 @@ export function Floor(props: Props) {
               title={current()?.seat || '座位'}
               hint="若目标位置已有座位，两者将交换位置。账号仍随原座位号。"
             />
-            <If when={!current()?.uid}>
+            <If when={!managed() && !current()?.uid}>
               <Entry f={f} path="name" title="座位号" />
             </If>
             <Entry f={f} path="row" title="行号" />
@@ -351,15 +376,17 @@ export function Floor(props: Props) {
                 >
                   <If when={d.manager()}>
                     <Btn label="移动" id="floor-move" press={() => mode.set('move')} />
-                    <If when={!current()?.uid}>
+                    <If when={!managed() && !current()?.uid}>
                       <Btn label="删除" danger id="floor-remove" press={() => layout('remove')} />
                     </If>
-                    <Btn
-                      label={current()?.uid ? '编辑机位' : '分配账号'}
-                      id="floor-bind"
-                      primary
-                      press={() => assign(current()!)}
-                    />
+                    <If when={!managed()}>
+                      <Btn
+                        label={current()?.uid ? '编辑机位' : '分配账号'}
+                        id="floor-bind"
+                        primary
+                        press={() => assign(current()!)}
+                      />
+                    </If>
                   </If>
                 </Line>
               </If>
@@ -367,20 +394,22 @@ export function Floor(props: Props) {
             <If when={d.manager()}>
               <View style={row}>
                 <Btn label="调整每行列数" id="floor-arrange" press={() => mode.set('arrange')} />
-                <Btn
-                  label="清理本区空位"
-                  id="floor-clear"
-                  danger
-                  disabled={!counts().empty}
-                  press={() => layout('clear')}
-                />
+                <If when={!managed()}>
+                  <Btn
+                    label="清理本区空位"
+                    id="floor-clear"
+                    danger
+                    disabled={!counts().empty}
+                    press={() => layout('clear')}
+                  />
+                </If>
               </View>
             </If>
           </If>
         </If>
         <If when={!room()}>
           <Note
-            text={d.manager() ? '尚无座位。可以添加空座位，或在「机位分配」中导入机位表。' : '尚无可查看的机位。'}
+            text={d.manager() && !managed() ? '尚无座位。可以添加空座位，或在「机位分配」中导入机位表。' : '尚无可查看的机位。'}
           />
         </If>
       </If>

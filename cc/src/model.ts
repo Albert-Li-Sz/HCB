@@ -75,8 +75,6 @@ type Exam = {
   stage: Stage
   can?: { board: boolean; desk: boolean; print: boolean }
   unread?: number
-  cli?: { submit: boolean; print: boolean }
-  commandReady?: boolean
   notifications?: { id: string; announcement: boolean; corrected: boolean; topic: string; text: string }[]
   title?: string
   team?: string

@@ -58,7 +58,14 @@ const objectId = /^[a-f\d]{24}$/i;
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {});
 
 export interface SubmitRequest { tid: string | null; problem: string; lang: string; code: string; filename: string }
-export interface PrintRequest { tid: string | null; filename: string; code: string }
+export interface PrintRequest { tid: string | null; filename: string; code: string; nonce?: string }
+
+const printNonce = /^[a-f0-9]{32}$/;
+export function parsePrintReceipt(input: unknown) {
+    const match = typeof input === 'string' && /^([a-f0-9]{24})-([a-f0-9]{32})$/.exec(input);
+    if (!match) throw new SubmitError('打印回执号无效');
+    return { tid: match[1], nonce: match[2] };
+}
 
 function tidOf(body: Record<string, unknown>) {
     if (body.tid === undefined || body.tid === null || body.tid === '') return null;
@@ -89,6 +96,15 @@ export function parsePrint(input: unknown): PrintRequest {
     if (!code) throw new SubmitError('要打印的内容为空');
     if (code.length > MAX_PRINT_CHARS) throw new SubmitError('要打印的内容超过 64 K 字符的限制', 413);
     return { tid: tidOf(body), filename: printTitle(body.filename), code };
+}
+
+export function parseAgentPrint(input: unknown): PrintRequest {
+    const body = record(input);
+    const parsed = parsePrint(body);
+    if (body.nonce === undefined) return parsed;
+    if (typeof body.nonce !== 'string' || !printNonce.test(body.nonce))
+        throw new SubmitError('打印编号无效');
+    return { ...parsed, nonce: body.nonce };
 }
 
 /** Hydro's judge statuses (@hydrooj/common STATUS), with a short code and a Chinese name. */

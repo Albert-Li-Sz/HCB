@@ -141,31 +141,26 @@ async function onsiteContestPicker(browser, base) {
     context.setDefaultTimeout(5000);
     try {
         const page = await open(context, base, '/manage/xcpcio-onsite', where);
-        await page.getByRole('button', { name: '导入名单' }).click();
+        await page.getByText(/现场服务 → 机房管理 → 队伍/).waitFor();
+        check(where, !await page.getByRole('button', { name: '导入名单' }).count(), 'retired Onsite import is still offered');
+        await page.getByRole('button', { name: '添加账号' }).click();
         const dialog = page.getByRole('dialog');
+        await dialog.getByLabel('名单编号').fill('ui-onsite');
+        await dialog.getByLabel('登录名', { exact: true }).fill('ui-onsite');
         const formal = dialog.getByRole('checkbox', { name: '2026 校赛正式赛' });
         const warmup = dialog.getByRole('checkbox', { name: '2026 校赛热身赛' });
-        const preview = dialog.getByRole('button', { name: '预览导入' });
-        const confirm = dialog.getByRole('button', { name: '确认导入' });
         const choose = dialog.getByText('选择比赛（可多选）', { exact: true });
         check(where, !await formal.isVisible(), 'contest list should start collapsed');
         await choose.click();
         await formal.check();
-        await dialog.getByLabel('JSON 名单').fill(JSON.stringify([{ id: 'ui-onsite', name: 'ui-onsite' }]));
-        await preview.click();
-        await dialog.getByText('新建', { exact: true }).waitFor();
-        check(where, await confirm.isEnabled(), 'valid preview did not enable import');
         await warmup.press('Space');
-        check(where, !await confirm.isEnabled(), 'changing contests did not invalidate the preview');
         const summary = dialog.getByText('已选 2 场比赛', { exact: true });
         await summary.click();
         check(where, !await warmup.isVisible(), 'contest list did not collapse');
         await summary.press('Enter');
         await warmup.waitFor();
-        await preview.click();
-        await dialog.getByText('新建', { exact: true }).waitFor();
-        await confirm.click();
-        await page.getByText('已导入 1 条名单').waitFor();
+        await dialog.getByRole('button', { name: '保存' }).click();
+        await page.getByText('账号已保存').waitFor();
         const row = page.getByRole('row').filter({ hasText: 'ui-onsite' });
         await row.getByText('2026 校赛正式赛（正式）、2026 校赛热身赛（正式）').waitFor();
 

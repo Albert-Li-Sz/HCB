@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { ContestModel, type Context, DomainModel, ObjectId, Types, UserModel } from 'hydrooj';
 import { IP_LOGIN } from '../onsite';
-import { type OnsiteContext } from './onsite-import';
+import { type OnsiteContext } from './onsite-account';
 import { ManageError, PRIV_EDIT_SYSTEM, PRIV_JUDGE, searchPattern } from './users';
 
 export function onsiteHydro(ctx: Context, domainId: string) {

@@ -8,8 +8,9 @@ import { changeDivision } from './desktop-divisions';
 import type { RosterTeam } from './roster';
 import { enabled as serviceEnabled, profileOf, featureNames, featureState } from './contest-features';
 import { featureStore } from './feature-store';
-import { entryMatch, entryOf, nextEntry } from './contest-entry';
-import { checkRevision, contestFields, contestHistory, editReason, revisions } from './contest-ops';
+import { currentEpoch, entryMatch, entryOf, nextEntry } from './contest-entry';
+import { isScenarioId, scenarioEntry, scenarioPlan, scenarioState, type ScenarioOptions } from './contest-scenarios';
+import { checkRevision, contestFields, contestHistory, editReason, revisions, RevisionConflict } from './contest-ops';
 import type { ReviewState, inspectContest } from './contest-health';
 import { preflight, type CheckInputs } from './preflight';
 import { formatShortDateTime, timeZone, zoneLabel } from './time-zone';
@@ -23,6 +24,7 @@ import { type BalloonSettings } from './balloons';
 import { applyPreset, contestPhase, controlMedalCounts, patchBoard, presetChanges, presetIds, presetOf, presets, type PresetId } from './control';
 import { applyAutoUnfreeze } from './auto-unfreeze';
 import type { CaptureSettings } from './live/capture';
+import { contestRelay, relayAvailable } from './live/video-relay';
 import { resolverCodeBase } from './resolver-data';
 import { type BoardSettings, toScriptJson } from './settings';
 
@@ -76,14 +78,32 @@ export function applyControl(ctx: Context, dependencies: {
         };
     }
 
-    async function state(tdoc: Tdoc, systemAdmin: boolean, canVerdict: boolean, canBoard: boolean, canManage: boolean) {
+    async function scenarioOptions(tdoc: Tdoc, canApply: boolean, capture: CaptureSettings | null, balloons: BalloonSettings): Promise<ScenarioOptions> {
+        const now = Date.now();
+        const scope = { domain: tdoc.domainId, tid: String(tdoc.docId) };
+        const key = `${scope.domain}/${scope.tid}`;
+        const entry = entryOf(tdoc);
+        const occupied = canApply && now < +tdoc.beginAt && !entry.locked ? Promise.all([
+            ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, attend: 1, startAt: { $type: 'date' } }).limit(1).hasNext(),
+            ctx.db.collection('hcb.venues').findOne({ _id: key, labPublished: true, 'lab.published': { $ne: null } }, { projection: { _id: 1 } }),
+            ctx.db.collection('hcb.machines').findOne({ key, ...currentEpoch(tdoc), device: { $ne: '' } }, { projection: { _id: 1 } }),
+            entry.mode === 'cc' ? ctx.db.collection('hcb.cc.grants').findOne({ ...scope, version: entry.revision,
+                team: { $exists: true }, expires: { $gt: new Date(now) } }, { projection: { _id: 1 } }) : null,
+        ]) : [];
+        const [relay, evidence] = await Promise.all([dependencies.capture ? contestRelay(ctx, key) : null, occupied]);
+        return { canApply, now, unavailable, relayAvailable: relay !== null && relayAvailable(relay), participantsEntered: evidence.some(Boolean),
+            capture, balloonsEnabled: balloons.enabled };
+    }
+
+    async function state(tdoc: Tdoc, systemAdmin: boolean, canVerdict: boolean, canBoard: boolean, canManage: boolean, canApplyScenario: boolean) {
         const [board, balloons, capture, reactions] = await Promise.all([
             dependencies.loadSettings(tdoc), dependencies.balloons.get(tdoc), dependencies.capture?.get(tdoc) ?? null,
             dependencies.reactions?.summary(tdoc),
         ]);
         const base = contestBase(tdoc);
+        const [services, scenario] = await Promise.all([profiles.read(tdoc, canManage), scenarioOptions(tdoc, canApplyScenario, capture, balloons)]);
         return {
-            services: { ...await profiles.read(tdoc, canManage), unavailable },
+            services: { ...services, unavailable, scenarios: scenarioState(tdoc, scenario) },
             versions: {
                 board: revisions(board), balloons: revisions(balloons), capture: capture && revisions(capture),
                 print: revisions({ allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint }),
@@ -259,6 +279,33 @@ export function applyControl(ctx: Context, dependencies: {
         @param('payload', Types.String)
         async postEnableFeature(_domainId: string, input: string) {
             return this.updateFeatures(input, 'enable');
+        }
+
+        @param('payload', Types.String)
+        async postContestScenario(_domainId: string, input: string) {
+            const tdoc = this.tdoc;
+            if (!canEditContest(this.user, tdoc)) throw new ControlError('需要本场 Hydro 比赛编辑权限', 403);
+            const { patch, reason } = this.input(input, '切换比赛场景');
+            const { id, version } = patch;
+            if (!isScenarioId(id) || typeof version !== 'string' || Object.keys(patch).some(key => key !== 'id' && key !== 'version'))
+                throw new ControlError('请选择比赛场景并核对预览');
+            const [balloons, capture] = await Promise.all([dependencies.balloons.get(tdoc), dependencies.capture?.get(tdoc) ?? null]);
+            const options = await scenarioOptions(tdoc, true, capture, balloons);
+            const plan = scenarioPlan(tdoc, id, options);
+            if (plan.blockers.length) throw new RevisionConflict(plan.blockers.join(' '));
+            if (version !== scenarioState(tdoc, options).version) throw new RevisionConflict('比赛场景预览已变化，请刷新后重新确认');
+            const before = profileOf(tdoc);
+            const entry = scenarioEntry(tdoc, plan.entry);
+            const print = revisions({ allowPrint: !!tdoc.allowPrint });
+            const balloonRevision = revisions(balloons);
+            const updated = await profiles.apply(tdoc, { ...plan.profile, revision: before?.revision ?? 0 }, { print, balloons: balloonRevision }, balloons,
+                enabled => dependencies.balloons.save(tdoc, { enabled }, this.user._id, balloonRevision, reason), 'profile', { entry });
+            const key = `${tdoc.domainId}/${tdoc.docId}`;
+            ctx.broadcast('xcpcio/features', key);
+            ctx.broadcast('xcpcio/ccs-touch', key);
+            await history.write(tdoc, this.user._id, '比赛场景', reason,
+                { kind: before?.kind ?? 'legacy', mode: entryOf(tdoc).mode, ...before?.features }, { kind: updated.kind, mode: plan.entry, ...updated.features });
+            this.response.body = { ok: true, revision: updated.revision };
         }
 
         private async updateFeatures(input: string, mode: 'profile' | 'enable') {
@@ -443,7 +490,8 @@ export function applyControl(ctx: Context, dependencies: {
                 return;
             }
             const value = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
-                this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
+                this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
+                canEditContest(this.user, this.tdoc));
             if (manager) value.links.seats = contestBase(this.tdoc) + '/workstations';
             this.response.body = { ...value, manager, canGrant, jobs: grant?.roles,
                 canInspectIncidents: canEditContest(this.user, this.tdoc) && (!grant || isDesk(this, this.tdoc, 'control')),

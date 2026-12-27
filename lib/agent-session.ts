@@ -2,6 +2,7 @@ import type { Context, Tdoc } from 'hydrooj';
 import { entryOf, sameEntry } from './contest-entry';
 import { desktopId, isSecret } from './desktop-access';
 import { autoAccount, loginPolicy, venueKey } from './workstations';
+import { enabled } from './contest-features';
 import { normalizeIp } from './onsite';
 
 // Never transfer an entire lab roster on a participant or heartbeat request.
@@ -22,7 +23,7 @@ export function loginVenue(ctx: Context, key: string, address: string, spareUid?
     } : {};
     return ctx.db.collection('hcb.venues').findOne({ _id: key }, {
         projection: {
-            policy: 1, revision: 1,
+            policy: 1, revision: 1, labPublished: 1, 'lab.epoch': 1,
             // A manual-only venue has no address bindings to evaluate on each heartbeat.
             // For mixed rooms only return the fields needed to choose an account.
             seats: { $map: {
@@ -64,6 +65,14 @@ export async function agentById(ctx: Context, id: string, domain: string, ip: st
     if (!current || current.domainId !== domain || String(current.docId) !== auth.tid || current.rule !== 'acm'
         || entryOf(current).mode !== 'web' || !sameEntry(current, auth) || +current.endAt <= +now || +auth.expires <= +now) return null;
     if (!machine || (venue && loginPolicy(venue, ip, auth.uid) === 'ip' && autoAccount(venue, ip, 0) !== auth.uid)) return null;
+    if (auth.labDevice) {
+        if (!enabled(current, 'presence') || !venue?.labPublished || !await ctx.db.collection('hcb.venues').findOne({
+            _id: key, labPublished: true, 'staff.uid': { $ne: auth.uid }, 'lab.epoch': entryOf(current).epoch || 0,
+            'lab.devices': { $elemMatch: {
+                id: auth.labDevice, status: 'approved', uid: auth.uid, team: auth.team, opened: true, session: auth.device,
+            } },
+        }, { projection: { _id: 1 } })) return null;
+    } else if (venue?.labPublished && venue.lab?.epoch === (entryOf(current).epoch || 0)) return null;
     // An approval can finish after the schedule listener ran. Catch it up while
     // its original authorization is still valid. Older readers cannot shorten it.
     if (+auth.expires < +current.endAt) {

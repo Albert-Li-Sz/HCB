@@ -80,7 +80,7 @@ describe('RC1 机房与配置复用', () => {
             lockAt: new Date(144e5),
             allowPrint: true,
             xcpcioProfile: { ...builtIn('onsite'), revision: 9 },
-            hcbEntry: { mode: 'cc', contact: 'NEVER', locked: true },
+            hcbEntry: { mode: 'cc', contact: 'NEVER', locked: true, cliSubmit: true, cliPrint: true },
         } as unknown as Tdoc;
         const settings = normalizeSettings({
             ...initial,

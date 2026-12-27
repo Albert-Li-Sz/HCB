@@ -123,6 +123,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                     HCB_CC_MONITOR: process.env.HCB_CC_MONITOR,
                     HCB_CC_CAMERA_RECOVERY: process.env.HCB_CC_CAMERA_RECOVERY,
                     HCB_CC_SOAK_SECONDS: String(soak),
+                    HCB_ROOM_E2E: process.env.HCB_ROOM_E2E, HCB_LAB_CAPTURE: process.env.HCB_LAB_CAPTURE,
                     CHROME_PATH: process.env.CHROME_PATH, HCB_PROFILE_SAMPLE: process.env.HCB_PROFILE_SAMPLE,
                     HCB_UI_CAPTURE_DIR: process.env.HCB_UI_CAPTURE_DIR ? resolve(process.env.HCB_UI_CAPTURE_DIR) : undefined },
             });
@@ -166,6 +167,12 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         // Includes real revocation intervals, the CC flows and browser approval forms.
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx);`, undefined, 60000);
     }, process.env.HCB_CC_LOAD ? 495000 + soak * 1000 : process.env.HCB_UI_CAPTURE_DIR || process.env.HCB_PROFILE_SAMPLE ? 80000 : 65000);
+    it('runs managed lab enrollment, concurrent seat claim, browser entry and handover on real Hydro', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'lab-hydro.cjs'));`, undefined, 55000);
+    }, 60000);
+    it('creates and switches the four competition scenarios on real Hydro', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'scenario-hydro.cjs'));`);
+    }, 40000);
     it('runs the RC1 management workspace through real Hydro handlers and a private desktop grant', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'management-hydro.cjs'));`);
     }, 40000);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { previewDatabase } from '../preview/resolver-memory-db';
-import { describeTeam, isTeamEntry, loadBoardProfiles, memberIds } from '../lib/teams';
+import { describeTeam, isTeamEntry, loadBoardProfiles, loadSeats, memberIds } from '../lib/teams';
+import { seatOf } from '../lib/print';
 
 const users = {
     [-1001]: { _id: -1001, uname: 'team:7:ab12cd', displayName: '星火队' },
@@ -33,6 +34,36 @@ describe('Hydro team contests', () => {
         expect(memberIds({ allowTeam: true }, entries)).toEqual([7, 8, 9]);
         expect(memberIds({}, entries)).toEqual([]);
         expect(isTeamEntry(entries[1])).toBe(false);
+    });
+
+    it('uses the published account and virtual team aliases without consulting legacy seats for missing entries', async () => {
+        const { db } = previewDatabase();
+        const managed = { domainId: 'trial', docId: 'managed' };
+        const historical = { domainId: 'trial', docId: 'historical' };
+        const rows = [{ uid: 7, team: -1001, seat: 'AA-01' }];
+        await db.collection('hcb.venues').insertMany([
+            { _id: 'trial/managed', labPublished: true, seats: rows },
+            { _id: 'trial/historical', seats: rows },
+        ] as never);
+        await db.collection('user').insertMany([{ _id: 7, seat: 'A02' }, { _id: 9, seat: 45 }] as never);
+        await db.collection('vuser').insertMany([{ _id: -1001, coach: '李教练', seat: 'B08' }, { _id: -1002, seat: 'C-08' }] as never);
+
+        const users = [7, 9, -1001, -1002];
+        for (const lookup of [await loadSeats(db, users, managed), await loadSeats(db, users, managed,
+            Promise.resolve({ labPublished: true, seats: rows }))]) {
+            expect(lookup.labPublished).toBe(true);
+            expect([...lookup]).toEqual([[7, 'AA-01'], [-1001, 'AA-01']]);
+            expect(seatOf(lookup, -1002, [7])).toBe('');
+        }
+        expect([...await loadSeats(db, users, managed, Promise.resolve({ labPublished: true, seats: [] }))]).toEqual([]);
+
+        const old = await loadSeats(db, users, historical);
+        expect(old.labPublished).toBeUndefined();
+        expect([...old]).toEqual([[7, 'AA-01'], [9, '45'], [-1001, 'B08'], [-1002, 'C-08']]);
+        const profiles = await loadBoardProfiles(db, users, managed);
+        expect(profiles.get(-1001)).toEqual({ coaches: ['李教练'], location: 'AA-01' });
+        expect(profiles.get(-1002)).toEqual({});
+        expect((await loadBoardProfiles(db, users, historical)).get(-1001)).toEqual({ coaches: ['李教练'], location: 'B08' });
     });
 
     it('shows a team by its public name, members by their display names, school only with identity', () => {

@@ -1,6 +1,5 @@
 //! A contest-scoped transport. Browser cookies and site credentials never enter CC.
 mod attachment;
-mod commands;
 mod reader;
 mod runner;
 #[cfg(target_os = "linux")]
@@ -22,25 +21,10 @@ struct Session {
     base: String,
     proof: String,
     agent: Option<ureq::Agent>,
-    commands: Option<commands::Bridge>,
 }
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 type SessionLock<'a> = std::sync::MutexGuard<'a, Option<Session>>;
-type CommandOwner<'a> = Option<&'a std::sync::Weak<()>>;
 const CHANGED: &str = "CC 会话已变更，请重新核对比赛和队伍";
-
-fn check_owner(session: &Session, owner: CommandOwner<'_>) -> Result<(), &'static str> {
-    if let Some(id) = owner {
-        if !session
-            .commands
-            .as_ref()
-            .is_some_and(|v| id.ptr_eq(&std::sync::Arc::downgrade(&v.active)) && v.current())
-        {
-            return Err(CHANGED);
-        }
-    }
-    Ok(())
-}
 
 fn contest_url(input: &str) -> Result<String, &'static str> {
     let input = input.trim();
@@ -106,10 +90,6 @@ fn preset() -> String {
         .unwrap_or_default()
 }
 
-fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
-    dispatch_for(action, data, None)
-}
-
 // A burst of classroom logins can briefly reset an otherwise healthy
 // connection. Retry a read once on a new request, never a submission, print,
 // pairing, ticket issuance or any request that returned an HTTP error.
@@ -125,7 +105,6 @@ fn retryable(action: &str, err: &ureq::Error) -> bool {
             | "receipt"
             | "messages"
             | "printStatus"
-            | "cliInfo"
             | "pretestResult"
             | "trialResult"
     ) {
@@ -159,11 +138,10 @@ fn read_delay(action: &str, jitter: u8) -> Duration {
 }
 
 // A delayed poll must not block a last-second submission, or silently follow
-// the user to a different team, contest or command window.
+// the user to a different team or contest.
 fn wait_for_read<'a>(
     state: &'a Mutex<Option<Session>>,
     lock: SessionLock<'a>,
-    owner: CommandOwner<'_>,
     wait: impl FnOnce(),
 ) -> Result<SessionLock<'a>, &'static str> {
     let previous = lock.as_ref().ok_or(CHANGED)?;
@@ -176,7 +154,6 @@ fn wait_for_read<'a>(
     if proof.is_empty() || current.base != base || current.proof != proof {
         return Err(CHANGED);
     }
-    check_owner(current, owner)?;
     Ok(lock)
 }
 
@@ -220,7 +197,6 @@ fn post_contest<'a>(
     mut lock: SessionLock<'a>,
     action: &str,
     data: &str,
-    owner: CommandOwner<'_>,
 ) -> Result<(SessionLock<'a>, ureq::http::StatusCode, String), &'static str> {
     use ring::rand::SecureRandom;
     let mut retried = false;
@@ -236,7 +212,7 @@ fn post_contest<'a>(
             retried = true;
             let mut jitter = [100];
             let _ = ring::rand::SystemRandom::new().fill(&mut jitter);
-            lock = wait_for_read(state, lock, owner, || {
+            lock = wait_for_read(state, lock, || {
                 std::thread::sleep(read_delay(action, jitter[0]))
             })?;
             continue;
@@ -252,7 +228,7 @@ fn post_contest<'a>(
     }
 }
 
-fn dispatch_for(action: &str, data: &str, owner: CommandOwner<'_>) -> Result<Value, &'static str> {
+fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
     let mut arg: Value = serde_json::from_str(data).map_err(|_| "请求内容无效")?;
     if action == "home" {
         return Ok(json!({"address":preset(),"version":env!("CARGO_PKG_VERSION")}));
@@ -276,7 +252,6 @@ fn dispatch_for(action: &str, data: &str, owner: CommandOwner<'_>) -> Result<Val
     }
     let mut lock = SESSION.lock().map_err(|_| "请重新启动 HCB CC")?;
     let session = lock.get_or_insert_with(Session::default);
-    check_owner(session, owner)?;
     if matches!(action, "connect" | "exit") {
         reader::clear();
     }
@@ -347,7 +322,6 @@ fn dispatch_for(action: &str, data: &str, owner: CommandOwner<'_>) -> Result<Val
             *session = Session {
                 base,
                 proof: String::new(),
-                commands: None,
                 agent: Some(
                     ureq::Agent::config_builder()
                         .max_redirects(0)
@@ -366,7 +340,6 @@ fn dispatch_for(action: &str, data: &str, owner: CommandOwner<'_>) -> Result<Val
         "enter" if !session.proof.is_empty() => {
             version::check(&session.base)?;
         }
-        "cliInfo" if owner.is_some() && !session.proof.is_empty() => {}
         "urgent" | "status" | "board" | "page" | "problem" | "submit" | "receipt" | "history"
         | "exit" | "messages" | "read" | "ask" | "print" | "printStatus" | "file" | "capture"
         | "closeCapture" | "ping" | "check" | "trial" | "trialPrint" | "trialResult"
@@ -374,8 +347,7 @@ fn dispatch_for(action: &str, data: &str, owner: CommandOwner<'_>) -> Result<Val
             if !session.proof.is_empty() => {}
         _ => return Err("请先连接本场比赛"),
     }
-    let (mut lock, status, content) =
-        post_contest(&SESSION, lock, action, &arg.to_string(), owner)?;
+    let (mut lock, status, content) = post_contest(&SESSION, lock, action, &arg.to_string())?;
     let session = lock.as_mut().ok_or(CHANGED)?;
     if status.is_redirection() {
         return Err("比赛地址发生跳转，请直接填写最终的 Hydro 比赛地址");
@@ -408,21 +380,6 @@ fn dispatch_for(action: &str, data: &str, owner: CommandOwner<'_>) -> Result<Val
             .to_owned();
         reply["base"] = json!(session.base);
     }
-    if matches!(action, "enter" | "status") {
-        if !matches!(reply["stage"].as_str(), Some("running" | "ended"))
-            || !(reply["cli"]["submit"] == true || reply["cli"]["print"] == true)
-        {
-            session.commands = None;
-        } else if session.commands.is_none() && reply["stage"] == "running" {
-            session.commands = commands::open().ok();
-        }
-        reply["commandReady"] = json!(
-            session
-                .commands
-                .as_ref()
-                .is_some_and(commands::Bridge::current)
-        );
-    }
     if matches!(action, "capture" | "board") {
         let secret = reply["ticket"].take();
         let ticket = secret
@@ -454,7 +411,7 @@ pub struct Contest;
 
 #[module]
 impl Contest {
-    /// Send a single command without replaying interrupted submissions.
+    /// Send a single request without replaying interrupted submissions.
     pub async fn request(action: String, arg: String) -> String {
         blocking(move || dispatch(&action, &arg))
             .await
@@ -469,7 +426,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_can_recover_but_commands_never_replay() {
+    fn reads_can_recover_but_writes_never_replay() {
         let reset = ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into());
         let invalid = ureq::Error::Io(std::io::ErrorKind::InvalidInput.into());
         #[cfg(unix)]
@@ -502,30 +459,27 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_poll_yields_to_commands_and_rechecks_the_session() {
+    fn a_waiting_poll_yields_to_submission_and_rechecks_the_session() {
         let session = || Session {
             base: "https://oj.example.org/contest/demo".into(),
             proof: "a".repeat(64),
             ..Session::default()
         };
         let state = Mutex::new(Some(session()));
-        let lock = wait_for_read(&state, state.lock().unwrap(), None, || {
+        let lock = wait_for_read(&state, state.lock().unwrap(), || {
             // A submit or print can acquire this lock while the poll waits.
             assert!(state.try_lock().unwrap().is_some());
         })
         .unwrap();
         drop(lock);
-        for change in ["exit", "contest", "team", "window"] {
+        for change in ["exit", "contest", "team"] {
             let state = Mutex::new(Some(session()));
-            let old = std::sync::Weak::new();
-            let owner = (change == "window").then_some(&old);
-            let result = wait_for_read(&state, state.lock().unwrap(), owner, || {
+            let result = wait_for_read(&state, state.lock().unwrap(), || {
                 let mut active = state.try_lock().unwrap();
                 match change {
                     "exit" => *active = None,
                     "contest" => active.as_mut().unwrap().base.push('2'),
                     "team" => active.as_mut().unwrap().proof = "b".repeat(64),
-                    "window" => {}
                     _ => unreachable!(),
                 }
             });
@@ -559,7 +513,6 @@ mod tests {
                         .build()
                         .into(),
                 ),
-                commands: None,
             };
             let done = AtomicBool::new(false);
             thread::scope(|scope| {
@@ -589,7 +542,7 @@ mod tests {
                     attempts
                 });
                 let state = Mutex::new(Some(session));
-                let result = post_contest(&state, state.lock().unwrap(), action, "{}", None)
+                let result = post_contest(&state, state.lock().unwrap(), action, "{}")
                     .map(|(_, status, content)| (status, content));
                 done.store(true, Ordering::Release);
                 assert_eq!(server.join().unwrap(), expected, "{action}: {result:?}");

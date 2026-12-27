@@ -90,6 +90,7 @@ export const groups = [
       ['documents', '文档打印'],
       ['receipts', '气球小票'],
       ['balloons', '气球配送'],
+      ['lab', '机房管理'],
       ['presence', '机位监控'],
       ['floor', '机房图'],
       ['seats', '机位分配'],
@@ -231,6 +232,7 @@ const entitlement: Partial<Record<Page, string[]>> = {
   receipts: ['receipts'],
   balloons: ['balloons'],
   presence: ['presence'],
+  lab: ['labPair', 'labRelease', 'labTerminal', 'labCommand', 'labDistribute', 'labCollect'],
   floor: ['presence'],
   seats: ['presence'],
   monitor: ['monitor'],
@@ -243,7 +245,7 @@ const entitlement: Partial<Record<Page, string[]>> = {
 export const configurationPage = (p: Page) => ['configuration', 'recording', 'publication'].includes(p)
 export function permittedPage(p: Page, jobs?: string[], manager = false) {
   if (configurationPage(p) || ['staff', 'copy', 'divisions', 'seats', 'audit', 'qualification'].includes(p)) return manager
-  if (manager && ['preflight', 'floor', 'archive'].includes(p)) return true
+  if (manager && ['preflight', 'floor', 'archive', 'lab'].includes(p)) return true
   const allowed = entitlement[p]
   return !jobs || !allowed || allowed.some((k) => jobs.includes(k))
 }
@@ -254,13 +256,13 @@ export function landing(jobs?: string[]): Page {
 // A focused view is only a navigation filter. Print intake and active outputs
 // still depend on the actual contest grants, never on the selected view.
 export const stations: {id: string; name: string; pages: Page[]}[] = [
-  { id: 'admin', name: '赛事管理', pages: ['preflight', 'configuration', 'staff', 'copy', 'seats', 'floor', 'divisions', 'publication', 'recording', 'qualification', 'audit', 'archive'] },
+  { id: 'admin', name: '赛事管理', pages: ['preflight', 'configuration', 'staff', 'copy', 'lab', 'seats', 'floor', 'divisions', 'publication', 'recording', 'qualification', 'audit', 'archive'] },
   { id: 'control', name: '现场指挥', pages: ['home', 'equipment', 'alerts', 'preflight', 'control', 'diagnosis'] },
   { id: 'rank', name: '榜单与颁奖', pages: ['ranking', 'resolver', 'ceremony', 'exports', 'archive'] },
   { id: 'show', name: '大屏与导播', pages: ['screens', 'displays', 'switcher', 'broadcast', 'director', 'obs', 'reactions'] },
   { id: 'watch', name: '监考与回放', pages: ['watch', 'patrol', 'replay', 'relay', 'storage'] },
   { id: 'print', name: '打印与气球', pages: ['devices', 'documents', 'receipts', 'jobs', 'balloons'] },
-  { id: 'venue', name: '机房值守', pages: ['floor', 'presence', 'seats'] },
+  { id: 'venue', name: '机房值守', pages: ['lab', 'floor', 'presence', 'seats'] },
   { id: 'jury', name: '裁判与答疑', pages: ['monitor', 'desk', 'jury', 'qualification'] },
 ]
 export const pageNames = Object.fromEntries(destinations.map((t) => [t.id, t.name.split(' / ').pop()!])) as Record<Page, string>
@@ -273,6 +275,7 @@ export const taskTerms: Partial<Record<Page, string>> = {
   documents: '打印队列 选手打印 试打 卡纸 接单 停止打印',
   receipts: '小票打印 热敏打印 小票机 小票分单',
   balloons: '发气球 补打小票 送达',
+  lab: '区域 队伍 排座 座位表 机位 候赛 放行 配机 Agent 终端 SSH SFTP 分发 收取',
   floor: '换机 换座 机位图 座位图',
   seats: '机位表 座位表 机房 IP绑定 IP登录 自动登录',
   desk: '澄清 提问 回复 求助',
@@ -286,9 +289,10 @@ export const taskTerms: Partial<Record<Page, string>> = {
   audit: '操作记录 日志',
 }
 export const taskSections: [Page, string, string, string][] = [
+  ['configuration', 'features', '比赛场景与功能', '场景 预设 XCPC 线下 网络 日常 测试'],
   ['configuration', 'schedule', '赛程与题单', '延时 补时 顺延 延长比赛 比赛时间 开赛 封榜 调整时间'],
   ['configuration', 'board', '赛制与榜单', '解封 解冻 计分 同分 公开榜单'],
-  ['configuration', 'participation', '参赛方式', '参赛入口 浏览器参赛 CC客户端 终端交题'],
+  ['configuration', 'participation', '参赛方式', '参赛入口 浏览器参赛 CC客户端 Agent 命令行交题 应急交接'],
   ['configuration', 'print', '打印', '开启打印 允许选手打印 打印开关'],
   ['desk', 'announcements', '全场公告', '广播 发公告 发布公告 更正公告 撤下公告 公告送达'],
   ['recording', 'capture', '采集', '录屏 屏幕 摄像头 帧率'],

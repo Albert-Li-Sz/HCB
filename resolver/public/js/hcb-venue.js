@@ -10,6 +10,7 @@ const policies = {
 };
 let saved,
     busy = false;
+const managed = () => saved?.labPublished === true;
 function status(message = '', error = false) {
     get('status').textContent = message;
     get('status').dataset.error = String(error);
@@ -53,6 +54,7 @@ function edit(row) {
 }
 const modes = { manual: '手动登录', ip: '仅 IP', mixed: '混合登录' };
 const fields = ['uid', 'room', 'zone', 'seat', 'ip', 'host', 'login'];
+const publishedFields = ['room', 'zone', 'seat'];
 const toCsv = (seats) =>
     seats
         .map((s) =>
@@ -86,10 +88,11 @@ function fillSeat(row) {
 function showSeats() {
     if (!saved) return;
     const q = get('find').value.trim().toLowerCase();
+    const searchFields = managed() ? publishedFields : fields;
     const seats = saved.seats.filter(
         (s) =>
             !q ||
-            fields.some((f) =>
+            searchFields.some((f) =>
                 String(s[f] || '')
                     .toLowerCase()
                     .includes(q),
@@ -101,16 +104,25 @@ function showSeats() {
     get('next').hidden = page + 1 >= pages;
     get('pages').hidden = pages <= 1;
     get('page').textContent = page + 1 + ' / ' + pages;
-    get('matches').textContent = (q ? seats.length + ' / ' : '共 ') + saved.seats.length + ' 台';
+    get('matches').textContent = (q ? seats.length + ' / ' : '共 ') + saved.seats.length + (managed() ? ' 个座位' : ' 台');
     const list = get('list');
     list.replaceChildren();
-    if (!seats.length) list.textContent = q ? '没有匹配的机位' : '暂无机位，可手动分配或从下方批量导入。';
+    if (!seats.length) list.textContent = q ? '没有匹配的机位'
+        : managed() ? '已发布座位表中暂无已分配机位。' : '暂无机位，可手动分配或从下方批量导入。';
     for (const row of seats.slice(20 * page, 20 * page + 20)) {
         const line = document.createElement('div');
         line.className = 'hv-row';
         const name = document.createElement('span');
         const detail = document.createElement('small');
         detail.className = 'supplementary';
+        if (managed()) {
+            name.textContent = row.seat;
+            detail.textContent = [row.room, row.zone].filter(Boolean).join(' · ');
+            name.append(detail);
+            line.append(name);
+            list.append(line);
+            continue;
+        }
         name.textContent = ['UID ' + row.uid, row.room, row.zone, row.seat].filter(Boolean).join(' · ');
         detail.textContent = [
             row.ip || '未填 IP',
@@ -127,7 +139,7 @@ function showSeats() {
             b.className = 'hv-link' + (label === '移除' ? ' hv-danger' : '');
             b.textContent = label;
             b.onclick = () => {
-                if (busy || !seatReady()) return;
+                if (managed() || busy || !seatReady()) return;
                 if (label === '编辑') return fillSeat(row);
                 if (selected() !== saved.policy) return status('请先保存全场登录方式或恢复原选项。', true);
                 if (ready() && confirm('移除 ' + row.room + ' ' + row.seat + '（UID ' + row.uid + '）？' + revoke))
@@ -139,15 +151,28 @@ function showSeats() {
     }
 }
 function ready() {
-    if (!saved || busy) return false;
+    if (!saved || managed() || busy) return false;
     if (get('rows').value !== toCsv(saved.seats)) {
         status('批量表格还有未保存的改动，请先保存或还原。', true);
         return false;
     }
     return true;
 }
+function showSeatAccess() {
+    const published = managed();
+    get('managed').hidden = !published;
+    for (const id of ['seat-controls', 'assign', 'import']) get(id).hidden = published;
+    if (published) {
+        get('rows').value = '';
+        get('codeuid').value = '';
+    }
+    get('seat-list-heading').textContent = published ? '已发布机位' : '已分配机位';
+    get('find').placeholder = published ? '按机房、座区或完整座位号查找' : '按 UID、机房、座位、IP 或计算机名查找';
+}
 function show(data, section) {
+    const seatModeChanged = managed() !== (data.labPublished === true);
     saved = data;
+    showSeatAccess();
     if (data.canGrant === false) {
         root.querySelector('[data-panel=staff]').hidden = true;
         selectTab(root.querySelector('[data-panel=seats]'));
@@ -184,9 +209,9 @@ function show(data, section) {
         );
         edit(null);
     }
-    if (section !== 'grant') {
+    if (section !== 'grant' || seatModeChanged) {
         root.querySelector('input[value="' + data.policy + '"]').checked = true;
-        get('rows').value = toCsv(data.seats);
+        if (!managed()) get('rows').value = toCsv(data.seats);
         get('current').textContent = '全场默认 · ' + modes[data.policy];
         showCode('');
         fillSeat();
@@ -197,6 +222,7 @@ function show(data, section) {
 }
 async function request(body) {
     if (busy || (body && !saved)) return;
+    if (body && managed() && body.action !== 'grant') return;
     busy = true;
     get('retry').hidden = true;
     root.setAttribute('aria-busy', 'true');
@@ -221,6 +247,12 @@ async function request(body) {
         }
         const latest = await fetchJSON({});
         if (body && latest.revision !== saved.revision + 1) {
+            if (latest.labPublished === true && !managed()) {
+                saved = { ...saved, seats: latest.seats, labPublished: true };
+                showSeatAccess();
+                showCode('');
+                showSeats();
+            }
             get('retry').hidden = false;
             status('本次操作已保存，其他工作站也修改了设置。请保留未保存的内容，再重新读取。', true);
             return;
@@ -247,7 +279,7 @@ function selectTab(tab) {
 for (const tab of root.querySelectorAll('[data-panel]')) tab.onclick = () => selectTab(tab);
 if (location.hash === '#seats') selectTab(root.querySelector('[data-panel=seats]'));
 document.addEventListener('hcb:check-clean', event => {
-    if (saved && (seatDirty() || selected() !== saved.policy || get('rows').value !== toCsv(saved.seats)
+    if (saved && ((!managed() && (seatDirty() || selected() !== saved.policy || get('rows').value !== toCsv(saved.seats)))
         || (saved.canGrant !== false && grantDraft() !== savedGrant))) event.preventDefault();
 });
 get('retry').onclick = () => {
@@ -274,7 +306,7 @@ get('revoke').onclick = () => {
     if (confirm('撤销 UID ' + get('uid').value + ' 在本场所有工作站的权限？'))
         request({ action: 'grant', jobs: [], uid: Number(get('uid').value) });
 };
-get('cancel').onclick = () => fillSeat();
+get('cancel').onclick = () => { if (saved && !managed()) fillSeat(); };
 get('prev').onclick = () => {
     page--;
     showSeats();
@@ -313,14 +345,14 @@ get('assign').onsubmit = (e) => {
     request({ ...row, originalUid: original?.uid, action: 'assign' });
 };
 get('restore').onclick = () => {
-    if (saved) {
+    if (saved && !managed()) {
         get('rows').value = toCsv(saved.seats);
         count();
     }
 };
 get('import').onsubmit = (e) => {
     e.preventDefault();
-    if (!saved || busy || !seatReady()) return;
+    if (!saved || managed() || busy || !seatReady()) return;
     if (
         (saved.seats.length || selected() !== saved.policy) &&
         !confirm('将替换本场已保存的 ' + saved.seats.length + ' 个机位，全场默认使用' + modes[selected()] + '。账号、IP 或登录方式变化时，' + revoke)
@@ -334,6 +366,7 @@ get('codeuid').oninput = () => {
     showCode('');
 };
 get('issue').onclick = () => {
+    if (managed()) return;
     const input = get('codeuid');
     const uid = Number(input.value);
     if (!/^[1-9]\d*$/.test(input.value.trim()) || !saved?.seats.some(seat => seat.uid === uid)) {
@@ -346,10 +379,12 @@ get('issue').onclick = () => {
 };
 get('file').onchange = async () => {
     const file = get('file').files[0];
-    if (!file) return;
+    if (!file || managed()) return;
     if (file.size > 2000000) return status('请使用小于 2 MB 的机位表', true);
     try {
-        get('rows').value = await file.text();
+        const text = await file.text();
+        if (managed()) return;
+        get('rows').value = text;
         count();
         status('已读取机位表，核对后请保存。');
     } catch {

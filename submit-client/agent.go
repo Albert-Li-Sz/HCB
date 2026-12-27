@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -62,10 +63,14 @@ func startWindow(url string) error {
 }
 
 func (c *apiClient) handshake(proof, action, tid string) (grantState, error) {
+	return c.handshakeContext(context.Background(), proof, action, tid)
+}
+
+func (c *apiClient) handshakeContext(ctx context.Context, proof, action, tid string) (grantState, error) {
 	var state grantState
 	host, _ := os.Hostname()
 	input, _ := json.Marshal(map[string]string{"action": action, "tid": tid, "host": host})
-	req, err := http.NewRequest(http.MethodPost, c.base+"/hcb-agent", bytes.NewReader(input))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/hcb-agent", bytes.NewReader(input))
 	if err != nil {
 		return state, err
 	}
@@ -274,9 +279,12 @@ func captureRuntime() string {
 }
 
 func (c *apiClient) captureWindow(proof, tid string, out io.Writer) (func(), error) {
-	exe := captureRuntime()
+	return c.captureWindowContext(context.Background(), proof, tid, out, captureRuntime(), true)
+}
+
+func (c *apiClient) captureWindowContext(ctx context.Context, proof, tid string, out io.Writer, exe string, fallback bool) (func(), error) {
 	if exe != "" {
-		state, err := c.handshake(proof, "window", tid)
+		state, err := c.handshakeContext(ctx, proof, "window", tid)
 		if err != nil {
 			return nil, err
 		}
@@ -287,7 +295,7 @@ func (c *apiClient) captureWindow(proof, tid string, out io.Writer) (func(), err
 		if !regexp.MustCompile("^[0-9a-f]{64}$").MatchString(state.Ticket) {
 			return nil, errors.New("无效的采集窗口授权")
 		}
-		dir, err := os.MkdirTemp("", "hcb-agent-*")
+		dir, err := makeRoomBrowserProfile(exe)
 		if err == nil {
 			cmd := exec.Command(exe, "--user-data-dir="+dir, "--no-first-run", "--no-default-browser-check", "--window-size=660,820", "--app="+c.base+"/hcb-agent/capture#"+state.Ticket)
 			if err = cmd.Start(); err == nil {
@@ -301,11 +309,16 @@ func (c *apiClient) captureWindow(proof, tid string, out io.Writer) (func(), err
 						_ = cmd.Process.Kill()
 						<-done
 					}
-					_, _ = c.handshake(proof, "close", tid)
+					closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					_, _ = c.handshakeContext(closeCtx, proof, "close", tid)
 				}, nil
 			}
 			_ = os.RemoveAll(dir)
 		}
+	}
+	if !fallback {
+		return nil, errors.New("未能打开独立的采集浏览器")
 	}
 	url := c.base + "/contest/" + tid + "/live-capture/me"
 	fmt.Fprintln(out, "请在本机浏览器确认共享，关闭共享即可停止采集。", url)

@@ -1,0 +1,81 @@
+#!/bin/sh
+# Install one optional login session for a school-managed Ubuntu workstation.
+# No changes to GDM defaults, accounts, PAM, or ordinary login shells.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 022
+die() { printf '%s\n' "$*" >&2; exit 1; }
+case "${1:-}" in
+    install|remove) ;;
+    *) die "Usage: sudo sh ./hcb-session install | remove" ;;
+esac
+[ "$(id -u)" = 0 ] || die "A school administrator must install the GDM entry."
+dir=/usr/local/lib/hcb-room
+entry=/usr/share/wayland-sessions/hcb-room.desktop
+marker='HCB supervised waiting room v1'
+[ ! -L "$dir" ] && [ ! -L "$entry" ] || die "A destination is a symbolic link."
+if [ -e "$dir" ]; then
+    [ -d "$dir" ] && [ "$(stat -c %u:%a "$dir")" = '0:755' ] &&
+        [ -f "$dir/owner" ] && [ "$(cat "$dir/owner")" = "$marker" ] || die "Refusing an unrelated directory."
+fi
+if [ -e "$entry" ]; then
+    [ -f "$entry" ] && grep -Fxq "X-HCB-Owner=$marker" "$entry" || die "Refusing an unrelated GDM entry."
+fi
+if [ "$1" = remove ]; then
+    rm -f "$entry"
+    if [ -d "$dir" ]; then
+        for name in hcb-agent print submit hcb-print submit-server.json start owner; do rm -f "$dir/$name"; done
+        rmdir "$dir" || die "Unexpected files preserved in $dir."
+    fi
+    echo 'Removed the HCB login choice. User files and other sessions are unchanged.'
+    exit 0
+fi
+cd "$(dirname "$0")"
+for file in hcb-agent submit-server.json; do
+    [ -f "$file" ] && [ ! -L "$file" ] || die "Extract the complete contest package."
+done
+[ -d /usr/share/wayland-sessions ] && [ -x /usr/bin/gnome-session ] && [ -x /usr/bin/gnome-shell ] &&
+    [ -x /usr/bin/cage ] || die "Install Ubuntu Desktop and cage first."
+# Validate public metadata as data. Never run the downloaded Agent as root.
+python3 -I - <<'PY'
+import json, re, urllib.parse
+with open('submit-server.json', encoding='utf-8') as src:
+    settings = json.load(src)
+url = urllib.parse.urlsplit(settings.get('server', ''))
+if (url.scheme != 'https' or not url.hostname or url.username is not None or url.password is not None
+        or url.query or url.fragment or not re.fullmatch('[a-f0-9]{24}', settings.get('tid', ''))):
+    raise SystemExit('Use the HTTPS contest package with a valid contest ID.')
+PY
+install -d -m 0755 "$dir"
+stage=$(mktemp -d "$dir/.setup.XXXXXX")
+desktop=$(mktemp "$entry.XXXXXX")
+trap 'rm -rf "$stage"; rm -f "$desktop"' EXIT
+printf '%s\n' "$marker" > "$stage/owner"
+install -m 0755 hcb-agent "$stage/hcb-agent"
+install -m 0644 submit-server.json "$stage/submit-server.json"
+for name in submit print hcb-print; do ln "$stage/hcb-agent" "$stage/$name"; done
+cat > "$stage/start" <<'LAUNCH'
+#!/bin/sh
+set -eu
+export HCB_GDM_SESSION=1
+export PATH="/usr/local/lib/hcb-room:$PATH"
+unset HYDRO_SUBMIT_SERVER
+exec /usr/local/lib/hcb-room/hcb-agent room --kiosk
+LAUNCH
+chmod 0755 "$stage/start"
+cat > "$desktop" <<DESKTOP
+[Desktop Entry]
+Name=HCB Contest Waiting Room
+Name[zh_CN]=HCB 机房候赛
+Comment=Wait for contest staff before starting the Ubuntu desktop
+Exec=$dir/start
+TryExec=$dir/start
+Type=Application
+DesktopNames=ubuntu;GNOME;
+X-HCB-Owner=$marker
+DESKTOP
+chmod 0644 "$desktop"
+for name in owner hcb-agent print submit hcb-print submit-server.json start; do mv -fT "$stage/$name" "$dir/$name"; done
+mv -fT "$desktop" "$entry"
+echo 'In GDM select HCB Contest Waiting Room for the standard lab account. Keep an independent administrator login.'
