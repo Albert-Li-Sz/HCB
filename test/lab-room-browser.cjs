@@ -26,7 +26,7 @@ module.exports = async function labRoomBrowser({ ctx, tid, host, read, change, g
     const entries = readZip(Buffer.from(await zip.arrayBuffer()), { maxFiles: 3, maxBytes: 16 << 20 });
     assert.deepEqual(entries.map(f => f.name).sort(), ['hcb-agent', ...(platform.startsWith('linux-') ? ['hcb-session'] : []), 'submit-server.json']);
     const config = entries.find(f => f.name === 'submit-server.json').data;
-    assert.deepEqual(JSON.parse(config.toString()), { server: host + '/d/trial', tid: String(tid) });
+    assert.deepEqual(JSON.parse(config.toString()), { server: host + '/d/trial', tid: String(tid), room: true });
     const exe = entries.find(f => f.name === 'hcb-agent').data;
     assert.ok(exe.equals(await readFile(join(root, 'public/hydro-submit-client/hydro-submit-' + platform))));
     const bin = join(profile, 'room-tools');

@@ -92,7 +92,7 @@
       <a class="button" data-results-export href="{{ base }}/export/awards?{{ exportQuery }}">下载获奖名单 CSV</a>
       <a class="button" data-results-export href="{{ base }}/export/cdp?{{ exportQuery }}">下载 CDP 滚榜包（ZIP）</a>
       {% if resolverEnabled == false and canManageFeatures %}<a class="button" data-hcb-service="resolver" href="{{ contestUrl }}/control?setup=resolver#results">开启滚榜与颁奖</a>{% endif %}
-      {% if resolverEnabled != false or canManageFeatures %}<a class="button" data-hcb-enabled="resolver" {% if resolverEnabled == false %}hidden{% endif %} data-results-export href="{{ contestUrl }}/resolver?{{ exportQuery }}">使用此版本滚榜</a>{% endif %}
+      {% if resolverEnabled != false or canManageFeatures %}<a class="button" data-hcb-enabled="resolver" {% if resolverEnabled == false %}hidden{% endif %} data-results-export href="{{ contestUrl }}/resolver?{{ resolverQuery }}">{% if afterId == 'current' %}用最新成绩滚榜{% else %}使用此版本滚榜{% endif %}</a>{% endif %}
       <small class="supplementary">CDP 含封榜后的真实判定，仅供后台滚榜。解压后打开 event-feed.ndjson。{% if afterId == 'current' %}本页下载链接有效期 30 分钟。{% endif %}</small>
       {% else %}<span class="supplementary">此版本没有该分榜</span>{% endif %}
       {% if canManageFeatures and archiveEnabled == false %}

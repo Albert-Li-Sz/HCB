@@ -1,3 +1,4 @@
+import { participantPrintEnabled } from './participant-print-access';
 import { autoAccount, venueKey } from './workstations';
 import { agentContestLoader, agentSession, loginVenue } from './agent-session';
 import { enabled } from './contest-features';
@@ -20,6 +21,7 @@ import { loadPrintSeats } from './teams';
 import pkg from '../package.json';
 
 interface Entry { title: string; tid: string; tdoc: Tdoc; status: ContestStatusDoc; site?: SiteEntry }
+const canPrint = ({ tdoc, site }: Entry) => participantPrintEnabled(tdoc, site);
 const downloadPath = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}/submit-client`;
 
 export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loadJury: (tdoc: Tdoc) => Promise<JuryState | null>,
@@ -117,7 +119,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                 const entries = await participantContests(this, 'print');
                 this.response.body = {
                     account: { uid: this.user._id, name: this.user.uname },
-                    contests: entries.filter(({ tdoc }) => tdoc.allowPrint).map(({ title, tid }) => ({ title, tid, canPrint: true })),
+                    contests: entries.filter(canPrint).map(({ title, tid }) => ({ title, tid, canPrint: true })),
                 };
                 return;
             }
@@ -130,8 +132,8 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
             if (action !== 'info' && action !== 'status') throw new SubmitError('没有这个读操作', 404);
             const entries = await participantContests(this, 'submit');
             if (action === 'info') {
-                const contests = await Promise.all(entries.map(async ({ title, tid, tdoc }) => ({
-                    title, tid, canPrint: enabled(tdoc, 'print') && !!tdoc.allowPrint,
+                const contests = await Promise.all(entries.map(async ({ title, tid, tdoc, site }) => ({
+                    title, tid, canPrint: participantPrintEnabled(tdoc, site),
                     problems: await Promise.all(tdoc.pids.map(async (pid, index) => {
                         const pdoc = await ProblemModel.get(domain, pid);
                         const keys = pdoc ? await problemLanguages(tdoc, pdoc) : [];
@@ -187,8 +189,8 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
             } else if (action === 'print') {
                 const input = parseAgentPrint(this.request.body);
                 const entries = await participantContests(this, 'print');
-                const { tdoc, tid, status } = pickContest(input.tid ? entries : entries.filter(({ tdoc }) => tdoc.allowPrint), input.tid, '打印');
-                if (!tdoc.allowPrint) throw new SubmitError('本场比赛未开放打印', 403);
+                const { tdoc, tid, status, site } = pickContest(input.tid ? entries : entries.filter(canPrint), input.tid, '打印');
+                if (!participantPrintEnabled(tdoc, site)) throw new SubmitError('本场比赛未开放打印', 403);
                 if (!printing) throw new SubmitError('Hydro 打印服务尚未就绪', 503);
                 const handler = this as unknown as ContestPrintHandler;
                 await printing.__prepare.call(handler, domain, tdoc.docId);
@@ -259,7 +261,10 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                     try { if (this.request.headers.referer) refererOrigin = new URL(this.request.headers.referer).origin; } catch { /* use request origin */ }
                     const origin = workerOrigin(refererOrigin, SystemModel.get('server.url'), this.request.host, this.context.protocol);
                     const siteId = selected?.[0].id;
-                    this.response.body = await submitDownload(platform, origin + domainPath, undefined, tid, siteId);
+                    const room = !!siteId || !!await ctx.db.collection('hcb.venues').findOne({
+                        _id: venueKey(this.domain._id, tid), 'lab.published': { $exists: true },
+                    }, { projection: { _id: 1 } });
+                    this.response.body = await submitDownload(platform, origin + domainPath, undefined, tid, siteId, room);
                     this.response.type = 'application/zip';
                     this.response.disposition = `attachment; filename="hcb-agent-${siteId ? siteId + '-' : ''}${platform.replace(/\.exe$/, '')}.zip"`;
                 } catch (error) {

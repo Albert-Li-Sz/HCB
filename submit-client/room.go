@@ -97,7 +97,7 @@ func (c *roomController) bind(ctx context.Context, seat, from string) (roomView,
 	c.transition.Lock()
 	defer c.transition.Unlock()
 	view := c.view()
-	if c.unlocked || c.retired {
+	if c.unlocked || c.retired || view.NeedsKiosk {
 		return view, roomServerError{status: http.StatusForbidden}
 	}
 	action, binding := "bind", ""
@@ -107,7 +107,7 @@ func (c *roomController) bind(ctx context.Context, seat, from string) (roomView,
 			return view, roomServerError{status: http.StatusConflict}
 		}
 		action, binding = "correct", c.binding
-	} else if !view.Online || !view.CanBind {
+	} else if !view.Online || view.State != "unbound" || !view.CanBind {
 		return view, roomServerError{status: http.StatusForbidden}
 	}
 	reply, err := c.remote.request(ctx, action, seat, binding, roomLaunchReport{})

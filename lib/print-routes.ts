@@ -1,6 +1,7 @@
 import { enabled as moduleEnabled } from './contest-features';
 import { readSitePlan, siteScope } from './site-store';
 import type { SitePlan } from './contest-sites';
+import { checkPrintRooms, documentReady, hostPrintRooms, printCoverage, sitePrintRoutes } from './print-coverage';
 import { serviceFilters, serviceSite, siteStationKey, stationContest } from './print-sites';
 import { deskGrant, permissions, venueKey, type Job } from './workstations';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ import {
     CLAIM_TIMEOUT_MS, connectionCode, desktopPairCode, hashToken, headerFields, languageOfFile, lineCount, MAX_ATTEMPTS, MAX_PRINT_BYTES,
     newPrintToken, normalizePrinterPreference, normalizePrintSettings, normalizeServerInput, ONLINE_MS, PAIR_LIFETIME_MS, REVIEW_AFTER_MS, PrintError,
     type PrinterPreference, type PrintServerInput, type PrintSettings, seatOf, serverTakes, stationPreference as preferenceFor, tokenMatches,
-    desktopPrintBase, printInventory, TYPE_CONTEST_PRINT, useSeatZone,
+    desktopPrintBase, printInventory, TYPE_CONTEST_PRINT,
 } from './print';
 import { desktopClaims, notStarted } from './desktop-print';
 import type { ReceiptQueue } from './balloon-routes';
@@ -84,7 +85,7 @@ const SCAN_PAGE = 200;
 const SCAN_PAGES = 10;
 const printsDocuments = (doc: ServerDoc) => doc.printers?.some(printer => {
     const pref = preferenceFor(doc, printer);
-    return pref.enabled && pref.kind === 'document' && !['offline', 'error', 'paused'].includes(printer.status);
+    return pref.enabled && pref.kind === 'document' && documentReady(printer.status);
 });
 /** Early clients without the receipt capability know no receipt printers: theirs must stay out of their rotation. */
 const printsReceipts = (doc: { client: { capabilities?: string[] } | null }) => !!doc.client?.capabilities?.includes('receipt');
@@ -479,11 +480,20 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
         }
     }
 
+    async function printHosts(keys: string[], legacy = false) {
+        const filter = legacy ? { $or: [{ contests: keys[0] }, { contests: { $size: 0 } }] } : { contests: { $in: keys } };
+        return servers.find(filter).project({
+            name: 1, enabled: 1, paused: 1, lastSeen: 1, reportedAt: 1, seatPrefixes: 1,
+            contests: 1, printers: 1, preferences: 1, client: 1, jobs: 1,
+        }).toArray() as Promise<ServerDoc[]>;
+    }
+
     class StationHandler extends AdminBase {
         private key = '';
         private stationKey = '';
         private plan: SitePlan | null = null;
         private site = { id: 'main', name: '', onsite: true };
+        private sites: { id: string; name: string }[] = [];
         private owner!: { desktopGrant: string; createdBy: number; contests: string };
         private scope!: { documents: Record<string, unknown>; receipts: Record<string, unknown> };
         private roles: Job[] = [];
@@ -492,25 +502,29 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
         async prepare() {
             const grant = deskGrant(this);
             const tid = String(this.request.params.tid);
-            const contest = grant && grant.tid === tid && await ContestModel.get(this.domain._id,new ObjectId(tid));
-            if (!grant || !contest) throw new PrintError('请使用已授权的 Desktop', 403);
+            const contest = /^[a-f\d]{24}$/i.test(tid) && await ContestModel.get(this.domain._id, new ObjectId(tid));
+            if (!contest || (grant && grant.tid !== tid)) throw new PrintError('比赛不存在或未授权', 403);
             const plan = await readSitePlan(ctx, contest);
             this.plan = plan;
             const access = await siteScope(ctx, contest, this.user, plan);
             const read = this.request.method.toUpperCase() === 'GET';
             const requested = read ? this.request.query?.siteId : this.request.body?.siteId;
-            this.site = serviceSite(plan, access, requested, !grant.siteIds);
-            if (grant.siteIds && !grant.siteIds.includes(this.site.id)) throw new PrintError('该工作站无权管理这个考点', 403);
+            this.site = serviceSite(plan, access, requested, !!grant && !grant.siteIds);
+            this.sites = (plan?.sites || []).filter(s => (access.contest || access.siteIds.includes(s.id)
+                || (grant && !grant.siteIds && !access.siteIds.length && s.id === 'main'))
+                && (!grant?.siteIds || grant.siteIds.includes(s.id)) && s.sections.some(r => r.kind === 'onsite'))
+                .map(({ id, name }) => ({ id, name }));
+            if (grant?.siteIds && !grant.siteIds.includes(this.site.id)) throw new PrintError('该工作站无权管理这个考点', 403);
             if (!read && !this.site.onsite) throw new PrintError('线上分区不使用现场打印服务', 403);
             this.manager = access.contest || access.siteIds.includes(this.site.id);
             // Staff can prepare printers before the contest opens either queue.
-            this.roles = grant.roles.filter(k => k === 'documents' || k === 'receipts');
+            this.roles = grant ? grant.roles.filter(k => k === 'documents' || k === 'receipts') : ['documents'];
             if (!this.roles.length) throw new PrintError('请先为本场账号分配文档打印或气球小票岗位', 403);
             this.activeRoles = this.roles.filter(k => this.site.onsite && (k === 'documents'
                 ? moduleEnabled(contest, 'print') : contest.rule === 'acm' && moduleEnabled(contest, 'balloons')));
             this.key = venueKey(this.domain._id, tid);
             this.stationKey = siteStationKey(this.key, this.site.id);
-            this.owner = { desktopGrant: grant.grant, createdBy: this.user._id, contests: this.stationKey };
+            this.owner = { desktopGrant: grant?.grant || '', createdBy: this.user._id, contests: this.stationKey };
             const filters = serviceFilters(plan, this.site.id);
             this.scope = {
                 documents: { docType: TYPE_CONTEST_PRINT, domainId: this.domain._id, parentId: new ObjectId(tid), ...filters.documents },
@@ -519,7 +533,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             this.response.addHeader('Cache-Control', 'private, no-store');
         }
         async get() {
-            const doc: ServerDoc | null = await servers.findOne(this.owner);
+            const doc: ServerDoc | null = this.owner.desktopGrant ? await servers.findOne(this.owner) : null;
             const waiting: any[] = [];
             const review: any[] = [];
             for (const kind of this.activeRoles) {
@@ -538,7 +552,10 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 const seats = await loadPrintSeats(ctx.db, waiting.map(item => item.uid), {
                     domainId: this.domain._id, docId: this.request.params.tid,
                 }, this.plan);
-                for (const item of waiting) item.seat = seats.seats.get(item.uid) || this.site.name;
+                for (const item of waiting) {
+                    const location = seats.seats.locations?.get(item.uid);
+                    item.seat = seats.seats.get(item.uid) || this.site.name + (location ? ' · ' + location.section + ' 区（未排座）' : '');
+                }
             }
             const hosts: ServerDoc[] = this.manager ? await servers.find({
                 contests: [this.stationKey], desktopGrant: { $exists: true },
@@ -560,9 +577,25 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                     })),
                 ],
             });
+            const current = this.plan?.sites.find(s => s.id === this.site.id);
+            const rooms = current ? printCoverage(this.key, [current], await printHosts([this.stationKey]), Date.now()).rooms : [];
             this.response.body = { waiting, review, roles: this.roles, activeRoles: this.activeRoles,
+                rooms, sites: this.sites, revision: this.plan?.revision ?? 0, printEnabled: this.site.onsite && current?.printEnabled !== false,
                 ...(this.site.name ? { siteId: this.site.id, siteName: this.site.name } : {}),
                 manager: this.manager, hosts: hosts.map(describe), station: doc?.enabled ? describe(doc) : null };
+        }
+        private checkPrefixes(prefixes: string[]) {
+            if (this.plan) checkPrintRooms(this.plan.sites.find(s => s.id === this.site.id), hostPrintRooms(prefixes));
+        }
+        private preference(host: ServerDoc, name: string, input: unknown) {
+            const pref = normalizePrinterPreference(input);
+            if (pref.kind === 'document') {
+                // Older Desktop builds update weight/enabled without knowing about room assignments.
+                const previous = host.preferences?.[name]?.sections;
+                if (previous && (input as { sections?: unknown } | undefined)?.sections === undefined) pref.sections = previous;
+                checkPrintRooms(this.plan?.sites.find(s => s.id === this.site.id), pref.sections);
+            }
+            return pref;
         }
         private async manage(b: Record<string, any>) {
             if (typeof b.id !== 'string' || !/^[a-f\d]{24}$/.test(b.id) || !Number.isSafeInteger(b.revision) || b.revision < 0)
@@ -571,6 +604,9 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 desktopGrant: this.manager ? { $exists: true } : this.owner.desktopGrant,
                 ...(!this.manager ? { createdBy: this.user._id } : {}) };
             const host: ServerDoc | null = await servers.findOne(scope);
+            if (!this.owner.desktopGrant && (!host?.jobs?.includes('documents')
+                || (b.action === 'printer' && host.preferences?.[b.printer]?.kind === 'receipt')))
+                throw new PrintError('请在 Desktop 管理小票设备', 403);
             if (!host) throw new PrintError('主机不存在或无权管理', 403);
             const changedError = () => new PrintError('主机配置已变化，请刷新后重新确认', 409);
             if ((host.revision || 0) !== b.revision) throw changedError();
@@ -627,11 +663,12 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                     update.$set = { preferences };
                 } else if (b.action === 'configure') {
                     const { name, seatPrefixes } = normalizeServerInput({ name: b.name, seatPrefixes: b.prefixes }, host);
+                    if (b.prefixes !== undefined) this.checkPrefixes(seatPrefixes);
                     update.$set = { name, seatPrefixes, paused: typeof b.paused === 'boolean' ? b.paused : !!host.paused };
                 } else {
                     const printer = host.printers.find(p => p.name === b.printer);
                     if (!printer || !host.enabled) throw new PrintError('找不到已接入的打印机');
-                    const pref = b.action === 'test' ? preferenceFor(host, printer) : normalizePrinterPreference(b.preference);
+                    const pref = b.action === 'test' ? preferenceFor(host, printer) : this.preference(host, printer.name, b.preference);
                     const role = pref.kind === 'receipt' ? 'receipts' : 'documents';
                     if (!host.jobs?.includes(role) || !this.roles.includes(role)) throw new PrintError('该主机没有对应用途的岗位', 403);
                     if (b.action === 'test') {
@@ -653,10 +690,25 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
         }
         async post() {
             const b = this.request.body;
+            if (b.action === 'printEnabled') {
+                if (!this.manager || !this.roles.includes('documents') || !this.plan || b.siteId !== this.site.id)
+                    throw new PrintError('无权管理此考点的文档打印', 403);
+                if (typeof b.printEnabled !== 'boolean') throw new PrintError('请确认打印开关');
+                if (b.revision !== this.plan.revision || !(await ctx.db.collection('hcb.sites').updateOne({
+                    _id: this.key, revision: this.plan.revision, 'sites.id': this.site.id,
+                }, { $set: { 'sites.$.printEnabled': b.printEnabled }, $inc: { revision: 1 } })).matchedCount)
+                    throw new PrintError('考点配置已变化，请刷新后重试', 409);
+                this.response.body = { ok: true, revision: this.plan.revision + 1 };
+                return;
+            }
+            if (!this.owner.desktopGrant && !['configure', 'printer', 'test'].includes(b.action))
+                throw new PrintError('请使用已授权的 Desktop', 403);
             if (['configure', 'remove', 'test', 'cancelTest', 'settleTest', 'forget'].includes(b.action) || (b.action === 'printer' && b.id !== undefined)) return this.manage(b);
+            if (!this.owner.desktopGrant) throw new PrintError('请使用已授权的 Desktop', 403);
             const doc: ServerDoc | null = await servers.findOne(this.owner);
             if (b.action === 'connect') {
                 const input = normalizeServerInput({ name: b.name, contests: [this.key], seatPrefixes: b.prefixes });
+                this.checkPrefixes(input.seatPrefixes);
                 const token = newPrintToken(), until = new Date(Date.now() + PAIR_LIFETIME_MS);
                 const id = doc?._id || new ObjectId();
                 const base = desktopPrintBase(this.domain._id, this.request.host, this.request.headers.referer, SystemModel.get('server.url'));
@@ -688,9 +740,10 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             };
             if (b.action === 'area') {
                 const { seatPrefixes } = normalizeServerInput({ seatPrefixes: b.prefixes }, doc);
+                this.checkPrefixes(seatPrefixes);
                 await save({ $set: { seatPrefixes } });
             } else if (b.action === 'printer') {
-                const name = String(b.printer || ''), pref = normalizePrinterPreference(b.preference);
+                const name = String(b.printer || ''), pref = this.preference(doc, name, b.preference);
                 const job = pref.kind === 'receipt' ? 'receipts' : 'documents';
                 if (!this.roles.includes(job)) throw new PrintError('未获该设备的操作权限', 403);
                 if (!doc.printers.some(p => p.name === name)) throw new PrintError('找不到本机设备');
@@ -819,7 +872,8 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
             const plan = contest ? await readSitePlan(ctx, contest) : null;
             const filter = serviceFilters(plan, siteId);
             this.response.body = await guards.start(id, String(this.doc._id), printer,
-                id.startsWith('balloon-') ? filter.receipts : filter.documents, plan ? siteId : undefined);
+                id.startsWith('balloon-') ? filter.receipts : { ...filter.documents, xcpcioDestination: { $in: [null, printer] } },
+                plan ? siteId : undefined);
         }
     }
 
@@ -957,6 +1011,7 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                 });
             }
             const infos = new Map<string, Awaited<ReturnType<typeof contestInfo>>>();
+            const routes = new Map<string, ReturnType<typeof sitePrintRoutes>>();
             // Page through the queue: the oldest requests may all belong to other PCs' seats.
             // Bound each pass by its original tail so a stream of new tasks cannot starve requeued work.
             let after: ObjectId | null = poll?.scanAfter ?? null;
@@ -980,19 +1035,24 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
                     if (location && !me.contests.includes(station)) continue;
                     const who = info.who(candidate.owner);
                     const manual = candidate.xcpcioManualServer;
-                    if (manual ? manual !== me.id : !serverTakes(me, { contest: station, scoped: !!location,
-                        seat: location ? location.seat || '' : who.seat,
-                        labPublished: useSeatZone(location, info.labPublished) }, others)) continue;
+                    if (manual && manual !== me.id) continue;
+                    let destination = '';
+                    if (location) {
+                        if (!routes.has(station)) routes.set(station, sitePrintRoutes(await printHosts([station]), station, now));
+                        destination = routes.get(station)!.pick(me.id, location.section, !!manual) || '';
+                        if (!destination) continue;
+                    } else if (!manual && !serverTakes(me, { contest: station, seat: who.seat,
+                        labPublished: info.labPublished }, others)) continue;
                     const task = await documents.findOneAndUpdate(
                         { _id: candidate._id, status: 'pending', ...notStarted, xcpcioManualServer: manual ?? null },
-                        { $set: { status: 'printing', xcpcioServer: me.id, xcpcioClaimedAt: new Date(), xcpcioClaim: String(new ObjectId()) },
+                        { $set: { status: 'printing', xcpcioServer: me.id, xcpcioDestination: destination || null, xcpcioClaimedAt: new Date(), xcpcioClaim: String(new ObjectId()) },
                             $unset: { xcpcioReport: '' } },
                         { returnDocument: 'after' },
                     ) as PrintTask | null;
                     if (!task) continue; // another PC took it
                     // Existing clients echo the wire id unchanged. Keep the human-readable number on paper.
                     const job = printJob(sheetOf(task, who), settings, info.tdoc.title);
-                    jobs.push({ ...job, id: `${job.id}.${task.xcpcioClaim}` });
+                    jobs.push({ ...job, ...(destination ? { printer: destination } : {}), id: `${job.id}.${task.xcpcioClaim}` });
                 }
                 if (candidates.length < SCAN_PAGE) { exhausted = true; break; }
             }
@@ -1098,11 +1158,9 @@ export function applyPrintServers(ctx: Context, dependencies: { receipts?: Recei
     ctx.i18n.load('zh', { manage_xcpcio_printers: '打印设备与队列' });
     ctx.i18n.load('en', { manage_xcpcio_printers: 'Print Servers' });
     return async (key: string, now: number) => {
-        const active: ServerDoc[] = await servers.find({ enabled: true, paused: { $ne: true }, lastSeen: { $gt: new Date(now - ONLINE_MS) } })
-            .project({ contests: 1, printers: 1, preferences: 1, client: 1, jobs: 1 }).toArray();
         const plan = await ctx.db.collection('hcb.sites').findOne({ _id: key }, { projection: { sites: 1 } });
-        const local = plan?.sites.filter(s => s.sections.some(r => r.kind === 'onsite')).map(s => siteStationKey(key, s.id));
-        return active.filter(server => (local ? local.some(k => server.contests?.includes(k)) : !server.contests?.length || server.contests.includes(key))
-            && (!server.jobs || server.jobs.includes('documents')) && printsDocuments(server)).length;
+        const keys = plan ? plan.sites.map(s => siteStationKey(key, s.id)) : [key];
+        const hosts = await printHosts(keys, !plan);
+        return printCoverage(key, plan?.sites, hosts, now);
     };
 }

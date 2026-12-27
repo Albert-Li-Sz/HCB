@@ -74,7 +74,8 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         await ContestModel.attend(domain, id, 802);
         return '/contest/' + id;
     };
-    const path = await create(Date.now() - 1000, true);
+    const beginAt = Date.now() - 1000;
+    const path = await create(beginAt, true);
     // A private contest still has to be able to check its signed CC version
     // before login. The test server never contacts the live update service.
     const originalFetch = global.fetch;
@@ -126,6 +127,37 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(path + '/cc/connect', {}, {}, 403);
     await control(path, 'cc', 0, first, 403);
     await control(path, 'cc');
+    {
+        const contestId = path.split('/')[2];
+        const probe = channel => fetch(host + '/d/trial' + path + '/hcb-cc/version/' + channel, { redirect: 'error' });
+        // The mirror observation above was made after the start, so the old contest
+        // must not silently adopt it. Seed a separate persisted pre-start fixture.
+        assert.equal((await probe('preview')).status, 204);
+        const pins = ctx.db.collection('hcb.cc.versions');
+        const _id = JSON.stringify([domain, contestId, beginAt, 'preview']);
+        const report = { checkedAt: beginAt - 1000, manifest: require('node:fs').readFileSync(manifest, 'base64'),
+            signature: require('node:fs').readFileSync(manifest + '.sig', 'utf8').trim() };
+        await pins.insertOne({ _id, domainId: domain, contestId, beginAt, channel: 'preview', report });
+        try {
+            const response = await probe('preview');
+            assert.equal(response.status, 200);
+            assert.match(response.headers.get('cache-control'), /no-store/);
+            const admission = await response.json();
+            assert.equal(admission.domainId, domain);
+            assert.equal(admission.contestId, contestId);
+            assert.equal(admission.channel, 'preview');
+            assert.equal(admission.beginAt, beginAt);
+            assert.ok(admission.servedAt >= beginAt && admission.servedAt < admission.endAt);
+            assert.equal(admission.checkedAt, report.checkedAt);
+            assert.equal(admission.manifest, report.manifest);
+            assert.equal(admission.signature, report.signature);
+            assert.equal((await probe('stable')).status, 204);
+            await pins.updateOne({ _id }, { $set: { 'report.signature': 'invalid' } });
+            assert.equal((await probe('preview')).status, 503);
+        } finally {
+            await pins.deleteOne({ _id });
+        }
+    }
     await request(path + '/cc/connect', {}, { client: '0.2.0' }, 403);
     await request(path + '/cc/connect', {}, { client: '0.6.0', protocol: 1, build: '7.000000000abc' }, 403);
     await request(path + '/cc/connect', {}, { client: 'invalid', protocol: 2, build: '7.000000000abc' }, 403);
@@ -461,6 +493,37 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const setup = id => ({operation:'participation',payload:JSON.stringify({mode:'cc',revision:0,warmup:id,contact:'举手'})});
     await request(future + '/control', browser, setup(pid), 400);
     await request(future + '/control', browser, setup(warmup));
+    {
+        // Send an actual organizer pretest into Hydro's queue, then emulate only the external judge's reply.
+        const checks = future + '/control/checks';
+        const status = async () => (await request(checks + '?view=trial', browser)).judgeTrial;
+        assert.equal((await status()).warmup, warmup);
+        assert.equal((await status()).state, 'idle');
+        await request(checks, first, { pid: warmup }, 403);
+        await request(checks, browser, { pid }, 400);
+        await request(checks, browser, { pid: warmup, code: 'not allowed' }, 400);
+        const submits = (await ProblemModel.get(domain, warmup)).nSubmit;
+        const userSubmits = (await DomainModel.getDomainUser(domain, { _id: 82 })).nSubmit;
+        const { judgeTrial } = await request(checks, browser, { pid: warmup });
+        assert.equal(judgeTrial.state, 'pending');
+        assert.equal(judgeTrial.available, true);
+        await request(checks, browser, { pid: warmup }, 409);
+        const id = new ObjectId(judgeTrial.rid);
+        const record = await ctx.db.collection('record').findOne({ _id: id, uid: 82, domainId: domain, pid: warmup });
+        assert.equal(String(record.contest), String(require('hydrooj').RecordModel.RECORD_PRETEST));
+        const task = await ctx.db.collection('task').findOne({ domainId: domain, rid: id });
+        assert.equal(task.meta.type, 'pretest');
+        assert.deepEqual(task.input, ['17 -22\n']);
+        await JudgeResultCallbackContext.end(domain, id, { status: 1, time: 7, memory: 2048, score: 100,
+            case: { id: 1, status: 1, message: '-5\n' } });
+        assert.equal((await status()).state, 'passed');
+        assert.equal((await ProblemModel.get(domain, warmup)).nSubmit, submits);
+        const tid = new ObjectId(future.split('/')[2]);
+        assert.equal(await ctx.db.collection('record').countDocuments({ contest: tid }), 0);
+        assert.equal((await DomainModel.getDomainUser(domain, { _id: 82 })).nSubmit, userSubmits);
+        assert.equal(await ContestModel.getMultiPrintTask(domain, tid, {}).next(), null);
+        assert.equal(await ContestModel.getMultiBalloon(domain, tid).next(), null);
+    }
     const launch = await request(future + '/control/data', browser);
     await request(future + '/control', browser, { operation:'features', payload:JSON.stringify({
         kind:'onsite', features:onsite.features, revision: launch.services.current.revision,
@@ -469,7 +532,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await startPrinting(future);
     const wait = await pair(future, first);
     const probe = (op, data = {}, expected = 200) => request(future + '/cc/' + op, wait.auth, data, expected);
-    assert.equal(wait.state.contact, '举手');
+    assert.equal(wait.state.contact, undefined, 'offline contacts are handled outside the contest');
     assert.ok((await probe('ping')).now);
     assert.equal((await probe('check', { replies:3, latency:12, tools:['cpp'], missing:[] })).check.latency, 12);
     assert.equal((await probe('trialConfig')).languages[0].key, 'cc');
@@ -622,7 +685,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await request(printOnly + '/cc/exit', printing.auth, {});
     await printPage('printStatus', { nonce: samePrint.nonce }, 403);
 
-    const online = await create(Date.now() - 1000);
+    const online = await create(Date.now() + 120000);
     const onlineId = online.split('/')[2];
     await request(online + '/control', browser, {
         operation: 'participation', payload: JSON.stringify({ mode: 'cc', editor: 'internal', revision: 0, rear: true }),
@@ -648,6 +711,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     console.log('OK capacity rehearsal independent concurrent counts with rear monitoring and zero recording permissions');
     const onlinePC = await pair(online, first);
     await request(online + '/cc/capture', onlinePC.auth, { slot: 'side' }, 403);
+    assert.equal(onlinePC.state.allowEntryWithMissingMedia, false);
     assert.equal(onlinePC.state.sharing.broadcast, false);
     assert.equal(onlinePC.state.sharing.recording, false);
     await request(online + '/cc/capture', onlinePC.auth, { slot: 'rear', policyId: onlinePC.state.sharing.policyId }, 403);
@@ -697,9 +761,14 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         assert.equal(preview.webcamOn, kind === 'webcam');
     }
     await onlinePC.confirm(409);
-    assert.equal((await request(online + '/cc-camera', {}, main)).active, false);
-    assert.equal((await request(online + '/cc/status', onlinePC.auth, {})).sharing.ready, true);
-    assert.equal((await onlinePC.confirm()).stage, 'running');
+    await ContestModel.edit(domain, new ObjectId(onlineId), { beginAt: new Date(Date.now() - 1000) });
+    const started = await request(online + '/cc/status', onlinePC.auth, {});
+    assert.equal(started.allowEntryWithMissingMedia, true);
+    assert.equal(started.sharing.ready, false);
+    const missingMedia = await onlinePC.confirm();
+    assert.equal(missingMedia.stage, 'running');
+    assert.ok(missingMedia.mediaIssue, 'missing screen signals staff without locking the contestant out');
+    assert.ok((await request(online + '/cc/problem', onlinePC.auth, { problem: 'A' })).languages.length);
     assert.equal((await request(online + '/cc-camera', {}, main)).active, true);
     const sockets = [];
     async function share(beat) {

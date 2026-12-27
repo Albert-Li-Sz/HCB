@@ -338,6 +338,8 @@ const routes: RecordData = {
   },
 }
 function TestApp() {
+  let submissions = 0
+  let trial: RecordData = { state: 'idle', text: '尚未提交测试程序' }
   const off: RecordData = JSON.parse(JSON.stringify(control))
   off.contest.allowPrint = off.balloons.enabled = false
   off.services.current.features = Object.fromEntries(Object.keys(off.services.names).map(k => [k, false]))
@@ -422,6 +424,20 @@ function TestApp() {
         else return JSON.stringify({ error: 'Must use a single operation' })
         return JSON.stringify({ data: { ok: true, revision: model.revision } })
       }
+      if (key === 'control/checks' && (p.body || /[?]view=(trial|full)$/.test(p.path))) {
+        if (p.body) {
+          const pid = p.body.pid
+          if (typeof pid !== 'number' || Object.keys(p.body).length !== 1)
+            return JSON.stringify({ error: '只允许提供题号' })
+          if (pid === 42) return JSON.stringify({ code: 400, error: '该题属于正式题单' })
+          submissions++
+          trial = pid === 17 ? { pid, state: 'pending', text: '等待独立判题', rid: 'record1' }
+            : { pid, state: 'failed', text: '自测输出不符' }
+        } else if (p.path.endsWith('?view=trial') && trial.state === 'pending')
+          trial = { ...trial, state: 'passed', text: '评测通过，试交次数 ' + submissions }
+        return JSON.stringify({ data: { ...(p.path.endsWith('?view=full') ? routes[key] : {}),
+          judgeTrial: { ...trial, available: true, warmup: quick ? undefined : 17 } } })
+      }
       if (key === 'control/checks' && p.path.endsWith('?view=incident')) return JSON.stringify({ data: {
         contest: contest.id, at: Date.parse(contest.beginAt) + 3600000, begin: Date.parse(contest.beginAt),
         end: Date.parse(contest.endAt), mode: 'cc', stations: 60, synced: 58, waiting: 1, offline: 1,
@@ -477,7 +493,7 @@ function TestApp() {
         return JSON.stringify({error:'错误的机位变更'})
       if (key === 'control' && p.body?.operation === 'participation') {
         const body = JSON.parse(p.body.payload)
-        if (body.mode !== 'cc' || body.revision !== 0 || 'cliSubmit' in body || 'cliPrint' in body)
+        if (body.mode !== 'cc' || body.revision !== 0 || 'contact' in body || 'cliSubmit' in body || 'cliPrint' in body)
           return JSON.stringify({ error: '参赛方式已变化' })
         Object.assign(control.participation, { mode: body.mode, locked: true, canSwitch: true, revision: 1 })
         return JSON.stringify({ data: { ok: true } })

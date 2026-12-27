@@ -158,6 +158,14 @@ export function checkPackage(directory) {
             files.push(file);
         }
     }
+    if (pkg.files?.includes('docs/registration.md')) {
+        files.push('lib/registration-plugin.ts', 'lib/registration-service.ts', 'lib/registration-attendance.ts',
+            'lib/registration/index.js', 'lib/registration/profile-store.js', 'lib/registration/profile-mine.js',
+            'lib/registration/cpoauth.js', 'lib/registration/data/schools.json', 'lib/registration/data/majors.json',
+            `${resolver}/hydro-manage-profile.css`, `${resolver}/js/hydro-manage-users.js`,
+            'locales/zh.yaml', 'locales/en.yaml', 'templates/hcb_registration/registration_profile.html',
+            'public/hcb-registration-profile/form.js', 'public/hcb-registration-profile/form.css', 'public/hcb-registration-profile/manage.css');
+    }
     if (pkg.files?.includes('install-relay.sh')) {
         files.push('scripts/backup-addon.mjs', 'scripts/install-relay.py', 'docs/video-relay.compose.yaml',
             'templates/xcpcio_manage_relay.html', 'lib/live/relay-admin.ts', 'lib/live/relay-pairing.ts');

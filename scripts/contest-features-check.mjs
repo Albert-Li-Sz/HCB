@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { printRooms } from './print-rooms-check.mjs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ZipReader, Uint8ArrayReader, TextWriter } from '@zip.js/zip.js';
@@ -39,13 +40,14 @@ async function checkScenarioCreator(context, presets) {
         await form.getByRole('radio', { name: '线上线下并行赛' }).check();
         assert.deepEqual(await submitted(), { rule: 'ioi', hcbScenario: 'mixed' });
         const hint = form.locator('#hcb-scenario-details');
-        assert.match(await hint.innerText(), /每题历次最高分/);
+        assert.match(await hint.innerText(), /单次最高分/);
         assert.match(await hint.innerText(), /按分区/);
         await form.locator('select').selectOption('strictioi');
-        assert.deepEqual(await submitted(), { rule: 'strictioi', hcbScenario: 'mixed' });
-        assert.match(await hint.innerText(), /各子任务历次最高分/);
-        await form.locator('#hcb-create-scenario [name=allowTeam]').check();
-        assert.deepEqual(await submitted(), { rule: 'strictioi', hcbScenario: 'mixed', allowTeam: 'on' });
+        assert.deepEqual(await submitted(), { rule: 'strictioi' });
+        assert.equal(await form.getByRole('radio').count(), 0);
+        assert.ok(await hint.isHidden());
+        await form.locator('#team-home [name=allowTeam]').check();
+        assert.deepEqual(await submitted(), { rule: 'strictioi', allowTeam: 'on' });
         assert.ok(await form.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
         await form.locator('select').selectOption('oi');
         assert.deepEqual(await submitted(), { rule: 'oi', allowTeam: 'on' });
@@ -82,6 +84,7 @@ export async function contestFeatures(browser, base) {
     }
     const apply = verify => confirm('应用到本场比赛', '确认应用', verify);
     try {
+        await printRooms(context, base);
         const setup = base + '/control?phase=before#features';
         await page.goto(setup);
         const before = await state();
@@ -266,8 +269,12 @@ export async function contestFeatures(browser, base) {
         assert.equal(entries.filter(entry => entry.filename.endsWith('队伍信息.json')).length, 3);
         assert.match(await entries.find(entry => entry.filename === '归档说明.txt').getData(new TextWriter()), /manual-x/);
         await reader.close();
+        const roll = new URL(await page.getByRole('link', { name: '用最新成绩滚榜' }).getAttribute('href'), base);
+        assert.equal(roll.searchParams.get('source'), 'current');
+        // An explicitly supplied snapshot still contains the board after deletion.
+        roll.searchParams.set('source', new URL(archiveUrl, base).searchParams.get('source'));
         await saveBoards([]);
-        await page.getByRole('link', { name: '使用此版本滚榜' }).click();
+        await page.goto(roll.href);
         await page.locator('#resolver-source').waitFor();
         assert.equal(await page.locator('#board-select').inputValue(), 'manual-x');
         const mode = page.locator('select[name="mode"]');

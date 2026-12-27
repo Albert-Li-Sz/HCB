@@ -217,7 +217,7 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         const captureSettings = () => request(capturePath + '/data?view=settings');
         const raw = await captureSettings();
         assert.ok(raw.presets?.archiveScreen?.standard);
-        assert.ok(!raw.settings.iceServers && !raw.devices && !raw.teams);
+        assert.ok(!raw.settings.iceServers && !raw.devices && !raw.teams && !raw.coverage);
         const archive = await request(capturePath + '/recordings/data?view=archive', browser);
         assert.ok(Array.isArray(archive.usage) && Array.isArray(archive.integrity));
         assert.ok(!archive.estimate && !archive.presets);
@@ -320,7 +320,9 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
             await request(path + 'desktop-board', session);
             await request(path + 'results/reconcile', session, undefined, 403);
             await request(path + 'results/export/reconcile', session, undefined, 403);
-            assert.deepEqual(Object.keys(await request(path + 'live/capture/data', session)), ['devices']);
+            const watch = await request(path + 'live/capture/data', session);
+            assert.deepEqual(Object.keys(watch).sort(), ['coverage', 'devices']);
+            assert.deepEqual(watch.coverage, { total: 0, online: 0, teams: [], missing: [] });
             await request(path + 'live/capture/data?view=settings', session, undefined, 403);
             await request(path + 'live/capture/tests', session, undefined, 403);
             await request(path + 'live/capture/tests', session, save('start', { kind: 'venue' }), 403);
@@ -338,11 +340,13 @@ module.exports = async function desktopTrial(ctx, workspaceTrial) {
         const watchURL = path + 'live/capture/data?view=watch&since=';
         const watchList = await request(watchURL + '0', first);
         assert.match(watchList.revision, /^[a-f0-9]{64}$/);
+        assert.deepEqual(watchList.coverage, { total: 0, online: 0, teams: [], missing: [] });
         const acknowledged = await request(watchURL + watchList.revision, first);
         assert.deepEqual(acknowledged, { revision: watchList.revision, unchanged: true });
         const otherList = await request(watchURL + watchList.revision, second);
         assert.notEqual(otherList.revision, watchList.revision);
         assert.deepEqual(otherList.devices, watchList.devices);
+        assert.deepEqual(otherList.coverage, watchList.coverage);
         if (process.env.HCB_PROFILE_SAMPLE) {
             await require('./profile-workstations.cjs')({ ctx, tid, request, app, browser, watch: first, path });
             const stats = { station: [], full: [] };

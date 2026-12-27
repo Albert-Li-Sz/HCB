@@ -14,7 +14,7 @@
       <a class="button" href="{{ controlUrl }}#rules">返回工作台</a>
       <a class="button" href="{{ contestUrl }}">返回比赛</a>
       {% if not resolverUrl %}<a class="button" data-hcb-service="resolver" href="{{ controlUrl }}?setup=resolver#results">开启滚榜与颁奖</a>{% endif %}
-      <a class="button" data-hcb-enabled="resolver" {% if not resolverUrl %}hidden{% endif %} href="{{ contestUrl }}/resolver">滚榜预演与播放</a>
+      <a class="button" data-hcb-enabled="resolver" {% if not resolverUrl %}hidden{% endif %} href="{{ contestUrl }}/resolver">滚榜设置与播放</a>
       {% if not screensUrl %}<a class="button" data-hcb-service="screens" href="{{ controlUrl }}?setup=screens#screens">开启场馆大屏</a>{% endif %}
       <a class="button" data-hcb-enabled="screens" {% if not screensUrl %}hidden{% endif %} href="{{ contestUrl }}/screens">大屏</a>
     </footer>

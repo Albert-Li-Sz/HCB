@@ -226,16 +226,19 @@ function App() {
         if (!connecting && !updater.applying() && !finishing() && !exam().stage) Application.quit()
         result = '{}'
       } else if (
-        action === 'copyRecord' &&
+        (action === 'copyRecord' || action === 'downloadRecord') &&
         !panel() &&
         selected() === 'history' &&
         !revoked() &&
         (exam().stage === 'running' || exam().stage === 'ended')
       ) {
-        const value = JSON.parse(arg).value
-        if (typeof value !== 'string' || !value || value.length > 8 * 1024 * 1024) throw Error()
-        await Clipboard.writeText(value)
-        result = '{}'
+        if (action === 'downloadRecord') result = await Contest.request(action, arg)
+        else {
+          const value = JSON.parse(arg).value
+          if (typeof value !== 'string' || !value || value.length > 8 * 1024 * 1024) throw Error()
+          await Clipboard.writeText(value)
+          result = '{}'
+        }
       } else if (
         action === 'pick' &&
         !panel() &&
@@ -272,7 +275,7 @@ function App() {
         }
       } else if (action === 'board' || action === 'capture') {
         const board = action === 'board'
-        if (!base || revoked() || (board ? !items().some((i) => i[0] === 'board') : !exam().sharing))
+        if (!base || revoked() || (board ? !items().some((i) => i[0] === 'board') : !exam().sharing || exam().sharing?.blocked || exam().mediaUnavailable))
           throw Error()
         if (!board && JSON.parse(arg).scope !== sharingScope(exam().sharing))
           throw Error('共享要求已更新，请刷新后重新确认')
@@ -336,6 +339,7 @@ function App() {
         if (current === base && base && (action === 'status' || action === 'enter')) {
           const e = JSON.parse(result)
           if (e.stage) {
+            if (e.mediaUnavailable) e.sharing = undefined
             if (e.stage === 'ended' && camera()) finishCapture()
             // A change in purpose or devices must not reuse a previously approved WebView.
             // Bring the notice forward even when the contestant is looking at the scoreboard.
@@ -350,7 +354,7 @@ function App() {
               code.set('')
               if (panel() === 'approval') hide()
             }
-            if (!e.sharing && !(e.stage === 'ended' && finishing())) closeCapture()
+            if ((!e.sharing || e.sharing.blocked) && !(e.stage === 'ended' && finishing())) closeCapture()
             else if (action === 'enter' && camera() && (e.stage === 'waiting' || e.stage === 'running')) {
               captureFrame?.postMessage('cc-activate')
             }

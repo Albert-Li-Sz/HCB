@@ -18,6 +18,7 @@ type config struct {
 	Server        string `json:"server"`
 	Tid           string `json:"tid,omitempty"`
 	SiteID        string `json:"siteId,omitempty"`
+	Room          bool   `json:"room,omitempty"`
 	PrintCommands bool   `json:"printCommands,omitempty"`
 }
 
@@ -242,7 +243,7 @@ func install(base, requested string, out io.Writer) error {
 		}
 	}
 	cfg := installedConfig()
-	raw, err = json.Marshal(config{Server: base, Tid: cfg.Tid, SiteID: cfg.SiteID, PrintCommands: true})
+	raw, err = json.Marshal(config{Server: base, Tid: cfg.Tid, SiteID: cfg.SiteID, Room: cfg.Room, PrintCommands: true})
 	if err != nil {
 		return err
 	}

@@ -2,13 +2,13 @@ import { isDesk } from './workstations';
 import { enabled } from './contest-features';
 import { currentEpoch, entryOf } from './contest-entry';
 import { siteVenueKey, supportedRule, type SiteEntry } from './contest-sites';
-import { observedTeam, readObservation, type ObservationScope, type ObservedDevice } from './presence-scope';
+import { readObservation, type ObservationScope } from './presence-scope';
 import { readSitePlan, siteEntry } from './site-store';
 import { hasCC, sameCCBinding, type CCBinding } from './cc-site';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ContestModel, Context, ForbiddenError, Handler, NotFoundError, ObjectId, param, PERM, PRIV, Tdoc, Types, UserModel } from 'hydrooj';
-import { type CaptureDevice, isCaptureOnline } from './live/capture';
+import { readCaptureCoverage, type CaptureEntry } from './live/capture-coverage';
 import { applyBeat, BEAT_MS, type PresenceDoc, presenceSnapshot, type PresenceTeam } from './presence';
 import { applyIpCollection } from './ip-collect-routes';
 import type { ContestLinks } from './links';
@@ -43,7 +43,6 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
     const collection = applyIpCollection(ctx, links, codeBase);
     const records = ctx.db.collection('xcpcio.presence');
-    const raw = (name: string): any => ctx.db.collection(name as never);
 
     ctx.on('app/started', async () => {
         await records.createIndex({ contest: 1 }).catch(() => null);
@@ -163,28 +162,11 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
         }
     }
 
-    async function captureStatus(tdoc: Tdoc, seatOfTeam: Map<number, string>, now: number, scope: ObservationScope) {
-        const config = await raw('xcpcio.live.capture.config').findOne({ _id: contestKey(tdoc) });
-        if (!config?.settings?.enabled) return null;
-        const devices: (Pick<CaptureDevice, 'teamUid' | 'seat' | 'connection' | 'lastSeen' | 'streams'> & ObservedDevice)[] = await raw('xcpcio.live.capture')
-            .find({ contestKey: contestKey(tdoc), ccRearTeam: { $exists: false },
-                ...(scope.uids ? { siteId: { $in: [...scope.sites.keys()] } } : {}) })
-            .project({ teamUid: 1, recordingTeam: 1, siteId: 1, siteVersion: 1, seat: 1, connection: 1, lastSeen: 1, streams: 1 }).toArray();
-        const bySeat = new Map([...seatOfTeam].filter(([, seat]) => seat).map(([uid, seat]) => [seat.toLowerCase(), uid]));
-        const online = new Map<number, 'recording' | 'connected'>();
-        for (const device of devices) {
-            const uid = scope.plan ? observedTeam(scope, device)?.uid : device.teamUid ?? bySeat.get(String(device.seat || '').toLowerCase());
-            if (uid === undefined || !isCaptureOnline(device, now) || online.get(uid) === 'recording') continue;
-            online.set(uid, device.streams?.includes('screen') ? 'recording' : 'connected');
-        }
-        return online;
-    }
-
     async function snapshot(tdoc: Tdoc, scope: ObservationScope) {
         const now = Date.now();
         const teamFilter = scope.uids ? { uid: { $in: scope.uids } } : {};
         const entries = (await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, ...teamFilter })
-            .project<TeamEntry & { attend?: number }>({ uid: 1, members: 1, displayName: 1, attend: 1 }).toArray())
+            .project<CaptureEntry>({ uid: 1, members: 1, displayName: 1, attend: 1, startAt: 1, endAt: 1 }).toArray())
             .filter(entry => !!entry.attend && (!scope.limited || scope.teams.has(entry.uid)));
         const members = memberIds(tdoc, entries);
         const uids = [...entries.map((entry) => entry.uid), ...members];
@@ -235,12 +217,16 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
             }
         }
         const seatOfTeam = new Map(entries.map((entry) => [entry.uid, seatOf(seatMap, entry.uid, isTeamEntry(entry) ? entry.members : [])]));
-        const capture = await captureStatus(tdoc, seatOfTeam, now, scope);
+        const identities = new Map(entries.map(entry => [entry.uid, describeTeam(entry, users, false)]));
+        const coverage = await readCaptureCoverage(ctx, tdoc, now, { scope, entries, seats: seatOfTeam, machines, grants,
+            teamName: uid => identities.get(uid)?.name || `UID ${uid}` });
+        const monitored = new Map(coverage.teams.map(team => [team.uid, team]));
         const list: PresenceTeam[] = entries.flatMap((entry) => {
-            const team = describeTeam(entry, users, false);
+            const team = identities.get(entry.uid);
             if (!team) return [];
             const accounts = [entry.uid, ...isTeamEntry(entry) ? entry.members : []];
             const device = active.get(entry.uid);
+            const feeds = monitored.get(entry.uid);
             const row = scope.teams.get(entry.uid);
             const venue = scope.plan && row?.kind !== 'onsite' ? undefined : desks.get(key(row?.siteId));
             const candidate = venue?.published ? venue.assigned.get(entry.uid)
@@ -256,10 +242,11 @@ export function applyPresence(ctx: Context, links: ContestLinks<Tdoc>) {
                 agentOnline: !!device?.agentSeen && now - +device.agentSeen < 45000,
                 uid: entry.uid, name: team.name, seat: (!scope.plan && seat?.seat) || seatOfTeam.get(entry.uid) || '', members: team.members || [],
                 mapped: seat?.ip ? [seat.ip] : [],
-                capture: capture && (!scope.plan || row) ? capture.get(entry.uid) ?? 'disconnected' : null,
+                capture: !feeds ? null : !feeds.connected ? 'disconnected' : feeds.missing.includes('screen') ? 'connected' : 'recording',
+                missingFeeds: feeds?.missing,
             }];
         });
-        const base = presenceSnapshot(list, docs, tdoc, now);
+        const base = { ...presenceSnapshot(list, docs, tdoc, now), coverage };
         const ccCount = list.filter(team => ccTeam(team.uid)).length;
         if (!useCC || scope.plan && !ccCount) return base;
         const reports = list.flatMap(team => {

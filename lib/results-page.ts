@@ -53,6 +53,8 @@ export function resultsPage(params: {
     }));
     const comparison = before && compareResults(resultBoard(before, selectedBoard), result);
     const changes = comparison && (allRows ? comparison.rows : comparison.rows.filter((row) => row.changed));
+    // Downloads reproduce the displayed page. Rolling from current results reads again at start.
+    const resolverQuery = resultsExportQuery(selectedBoard, afterId);
     const exportQuery = resultsExportQuery(selectedBoard, params.exportSource || afterId);
     // The links are usable before the browser starts the filter script. A pinned
     // view still uses the user-facing source name, never its temporary export ID.
@@ -62,7 +64,7 @@ export function resultsPage(params: {
     return {
         ...params,
         winners, unsetAwards: unsetAwards(after, selectedBoard), selectedBoard, boards: [...boardMap.values()], result, comparison, changes,
-        isFinal: settled(after, params.currentJury), exportQuery, exportScope, exportable: afterBoards.some((board) => board.id === selectedBoard),
+        isFinal: settled(after, params.currentJury), exportQuery, resolverQuery, exportScope, exportable: afterBoards.some((board) => board.id === selectedBoard),
         base: `${contestUrl}/results`, nativeCode: `${contestUrl}/code?all=true`,
     };
 }

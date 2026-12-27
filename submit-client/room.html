@@ -148,6 +148,7 @@
         const contestTitle = element('contest-title'), contestEnglish = element('contest-english');
         const teamZh = element('team-zh'), teamEn = element('team-en');
         const messages = {
+            connecting: ['正在连接比赛服务', 'Connecting to the contest'],
             pending: ['等待工作人员批准本机', 'Waiting for staff to approve this computer'],
             unbound: ['工作人员配机', 'Staff workstation setup'],
             waiting: ['等待裁判开放桌面', 'Waiting for contest staff to open the desktop'],
@@ -251,6 +252,7 @@
         function show(data) {
             const online = data?.online === true && typeof data.state === 'string' && Object.hasOwn(messages, data.state);
             let state = initializationFailed ? 'revoked' : online ? data.state : 'offline';
+            if (state === 'offline' && data?.state === 'pending' && !data.error) state = 'connecting';
             if (state === 'waiting' && data.override === 'hold') state = 'held';
             if (online) {
                 const title = text(data.title), english = text(data.english);
@@ -273,6 +275,8 @@
                 stateLines = ['请技术组启动强制全屏候赛', 'Ask staff to start the managed waiting session'];
             else if (state === 'unbound' && !data.canBind)
                 stateLines = ['等待工作人员开启配机', 'Waiting for staff to enable workstation setup'];
+            else if (state === 'unbound' && data.replacementOnly)
+                stateLines = ['备用机绑定座位', 'Replacement workstation setup'];
             else if (state === 'released' && seat && launchedSeat === seat)
                 stateLines = ['比赛浏览器已启动，等待 Hydro 确认入场', 'The contest browser has started. Waiting for Hydro to confirm entry.'];
             setText(element('state-zh'), stateLines[0]);
@@ -296,18 +300,24 @@
             setPair('help', help);
 
             setupView = data;
-            const mayCorrect = state === 'waiting' && data.canCorrect === true && !!seat;
-            if (correcting && (!mayCorrect || correcting !== seat)) {
-                correcting = '';
+            const mayCorrect = state === 'waiting' && !data.needsKiosk && data.canCorrect === true && !!seat;
+            const lostCorrection = correcting && (!mayCorrect || correcting !== seat);
+            if (lostCorrection) correcting = '';
+            allowedArea = online && /^[A-Z0-9]{1,64}$/.test(data.pairArea || '') ? data.pairArea : '';
+            const allowBind = (state === 'unbound' && !data.needsKiosk && data.canBind === true) || !!correcting;
+            if (lostCorrection || online && !allowBind) {
                 seatInput.value = '';
                 bindFeedback(null);
             }
-            allowedArea = online && /^[A-Z0-9]{1,64}$/.test(data.pairArea || '') ? data.pairArea : '';
-            const allowBind = (state === 'unbound' && data.canBind === true) || !!correcting;
             element('correct').hidden = !mayCorrect || !!correcting;
             element('cancel-correction').hidden = !correcting;
             element('cancel-correction').disabled = binding;
-            if (allowBind && allowedArea) setPair('help', [
+            if (allowBind && data.replacementOnly) {
+                setPair('help', [
+                    allowedArea ? '请确认管理员已解绑原机。本机仅限 ' + allowedArea + ' 区。' : '请确认管理员已解绑原机。',
+                    'Enter a seat released for replacement' + (allowedArea ? ' in area ' + allowedArea : '') + '.',
+                ]);
+            } else if (allowBind && allowedArea) setPair('help', [
                 '本机只可绑定 ' + allowedArea + ' 区座位，请输入完整桌签。',
                 'Enter the full seat number for area ' + allowedArea + '.',
             ]);
@@ -367,7 +377,7 @@
                     retryEntryAt = 0;
                     entryError = false;
                 }
-                if ((state === 'released' || state === 'opened') && seat && seat !== launchedSeat && !binding && Date.now() >= retryEntryAt)
+                if ((state === 'released' || state === 'opened') && !data.needsKiosk && seat && seat !== launchedSeat && !binding && Date.now() >= retryEntryAt)
                     await enter(data, seat);
             } catch {
                 show(null);
@@ -425,6 +435,8 @@
                     correcting = '';
                     form.hidden = true;
                     seatInput.value = '';
+                } else if (setupView?.replacementOnly && [403, 409].includes(reply.status)) {
+                    bindFeedback(['该座位暂不可换机，请联系管理员核对原机解绑状态。', 'Ask staff to check that this seat was released for replacement.']);
                 } else if (reply.status === 401 || reply.status === 403) {
                     bindFeedback(['本机暂未获准配机，请联系工作人员。', 'Setup is unavailable. Ask staff to approve this computer.']);
                 } else if (reply.status === 409) {

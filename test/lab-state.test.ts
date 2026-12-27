@@ -283,6 +283,37 @@ describe('lab release and replacement', () => {
         expect(device(reissued).session).toBe('pending-manual-session');
     });
 
+    it('retires the failed device and accepts only an approved spare for the same published seat', () => {
+        const mixed = settings(seat(prepare('desk', 'spare'), 'desk', 'A-01'), { policy: 'mixed' });
+        const closed = editLab(mixed, { action: 'pairing', minutes: 0 }, clock);
+        const opened = replaceLocal(closed, { ...device(closed), manual: true, opened: true, session: 'old-session' });
+        const action = { action: 'repair', fromId: 'desk' };
+        const repaired = editLab(opened, action, clock);
+        expect(device(repaired)).toEqual({ ...deviceIdentity('desk', 'desk', 'linux'), status: 'revoked' });
+        expect(() => editLab(repaired, action, clock)).toThrow(/状态已更新/);
+        expect(() => seat(repaired, 'desk', 'A-01')).toThrow();
+        expect(() => seat(repaired, 'third', 'A-01')).toThrow();
+        expect(() => seat(repaired, 'spare', 'A-02')).toThrow(/故障解绑/);
+        expect(() => seat(repaired, 'spare', '01')).toThrow(/完整座位号/);
+        const unmatched = { ...repaired, replacements: [] };
+        expect(() => seat(unmatched, 'spare', '01')).toThrow(/完整座位号/);
+        expect(() => seat(unmatched, 'spare', 'A-01')).toThrow(/故障解绑/);
+        const wrong = replaceLocal(repaired, { ...device(repaired, 'spare'), pairArea: 'AA' });
+        expect(() => seat(wrong, 'spare', 'A-01')).toThrow();
+        const reassigned = structuredClone(repaired);
+        reassigned.published!.teams[0].uid++;
+        expect(() => seat(reassigned, 'spare', 'A-01')).toThrow(/状态已更新/);
+        const result = device(seat(repaired, 'spare', 'A-01'), 'spare');
+        expect(result).toMatchObject({ uid: 101, team: -1, manual: true, override: 'release', opened: false });
+        expect(result.binding).not.toBe(device(opened).binding);
+        expect(result.session).toBeUndefined();
+        const direct = editLab(opened, { action: 'replace', fromId: 'desk', toId: 'spare' }, clock);
+        expect(device(direct, 'spare').manual).toBe(true);
+        const held = editLab(changeDevices(closed, 'hold', ['desk']), action, clock);
+        expect(device(seat(held, 'spare', 'A-01'), 'spare').override).toBe('hold');
+        expect(mayChangeLab(labAccess(['labRelease'], false, false, true), 'repair', undefined, true)).toBe(false);
+    });
+
     it('transfers a seat to one approved spare and preserves whether its team may enter', () => {
         const bound = seat(prepare('desk', 'spare'), 'desk', 'A-01');
         const held = changeDevices(bound, 'hold', ['desk']);

@@ -420,6 +420,30 @@ describe('Resolver persistent session contract', () => {
         expect(rows.has(writing._id)).toBe(true);
         expect([...tables.get('xcpcio.resolver.chunks')!.values()].every((chunk) => chunk.sessionId === writing._id)).toBe(true);
     });
+    it('captures rejudges at each start and keeps the controller and audience on the same saved scores', async () => {
+        const { db } = previewDatabase();
+        const control = new ResolverSessions(db);
+        const audience = new ResolverSessions(db);
+        const data = demoData();
+        const run = data.submissions[2];
+        const preview = prepare({}, data);
+        run.status = 'WRONG_ANSWER';
+        const first = await control.create(scope, prepare({}, data));
+        const saved = await control.read(first);
+        expect(saved.snapshot.submissions.find(r => r.id === run.submission_id)?.status).toBe('failed');
+        expect(saved.game.steps).not.toEqual(preview.game.steps);
+        await control.move(first, first.actions.at(-1)!, first.revision);
+        const end = await audience.get(scope, first._id);
+        const view = await audience.spectator(end);
+        run.status = 'CORRECT';
+        const next = await control.create(scope, prepare({}, data));
+        expect((await control.read(next)).game.steps).toEqual(preview.game.steps);
+        expect((await control.read(first)).game.steps).toEqual(saved.game.steps);
+        expect(await audience.spectator(end)).toEqual(view);
+        await control.move(next, next.actions.at(-1)!, next.revision);
+        const switched = await audience.audience(await audience.get(scope, next._id), end._id, end.revision);
+        expect(switched).toMatchObject({ game: { id: next._id, steps: expect.not.arrayContaining(view.game.steps) } });
+    });
     it('persists an immutable copy and resumes through a fresh store instance', async () => {
         const { db } = previewDatabase();
         const first = new ResolverSessions(db);

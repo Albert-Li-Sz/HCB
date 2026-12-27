@@ -1,3 +1,4 @@
+import { CoveragePanel } from './coverage'
 import { EnableService } from './service-access'
 import { copyText } from './clipboard'
 import { WallEditor, WallRemote, wallRequest, wallHint, layouts } from './screen-wall'
@@ -884,6 +885,7 @@ function Watch(props: Props) {
           }}
         />
       </Head>
+      <CoveragePanel s={s} />
       <View style={row}>
         <Field
           id="seat"

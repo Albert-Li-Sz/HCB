@@ -1,3 +1,4 @@
+import { participantPrintEnabled as printEnabled, participantPrintStatus } from './participant-print-access';
 import { ccPrintReceipts } from './cc-print-receipts';
 import type { ProblemDoc, ProblemStatementDoc } from 'hydrooj/src/model/problem';
 import { ContestModel, Handler, PERM, StorageModel, type Tdoc, type Context, type ContestStatusDoc } from 'hydrooj';
@@ -65,12 +66,12 @@ export function ccServices(ctx: Context) {
     ctx.withHandlerClass('ContestProblemList', cls => { questions = cls.prototype as ContestProblemListHandler; });
     ctx.withHandlerClass('ContestPrint', cls => { printing = cls.prototype as ContestPrintHandler; });
 
-    const printEnabled = (t: Tdoc, site?: SiteEntry) => site?.kind !== 'online' && enabled(t, 'print') && !!t.allowPrint;
     function availability(h: Handler, t: Tdoc, running: boolean, site?: SiteEntry) {
         return {
             board: (running || ContestModel.isDone(t)) && enabled(t, 'board') && h.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD)
                 && ContestModel.canShowScoreboard.call(h, t, false),
             desk: enabled(t, 'desk'), print: running && printEnabled(t, site),
+            ...(running && site?.printEnabled === false && participantPrintStatus(t, site) ? { printStatus: true } : {}),
         };
     }
     const members = (h: Handler, t: Tdoc, status: ContestStatusDoc) =>
@@ -137,7 +138,7 @@ export function ccServices(ctx: Context) {
             delete h.response.template;
             return { sent: true };
         }
-        if (can.print && (action === 'printStatus' || action === 'print')) {
+        if ((action === 'printStatus' && running && participantPrintStatus(t, site)) || (action === 'print' && can.print)) {
             if (!printing) throw new SubmitError('Hydro 打印服务尚未就绪', 503);
             const handler = h as unknown as ContestPrintHandler;
             await printing.__prepare.call(handler, domain, tid);

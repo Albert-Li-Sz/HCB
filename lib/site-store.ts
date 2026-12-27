@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Handler, Tdoc } from 'hydrooj';
+import { withLegacyDesks } from './lab-site-seats';
 import { entryOf } from './contest-entry';
 import { resolveSiteEntry, SiteError, SiteNotInitialized, type SiteAssignment, type SitePlan, type SiteScope, type SiteTemplate } from './contest-sites';
-import { siteAvailability } from './site-planning';
+import { sectionCapacity, siteAvailability } from './site-planning';
 
 interface SiteTemplateDoc extends SiteTemplate { _id: string; domain: string; owner: number }
 declare module 'hydrooj' {
@@ -52,7 +53,7 @@ export function defaultSitePlan(t: Tdoc, mixed = isMixed(t)): SitePlan {
 export async function readSitePlan(ctx: Pick<Context, 'db'>, t: Ref, team?: number): Promise<SitePlan | null> {
     const fields = team === undefined ? { projection: { transferHold: 0 } } : { projection: team === 0
         ? { assignments: 0, onlineGroups: 0, onlineUids: 0, transferHold: 0 }
-        : { domain: 1, tid: 1, revision: 1, admins: 1, sites: 1, assignments: { $elemMatch: { uid: team } } } };
+        : { domain: 1, tid: 1, revision: 1, admins: 1, sites: 1, ccDefaults: 1, assignments: { $elemMatch: { uid: team } } } };
     const doc = await ctx.db.collection('hcb.sites').findOne({ _id: planKey(t) }, fields);
     if (doc && !Array.isArray(doc.sites)) throw new SiteError('考点配置异常，请联系管理员检查考点数据', 409);
     if (!doc) {
@@ -136,7 +137,7 @@ export async function registrationSites(ctx: Context, t: Tdoc, registration: Reg
             current: { name: site?.name || '', section: e?.section || '', mode: e?.entry.mode ?? '' as const } };
     }
     const groups = await memberships(ctx, plan, registration);
-    const { sites, message } = siteAvailability(plan, groups, membership(registration));
+    const { sites, message } = siteAvailability(await withLegacyDesks(ctx, plan), groups, membership(registration));
     return { sites: sites.map(({ id, name, remaining }) => ({ id, name, remaining })), message };
 }
 
@@ -188,15 +189,16 @@ export async function reserveSite(ctx: Context, t: Tdoc, input: Registration & {
     if (!original) return null;
     const plan = await recoverSiteReservations(ctx, t, original);
     const memberIds = membership(input);
-    const { sites: options, message } = siteAvailability(plan, await memberships(ctx, plan, input), memberIds);
+    const physical = await withLegacyDesks(ctx, plan);
+    const { sites: options, message } = siteAvailability(physical, await memberships(ctx, plan, input), memberIds);
     const selected = input.siteId ? options.find(s => s.id === input.siteId) : options.length === 1 ? options[0] : undefined;
-    if (!selected) throw new SiteError(message || '请选择有资格报名的考点', 409);
+    if (!selected) throw new SiteError(message || '请选择有资格报名且有余位的考点，若考点已满请联系主办方。', 409);
     const lease = randomUUID();
     const row: SiteAssignment = { uid: input.uid, ...(input.members?.length ? { members: memberIds } : {}),
         siteId: selected.id, kind: selected.kind, section: selected.section, version: plan.revision + 1,
         lease, expires: Date.now() + 120_000 };
-    const capacity = plan.sites.find(s => s.id === selected.id)!.sections
-        .filter(section => section.kind === selected.kind).reduce((n, section) => n + section.capacity, 0);
+    const capacity = physical.sites.find(s => s.id === selected.id)!.sections
+        .filter(section => section.kind === selected.kind).reduce((n, section) => n + sectionCapacity(section), 0);
     // One atomic write reserves the slot and every team member. Concurrent registrations
     // need not contend on a contest-wide revision, but an administrator's edit invalidates the pick.
     const update = await ctx.db.collection('hcb.sites').updateOne({
@@ -207,6 +209,6 @@ export async function reserveSite(ctx: Context, t: Tdoc, input: Registration & {
             { $eq: ['$$this.siteId', selected.id] }, { $eq: ['$$this.kind', selected.kind] },
         ] } } } }, capacity] },
     }, { $push: { assignments: row }, $inc: { revision: 1 } });
-    if (!update.matchedCount) throw new SiteError('名额或报名信息已变化，请刷新并确认队员没有重复报名', 409);
+    if (!update.matchedCount) throw new SiteError('名额或报名信息已变化，请刷新并确认队员没有重复报名。若考点已满请联系主办方。', 409);
     return lease;
 }

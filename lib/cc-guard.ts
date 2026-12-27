@@ -33,7 +33,7 @@ export async function lockEntry(ctx: Context, t: Tdoc, team?: number, site?: Sit
     if (team !== undefined) {
         try {
             const allocation = site ?? await siteEntry(ctx, t, team);
-            if (allocation === null) throw new ForbiddenError(awaitingSection(t));
+            if (allocation === null) throw new ForbiddenError(awaitingSection());
             if (allocation) return await lockSiteEntry(ctx, t, team, allocation.entry.revision);
         } catch (err) {
             if (err instanceof SiteError) throw new ForbiddenError(err.message);
@@ -82,7 +82,7 @@ export function guardContestEntries(ctx: Context) {
         const site = staff ? undefined : await siteEntry(ctx, t, team);
         if (site === null) {
             if (!uid || !(await ccStatus(t, team))?.attend) throw new ForbiddenError('请先在比赛页面登录并报名');
-            throw new ForbiddenError(awaitingSection(t));
+            throw new ForbiddenError(awaitingSection());
         }
         const entry = site?.entry ?? entryOf(t);
         if (entry.mode === 'cc') {

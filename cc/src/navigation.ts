@@ -1,7 +1,8 @@
 export type SessionSummary = {
   stage?: string
-  can?: { board?: boolean; desk?: boolean; print?: boolean }
+  can?: { board?: boolean; desk?: boolean; print?: boolean; printStatus?: boolean }
   mediaIssue?: string
+  mediaUnavailable?: boolean
   sharing?: {
     policyId?: string
     rear?: boolean
@@ -62,10 +63,11 @@ export function menu(e: SessionSummary) {
   if (live || e.stage === 'ended') items.push(['history', '提交记录'])
   if (active && e.can?.desk) items.push(['messages', '答疑与求助' + (e.unread ? ' (' + e.unread + ')' : '')])
   if (live && e.can?.print) items.push(['print', '打印'])
+  else if (live && e.can?.printStatus) items.push(['print', '打印回执'])
   if (active && e.sharing)
     items.push([
       'share',
-      e.sharing.blocked ? '中转不可用' : e.sharing.ready && !e.mediaIssue ? '共享正常' : '检查共享',
+      e.sharing.blocked ? '中转不可用' : e.sharing.ready && !e.mediaIssue && (!e.sharing.rear || e.sharing.rearState === 'online') ? '共享正常' : '检查共享',
     ])
   return items
 }

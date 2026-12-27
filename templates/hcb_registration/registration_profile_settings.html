@@ -1,0 +1,7 @@
+{% extends "home_settings.html" %}
+{% block home_content %}
+<link rel="stylesheet" href="/hcb-registration-profile/form.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">
+{{ super() }}
+{% set registrationProfileSettings = true %}
+{% include "hcb_registration/partials/registration_profile_picker.html" %}
+{% endblock %}

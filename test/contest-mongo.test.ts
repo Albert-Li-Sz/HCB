@@ -147,6 +147,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         ['0.9.0-rc.3', '2.8.0-rc.3', process.env.HCB_TEST_RC3_DIR],
         ['0.9.0-rc.4', '2.8.0-rc.4', process.env.HCB_TEST_RC4_DIR],
         ['0.9.0-rc.5', '2.8.0-rc.5', process.env.HCB_TEST_RC5_DIR],
+        ['0.9.0-rc.6', '2.8.0-rc.6', process.env.HCB_TEST_RC6_DIR],
     ] as const) {
         it.runIf(!!path)(`keeps a running ${release} contest through upgrade, rollback and re-upgrade`, async () => {
             for (const phase of ['prepare', 'upgrade', 'rollback', 'resume'] as const) {
@@ -179,8 +180,17 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     it('isolates sites, native registration, Web and CC entry on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs'));`, undefined, 55000);
     }, 60000);
+    it('checks profile completeness before reserving seats and limits profile reads to current site rosters', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').profiles);`, undefined, 55000);
+    }, 60000);
+    it('applies per-site CC defaults, printing and physical seat limits on real Hydro', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').options);`, undefined, 55000);
+    }, 60000);
     it('previews an emergency section move, protects receipts and retires only the previous team credentials', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').transfer);`, undefined, 55000);
+    }, 60000);
+    it('keeps scoped emergency transfers working on stored mixed-policy sites', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, data => require(fixtures + 'sites-hydro.cjs').transfer(data, true));`, undefined, 55000);
     }, 60000);
     it('uses native team registration across mixed IOI sites, recovers first saves and keeps ordinary weekly contests simple', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').points);`, undefined, 55000);

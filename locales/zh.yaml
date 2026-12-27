@@ -1,0 +1,250 @@
+Gender: 性别
+Male: 男
+Female: 女
+Full name: 姓名
+Account information: 账号信息
+Personal information: 个人资料
+School: 学校
+Searching for schools…: 正在搜索学校…
+No matching schools. You can submit the name you entered.: 未找到匹配的学校，可以直接提交填写的校名。
+School search is unavailable. You can still submit the school name.: 暂时无法搜索学校，仍可直接提交填写的校名。
+Showing the first 20 results. Add a city or more of the school name.: 仅显示前 20 条结果，可输入城市或更完整的校名缩小范围。
+Search or enter your school name: 搜索或输入学校全称
+Matching schools: 匹配的学校
+Student Number: 学号
+Major: 专业
+Undeclared: 未分专业
+Other: 其他
+Select your major.: 请选择专业
+Select a major from the list.: 请从内置列表中选择专业。
+Search by major or code: 搜索专业、简称或代码
+No match. Choose a fallback or try another keyword.: 未找到匹配专业，请修改关键词或选择下方选项。
+Columns six and seven accept a major name or code and enrollment year. Leave them blank to keep existing data.: 第六列可填专业名称、简称或代码，第七列可填入学年份（如 2026）。留空保留原值。
+Enter a valid full name.: 请输入有效的姓名，最多 64 个字符。
+Select your gender.: 请选择性别。
+Enter your full school name.: 请输入学校全称。
+Enter a valid student number.: 请输入有效学号，可使用字母、数字、点号、连字符、下划线或斜线。
+Login with CP OAuth: 使用 CP OAuth 登录
+Link CP OAuth: 绑定 CP OAuth
+Not now: 暂不绑定
+Your account is ready. Link CP OAuth to sign in here with your CP OAuth account next time.: 账号已创建。绑定 CP OAuth 后，下次可以直接用 CP OAuth 账号登录本站。
+Your CP OAuth e-mail address is not used as your sign-in e-mail here.: CP OAuth 的邮箱不会作为本站的登录邮箱。
+You can link or unlink it later on the Security page.: 之后也可以在「安全」设置页绑定或解绑。
+CP OAuth is not available.: CP OAuth 暂不可用。
+CP OAuth sign-in has expired. Please try again.: CP OAuth 登录已过期，请重试。
+Unlink your current CP OAuth account before linking another.: 绑定其他 CP OAuth 账号前，请先解绑当前账号。
+Your CP OAuth binding changed. Start again.: CP OAuth 绑定已变化，请重新操作。
+Already bound to another account: 该 CP OAuth 账号已绑定其他本站账号。
+CP OAuth authorization was cancelled.: 已取消 CP OAuth 授权。
+"CP OAuth sign-in failed: {0}": CP OAuth 登录失败：{0}
+This CP OAuth account is not linked to a local account. Register first, or sign in and link CP OAuth in Security.: 这个 CP OAuth 账号尚未绑定本站账号。请先用邮箱注册。已有账号？请先登录本站，再到「安全」设置中绑定 CP OAuth。
+This CP OAuth account is not linked. Registration is closed. Sign in with an existing account or contact the administrator to register.: 这个 CP OAuth 账号尚未绑定本站账号。本站暂未开放注册，请使用已有账号登录，或联系管理员注册。
+This CP OAuth account is not linked. Link it in Security before using it to sign in.: 这个 CP OAuth 账号尚未绑定本站账号。请先到「安全」设置中完成绑定，再使用 CP OAuth 登录。
+Register a local account: 注册本站账号
+Sign in with an existing account: 已有账号，去登录
+Go to Security: 前往安全设置
+registration_profile_cpoauth_denied: 无法使用 CP OAuth 登录
+registration_profile_cpoauth: 绑定 CP OAuth
+CP OAuth sign-in is not set up on this site yet. Please contact the administrator.: 本站尚未配置好 CP OAuth 登录，请联系管理员。
+registration_privacy_notice: 姓名、学校、专业、年级和学号仅用于本站的教学、比赛组织和成绩统计。你本人和获授权的站点、域管理员可以查看。报名后，比赛管理员可查看本场资料，考点管理员只能查看本考点资料。性别可能会显示在你的个人主页上。本站记录这些资料的变更，供管理员核验。
+registration_profile_cp: 我的竞赛账号
+manage_cpoauth: CP OAuth 用户
+My contest accounts: 我的竞赛账号
+Link CP OAuth to show the contest accounts you verified there, such as Codeforces, AtCoder and Luogu, together with their ratings.: 绑定 CP OAuth 后，这里会显示你在 CP OAuth 验证过的竞赛账号（如 Codeforces、AtCoder、洛谷）及其 Rating。
+CP OAuth is linked, but no contest data has been received yet. Sync once to fetch it.: 已绑定 CP OAuth，但还没有收到竞赛数据。请点击同步获取。
+Last synced: 上次同步
+Last rating sync: 上次成功同步 Rating
+Last linked-accounts sync: 上次成功同步关联账号
+Rating sync warning: Rating 同步提示
+Sync from CP OAuth: 从 CP OAuth 同步
+CP OAuth sync failed. Previously synced data is still available.: 本次 CP OAuth 同步失败，仍可查看上次成功同步的数据。
+Some CP OAuth data is unavailable. Previously synced values are shown where available.: 此次部分 CP OAuth 数据不可用，对应项目仍显示上次成功同步的数据。
+Sign in to the CP OAuth account already linked to sync its contest data.: 请授权当前绑定的 CP OAuth 账号以同步竞赛数据。
+Link exactly one CP OAuth account before syncing contest data.: 请先绑定一个 CP OAuth 账号，再同步竞赛数据。
+Unlink your CP OAuth accounts in Security settings and link one account to sync contest data.: 请在「安全」设置中解绑，再绑定一个 CP OAuth 账号以同步竞赛数据。
+Linked accounts: 关联账号
+Platform: 平台
+Account: 账号
+No linked accounts were returned.: CP OAuth 没有返回关联账号。
+Rating stats: Rating 统计
+Current highest rating: 当前最高 Rating
+Rated contests: 计分比赛场次
+Rating: Rating
+Max rating: 历史最高
+No rating stats were returned.: CP OAuth 没有返回 Rating 统计。
+Rating is unavailable.: Rating 暂不可用。
+Link a Clist.by account to enable CP stats: 请先在 CP OAuth 中关联 Clist.by，再回到本站同步。
+Failed to fetch data from Clist.by: 暂时无法从 Clist.by 获取 Rating，请稍后重试。
+Showing the last successfully synced Rating data.: 以下为上次成功同步的 Rating。
+Export CSV: 导出 CSV
+"{0} users linked CP OAuth; {1} of them on this page have contest data.": 共 {0} 名用户绑定了 CP OAuth，本页其中 {1} 人有竞赛数据。
+Previous: 上一页
+Next: 下一页
+No users have linked CP OAuth yet.: 还没有用户绑定 CP OAuth。
+CP OAuth ID: CP OAuth 账号 ID
+Current highest rating platform: 当前最高 Rating 平台
+Invalid Rating data received.: 上游返回的 Rating 数据格式异常，已保留上次有效统计。
+CP OAuth timed out. Start authorization again.: CP OAuth 请求超时，请重新授权。
+CP OAuth is temporarily unavailable. Try again later.: CP OAuth 服务暂不可用，请稍后重新授权。
+Authorize again: 重新授权
+A newer sync has already completed.: 较新的同步已经完成，已保留更新的结果。
+Line {0} — {1}: 第 {0} 行 — {1}
+Same email as line {0}.: 邮箱与第 {0} 行重复。
+Same username as line {0}.: 用户名与第 {0} 行重复。
+Column 5 must contain a JSON object.: 第五列应为有效的 JSON 对象，请检查格式后再提交。
+Do not mix tabs and commas as field separators.: 请统一使用制表符或英文逗号分隔字段。
+manage_registration_profiles: 注册资料管理
+registration_profile_mine: 我的注册资料
+My registration profile: 我的注册资料
+Example profile row: 102,张同学,男,南京大学,00023,计算机科学与技术,2026
+Search users: 搜索用户
+Name, ID or keyword: 姓名、学号或关键词
+Username, UID, name, school, major or number: 用户名、UID、姓名、学校、专业、学号
+Username: 用户名
+UID: UID
+All platforms: 全部平台
+Sync status: 同步状态
+Sync successful: 同步成功
+Partial sync: 部分同步
+Sync failed: 同步失败
+Not synced: 暂无同步记录
+Link Clist.by: 需关联 Clist.by
+Missing local account: 本站账号已失效
+Multiple bindings: 重复绑定
+The linked local account no longer exists. Contact an administrator to review this binding.: 原绑定的本站账号已不存在，请联系管理员核验并处理旧绑定。
+CP OAuth linked successfully.: 已成功绑定 CP OAuth。
+You can sync your contest accounts now or come back later.: 现在可以同步竞赛账号，也可以稍后再来。
+Sync now: 立即同步
+Continue: 继续
+The linked accounts were not refreshed. Any previous list is retained.: 本次未更新关联账号列表。如有历史记录，仍显示上次的数据。
+Sign in and check your contest accounts.: 登录并检查自己的竞赛账号。
+Connect your Clist.by account and approve access.: 关联你的 Clist.by 账号并完成授权。
+Return here and sync again.: 返回本页，再次点击「从 CP OAuth 同步」。
+Export filtered CSV: 导出筛选结果 CSV
+Active bindings: 有效绑定
+Accounts synced: 已同步关联账号
+Sort by: 排序依据
+Order: 顺序
+Ascending: 升序
+Descending: 降序
+Filter: 筛选
+Reset: 重置
+Matching records: 符合条件的记录
+Page: 页码
+No matching records.: 没有符合条件的记录。
+Review: 核验
+Review binding: 核验绑定
+I verified this binding.: 已核实这条绑定可以移除
+Remove this binding: 移除此绑定
+Verify ownership first. Removing a binding also removes its saved contest data. It does not transfer the identity.: 请先核实账号归属。移除绑定将同时删除该绑定保存的竞赛数据，不会转移账号归属。
+Verify the current binding again before removal.: 绑定已变化或尚未核验，请重新核对后再移除。
+Authorize a sync from My contest accounts.: 请在「我的竞赛账号」中授权同步。
+Connect Clist.by in CP OAuth, then sync again.: 在 CP OAuth 中关联 Clist.by 后再次同步。
+Keep the last valid data and retry later.: 保留上次有效数据，稍后重试。
+Removed duplicate binding: 移除重复绑定
+Removed orphan binding: 移除失效绑定
+All profiles: 全部用户
+Complete: 资料完整
+Incomplete: 待补充
+Duplicate numbers: 学号重复人数
+Duplicate number: 学号重复
+Locked: 已锁定
+Missing: 缺少
+Completeness: 资料完整度
+Complete the missing information in your settings.: 请在个人设置中补齐下列缺失资料。
+Edit: 修改
+Update by UID: 按 UID 批量补录
+Back to profiles: 返回资料列表
+Change history: 修改记录
+Changes recorded in this domain: 本域操作记录
+Operator: 操作人
+Saved profiles: 已保存人数
+Review these UIDs before retrying. Some fields may already be saved.: 以下 UID 保存异常，部分字段可能已写入，请核对后重试。
+Profiles to update: 待修改人数
+Skipped: 已跳过
+Changes: 变更内容
+Confirm previewed changes: 确认写入以上变更
+This preview is valid for 10 minutes.: 预览有效期为 10 分钟。
+Paste up to 200 rows separated by tabs or commas. Leave a cell blank to keep its value. Names are domain-specific. Other fields apply site-wide.: 每次最多 200 行，用制表符或英文逗号分隔。空白列保持原值。姓名仅在当前域生效，其他字段全站生效。
+Profile data: 资料内容
+Only fill missing fields: 仅补空白字段
+Replace existing values after review: 核对后覆盖已有值
+Preview changes: 预览变更
+Profile status: 资料状态
+Uniqueness check: 学号唯一性检查
+Disabled: 关闭
+Site-wide: 全站
+Same school: 同校
+Duplicates are counted within each school.: 按同一学校统计重复学号。
+Duplicates are counted site-wide.: 在全站范围统计重复学号。
+Verified fields are locked. You can fill an empty major or enrollment year once. Request a review for other changes.: 已核验资料保持锁定。专业和年级为空时可首次补填，其他更正需提交修改申请。
+Verify and lock: 核验并锁定
+Unlock: 解锁
+That student number is already in use.: 该学号已被使用，请核对学校和学号或联系管理员。
+Your profile has been verified and locked. Contact an administrator to change it.: 资料已经核验锁定。如需更正，请进入「我的注册资料」提交申请。
+The profile changed. Preview the current values again.: 资料已发生变化，请刷新后重新核对。
+These records are being updated. Please retry.: 资料正在更新，请稍后重试。
+Profile edited: 本人修改
+Profile locked: 锁定资料
+Profile unlocked: 解锁资料
+Admin edit: 管理员补录
+The preview expired or was already used. Preview the data again.: 预览已过期或已经使用，请重新预览。
+Enter up to 200 rows of profile data.: 请填写资料，每次最多 200 行。
+Check the column count.: 请检查资料列数。
+Duplicate UID in this batch.: 本批次中 UID 重复。
+Provide at least one value.: 请至少填写一项需要补录的资料。
+Invalid UID.: UID 无效。
+User not found.: 用户不存在。
+Invalid Rating format: 统计格式异常
+Synced: 更新于
+Enrollment year: 年级（入学年份）
+Intake suffix: 级
+Select enrollment year: 请选择入学年份
+Select a valid enrollment year.: 请选择有效的入学年份。
+Profile completion (profile page only, login reminder, or required for site pages): 资料补全方式（仅个人资料页提示、登录提醒或浏览网页前必须补全）
+Complete missing fields: 补全资料
+Save missing information: 保存补填资料
+Complete your profile before continuing.: 请先补全个人资料。
+Skip for now: 暂时跳过
+Completed profile: 本人补全资料
+Approved profile change: 管理员批准修改
+Change requests: 资料修改申请
+My change requests: 我的修改申请
+Request a profile change: 申请修改资料
+Enter only the changes. The original values remain until approval.: 只填写需要更正的项目，审核通过后才会更新。
+Current value: 当前值
+Reason for change: 修改原因
+Review note: 审核意见
+Approve and apply: 通过并更新
+A reason is required for rejection.: 驳回时请填写原因
+Submit request: 提交申请
+Withdraw request: 撤回申请
+Pending: 待审核
+Approved: 已通过
+Rejected: 已驳回
+Withdrawn: 已撤回
+Reject: 驳回
+Invalid review note.: 请填写修改或驳回原因，说明不超过 300 个字符。
+Provide at least one change.: 请至少填写一项需要变更的资料。
+You already have a pending request.: 已有一份待审核的申请，请等待处理或先撤回。
+This request is no longer pending.: 申请已处理或不存在，请刷新列表。
+Another administrator must review your request.: 不能审核自己的申请，请由其他管理员处理。
+Values changed after submission. Reject this request and ask for a new one.: 提交申请后原资料发生了变化。请驳回并提示用户重新提交。
+Full school name: 输入或选择学校全称
+All years: 全部年级
+All majors: 全部专业
+Not verified: 未核验
+Export results: 导出筛选结果
+Fill in what you know now. Blank fields can be completed later.: 可以分次保存，暂时不确定的项目请留空。
+Awaiting review: 有待审核申请
+No pending request: 无待审核申请
+Applicant: 申请人
+Requested field: 申请修改项
+All fields: 全部项目
+The applicant account has changed. Please reject this request.: 申请账号已变更或不存在，请驳回此申请。
+This profile is unlocked. The applicant can edit it directly.: 资料已解锁，申请人可直接修改。请核实后驳回此申请。
+Username or UID: 用户名或 UID
+An earlier approval was interrupted. Some fields may already be saved. Check the current values before rejecting.: 先前的审批未完成，部分字段可能已经保存。驳回前请核对当前资料。
+Approval has already started. Contact an administrator to complete the review.: 审批已经开始，请联系管理员完成审核。
+The changes have been applied. Finish the approval to update the request.: 资料已经写入，请完成审批以更新申请状态。
+Finish approval: 完成审批

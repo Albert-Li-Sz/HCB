@@ -11,11 +11,12 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
     const previous = phase === 'prepare' || phase === 'rollback';
     // The unreleased development tree and the most recent release can have
     // the same semver. Still prove that we loaded the intended implementation.
-    if (baseline === candidate) assert.equal(require('node:fs').existsSync(root + '/lib/site-routes.ts'), !previous);
+    if (baseline === candidate) assert.equal(require('node:fs').existsSync(root + '/lib/registration-plugin.ts'), !previous);
     assert.equal(version, previous ? baseline : candidate);
     const [client, build] = {
         '2.7.1': ['0.8.1', 14], '2.8.0-rc.1': ['0.9.0-rc.1', 15], '2.8.0-rc.2': ['0.9.0-rc.2', 16],
         '2.8.0-rc.3': ['0.9.0-rc.3', 17], '2.8.0-rc.4': ['0.9.0-rc.4', 18], '2.8.0-rc.5': ['0.9.0-rc.5', 19],
+        '2.8.0-rc.6': ['0.9.0-rc.6', 20],
     }[baseline];
     const supportsCliPrint = build >= 15 && build < 19;
     const { segmentId } = require(root + '/lib/recording-store');
@@ -73,7 +74,7 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
             const { features } = config.services.builtins.find(p => p.id === 'onsite');
             await save('features', { kind: 'onsite', features, revision: config.services.current.revision,
                 _versions: config.versions, _reason: '升级演练' });
-            if (build === 19) {
+            if (build >= 19) {
                 // RC5 separates enabling the print service from opening intake.
                 const updated = await admin();
                 assert.equal(updated.services.current.features.print, true);
@@ -107,7 +108,7 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         assert.equal(participation.cliSubmit === true, false);
         const segment = await segments.findOne({ contestKey: domain + '/' + state.tid, _id: segmentId(state.segment) });
         assert.deepEqual(segment, state.segment);
-        assert.equal(participation.contact, '找现场裁判');
+        assert.equal(participation.contact, previous ? '找现场裁判' : undefined);
         assert.equal(participation.revision, state.entry);
         assert.equal(services.current.kind, 'onsite');
         const clock = await cc('status');
@@ -144,7 +145,7 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         }
         const jobs = await ContestModel.getMultiPrintTask(domain, state.tid, { owner: 801 }).toArray();
         assert.deepEqual(jobs.map(j => j.content).sort(), setup ? ['before'] : ['after', 'before']);
-        console.log('OK isolated upgrade ' + phase + ' ' + version + ' one active seat, original notice, recording index, one record, ' + jobs.length + ' print tasks');
+        console.log('OK isolated upgrade ' + phase + ' ' + version + ' one active seat, recording index, one record, ' + jobs.length + ' print tasks');
     } finally {
         server.close();
     }

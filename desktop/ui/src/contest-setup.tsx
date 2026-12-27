@@ -756,7 +756,6 @@ export function ContestSetup(p: Props) {
           mode: v.mode,
           revision: v.revision,
           rear: !!v.rear,
-          contact: v.contact,
           retention: v.retention,
           warmup: String(v.warmup ?? '').trim()
             ? numberField(v.warmup, '自测题号', 1, 2147483647, true)
@@ -871,11 +870,11 @@ export function ContestSetup(p: Props) {
               f={f}
               path="mode"
               title="参赛入口"
-              hint="所有队伍使用同一入口。选手正式入场后锁定。"
+              hint="全场统一使用网页或 CC，首位选手入场后锁定。网页可另开 Agent 命令行交题。"
               options={{ web: '网页', cc: 'HCB CC' }}
             />
             <Line title="需要多考点或不同入口？" hint="可按分区设置线上、线下及参赛方式。">
-              <Btn id="entry-sites" label="考点与分区" press={() => s.go('sites')} />
+              <Btn id="entry-sites" label="考点与分区" press={() => f.leave(() => s.go('sites'))} />
             </Line>
             <If when={f.get('mode') === 'cc'}>
               <Entry
@@ -883,17 +882,11 @@ export function ContestSetup(p: Props) {
                 path="warmup"
                 title="赛前自测题号"
                 placeholder="可选"
-                hint="请使用本场之外的公开编程题。"
+                hint="填写本场题单之外的公开编程题编号，供选手自测和赛前检查试交。"
               />
               <Flag f={f} path="rear" title="独立后置机位" hint="允许入场后用手机扫码。先开启画面采集，后置仅供实时监考。" />
-              <Entry f={f} path="retention" title="录像保留期限" placeholder="例如赛后 30 天" width={260} />
-              <Entry
-                f={f}
-                path="contact"
-                title="选手求助方式"
-                placeholder="例如联系所在机房裁判"
-                width={260}
-              />
+              <Entry f={f} path="retention" title="录像保留期限" placeholder="例如赛后 30 天"
+                hint="向选手说明录像保留多久。此处只展示说明，不会自动删除录像。" width={260} />
             </If>
           </Panel>
         </If>

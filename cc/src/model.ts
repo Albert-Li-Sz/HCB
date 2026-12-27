@@ -55,7 +55,6 @@ type Exam = {
   warmup?: number
   helpEnabled?: boolean
   help?: number
-  contact?: string
   retention?: string
   trial?: string
   testPrintEnabled?: boolean
@@ -70,10 +69,12 @@ type Exam = {
     verdict?: string
   }
   mediaIssue?: string
+  mediaUnavailable?: boolean
+  allowEntryWithMissingMedia?: boolean
   sharing?: Sharing
   returning?: boolean
   stage: Stage
-  can?: { board: boolean; desk: boolean; print: boolean }
+  can?: { board: boolean; desk: boolean; print: boolean; printStatus?: boolean }
   unread?: number
   notifications?: { id: string; announcement: boolean; corrected: boolean; topic: string; text: string }[]
   title?: string
@@ -87,6 +88,24 @@ type Exam = {
   begin?: number
   end?: number
   now?: number
+}
+function mediaWarning(e: Exam) {
+  if (e.stage !== 'running' && e.stage !== 'waiting') return ''
+  const p = e.sharing
+  // An explicitly empty issue is the server's grace period while an
+  // approved preview connects. Older replies may omit this field entirely.
+  const missing = p && !p.ready && e.mediaIssue !== '' ? [
+    !p.screenOn && '屏幕',
+    p.webcam && !p.webcamOn && '摄像头',
+    p.audio && !p.audioOn && '麦克风',
+  ].filter(Boolean).join('、') : ''
+  const issue = e.mediaUnavailable ? '共享服务暂不可用' : p?.blocked ? '中转不可用' :
+    e.mediaIssue || (missing && missing + '共享中断') ||
+    (p?.rear && p.rearState !== 'online' && '后置机位未连接')
+  if (!issue) return ''
+  const advice = e.mediaUnavailable || p?.blocked ? '服务恢复后请重新确认共享' :
+    p?.rear && p.rearState !== 'online' && !missing ? '请检查后置机位' : '请打开「检查共享」恢复连接'
+  return issue + '。' + (e.stage === 'running' ? '可继续答题和交题，系统会提醒考点管理员。' : '') + advice + '。'
 }
 type Language = { key: string; display: string; ext: string; pretest?: boolean }
 type Problem = {
@@ -174,6 +193,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   const busy = signal(false),
     error = signal(''),
     notice = signal(''),
+    mediaNotice = signal(''),
     offline = signal(false)
   const timeNow = signal(Date.now()),
     offset = signal(0),
@@ -202,7 +222,11 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     pdfZoom = signal(100)
   const consentRequired = signal(false)
   const sharing = computed(() => exam().sharing),
-    shareReady = computed(() => !sharing() || exam().returning || (sharing()?.ready && !sharing()?.blocked))
+    shareReady = computed(() => {
+      const e = exam()
+      if (e.allowEntryWithMissingMedia ?? e.returning) return true
+      return !e.mediaUnavailable && (!e.sharing || (e.sharing.ready && !e.sharing.blocked))
+    })
   const scrolls = new Map<string, number>()
   const bookPages = new Map<string, number>()
   const shareTitle = computed(() =>
@@ -287,6 +311,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   // The old machine must never retain the team's code after a confirmed handover.
   function revoke() {
     consentRequired.set(false)
+    mediaNotice.set('')
     lab.clear()
     clearServices()
     drafts.clear()
@@ -403,12 +428,15 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   async function applyExam(next: Exam) {
     if (!['pending', 'confirm', 'waiting', 'running', 'ended'].includes(next.stage))
       throw Error('无法识别比赛状态，请核对插件版本')
+    // A partial status reply cannot authorize a camera, even with stale flags.
+    if (next.mediaUnavailable) next = { ...next, sharing: undefined }
     const session = epoch
-    if (!next.can?.print) clearPrint()
+    const canReadPrint = next.can?.print || next.can?.printStatus
+    if (!canReadPrint) clearPrint()
     if (!next.can?.desk) inbox.set([])
     if (
       (page() === 'share' && !next.sharing) ||
-      (page() === 'print' && !next.can?.print) ||
+      (page() === 'print' && !canReadPrint) ||
       (page() === 'messages' && !next.can?.desk)
     ) {
       page.set('work')
@@ -416,31 +444,18 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     if (next.review && next.review.at !== exam().review?.at)
       notice.set((next.review.done ? '工作人员已处理 · ' : '工作人员提示 · ') + next.review.text)
     const changed = sharingScope(next.sharing) !== sharingScope(sharing())
-    if (!next.sharing || !['running', 'waiting'].includes(next.stage) || next.sharing.ready) {
+    // Missing media must never force an exit or a consent dialog on entry.
+    // After an outage the normal sharing page still requires explicit selection.
+    if (!next.sharing || !['running', 'waiting'].includes(next.stage) || next.sharing.ready ||
+        next.sharing.blocked || exam().mediaUnavailable || sharing()?.blocked || stage() === 'confirm') {
       consentRequired.set(false)
-    } else if ((changed && (stage() === 'running' || stage() === 'waiting' || stage() === 'confirm')) ||
-      (stage() === 'confirm' && exam().returning && !sharing()?.ready)) {
+    } else if (changed && (stage() === 'running' || stage() === 'waiting')) {
       consentRequired.set(true)
     }
-    const lost =
-      !changed &&
-      next.stage === 'running' &&
-      stage() === 'running' &&
-      next.sharing &&
-      !next.sharing.ready &&
-      sharing()?.ready
-    if (lost)
-      notice.set(
-        [
-          !next.sharing?.screenOn && '屏幕',
-          next.sharing?.webcam && !next.sharing?.webcamOn && '摄像头',
-          next.sharing?.audio && !next.sharing?.audioOn && '麦克风',
-        ]
-          .filter(Boolean)
-          .join('、') + '共享中断。可继续交题，请打开「检查共享」重新连接。',
-      )
-    if (!lost && !consentRequired() && next.mediaIssue && next.mediaIssue !== exam().mediaIssue)
-      notice.set(next.mediaIssue + '。可继续答题，请检查共享或联系工作人员。')
+    // A simultaneous editor or network error must not hide this alert.
+    // Dismissal lasts until the issue changes, including after recovery.
+    const warning = mediaWarning(next)
+    if (warning !== mediaWarning(exam())) mediaNotice.set(warning)
     if (next.now) offset.set(next.now - Date.now())
     timeNow.set(Date.now())
     const justEnded = stage() !== 'ended'
@@ -479,7 +494,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   }
   function enter() {
     return run(async () => {
-      if (stage() !== 'confirm') return
+      if (stage() !== 'confirm' || !shareReady()) return
       await applyExam(await call<Exam>('enter', { revision: exam().revision, takeover: !!exam().takeover }))
     })
   }
@@ -675,7 +690,8 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
   }
   function print() {
     return run(async () => {
-      if (page() !== 'print' || stage() !== 'running' || revoked() || !exam().can?.print) return
+      if (page() !== 'print' || stage() !== 'running' || revoked()) return
+      if (!exam().can?.print && !(exam().can?.printStatus && pendingPrint())) return
       const code = printCode()
       if (!code.trim()) return
       // Keep only the request number beside the user's existing preview.
@@ -694,6 +710,14 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       const help = receipt.taskStatus === 'failed' || receipt.taskStatus === 'canceled' ? '，请联系打印员核对' : '，请勿重复发送'
       notice.set(receipt.taskId ? '已查到打印任务 ' + receipt.taskId + state + help : '打印任务已排队，请勿重复发送')
       await queue()
+    })
+  }
+  function downloadRecord(rid: string) {
+    if (revoked() || page() !== 'history' || !['running', 'ended'].includes(stage()) || !/^[a-f0-9]{24}$/.test(rid)) return
+    return run(async () => {
+      const reply = await call<{ path: string }>('downloadRecord', { rid })
+      if (!reply.path) throw Error('未收到代码保存路径')
+      notice.set('代码已下载到 ' + reply.path)
     })
   }
   function file(name: string) {
@@ -717,7 +741,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       if (epoch === current && pending() && stage() !== 'waiting' && !busy()) await verify()
       if (epoch !== current || busy() || revoked() || stage() === 'ended') return
       if (page() === 'messages' && exam().can?.desk) await messages()
-      if (page() === 'print' && exam().can?.print) await queue()
+      if (page() === 'print' && (exam().can?.print || exam().can?.printStatus)) await queue()
       if (epoch === current && !busy()) {
         // A history read is optional. Its failure does not turn a successful heartbeat into an outage.
         try {
@@ -729,7 +753,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     } catch (err) {
       if (epoch !== current) return
       if (!revoked()) offline.set(true)
-      error.set(errorText(err) + (exam().contact ? ' · 断网求助 ' + exam().contact : ''))
+      error.set(errorText(err))
     } finally {
       polling = false
     }
@@ -757,6 +781,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
       notice.set('本机已断开，服务器未确认退出。下次入场请核对机位。')
     }
     consentRequired.set(false)
+    mediaNotice.set('')
     lab.clear()
     clearServices()
     zoom.set(15)
@@ -817,6 +842,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     printName,
     pendingPrint,
     file,
+    downloadRecord,
     execute,
     filePath,
     viewChanged,
@@ -833,6 +859,7 @@ export function createContest(request: Request, nonce = () => crypto.randomUUID(
     busy,
     error,
     notice,
+    mediaNotice,
     offline,
     page,
     question,

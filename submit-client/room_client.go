@@ -39,29 +39,30 @@ func roomSiteID(explicit, tid string, cfg config) (string, error) {
 }
 
 type roomView struct {
-	State       string `json:"state"`
-	CanBind     bool   `json:"canBind"`
-	CanCorrect  bool   `json:"canCorrect"`
-	NeedsKiosk  bool   `json:"needsKiosk,omitempty"`
-	PairArea    string `json:"pairArea,omitempty"`
-	ID          string `json:"id"`
-	SiteID      string `json:"siteId,omitempty"`
-	SiteName    string `json:"siteName,omitempty"`
-	Title       string `json:"title"`
-	English     string `json:"english"`
-	BeginAt     int64  `json:"beginAt"`
-	UnlockAt    *int64 `json:"unlockAt"`
-	Now         int64  `json:"now"`
-	Seat        string `json:"seat,omitempty"`
-	TeamName    string `json:"teamName,omitempty"`
-	TeamEnglish string `json:"teamEnglish,omitempty"`
-	School      string `json:"school,omitempty"`
-	Logo        string `json:"logo,omitempty"`
-	LogoVersion string `json:"logoVersion,omitempty"`
-	ManualLogin bool   `json:"manualLogin,omitempty"`
-	Override    string `json:"override,omitempty"`
-	Online      bool   `json:"online"`
-	Error       string `json:"error,omitempty"`
+	State           string `json:"state"`
+	CanBind         bool   `json:"canBind"`
+	ReplacementOnly bool   `json:"replacementOnly,omitempty"`
+	CanCorrect      bool   `json:"canCorrect"`
+	NeedsKiosk      bool   `json:"needsKiosk,omitempty"`
+	PairArea        string `json:"pairArea,omitempty"`
+	ID              string `json:"id"`
+	SiteID          string `json:"siteId,omitempty"`
+	SiteName        string `json:"siteName,omitempty"`
+	Title           string `json:"title"`
+	English         string `json:"english"`
+	BeginAt         int64  `json:"beginAt"`
+	UnlockAt        *int64 `json:"unlockAt"`
+	Now             int64  `json:"now"`
+	Seat            string `json:"seat,omitempty"`
+	TeamName        string `json:"teamName,omitempty"`
+	TeamEnglish     string `json:"teamEnglish,omitempty"`
+	School          string `json:"school,omitempty"`
+	Logo            string `json:"logo,omitempty"`
+	LogoVersion     string `json:"logoVersion,omitempty"`
+	ManualLogin     bool   `json:"manualLogin,omitempty"`
+	Override        string `json:"override,omitempty"`
+	Online          bool   `json:"online"`
+	Error           string `json:"error,omitempty"`
 }
 
 type roomReply struct {

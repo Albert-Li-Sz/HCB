@@ -32,7 +32,6 @@ export function ccLocation(site: SiteEntry | undefined, seat?: { room: string; z
     return [site.siteName, site.section + ' 区', location, site.kind === 'onsite' && seat?.seat].filter(Boolean).join(' · ');
 }
 
-export function awaitingSection(t: unknown) {
-    const contact = entryOf(t).contact;
-    return '等待分区安排，请联系' + (contact || '比赛管理员') + '。';
+export function awaitingSection() {
+    return '等待分区安排，请联系比赛管理员。';
 }

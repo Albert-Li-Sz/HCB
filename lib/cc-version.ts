@@ -9,8 +9,8 @@ const key = createPublicKey({
 });
 const prefix = Buffer.from('nsh-updater-manifest\0');
 const root = 'https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/.github/cc-updates/';
-type Channel = 'preview' | 'stable';
-type Report = { manifest: string; signature: string; checkedAt: number };
+export type Channel = 'preview' | 'stable';
+export type Report = { manifest: string; signature: string; checkedAt: number };
 
 export function verifyCCManifest(channel: Channel, manifest: Buffer, signature: string, checkedAt: number): Report {
     if (manifest.length > 1 << 20 || !/^[A-Za-z0-9+/]{86}==$/.test(signature)
@@ -72,13 +72,20 @@ async function official(channel: Channel) {
 // are briefly throttled, never replaced with an expired success.
 export function makeCCVersionSource(read = official, now = Date.now) {
     const entries = new Map<Channel, { until: number; pending: Promise<Report> }>();
-    return (channel: string) => {
+    const successes = new Map<Channel, Report[]>();
+    const latest = (channel: string) => {
         if (channel !== 'stable' && channel !== 'preview') throw Error('未知的 CC 通道');
         const current = entries.get(channel);
         if (current && now() < current.until) return current.pending;
         const entry = { until: now() + 60_000, pending: read(channel) };
         entries.set(channel, entry);
-        entry.pending.catch(() => { entry.until = now() + 5000; });
+        entry.pending.then(report => {
+            // Keep the previous success only for contests starting while we refresh.
+            successes.set(channel, [report, ...(successes.get(channel) ?? [])].slice(0, 2));
+        }, () => { entry.until = now() + 5000; });
         return entry.pending;
     };
+    latest.atStart = (channel: Channel, beginAt: number) => (successes.get(channel) ?? []).find(report =>
+        report.checkedAt <= beginAt && report.checkedAt >= beginAt - 90_000 && now() - report.checkedAt <= 90_000);
+    return latest;
 }

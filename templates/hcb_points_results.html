@@ -41,7 +41,7 @@
       <p><strong>{{ title }}</strong></p>
       {% if not publicVisible %}<p class="points-note" role="status">得分榜尚未向选手开放。请妥善保管导出的成绩。</p>{% endif %}
       {% if locked %}<p class="points-note">当前已封榜，导出内容遵循 Hydro 封榜规则。</p>{% endif %}
-      <p>{% if rule == 'strictioi' %}每题合并各子任务的历次最高分。{% else %}每题采用历次提交的最高分。{% endif %}题目权重、总分和并列名次由 Hydro 计算。重判后可刷新查看最新成绩。</p>
+      <p>{% if rule == 'strictioi' %}每题合并各子任务的历次最高分。{% else %}每题取单次提交的最高分。{% endif %}题目权重、总分和并列名次由 Hydro 计算。重判后可刷新查看最新成绩。</p>
       <div class="points-actions">
         {% if links.standings %}<a class="button primary" href="{{ links.standings }}" data-no-instant>导出全部成绩 CSV</a>{% endif %}
         <a class="button" href="{{ links.results }}" data-no-instant>刷新成绩</a>

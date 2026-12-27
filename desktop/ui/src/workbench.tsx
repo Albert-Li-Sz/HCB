@@ -1,7 +1,7 @@
-import { computed, signal, View } from 'nsh'
+import { cleanup, computed, effect, signal, View } from 'nsh'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
 import { needs, pageNames, type Page } from './navigation'
-import { Head, Line, Note, Stats, type Props } from './parts'
+import { Field, Head, Line, Note, Stats, type Props } from './parts'
 import { Tabs } from './settings-form'
 import { clock, rows } from './workspace'
 
@@ -65,11 +65,83 @@ export function Workbench(props: Props) {
 }
 
 const states = { blocked: '需处理', attention: '提醒', unknown: '未核实', ok: '通过', off: '未启用' }
+const trialStates: Record<string, string> = {
+  idle: '未试交', pending: '判题中', passed: '通过', failed: '失败', timeout: '超时',
+}
 const issue = (k: string) => ['blocked', 'attention', 'unknown'].includes(k)
 export function Preflight(props: Props) {
   const s = props.s
   const d = s.d
   const report = () => d.health().report
+  const trial = () => d.health().judgeTrial
+  const pending = () => trial()?.state === 'pending'
+  const canSubmit = () => d.manager() && d.allowed('control') && trial()?.available === true
+  const pid = signal(''), problem = signal('')
+  const owner = d.owner()
+  let stopped = false
+  cleanup(() => { stopped = true })
+  const current = () => !stopped && d.owner() === owner && d.page() === 'preflight'
+  const detail = () => {
+    const t = trial()
+    return [t?.rid && '记录 ' + t.rid, t?.pid && '题号 ' + t.pid, t?.lang, t?.at && clock(t.at)].filter(Boolean).join(' · ')
+  }
+  function submit(value: string) {
+    if (!current() || !canSubmit() || pending() || d.busy() || d.loading()) return
+    if (!/^[1-9]\d*$/.test(value) || Number(value) > 2147483647) {
+      problem.set('请填写公开编程题的数字编号。')
+      return
+    }
+    problem.set('')
+    void d.perform(async () => {
+      try {
+        const next = await d.post('control/checks', { pid: Number(value) })
+        if (!current()) return
+        if (!next.judgeTrial) throw Error('未收到试交结果，请检查服务器插件版本。')
+        d.health.set({ ...d.health(), judgeTrial: next.judgeTrial })
+      } catch (e) {
+        if (current()) problem.set('题号 ' + value + ' 未确认投递成功。' + (e as Error).message)
+      }
+    }, '', false)
+  }
+  // A visit via the navigation menu or a status refresh never submits code.
+  effect(() => {
+    if (s.startTab() !== 'run' || d.loading()) return
+    const timer = setTimeout(() => {
+      if (!current() || s.startTab() !== 'run') return
+      s.startTab.set('')
+      if (trial()?.warmup) submit(String(trial().warmup))
+    }, 0)
+    cleanup(() => clearTimeout(timer))
+  })
+  async function checkAll() {
+    const previous = d.health()
+    const refreshOnly = pending()
+    problem.set('')
+    await d.refresh()
+    if (refreshOnly || !current() || d.error() || d.health() === previous) return
+    const value = pid().trim() || String(trial()?.warmup || '')
+    if (value) submit(value)
+  }
+  effect(() => {
+    const snapshot = d.health()
+    if (snapshot.judgeTrial?.state !== 'pending') return
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      try {
+        const result = await d.get('control/checks?view=trial')
+        if (cancelled || !current() || d.health() !== snapshot) return
+        if (!result.judgeTrial) throw Error('未收到判题状态。')
+        d.health.set({ ...snapshot, judgeTrial: result.judgeTrial })
+        if (!pending()) void d.refresh(true)
+      } catch (e) {
+        if (!cancelled && current()) problem.set('无法获取试交结果，请刷新状态。' + (e as Error).message)
+      }
+    }, 3000)
+    cleanup(() => {
+      cancelled = true
+      clearTimeout(timer)
+    })
+  })
   const counts = () => report()?.counts || {}
   const filter = signal('all')
   const problems = () => (counts().blocked || 0) + (counts().unknown || 0) + (counts().attention || 0)
@@ -91,18 +163,44 @@ export function Preflight(props: Props) {
         title="一键检查"
         hint={
           report()
-            ? '检查于 ' + clock(report().checkedAt) + ' · 只读取现场状态，不发送打印任务或启动采集。'
+            ? '检查于 ' + clock(report().checkedAt) + ' · 自动核对配置。打印、机房和监考请现场演练。'
             : '请先更新服务器插件以获取完整报告。'
         }
       >
         <Btn
           id="check-all"
           primary
-          label={d.loading() ? '检查中…' : '重新检查'}
-          disabled={d.loading()}
-          press={() => void d.refresh()}
+          label={d.loading() || d.busy() ? '检查中…' : pending() ? '刷新状态' : '重新检查'}
+          disabled={d.loading() || d.busy()}
+          press={() => void checkAll()}
         />
       </Head>
+      <If when={!!trial()}>
+        <Panel>
+          <Line title={trial()?.at ? '独立试交 · 最近记录' : '独立试交'} hint={trial()?.text} warn={['failed', 'timeout'].includes(trial()?.state)}>
+            <Chip label={trialStates[trial()?.state] || '未核实'} ok={trial()?.state === 'passed'}
+              amber={['failed', 'timeout'].includes(trial()?.state)} />
+          </Line>
+          <View style={{ padding: 13, gap: 8 }}>
+            <If when={!!detail()}><Small>{detail()}</Small></If>
+            <If when={canSubmit() && !pending()}>
+              <Small>使用本场题单外的公开编程题运行 A+B 自测，只检查评测通路，不计入比赛成绩。无需启用 CC。</Small>
+              <Small>{trial()?.warmup ? '重新检查时默认试交题号 ' + trial().warmup + '，可临时改用其他题。'
+                : '未配置自测题。可临时填写题号试交，留空只检查配置。'}</Small>
+              <View style={{ ...row, gap: 10, flexWrap: 'wrap' }}>
+                <Field id="trial-pid" hint={String(trial()?.warmup || '公开编程题号')} width={168}
+                  value={pid()} set={value => { pid.set(value); problem.set('') }} />
+                <Btn id="trial-submit" label="单独试交" disabled={d.busy() || d.loading()}
+                  press={() => submit(pid().trim() || String(trial()?.warmup || ''))} />
+              </View>
+            </If>
+            <If when={!canSubmit() && !pending()}>
+              <Small>仅开赛前可试交，需比赛管理、现场控制及题目查看和提交权限。</Small>
+            </If>
+            <If when={!!problem()}><Note warn text={problem()} /></If>
+          </View>
+        </Panel>
+      </If>
       <If when={!!report()}>
         <Stats
           items={[

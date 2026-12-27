@@ -6,12 +6,14 @@ import { enabled } from './contest-features';
 import { relayFreeBytes } from './recording-store';
 import { estimateVenue } from './venue-capacity';
 import { entryOf } from './contest-entry';
-import { isPointsRule } from './contest-sites';
+import { isPointsRule, siteCCOptions } from './contest-sites';
+import { trialStatus } from './preflight-trial';
+import { readCaptureCoverage } from './live/capture-coverage';
 import { readSitePlan } from './site-store';
 import { attendanceBySite } from './overview-sites';
 import type { CaptureSettings } from './live/capture';
 import { screenOnline } from './screen-devices';
-import { seatOf } from './print';
+import { seatOf, type PrintCoverage } from './print';
 import { isTeamEntry, loadSeats, memberIds, type TeamEntry } from './teams';
 import type { MonitorMachine } from './monitor';
 import type { SnapshotMeta } from './results-store';
@@ -19,10 +21,34 @@ import type { SnapshotMeta } from './results-store';
 export interface ReviewState { pending: number; holds: number }
 interface Inspection {
     machines(now: number): Promise<MonitorMachine[]>;
-    printers(key: string, now: number): Promise<number>;
+    printers(key: string, now: number): Promise<number | PrintCoverage>;
     snapshots(tdoc: Tdoc): Promise<SnapshotMeta[]>;
     review(tdoc: Tdoc): Promise<ReviewState>;
     capture?: { get(tdoc: Tdoc): Promise<CaptureSettings> };
+}
+
+/** A working printer at one site says nothing about another room's queue. */
+export function checkPrintCoverage(stats: number | PrintCoverage | null, multisite: boolean | undefined) {
+    if (stats == null || multisite === undefined) return null;
+    const count = typeof stats === 'number' ? stats : stats.available;
+    const rooms = typeof stats === 'number' ? [] : stats.rooms;
+    const result = (state: 'blocked' | 'attention' | 'ok' | 'off', detail: string) => ({ state, detail });
+    if (!rooms.length) {
+        if (multisite) return null;
+        return result(count ? 'ok' : 'blocked', count + ' 台打印服务可用');
+    }
+    const enabledRooms = rooms.filter(room => room.enabled);
+    if (!enabledRooms.length) return result('off', '全部现场考点已暂停打印');
+    const missing = enabledRooms.filter(room => !room.available);
+    const offline = enabledRooms.filter(room => room.offline.length);
+    const names = (affected: typeof rooms) => affected.slice(0, 3).map(r => r.siteName + ' · ' + (r.sectionName || r.section)).join('、')
+        + (affected.length > 3 ? ' 等 ' + affected.length + ' 间机房' : '');
+    if (missing.length) {
+        const repair = missing.some(room => room.dedicated) ? '。请检查专用打印机，任务不会转到共用机' : '。请检查本考点打印机';
+        return result('blocked', names(missing) + ' 无可用打印机' + repair);
+    }
+    if (offline.length) return result('attention', names(offline) + ' 仍可打印，部分设备离线，请检修');
+    return result('ok', enabledRooms.length + ' 间机房均可打印 · ' + count + ' 台打印服务可用');
 }
 
 /** Read-only, contest-scoped aggregates. A failed probe must never become a green zero. */
@@ -53,7 +79,7 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
         return { relay, online:status.online, standby:!!health.standby, standbyOnline:health.standbyOnline,
             warning:health.warning, free:relayFreeBytes(status) };
     };
-    const [roster, judges, printers, capture, screens, recording, tests, review, snapshots, config, route] = await Promise.all([
+    const [roster, judges, printStats, capture, screens, recording, tests, review, snapshots, config, route, judgeTrial, captureCoverage] = await Promise.all([
         probe(async () => {
             const [registered, plan] = await Promise.all([
                 ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, attend: 1 })
@@ -66,7 +92,9 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
             const seats = await loadSeats(ctx.db, [...ids, ...memberIds(tdoc, entries)], tdoc, undefined, plan);
             const missing = entries.filter(team => (seats.locations ? seats.locations.get(team.uid)?.team === team.uid : entry.mode !== 'cc')
                 && !seatOf(seats, team.uid, isTeamEntry(team) ? team.members : [])).length;
-            return { count: entries.length, missing, ...(sites ? { sites } : {}) };
+            const missingWarmup = plan?.sites.filter(site => site.sections.some(room => room.policy === 'cc')
+                && !siteCCOptions(plan, site, entry).warmup).map(site => site.name) || [];
+            return { count: entries.length, missing, ...(sites ? { sites, missingWarmup } : {}) };
         }),
         probe(async () => {
             const machines = await deps.machines(checkedAt);
@@ -114,7 +142,14 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
         }),
         probe(async () => deps.capture ? await deps.capture.get(tdoc) : null),
         probe(inspectRoute),
+        probe(() => trialStatus(ctx, tdoc)),
+        probe(async () => {
+            const { online, total } = await readCaptureCoverage(ctx, tdoc, checkedAt);
+            return { online, total };
+        }),
     ]);
+    const printers = typeof printStats === 'number' ? printStats : printStats?.available ?? null;
+    const printCheck = checkPrintCoverage(printStats, roster ? !!roster.sites : undefined);
     const free = route?.free ?? null;
     const options = config && {
         ...config.recording,
@@ -129,6 +164,6 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
             rear: roster.sites?.rear ?? (entry.mode === 'cc' && !!entry.rear), relay: policy.relay }) : null;
     const capacity = budget ? { planned: budget.recording.storageBytes, required: budget.venue.diskBytes,
         venue: budget.venue, free, low: free !== null && free < budget.venue.diskBytes } : null;
-    return { checkedAt, rule: tdoc.rule, policy, capacity, roster, judges, printers, capture, screens, recording,
+    return { checkedAt, rule: tdoc.rule, policy, capacity, roster, judges, printers, printCheck, capture, captureCoverage, judgeTrial, screens, recording,
         storage: tests?.storage ?? null, trial: tests?.trial ?? null, review, snapshots };
 }

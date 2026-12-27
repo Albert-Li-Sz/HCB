@@ -18,7 +18,11 @@ export interface UserEdit {
     password?: string;
     school?: string;
     studentId?: string;
+    registration?: RegistrationEdit;
 }
+
+export const profileFields = ['displayName', 'gender', 'school', 'studentId', 'major', 'enrollmentYear'] as const;
+export type RegistrationEdit = Partial<Record<Exclude<typeof profileFields[number], 'gender'>, string> & { gender: number }>;
 
 export interface TeamEdit {
     displayName?: string;
@@ -42,22 +46,32 @@ export function checkPassword(value: unknown, label = '密码') {
 }
 
 /** Fields an administrator may change; the account name and uid are fixed. Blank password = unchanged. */
-export function normalizeUserEdit(input: unknown): UserEdit {
+export function normalizeUserEdit(input: unknown, normalizeProfile?: (raw: Record<string, unknown>) => RegistrationEdit): UserEdit {
     if (!input || typeof input !== 'object') throw new ManageError('无效的用户资料');
     const raw = input as Record<string, unknown>;
     const edit: UserEdit = {};
-    const displayName = text(raw.displayName, '显示名', 64);
-    if (displayName !== undefined) edit.displayName = displayName;
     const mail = text(raw.mail, '邮箱', 254);
     if (mail !== undefined) {
         if (!emailPattern.test(mail)) throw new ManageError('邮箱格式无效');
         edit.mail = mail;
     }
     if (typeof raw.password === 'string' && raw.password !== '') edit.password = checkPassword(raw.password);
-    const school = text(raw.school, '学校', 128);
-    if (school !== undefined) edit.school = school;
-    const studentId = text(raw.studentId, '学号', 64);
-    if (studentId !== undefined) edit.studentId = studentId;
+    if (normalizeProfile) {
+        // Never let the legacy school, student number or domain name writes bypass verification.
+        const keys = profileFields.filter((key) => Object.hasOwn(raw, key));
+        if (keys.length) {
+            const patch = normalizeProfile(Object.fromEntries(keys.map((key) => [key, raw[key]])));
+            if (keys.some((key) => patch[key] == null)) throw new ManageError('不能清空资料字段');
+            edit.registration = patch;
+        }
+    } else {
+        const displayName = text(raw.displayName, '显示名', 64);
+        if (displayName !== undefined) edit.displayName = displayName;
+        const school = text(raw.school, '学校', 128);
+        if (school !== undefined) edit.school = school;
+        const studentId = text(raw.studentId, '学号', 64);
+        if (studentId !== undefined) edit.studentId = studentId;
+    }
     if (!Object.keys(edit).length) throw new ManageError('没有需要保存的修改');
     return edit;
 }

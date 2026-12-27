@@ -3,7 +3,7 @@ import { entryEpoch, entryOf, sameEntry } from './contest-entry';
 import { desktopId, desktopSecret, isSecret } from './desktop-access';
 import { LabRosterError } from './lab-roster';
 import { LabSeatingError } from './lab-seating';
-import { bindSeat, canCorrectSeat, correctSeat, deviceIdentity, deviceState, roomGuard, type LabDevice, type LabState, unlockAt } from './lab-state';
+import { bindSeat, canCorrectSeat, canRecover, correctSeat, deviceIdentity, deviceState, roomGuard, type LabDevice, type LabState, unlockAt } from './lab-state';
 import { labLogo } from './lab-emblems';
 import { labActive, labClock, labConflict, labKey, type LabRoster, type LabSession } from './lab-store';
 import { currentApproval, roomAssignment, roomSite } from './lab-site';
@@ -29,9 +29,19 @@ async function snapshot(ctx: Context, t: Tdoc, id: string, siteId?: string, labe
     const filter = { $filter: { input: '$lab.devices', as: 'd', cond: { $eq: ['$$d.id', { $literal: id }] } } };
     const seat = label !== undefined ? { $literal: label } :
         { $let: { vars: { device: { $arrayElemAt: [filter, 0] } }, in: '$$device.seat' } };
+    // Return at most one handover. Unbound Agents only need to know whether
+    // a handover exists in their area until the volunteer types a seat code.
+    const replacements = { $let: { vars: { device: { $arrayElemAt: [filter, 0] } }, in: { $slice: [{ $filter: {
+        input: { $ifNull: ['$lab.replacements', []] }, as: 'r',
+        cond: label !== undefined ? { $eq: ['$$r.seat', { $literal: label }] } : { $and: [
+            { $eq: ['$$device.seat', ''] }, { $eq: ['$$device.status', 'approved'] },
+            { $or: [{ $eq: [{ $ifNull: ['$$device.pairArea', ''] }, ''] },
+                { $eq: [{ $arrayElemAt: [{ $split: ['$$r.seat', '-'] }, 0] }, '$$device.pairArea'] }] },
+        ] },
+    } }, 1] } } };
     const row = await ctx.db.collection('hcb.venues').findOne(current(t, siteId), {
         projection: {
-            'lab.settings': 1, 'lab.pairingUntil': 1, 'lab.publishedVersion': 1, 'lab.devices': filter,
+            'lab.settings': 1, 'lab.replacements': replacements, 'lab.pairingUntil': 1, 'lab.publishedVersion': 1, 'lab.devices': filter,
             'lab.published.teams': { $let: { vars: { seat }, in: { $filter: {
                 input: '$lab.published.teams', as: 'team',
                 cond: { $and: [{ $ne: ['$$seat', ''] }, { $eq: ['$$team.seat', '$$seat'] }] },
@@ -45,6 +55,7 @@ async function snapshot(ctx: Context, t: Tdoc, id: string, siteId?: string, labe
 // Match the previously seen binding and its admission state, not a global
 // revision. Two different desks can enter together without invalidating one another.
 async function replaceDevice(ctx: Context, t: Tdoc, lab: LabState, before: LabDevice, after: LabDevice, siteId?: string, binding = false) {
+    const recovery = binding && lab.replacements?.find(row => row.seat === after.seat);
     const fields = {
         id: before.id, status: before.status, seat: before.seat, override: before.override, opened: before.opened, manual: before.manual,
         pairArea: before.pairArea ?? { $exists: false },
@@ -56,10 +67,13 @@ async function replaceDevice(ctx: Context, t: Tdoc, lab: LabState, before: LabDe
         'lab.settings.gate': lab.settings.gate, 'lab.settings.minutes': lab.settings.minutes, 'lab.settings.policy': lab.settings.policy,
         'lab.settings.kiosk': lab.settings.kiosk || { $ne: true },
         ...(binding ? {
-            'lab.pairingUntil': { $gt: Date.now() }, 'lab.devices.seat': { $ne: after.seat },
+            ...(recovery ? { 'lab.replacements': { $elemMatch: { id: recovery.id, manual: recovery.manual } } }
+                : { 'lab.pairingUntil': { $gt: Date.now() }, 'lab.replacements.seat': { $ne: after.seat } }),
+            'lab.devices.seat': { $ne: after.seat },
             'lab.devices.uid': { $ne: after.uid }, 'lab.devices.team': { $ne: after.team },
         } : {}),
-    }, { $set: { 'lab.devices.$[selected]': after }, $inc: { revision: 1 } },
+    }, { $set: { 'lab.devices.$[selected]': after }, $inc: { revision: 1 },
+        ...(recovery ? { $pull: { 'lab.replacements': { id: recovery.id } } } : {}) },
     { arrayFilters: [{ 'selected.id': before.id }] });
     if (!result.matchedCount) throw labConflict();
 }
@@ -166,7 +180,12 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
         if (action === 'status') return inactive;
         throw denied();
     }
-    if (device.status === 'revoked') return inactive;
+    if (device.status === 'revoked') {
+        // The Agent still polls to learn that it was retired. A request for a
+        // fresh browser ticket must fail explicitly, even during a handover.
+        if (action === 'status' || action === 'register') return inactive;
+        throw denied();
+    }
     const guarded = !!roomGuard(device.os, input.guard);
     // Changing the requirement never dislodges a team that is already in Hydro.
     // Pairing and newly issued tickets must always satisfy the current setting.
@@ -192,10 +211,12 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
     if (device.seat && (!team || team.uid !== device.uid || team.team !== device.team)) throw denied();
     const tokens = action === 'enter' ? await issue(ctx, t, roster, lab, device, ip, guarded, siteId) : {};
     await observe(ctx, t, device, ip, input, siteId);
+    const replacementOnly = lab.pairingUntil <= clock.now && canRecover(lab, device);
     return {
         id, ...display, state: deviceState(device, lab.settings, clock), title: lab.settings.title || t.title, english: lab.settings.english,
         beginAt: clock.beginAt, unlockAt: unlockAt(lab.settings, clock.beginAt), now: clock.now,
-        canBind: device.status === 'approved' && !device.seat && lab.pairingUntil > clock.now,
+        canBind: replacementOnly || (device.status === 'approved' && !device.seat && lab.pairingUntil > clock.now),
+        ...(replacementOnly ? { replacementOnly } : {}),
         canCorrect: canCorrectSeat(lab, device, clock), pairArea: device.pairArea || '',
         ...(team && device.binding ? {
             seat: team.seat, teamName: team.name, teamEnglish: team.english, school: team.school, logo: await labLogo(ctx, team.school, team.emblem),

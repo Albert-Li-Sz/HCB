@@ -113,7 +113,7 @@ tbody tr[data-route]:hover,tbody tr[data-route]:focus-within{background:#eef7ff}
 .page--record_detail .syntax-hl{background:white;border:1px solid #ddd;tab-size:4;user-select:text;overflow:auto}
 .page--record_detail .syntax-hl code{white-space:pre!important}
 .page--record_detail .line-numbers-rows>span:before{color:#2b91af}
-.page--record_detail div.code-toolbar>.toolbar{opacity:1}
+.page--record_detail div.code-toolbar>.toolbar{opacity:1;position:static;display:flex;flex-wrap:wrap;gap:6px;padding:6px 8px}
 .page--record_detail div.code-toolbar>.toolbar>.toolbar-item>button{cursor:pointer;font-size:13px;color:#546477;background:#f8fafb;border-radius:2px;padding:3px 8px}
 .page--record_detail .section__body.no-padding{overflow:auto}
 .page--record_detail .record_detail__table{min-width:440px}

@@ -11,7 +11,8 @@ import { enabled } from './contest-features';
 import { SubmitError } from './submit';
 import { toScriptJson } from './settings';
 import { captureProfile, isCaptureOnline, type CaptureDevice, type CaptureSettings } from './live/capture';
-import { relayEnabled, assertRecordingRelay } from './live/video-relay';
+import { CAMERA_GRANT_MS, CAMERA_HEARTBEAT_MS, cameraPolicy, signature } from './live/capture-policy';
+import { assertRecordingRelay } from './live/video-relay';
 
 type Slot = 'main' | 'rear';
 interface Health { ack?: { ms: number; kbps: number }; screen: string; webcam: string; backlog: number; recording: boolean; recordIssue: boolean }
@@ -34,7 +35,7 @@ interface Helpers {
 }
 export type CCCamera = ReturnType<typeof ccCamera>;
 const deny = (reason = '配对已失效，请回到 HCB CC 重新开启共享'): never => { throw new SubmitError(reason, 403); };
-const connected = (c: Camera) => c.readyAt && +c.readyAt > Date.now() - 30000;
+const connected = (c: Camera) => c.readyAt && +c.readyAt > Date.now() - CAMERA_HEARTBEAT_MS;
 export function ccCamera(ctx: Context, hooks: Helpers) {
     const cameras = ctx.db.collection('hcb.cc.cameras'), grants = ctx.db.collection('hcb.cc.grants');
     ctx.on('app/started', async () => {
@@ -60,17 +61,8 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
             if (removed.deletedCount && old.device) hooks.kick(old.contest, old.device);
         }
     }
-    function policy(t: Tdoc, settings: CaptureSettings & { relayMissing?: boolean }, site?: SiteEntry) {
-        if (!enabled(t, 'capture') || (!settings.enabled && !settings.relayMissing)) return null;
-        const recording = !settings.monitorOnly && (settings.recording.archive.enabled || settings.recording.clips.enabled);
-        return {
-            rear: (site?.entry ?? entryOf(t)).rear === true, webcam: settings.webcam, audio: settings.webcam && settings.webcamAudio,
-            archive: recording && settings.recording.archive.enabled, clips: recording && settings.recording.clips.enabled,
-            recording, broadcast: !settings.monitorOnly && settings.allowBroadcast !== false,
-            relay: relayEnabled(), blocked: !!settings.relayMissing || (recording && !relayEnabled()),
-        };
-    }
-    const signature = (p: ReturnType<typeof policy>) => desktopId(JSON.stringify(p));
+    const policy = (t: Tdoc, settings: CaptureSettings & { relayMissing?: boolean }, site?: SiteEntry) =>
+        cameraPolicy(t, settings, (site?.entry ?? entryOf(t)).rear === true);
     async function inspect(t: Tdoc, grant: string, active: boolean, site?: SiteEntry) {
         if (!enabled(t, 'capture')) return null;
         const settings = await hooks.loadSettings(hooks.key(t), t);
@@ -123,7 +115,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
     async function verify(t: Tdoc, camera: Camera, requireActive: boolean, part?: CCRecordingWindow) {
         const g = await grants.findOne({ _id: camera.grant, domain: t.domainId, tid: String(t.docId), team: camera.team,
             version: entryOf(t).revision, expires: { $gt: new Date() } });
-        if (!g || !supportedRule(t.rule) || !g.uid || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
+        if (!g || !supportedRule(t.rule) || !g.uid || !g.lastSeen || +g.lastSeen < Date.now() - CAMERA_GRANT_MS) return deny();
         if (requireActive && !g.machine) return deny();
         const [status, machine, settings, plan] = await Promise.all([
             ccStatus(t, camera.team),

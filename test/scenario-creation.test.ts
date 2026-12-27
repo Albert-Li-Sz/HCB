@@ -16,7 +16,7 @@ function fixture() {
     const add = hooks.get('contest/before-add')!;
     const insert = hooks.get('document/add')!;
     const submit = hooks.get('handler/before-operation/ContestEdit')!;
-    const doc = { owner: 7, rule: 'strictioi' };
+    const doc = { owner: 7, rule: 'ioi' };
     const response: { body?: { tid: string }; redirect?: string } = {};
     const handler = {
         args: { rule: doc.rule }, request: { body: { operation: 'update', hcbScenario: 'mixed' } },
@@ -50,6 +50,17 @@ describe('Hydro creation hook', () => {
         add(next);
         expect(next).toMatchObject({ xcpcioProfile: { kind: 'training', features: { resolver: false, board: true } } });
         expect(next).not.toHaveProperty('hcbSitesRequired');
+    });
+
+    it('does not offer strict scoring as a new preset or modify native strict contests', () => {
+        const { handler, add, submit } = fixture();
+        const doc = { rule: 'strictioi', owner: 7, allowPrint: true };
+        add(doc);
+        expect(doc).toEqual({ rule: 'strictioi', owner: 7, allowPrint: true });
+        expect(() => submit({ ...handler, args: { rule: 'strictioi' } })).toThrow('hcbScenario');
+        const edit = { ...handler, args: { rule: 'strictioi', tid: 'existing' } };
+        submit(edit);
+        expect(edit.postUpdate).toBe(handler.postUpdate);
     });
 
     it('leaves editing and ordinary unsupported-rule creation to Hydro', () => {

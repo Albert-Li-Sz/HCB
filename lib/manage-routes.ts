@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { managedProfiles } from './registration-service';
+import { profileSearch, registrationOptions, saveProfileEdit } from './manage/registration';
 import { saveOnsiteAccount } from './manage/onsite-account';
 import { onsiteHydro } from './manage/onsite-hydro';
 import { IP_LOGIN } from './onsite';
@@ -110,7 +112,7 @@ export function applyManage(ctx: Context, dependencies: {
         }
         @param('payload', Types.String)
         async postSaveOnsite(domainId: string, payload: string) {
-            this.response.body = await saveOnsiteAccount(this.payload(payload), onsiteHydro(ctx, domainId).adapter);
+            this.response.body = await saveOnsiteAccount(this.payload(payload), onsiteHydro(ctx, domainId, this).adapter);
         }
         @param('payload', Types.String)
         async postDeleteOnsite(_domain: string, payload: string) {
@@ -127,7 +129,7 @@ export function applyManage(ctx: Context, dependencies: {
     class OnsiteDataHandler extends ManageHandler {
         @param('q', Types.String, true)
         @param('page', Types.PositiveInt, true)
-        async get(domainId: string, q = '', page = 1) { this.response.body = await onsiteHydro(ctx, domainId).list(q, page); }
+        async get(domainId: string, q = '', page = 1) { this.response.body = await onsiteHydro(ctx, domainId, this).list(q, page); }
     }
     class LogosHandler extends ManageHandler {
         async get() {
@@ -249,20 +251,48 @@ export function applyManage(ctx: Context, dependencies: {
     class UsersHandler extends ManageHandler {
         async get() {
             this.response.template = 'xcpcio_manage_users.html';
+            const registration = managedProfiles(ctx) ? registrationOptions() : undefined;
             this.response.body = {
-                codeBase,
-                runtimeJson: toScriptJson({ timeZone: timeZone(), base: this.request.path, dataUrl: `${this.request.path}/data`, domainId: this.domain._id }),
+                codeBase, registrationEnabled: !!registration,
+                runtimeJson: toScriptJson({ timeZone: timeZone(), base: this.request.path, dataUrl: `${this.request.path}/data`, domainId: this.domain._id, registration }),
             };
         }
 
-        @param('payload', Types.String)
-        async postUpdateUser(domainId: string, rawPayload: string) {
-            const { uid, edit: input, adminPassword } = this.payload(rawPayload);
+        async onerror(error: Parameters<Handler['onerror']>[0] | ManageError) {
+            if (managedProfiles(ctx) && error instanceof require('./registration/profile').RegistrationProfileError) {
+                const message = (error as { msg(): string }).msg();
+                const { STALE, DUPLICATE, LOCKED } = require('./registration/profile-store');
+                const conflict = [STALE, DUPLICATE, LOCKED, 'These records are being updated. Please retry.'].includes(message);
+                return super.onerror(new ManageError(this.translate(message), conflict ? 409 : 400));
+            }
+            return super.onerror(error);
+        }
+
+        async editableUser(uid: unknown) {
             const udoc = await UserModel.coll.findOne({ _id: Number(uid) });
             if (!udoc) throw new ManageError('用户不存在', 404);
             const reason = protectedReason(udoc, this.user._id, 'edit');
             if (reason) throw new ManageError(reason, 403);
-            const edit = normalizeUserEdit(input);
+            return udoc;
+        }
+
+        @param('payload', Types.String)
+        async postProfileLock(_domainId: string, rawPayload: string) {
+            const profiles = managedProfiles(ctx);
+            if (!profiles) throw new ManageError('资料管理未开启', 404);
+            const { uid, locked, before } = this.payload(rawPayload);
+            if (typeof locked !== 'boolean' || !before) throw new ManageError('请刷新后重新核验资料');
+            const udoc = await this.editableUser(uid);
+            await profiles.setLock(this, udoc._id, locked, before);
+            this.response.body = { ok: true };
+        }
+
+        @param('payload', Types.String)
+        async postUpdateUser(domainId: string, rawPayload: string) {
+            const { uid, edit: input, adminPassword, before } = this.payload(rawPayload);
+            const udoc = await this.editableUser(uid);
+            const profiles = managedProfiles(ctx);
+            const edit = normalizeUserEdit(input, profiles && require('./registration/profile').normalizeFields);
             const mailChanged = !!edit.mail && edit.mail.toLowerCase() !== String(udoc.mail).toLowerCase();
             // A system administrator's sign-in (password, or the mail that resets it) changes only
             // with the operator's own password, as deleting an account does.
@@ -270,8 +300,11 @@ export function applyManage(ctx: Context, dependencies: {
             if (edit.mail && mailChanged) {
                 const other = await UserModel.getByEmail('system', edit.mail);
                 if (other && other._id !== udoc._id) throw new ManageError(`邮箱 ${edit.mail} 已被其他账号使用`);
-                await UserModel.setEmail(udoc._id, edit.mail);
             }
+            if (profiles && edit.registration) {
+                await saveProfileEdit(profiles, this, udoc._id, before, edit.registration, require('./registration/profile-store').studentKey);
+            }
+            if (edit.mail && mailChanged) await UserModel.setEmail(udoc._id, edit.mail);
             if (edit.password) {
                 await UserModel.setPassword(udoc._id, edit.password);
                 // Signed-in sessions end with the old password.
@@ -437,7 +470,18 @@ export function applyManage(ctx: Context, dependencies: {
         @param('filter', Types.String, true)
         @param('id', Types.String, true)
         async get(domainId: string, tab = 'users', q = '', page = 1, contest = '', zone = '', filter = '', id = '') {
-            if (tab === 'seats') this.response.body = await this.seats(domainId, { contest, zone, filter, q }, page);
+            if (tab === 'profile-history') {
+                const profiles = managedProfiles(ctx);
+                if (!profiles) throw new ManageError('资料管理未开启', 404);
+                const uid = Number(id);
+                if (!Number.isSafeInteger(uid) || uid <= 1) throw new ManageError('用户编号无效');
+                const filter = { domainId, uid };
+                const total = await profiles.audit.countDocuments(filter);
+                const current = Math.max(1, Math.min(Math.max(1, Math.ceil(total / PAGE_SIZE)), page));
+                const history = await profiles.audit.find(filter, { projection: { _id: 0, actor: 1, at: 1, action: 1, diff: 1 } })
+                    .sort({ at: -1, _id: -1 }).skip((current - 1) * PAGE_SIZE).limit(PAGE_SIZE).toArray();
+                this.response.body = { total, page: current, pageSize: PAGE_SIZE, history };
+            } else if (tab === 'seats') this.response.body = await this.seats(domainId, { contest, zone, filter, q }, page);
             else if (tab === 'seat-roster') {
                 const selection = await seatSelection(domainId, { contest });
                 if (!selection.scope) throw new ManageError('请选择比赛');
@@ -467,12 +511,14 @@ export function applyManage(ctx: Context, dependencies: {
         }
 
         async users(domainId: string, q: string, page: number) {
+            const profiles = managedProfiles(ctx);
             const pattern = searchPattern(q);
             const conditions: object[] = [{ _id: { $gte: 2 }, xcpcioRetired: { $ne: true } }];
             if (pattern) {
                 const named = await raw('domain.user').find({ domainId, displayName: pattern }).project({ uid: 1 }).limit(500).toArray();
                 const or: object[] = [{ uname: pattern }, { mail: pattern }, { school: pattern }, { studentId: pattern },
                     { _id: { $in: named.map((doc: { uid: number }) => doc.uid) } }];
+                if (profiles) or.push(...profileSearch(q.trim(), pattern));
                 if (/^\d+$/.test(q.trim())) or.push({ _id: Number(q.trim()) });
                 conditions.push({ $or: or });
             }
@@ -480,13 +526,17 @@ export function applyManage(ctx: Context, dependencies: {
             const total = await UserModel.coll.countDocuments(filter);
             const current = Math.max(1, Math.min(Math.max(1, Math.ceil(total / PAGE_SIZE)), page));
             const udocs = await UserModel.coll.find(filter).sort({ _id: 1 }).skip((current - 1) * PAGE_SIZE).limit(PAGE_SIZE)
-                .project({ _id: 1, uname: 1, mail: 1, school: 1, studentId: 1, priv: 1, regat: 1, loginat: 1, xcpcioRetiring: 1 }).toArray();
-            const names = await displayNames(domainId, udocs.map((udoc) => udoc._id));
+                .project({ _id: 1, uname: 1, mail: 1, school: 1, studentId: 1, priv: 1, regat: 1, loginat: 1, xcpcioRetiring: 1,
+                    ...(profiles ? { gender: 1, major: 1, enrollmentYear: 1 } : {}) }).toArray();
+            const uids = udocs.map((udoc) => udoc._id);
+            const rows = await profiles?.load(domainId, uids, udocs);
+            const names = rows ? undefined : await displayNames(domainId, uids);
             return {
                 total, page: current, pageSize: PAGE_SIZE,
                 users: udocs.map((udoc) => ({
                     _id: udoc._id, uname: udoc.uname, mail: udoc.mail, school: udoc.school || '', studentId: udoc.studentId || '',
-                    displayName: names.get(udoc._id) || '', regat: udoc.regat, loginat: udoc.loginat,
+                    displayName: rows?.get(udoc._id)?.displayName || names?.get(udoc._id) || '', regat: udoc.regat, loginat: udoc.loginat,
+                    profile: rows?.get(udoc._id),
                     judge: udoc.priv !== -1 && !!(udoc.priv & PRIV_JUDGE),
                     admin: udoc.priv !== -1 && !!(udoc.priv & PRIV_EDIT_SYSTEM),
                     locked: protectedReason(udoc as Account, this.user._id, 'edit'),

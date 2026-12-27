@@ -66,7 +66,7 @@ const TOP_TEAMS = 10;
 const names = new Intl.Collator('zh-CN');
 const TOP_SCHOOLS = 8;
 const RECENT = 8;
-const RECENT_WINDOW = 10 * 60_000;
+export const RECENT_WINDOW = 10 * 60_000;
 
 export function contestOverview(input: OverviewInput) {
     const { data, now } = input;
@@ -79,7 +79,7 @@ export function contestOverview(input: OverviewInput) {
     // Keep the last judgement for each submission, even when it is now out of bounds.
     type Run = BoardData['submissions'][number];
     const valid = (record: Run) => teamById.has(record.team_id)
-        && record.timestamp >= 0 && record.timestamp < duration
+        && record.timestamp >= 0 && record.timestamp < duration && record.timestamp <= now - input.beginAt
         && Number.isInteger(record.problem_id) && record.problem_id >= 0 && record.problem_id < problemCount;
     // Most snapshots arrive ordered with one judgement per submission. Reuse
     // that array read-only. On a rejudge keep the original ID insertion order.
@@ -122,22 +122,18 @@ export function contestOverview(input: OverviewInput) {
         problem.submissions++;
         statuses.set(status, (statuses.get(status) ?? 0) + 1);
         const correct = status === 'CORRECT';
-        if (timestamp <= elapsed) {
-            if (timestamp >= elapsed - RECENT_WINDOW) {
-                recentSubmissions++;
-                if (correct) recentAccepted++;
-            }
-            if (steps) {
-                const point = trend[Math.min(steps - 1, Math.floor(timestamp / width))];
-                point.submissions++;
-                if (correct) point.accepted++;
-            }
-            if (correct) {
-                if (lastAccepted.length === RECENT) lastAccepted.shift();
-                lastAccepted.push(record);
-            }
+        if (timestamp >= elapsed - RECENT_WINDOW) {
+            recentSubmissions++;
+            if (correct) recentAccepted++;
+        }
+        if (steps) {
+            const point = trend[Math.min(steps - 1, Math.floor(timestamp / width))];
+            point.submissions++;
+            if (correct) point.accepted++;
         }
         if (correct) {
+            if (lastAccepted.length === RECENT) lastAccepted.shift();
+            lastAccepted.push(record);
             problem.accepted++;
             if (!firstSolve.has(id) && (input.firstSolveIds ? input.firstSolveIds.has(record.submission_id)
                 : !unofficial(team) || input.unofficialFirstSolve)) firstSolve.set(id, record);

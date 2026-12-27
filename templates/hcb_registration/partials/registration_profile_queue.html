@@ -1,0 +1,48 @@
+{% set statuses = {pending:'Pending', approved:'Approved', rejected:'Rejected', withdrawn:'Withdrawn'} %}
+<h2>{{ _('Change requests') }} · {{ total }}</h2>
+<div class="rp-actions">
+  {% for key, label in statuses %}
+  <a class="button rounded {% if key == status %}primary{% endif %}" {% if key == status %}aria-current="page" {% endif %}href="{{ url('manage_registration_profiles', query={requests:key, applicant:reviewFilters.applicant, field:reviewFilters.field}) }}">{{ _(label) }}</a>
+  {% endfor %}
+</div>
+<form method="get" class="rp-filters">
+  <input type="hidden" name="requests" value="{{ status }}">
+  <label class="rp-search">{{ _('Applicant') }}
+    <input type="search" name="applicant" maxlength="100" value="{{ reviewFilters.applicant }}" placeholder="{{ _('Username or UID') }}">
+  </label>
+  <label>{{ _('Requested field') }}<select name="field">
+    <option value="">{{ _('All fields') }}</option>
+    {% for key, label in fields %}
+    <option value="{{ key }}"{% if key == reviewFilters.field %} selected{% endif %}>{{ _(label) }}</option>
+    {% endfor %}
+  </select></label>
+  <button class="button primary rounded">{{ _('Filter') }}</button>
+  <a class="button rounded" href="{{ url('manage_registration_profiles', query={requests:status}) }}">{{ _('Reset') }}</a>
+</form>
+{% if reviewError %}<p class="rp-note rp-error" role="alert">{{ _(reviewError) }}</p>{% endif %}
+{% for item in requests %}
+<div class="rp-note rp-review">
+  <strong>{{ item.uname }} · UID {{ item.uid }}</strong> · {{ datetimeSpan(item.at)|safe }}
+  {{ differences(item.diff, fields) }}
+  <div>{{ _('Reason for change') }} · {{ item.reason }}</div>
+  {% if item.own %}
+    <p class="rp-meta">{{ _('Another administrator must review your request.') }}</p>
+  {% elif item.status == 'pending' %}
+  {% if item.problem %}<p class="rp-state rp-warning">{{ _(item.problem) }}</p>{% endif %}
+  {% if item.approvalApplied %}<p class="rp-meta">{{ _('The changes have been applied. Finish the approval to update the request.') }}</p>
+  {% elif item.approval %}<p class="rp-meta">{{ _('An earlier approval was interrupted. Some fields may already be saved. Check the current values before rejecting.') }}</p>{% endif %}
+  <form method="post">
+    <input type="hidden" name="operation" value="review">
+    <input type="hidden" name="requestId" value="{{ item._id }}">
+    <label>{{ _('Review note') }}<textarea name="reply" rows="2" maxlength="300"{% if item.problem %} required{% endif %} placeholder="{{ _('A reason is required for rejection.') }}">{% if item._id == reviewId %}{{ reply }}{% endif %}</textarea></label>
+    <div class="rp-actions">
+      {% if not item.problem %}<button class="button rounded primary" type="submit" name="decision" value="approved">{{ _('Finish approval') if item.approvalApplied else _('Approve and apply') }}</button>{% endif %}
+      {% if not item.approvalApplied %}<button class="button rounded" type="submit" name="decision" value="rejected">{{ _('Reject') }}</button>{% endif %}
+    </div>
+  </form>
+  {% else %}
+    <small>{{ _('Operator') }} UID {{ item.decidedBy }} · {{ datetimeSpan(item.decidedAt)|safe }}</small>
+    {% if item.reply %}<div>{{ _('Review note') }} · {{ item.reply }}</div>{% endif %}
+  {% endif %}
+</div>
+{% else %}<p class="rp-note">{{ _('No matching records.') }}</p>{% endfor %}

@@ -110,7 +110,7 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
             this.source = await ContestModel.get(this.domain._id, new ObjectId(tid));
             if (!this.user.own(this.source) && !this.domainManager())
                 this.fail(403, '仅比赛管理员可复制本场配置');
-            if (!supportedRule(this.source.rule)) this.fail(409, '复制比赛仅支持 ACM、IOI 和严格 IOI。');
+            if (!supportedRule(this.source.rule)) this.fail(409, '本场赛制不支持复制比赛配置。');
         }
         fail(status: number, message: string): never {
             throw Object.assign(Error(message), { status });
@@ -162,7 +162,7 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
             const keyOf = (t: Tdoc) => venueKey(this.domain._id, String(t.docId));
             const reserved = new Set(await sites.distinct('_id', { _id: { $in: targets.map(keyOf) } }));
             this.response.body = {
-                canCreate: this.user.hasPerm(PERM.PERM_CREATE_CONTEST),
+                canCreate: this.source.rule !== 'strictioi' && this.user.hasPerm(PERM.PERM_CREATE_CONTEST),
                 source: schedule(this.source),
                 targets: targets
                     .slice(0, size)
@@ -187,8 +187,10 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
                 target = await ContestModel.get(domain, new ObjectId(input.target));
                 if (!this.canEdit(target)) this.fail(403, '没有目标比赛的编辑权限');
                 await empty(target, source.rule);
-            } else if (input.mode === 'create') this.checkPerm(PERM.PERM_CREATE_CONTEST);
-            else this.fail(400, '请选择目标比赛');
+            } else if (input.mode === 'create') {
+                if (source.rule === 'strictioi') this.fail(409, '本场只能套用到同赛制的已有空比赛，不能复制新建。');
+                this.checkPerm(PERM.PERM_CREATE_CONTEST);
+            } else this.fail(400, '请选择目标比赛');
             let when;
             try {
                 when = target ? schedule(target) : newSchedule(input, Date.now());

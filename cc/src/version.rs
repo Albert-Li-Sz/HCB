@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 static CONFIG: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../nsh.json")).unwrap());
 static NEWEST: Mutex<Option<Version>> = Mutex::new(None);
-const UNAVAILABLE: &str = "无法确认 HCB CC 最新版本。请检查网络和比赛地址后重试，或联系工作人员。";
+const UNAVAILABLE: &str = "无法确认 HCB CC 入场版本。请检查网络和比赛地址后重试，或联系工作人员。";
 
 fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Option<Vec<u8>> {
     let mut response = agent
@@ -101,12 +101,82 @@ fn mirror(bytes: &[u8], channel: &str, now: u64) -> Option<Version> {
     verify(&raw, doc["signature"].as_str()?, channel)
 }
 
-fn latest(base: Option<&str>, channel: &str, url: &str) -> Option<(Version, &'static str)> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn now_ms() -> Option<u64> {
+    Some(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_millis() as u64,
+    )
+}
+
+// The selected contest determines the time window. Only the publisher can
+// sign the release, and this proof can never select a download or installer.
+fn opening_version(bytes: &[u8], base: &str, channel: &str, now: u64) -> Option<Version> {
+    let doc: Value = serde_json::from_slice(bytes).ok()?;
+    let base = url::Url::parse(base).ok()?;
+    let (site, contest) = base.path().rsplit_once("/contest/")?;
+    let domain = doc["domainId"].as_str()?;
+    if !site.is_empty() {
+        let segment = site.strip_prefix("/d/")?;
+        let query = format!("d={}", segment.replace('+', "%2B").replace('&', "%26"));
+        if url::form_urlencoded::parse(query.as_bytes()).next()?.1 != domain {
+            return None;
+        }
+    }
+    let begin = doc["beginAt"].as_u64()?;
+    let end = doc["endAt"].as_u64()?;
+    let served = doc["servedAt"].as_u64()?;
+    let checked = doc["checkedAt"].as_u64()?;
+    if domain.is_empty()
+        || doc["contestId"] != contest
+        || doc["channel"] != channel
+        || now.abs_diff(served) > 90_000
+        || !(begin..end).contains(&served)
+        || !(begin.saturating_sub(90_000)..=begin).contains(&checked)
+    {
+        return None;
+    }
+    let raw = BASE64_STANDARD.decode(doc["manifest"].as_str()?).ok()?;
+    verify(&raw, doc["signature"].as_str()?, channel)
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .max_redirects(0)
+        .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(7)))
         .build()
-        .into();
+        .into()
+}
+
+fn contest_version(base: &str, channel: &str) -> Result<Option<Version>, &'static str> {
+    let mut response = agent()
+        .get(format!("{base}/hcb-cc/version/{channel}"))
+        .header("Accept", "application/json")
+        .header("Cache-Control", "no-cache")
+        .call()
+        .map_err(|_| UNAVAILABLE)?;
+    match response.status().as_u16() {
+        // Outside the contest window or a server predating contest pins.
+        204 | 404 => Ok(None),
+        200 => {
+            let bytes = response
+                .body_mut()
+                .with_config()
+                .limit(2 << 20)
+                .read_to_vec()
+                .map_err(|_| UNAVAILABLE)?;
+            opening_version(&bytes, base, channel, now_ms().ok_or(UNAVAILABLE)?)
+                .map(Some)
+                .ok_or(UNAVAILABLE)
+        }
+        _ => Err(UNAVAILABLE),
+    }
+}
+
+fn latest(base: Option<&str>, channel: &str, url: &str) -> Option<(Version, &'static str)> {
+    let agent = agent();
     let official = || {
         let (raw, sig) = std::thread::scope(|scope| {
             let sig = scope.spawn(|| get(&agent, &format!("{url}.sig"), 512));
@@ -120,11 +190,7 @@ fn latest(base: Option<&str>, channel: &str, url: &str) -> Option<(Version, &'st
     }
     let (site, _) = base?.rsplit_once("/contest/")?;
     let data = get(&agent, &format!("{site}/hcb-cc/version/{channel}"), 2 << 20)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_millis() as u64;
-    Some((mirror(&data, channel, now)?, "contest"))
+    Some((mirror(&data, channel, now_ms()?)?, "contest"))
 }
 
 fn is_current(
@@ -147,6 +213,15 @@ pub fn inspect(base: Option<&str>) -> Result<Value, &'static str> {
     } else {
         "preview"
     };
+    // A startup check without an address may already have seen a later
+    // release. Keep the global rollback guard intact for all unpinned checks.
+    if let Some(base) = base
+        && let Some(version) = contest_version(base, channel)?
+    {
+        return Ok(
+            json!({"current": installed == version, "source":"opening", "channel":channel, "latest":version.to_string()}),
+        );
+    }
     let url = CONFIG["updater"]["channels"][channel]
         .as_str()
         .ok_or(UNAVAILABLE)?;
@@ -157,7 +232,13 @@ pub fn inspect(base: Option<&str>) -> Result<Value, &'static str> {
 }
 
 pub fn check(base: &str) -> Result<(), &'static str> {
-    if inspect(Some(base))?["current"] != true {
+    let proof = inspect(Some(base))?;
+    if proof["current"] != true {
+        if proof["source"] == "opening" {
+            return Err(
+                "本机与本场开赛版本不符。请返回连接页，在「版本与更新」核对所需版本并联系工作人员。",
+            );
+        }
         return Err("发现新版 HCB CC。请返回连接页，点击「版本与更新」安装新版后重新入场。");
     }
     Ok(())
@@ -220,6 +301,90 @@ mod tests {
         server.join().unwrap();
         assert!(latest(None, "preview", &origin).is_none());
     }
+    fn opening_report() -> Value {
+        json!({
+            "domainId":"demo", "contestId":"1".repeat(24), "channel":"preview",
+            "beginAt":100_000, "endAt":500_000, "checkedAt":10_000, "servedAt":300_000,
+            "manifest":BASE64_STANDARD.encode(include_bytes!("../../.github/cc-updates/preview/latest.json")),
+            "signature":include_str!("../../.github/cc-updates/preview/latest.json.sig")
+        })
+    }
+
+    #[test]
+    fn opening_release_is_scoped_signed_and_checked_before_start() {
+        let base = format!("https://example.org/d/demo/contest/{}", "1".repeat(24));
+        let read = |doc: &Value| {
+            opening_version(&serde_json::to_vec(doc).unwrap(), &base, "preview", 300_000)
+        };
+        let report = opening_report();
+        assert!(read(&report).is_some());
+        for (field, invalid) in [
+            ("domainId", json!("other")),
+            ("contestId", json!("2".repeat(24))),
+            ("channel", json!("stable")),
+            ("signature", json!("invalid")),
+            ("manifest", json!("e30=")),
+            ("servedAt", json!(209_999)),
+            ("endAt", json!(300_000)),
+            ("checkedAt", json!(9_999)),
+            ("checkedAt", json!(100_001)),
+        ] {
+            let mut doc = report.clone();
+            doc[field] = invalid;
+            assert!(read(&doc).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn contest_endpoint_distinguishes_legacy_from_failed_checks() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let site = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!(
+            "http://{}/d/demo/contest/{}",
+            site.local_addr().unwrap(),
+            "1".repeat(24)
+        );
+        let server = std::thread::spawn(move || {
+            let now = now_ms().unwrap();
+            let mut report = opening_report();
+            report["beginAt"] = json!(now - 300_000);
+            report["checkedAt"] = report["beginAt"].clone();
+            report["endAt"] = json!(now + 300_000);
+            report["servedAt"] = json!(now);
+            for (status, data) in [
+                (204, String::new()),
+                (404, String::new()),
+                (503, String::new()),
+                (200, "{}".into()),
+                (200, report.to_string()),
+                (200, report.to_string()),
+            ] {
+                let (mut stream, _) = site.accept().unwrap();
+                let mut req = BufReader::new(&stream).lines();
+                assert!(req.next().unwrap().unwrap().starts_with(&format!(
+                    "GET /d/demo/contest/{}/hcb-cc/version/preview ",
+                    "1".repeat(24)
+                )));
+                for line in req {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                write!(stream, "HTTP/1.1 {status} Response\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}", data.len()).unwrap();
+            }
+        });
+        for _ in 0..2 {
+            assert_eq!(contest_version(&base, "preview"), Ok(None));
+        }
+        for _ in 0..2 {
+            assert!(contest_version(&base, "preview").is_err());
+        }
+        let first = contest_version(&base, "preview").unwrap().unwrap();
+        assert_eq!(contest_version(&base, "preview"), Ok(Some(first)));
+        server.join().unwrap();
+    }
+
     #[test]
     fn only_exact_current_version_is_admitted() {
         let mut seen = None;

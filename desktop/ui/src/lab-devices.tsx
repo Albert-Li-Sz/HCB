@@ -24,7 +24,7 @@ type ReleaseScope = 'selected' | 'area' | 'all'
 const actions: Record<LabDeviceOperation, [string, string, string]> = {
   approve: ['批准设备', '这些设备在配机窗口内可以申请绑定座位。', '已批准所选设备'],
   revoke: ['撤销设备', '所选设备的本场授权将被撤销。已入场的队伍可能需要通过换机恢复。', '已撤销所选设备'],
-  unbind: ['解绑或更正座位', '将撤销原座位授权。要更正座位，请在配机窗口内由技术员重新输入完整座位号。', '已解除座位绑定'],
+  unbind: ['解绑并保留设备', '本机仍获准在配机窗口内重新绑定，原座位放行设置将清除。故障机请改用「换机」中的「故障解绑」。', '已解除座位绑定'],
   hold: ['暂缓开放', '这些机位将等待解除暂缓。实际入场以设备回报为准。', '已设置暂缓开放'],
   release: ['立即放行', '这些机位将获准打开桌面。实际入场以设备回报为准。', '已保存放行指令'],
   follow: ['恢复放行计划', '清除逐机的暂缓或提前放行，重新应用本场放行计划。', '已恢复放行计划'],
@@ -198,9 +198,28 @@ export function LabDevices(p: Props) {
     if (!canPair() || blocked() || revision === undefined || (minutes !== 0 && (!pairingDuration() || !teamsBySeat().size))) return
     confirmLab(d, revision, minutes ? '确认配机窗口' : '结束配机',
       minutes ? '启动或更新 ' + minutes + ' 分钟配机窗口。技术员按已发布座位表在获准设备上输入完整座位号。'
-        : '结束后将无法从设备端自助绑定或更正座位，已有座位绑定继续保留。', () => {
+        : '结束后仅已批准的备用机可以接替故障解绑的座位，已有座位绑定继续保留。', () => {
         if (!canPair() || blocked()) return
         void d.act(labPath, { revision, action: 'pairing', minutes }, minutes ? '已更新配机窗口' : '已结束配机')
+      })
+  }
+
+  function repair() {
+    const old = from(), revision = data().revision
+    if (!canPair() || blocked() || revision === undefined || !old || !boundDevice(old)) return
+    confirmLab(d, revision, '故障解绑 ' + old.seat,
+      '撤销 ' + scopeName(old) + ' 的本场授权。请志愿者启动已批准且未绑座的备用机，在全屏界面输入 ' + old.seat
+      + '。保留原队伍、成绩、放行和登录方式。原机文件不会自动转移。', async () => {
+        if (!canPair() || blocked()) return
+        const current = byID().get(old.id)
+        if (!current || !sameDeviceTarget(old, current)) {
+          d.error.set('原设备状态已变化，请重新核对。')
+          return
+        }
+        if (await d.act(labPath, { revision, action: 'repair', fromId: old.id }, '已撤销原机授权，请在备用机输入 ' + old.seat)) {
+          source.set('')
+          spare.set('')
+        }
       })
   }
 
@@ -272,6 +291,9 @@ export function LabDevices(p: Props) {
               <Btn id="lab-agent-setup" label={setup() ? '收起安装说明' : '下载本场 Agent'} press={() => setup.set(!setup())} />
             </If>
           </View>
+          <If when={!!data().recoverySeats?.length}>
+            <Note text={'待换机 · 请在已批准的备用机上输入完整座位号 ' + data().recoverySeats?.join('、')} />
+          </If>
           <If when={setup() && canPair()}>
             <Small>{data().siteName ? '安装包已绑定「' + data().siteName + '」，仅用于本考点的 Agent 分区。'
               : '选择选手电脑的系统。浏览器用当前网页账号下载，安装包已带本场站点和比赛编号。'}</Small>
@@ -286,7 +308,7 @@ export function LabDevices(p: Props) {
             <Small>2. 新开终端运行 hcb-agent doctor，核对比赛、浏览器和命令。遇到 print 同名冲突，可用 hcb-print。</Small>
             <Small>{settings().kiosk ? '3. 开始配机后，Windows 普通账户运行 hcb-agent room --kiosk。Ubuntu 在登录界面选择「HCB 机房候赛」。'
               : '3. 开始配机后运行 hcb-agent room。普通全屏允许切换应用。'}</Small>
-            <Small>4. 按短号批准设备，在电脑上输入完整桌签。核对每台电脑回报的候赛方式。</Small>
+            <Small>4. 按短号批准设备，在选手电脑上输入完整桌签。备用机提前批准，留空座位号。</Small>
           </If>
           <If when={!teamsBySeat().size}><Small>先发布含已排座队伍的座位表，才能开始配机。</Small></If>
           <If when={canPair()}>
@@ -419,8 +441,11 @@ export function LabDevices(p: Props) {
             </If>
             <If when={canPair() && !!from() && boundDevice(from()!)}>
               <Small>{'原机 ' + scopeName(from()!)}</Small>
+              <Small>志愿者现场换机时，先撤销故障机授权，再在已批准的备用机输入原座位号。无需重开配机窗口。</Small>
+              <Btn id="lab-repair" label="故障解绑，等待备用机输入座位号" danger disabled={blocked()} press={repair} />
               <If when={!spares().length}><Small>暂无已批准且未绑定的备用机，请先登记并批准新机。</Small></If>
               <If when={spares().length > 0}>
+                <Small>已知备用机短号时，也可直接指定设备换机。</Small>
                 <LabSelect id="lab-replacement-target" label="备用机" items={spares()} value={spare()}
                   placeholder="选择备用机" disabled={d.busy()} select={spare.set} />
               </If>

@@ -29,6 +29,12 @@ copyrights, trademarks, and personal rights:
 Detailed Third-Party Component Inventory
 ========================================
 
+The embedded registration module was adapted from the project owner's
+NianWise Online Judge Tools (hydro-registration-profile 1.7.4, bf7c8e0).
+The imported snapshot has no separate license file. It includes local school
+and major directories derived from the Ministry of Education directories
+identified in docs/registration.md. No CP OAuth credentials are included.
+
 The bundled leaderboard application is XCPCIO 0.107.1, MIT License.
 https://github.com/xcpcio/xcpcio
 Copyright (c) 2020-PRESENT XCPCIO.

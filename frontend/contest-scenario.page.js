@@ -61,7 +61,7 @@ addPage(new NamedPage('contest_create', () => {
     const form = rule.closest('form');
     (form.querySelector('.section__body') || form).prepend(fieldset);
     const showTeam = teamOption(form, fieldset);
-    const supported = () => ['acm', 'ioi', 'strictioi'].includes(rule.value);
+    const supported = () => ['acm', 'ioi'].includes(rule.value);
     const update = () => {
         fieldset.hidden = !supported();
         fieldset.disabled = fieldset.hidden;
@@ -74,14 +74,13 @@ addPage(new NamedPage('contest_create', () => {
         }
         const scenario = hcbScenarios[inputs.findIndex(input => input.checked)];
         if (!scenario) return;
-        const score = rule.value === 'ioi' ? 'IOI 取每题历次最高分。'
-            : rule.value === 'strictioi' ? '严格 IOI 合并各子任务历次最高分。' : '';
+        const score = rule.value === 'ioi' ? 'IOI 由 Hydro 取每题历次提交中的单次最高分。' : '';
         details.textContent = scenario.participants + '。' + scenario.staff + '。' + scenario.media + score;
     };
     cards.addEventListener('change', update);
     rule.addEventListener('change', update);
     form.addEventListener('reset', () => requestAnimationFrame(update));
-    if (preselected && !supported() && Array.from(rule.options).some(option => option.value === 'acm')) {
+    if (preselected && !supported() && rule.value !== 'strictioi' && Array.from(rule.options).some(option => option.value === 'acm')) {
         rule.value = 'acm';
         rule.dispatchEvent(new Event('change', { bubbles: true }));
     }

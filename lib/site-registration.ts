@@ -1,6 +1,8 @@
 import {
     type Context, type Handler, type Tdoc, ContestModel, PERM, PRIV, UserModel, ValidationError,
 } from 'hydrooj';
+import { attendanceMessage, incompleteAccount, incompleteParticipants } from './registration-attendance';
+import { registrationFor } from './registration-service';
 import { SiteError, supportedRule } from './contest-sites';
 import {
     confirmSite, readSitePlan, recoverSiteReservations, registrationSites, releaseSite, removeSiteRegistration, reserveSite,
@@ -12,6 +14,7 @@ type NativeContest = Handler & {
     team?: number;
     tsdoc?: { attend?: number; members?: number[] };
     postAttend(args: Handler['args']): Promise<unknown>;
+    postAddUser(args: Handler['args']): Promise<unknown>;
     postRemoveUser(args: Handler['args']): Promise<unknown>;
 };
 
@@ -26,34 +29,44 @@ async function registrationView(ctx: Context, h: NativeContest, t: Tdoc) {
     const uid = h.user._id;
     const attended = !!h.tsdoc?.attend;
     if (!attended && (!h.user.hasPerm(PERM.PERM_ATTEND_CONTEST) || ContestModel.isDone(t))) return;
-    const original = await readSitePlan(ctx, t, attended ? h.team ?? uid : undefined);
-    if (!original) return;
+    const original = supportedRule(t.rule) && await readSitePlan(ctx, t, attended ? h.team ?? uid : undefined);
+    if (!original && (attended || !registrationFor(ctx))) return;
     // Hydro's discussion sidebar only checks individual attendance. Avoid
     // offering a second registration to an already enrolled team member.
     if (h.response.body.vnode === t && t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) {
         h.response.body.vnode = { ...t, attend: 1 };
         return;
     }
+    if (!attended && t.allowTeam && !h.response.body.team_vdocs) {
+        h.response.body.team_vdocs = await UserModel.getVusersByMember(uid, { _id: 1, displayName: 1, members: 1 });
+    }
+    const teams: Team[] = !attended && t.allowTeam ? h.response.body.team_vdocs || [] : [];
+    const eligible = teams.filter(v => v.members?.includes(uid));
+    const missing = await incompleteParticipants(ctx, t, attended ? [] : [uid, ...eligible.flatMap(v => v.members || [])]);
+    const profile = missing.size ? { profile: {
+        url: h.url('registration_profile_mine'),
+        ...(missing.has(uid) ? { message: attendanceMessage(missing, uid) } : {}),
+        teamMessages: Object.fromEntries(eligible.flatMap(v => {
+            const reason = attendanceMessage(missing, uid, v.members);
+            return reason ? [[v._id, reason]] : [];
+        })),
+    } } : undefined;
+    if (!original) return profile;
     // Reconcile before displaying capacity. An interrupted reservation could
     // have taken the last slot, leaving no visible button to retry a POST.
     const plan = await recoverSiteReservations(ctx, t, original);
     const own = await registrationSites(ctx, t, attended
         ? { uid: h.team ?? uid, members: h.tsdoc?.members }
         : { uid }, plan);
-    if (!own) return;
+    if (!own) return profile;
     if (attended) return { current: own.current || { name: '', section: '', mode: '' } };
-    if (t.allowTeam && !h.response.body.team_vdocs) {
-        h.response.body.team_vdocs = await UserModel.getVusersByMember(uid, { _id: 1, displayName: 1, members: 1 });
-    }
-    const teams: Team[] = t.allowTeam ? h.response.body.team_vdocs || [] : [];
-    const eligible = teams.filter(v => v.members?.includes(uid));
     const teamMessages: Record<number, string> = {};
     const choices = await Promise.all(eligible.map(async v => {
         const options = await registrationSites(ctx, t, { uid: v._id, members: v.members }, plan);
         if (options?.message) teamMessages[v._id] = options.message;
         return [v._id, options?.sites || []] as const;
     }));
-    return { sites: own.sites, teams: Object.fromEntries(choices), ...(own.message ? { message: own.message } : {}),
+    return { ...profile, sites: own.sites, teams: Object.fromEntries(choices), ...(own.message ? { message: own.message } : {}),
         ...(Object.keys(teamMessages).length ? { teamMessages } : {}) };
 }
 
@@ -61,7 +74,7 @@ async function registrationView(ctx: Context, h: NativeContest, t: Tdoc) {
  * duplicate members, team creation, attendance writes and the response. */
 export function applySiteRegistration(ctx: Context) {
     async function decorate(h: NativeContest, t?: Tdoc) {
-        if (!t || !supportedRule(t.rule) || !h.user.hasPriv(PRIV.PRIV_USER_PROFILE)) return;
+        if (!t || t.rule === 'homework' || !h.user.hasPriv(PRIV.PRIV_USER_PROFILE)) return;
         const view = await registrationView(ctx, h, t).catch(asValidation);
         if (!view) return;
         h.response.addHeader('Cache-Control', 'private, no-store');
@@ -83,7 +96,7 @@ export function applySiteRegistration(ctx: Context) {
     ctx.on('handler/before-operation/ContestDetail', (handler: Handler) => {
         const h = handler as NativeContest;
         const t = h.tdoc;
-        if (!t || !supportedRule(t.rule) || typeof h.postAttend !== 'function') return;
+        if (!t || t.rule === 'homework' || (!supportedRule(t.rule) && !registrationFor(ctx)) || typeof h.postAttend !== 'function') return;
         const attend = h.postAttend.bind(h);
         h.postAttend = async args => {
             h.checkPerm(PERM.PERM_ATTEND_CONTEST);
@@ -95,20 +108,29 @@ export function applySiteRegistration(ctx: Context) {
             const members = vuid ? (await UserModel.getVuserById(vuid))?.members : undefined;
             if (vuid && !members?.includes(h.user._id))
                 throw new ValidationError('队伍', null, '请使用自己已加入的队伍报名');
-            const siteId = args.hcbSite;
+            const missing = await incompleteParticipants(ctx, t, members || [h.user._id]);
+            const message = attendanceMessage(missing, h.user._id, members);
+            if (message) throw new ValidationError('参赛资料', null, message);
+            const siteId = supportedRule(t.rule) ? args.hcbSite : undefined;
             if (siteId != null && typeof siteId !== 'string') throw new ValidationError('考点');
-            const lease = await reserveSite(ctx, t, { uid: vuid || h.user._id, members, siteId }).catch(asValidation);
-            if (!lease) return attend(args);
+            const lease = supportedRule(t.rule)
+                ? await reserveSite(ctx, t, { uid: vuid || h.user._id, members, siteId }).catch(asValidation)
+                : null;
             let result;
             try {
+                if (members && registrationFor(ctx)) {
+                    const current = (await UserModel.getVuserById(vuid))?.members;
+                    if (!current || current.length !== members.length || members.some((id, i) => id !== current[i]))
+                        throw new ValidationError('队伍', null, '队伍成员已变化，请刷新后重新报名');
+                }
                 result = await attend(args);
             } catch (error) {
-                await releaseSite(ctx, t, lease);
+                if (lease) await releaseSite(ctx, t, lease);
                 throw error;
             }
             // Hydro has committed. Leave the reservation for reconciliation if
             // confirmation is interrupted, so another team cannot take its seat.
-            await confirmSite(ctx, t, lease).catch(asValidation);
+            if (lease) await confirmSite(ctx, t, lease).catch(asValidation);
             return result;
         };
     });
@@ -116,7 +138,26 @@ export function applySiteRegistration(ctx: Context) {
     ctx.on('handler/before-operation/ContestUser', (handler: Handler) => {
         const h = handler as NativeContest;
         const t = h.tdoc;
-        if (!t || !supportedRule(t.rule) || typeof h.postRemoveUser !== 'function') return;
+        if (!t || t.rule === 'homework') return;
+        if (registrationFor(ctx) && typeof h.postAddUser === 'function') {
+            const add = h.postAddUser.bind(h);
+            h.postAddUser = async args => {
+                // Hydro's NumericArray accepts one ID, comma-separated IDs or an array.
+                const raw = args.uids;
+                const ids = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [raw]).map(Number);
+                if (ids.some(id => !Number.isSafeInteger(id) || !id)) throw new ValidationError('uids');
+                const participants = await Promise.all(ids.map(async id => {
+                    if (id > 0) return [id];
+                    const members = (await UserModel.getVuserById(id))?.members;
+                    if (!members?.length) throw new ValidationError('队伍');
+                    return members;
+                }));
+                if ((await incompleteParticipants(ctx, t, participants.flat())).size)
+                    throw new ValidationError('参赛资料', null, incompleteAccount);
+                return add(args);
+            };
+        }
+        if (!supportedRule(t.rule) || typeof h.postRemoveUser !== 'function') return;
         const remove = h.postRemoveUser.bind(h);
         h.postRemoveUser = async args => {
             const result = await remove(args);

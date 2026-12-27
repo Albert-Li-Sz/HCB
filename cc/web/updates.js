@@ -7,8 +7,10 @@ export function updateDialog(s, { x, button, line }) {
   let current = '',
     status = '正在核验 HCB CC 版本…',
     value = {},
-    pending = ''
+    pending = '',
+    checkedAddress = ''
   const home = () => s.stage() === 'home' && !s.busy() && !!document.getElementById('address')
+  const addressInput = () => document.getElementById('address').value.trim()
   const labels = {
     startup: '正在核验当前安装版本…',
     check: '正在检查更新…',
@@ -33,7 +35,7 @@ export function updateDialog(s, { x, button, line }) {
       ) +
       '<p>此机安装了' +
       (current.includes('-') ? '预览版' : '稳定版') +
-      '。入场前必须通过该通道的最新版核验。切换下载通道不会改变入场要求。</p>' +
+      '。有开赛记录时须使用该通道的开赛版本，否则须使用最新版。切换下载通道不会改变入场要求。</p>' +
       (version
         ? '<h3>发现新版本 ' +
           x(version) +
@@ -68,21 +70,23 @@ export function updateDialog(s, { x, button, line }) {
     if (dialog.open) paint(labels[op])
     let message = ''
     try {
-      const address = document.getElementById('address').value.trim()
+      checkedAddress = addressInput()
       const reply = JSON.parse(
-        await request('update', JSON.stringify({ op, version: value.version, address })),
+        await request('update', JSON.stringify({ op, version: value.version, address: checkedAddress })),
       )
       if (reply.error) {
-        if (reply.channel && ['startup', 'check', 'stable', 'preview'].includes(op))
-          value = { channel: reply.channel }
+        if (reply.opening || (reply.channel && ['startup', 'check', 'stable', 'preview'].includes(op)))
+          value = { channel: reply.channel, opening: reply.opening }
         throw Error(reply.error)
       }
       value = reply
-      if (value.current)
+      if (value.opening)
+        message = '本机符合本场开赛版本 ' + value.opening + '，无需更新。'
+      else if (value.current)
         message = (value.source === 'contest' ? '比赛服务器' : '官方更新源') + '已核验 · 当前为最新版'
       else if (['stable', 'preview', 'check'].includes(op) && !value.version)
         message = '此通道暂无可安装的更新。'
-      if (op === 'download') message = '安装包已通过校验。'
+      if (op === 'download' && value.ready) message = '安装包已通过校验。'
       if (op === 'install' && value.format) message = '已交给系统处理，请按系统提示完成安装或替换。'
     } catch (err) {
       message = err.message
@@ -90,14 +94,23 @@ export function updateDialog(s, { x, button, line }) {
       pending = ''
     }
     if (
+      value.opening ||
       op === 'startup' ||
       (['stable', 'preview', 'check'].includes(op) && (value.channel === 'preview') === current.includes('-'))
     ) {
-      status =
-        message || (value.version ? '需要更新至 ' + value.version + ' 后入场' : '连接比赛时将重新核验版本')
+      status = message || '连接比赛时将重新核验版本'
+      if (value.version && !message)
+        status = checkedAddress
+          ? '需要更新至 ' + value.version + ' 后入场'
+          : '请先填写比赛链接核对入场版本'
     }
-    if (home() && (dialog.open || (quiet && value.version && !message))) {
-      paint(message)
+    if (!home()) return
+    if (checkedAddress !== addressInput()) {
+      if (dialog.open) void exec('check')
+      return
+    }
+    if (dialog.open || (quiet && checkedAddress && value.version && !message)) {
+      paint(message || (op === 'startup' || op === 'check' ? status : ''))
       if (!dialog.open) dialog.showModal()
     }
   }
@@ -115,6 +128,10 @@ export function updateDialog(s, { x, button, line }) {
     applying: () => pending === 'download' || pending === 'install',
     open() {
       if (home()) {
+        if (!pending && (checkedAddress !== addressInput() || (checkedAddress && !value.ready))) {
+          value = {}
+          void exec('check')
+        }
         paint(labels[pending] || status)
         if (!dialog.open) dialog.showModal()
         if (!pending && !value.channel) void exec('status')

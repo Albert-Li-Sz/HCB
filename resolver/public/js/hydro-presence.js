@@ -1,3 +1,5 @@
+import { coveragePanel } from './hydro-capture-coverage.js';
+import { streamStatus } from './capture-coverage.js';
 import { detailTable } from './hydro-workspace-table.js';
 // 机位监控: every team's computer by room, its state from the reports of its contest pages, and alerts.
 import { venueClock } from './venue-time.js';
@@ -98,6 +100,9 @@ function beep() {
 
 let known = null;
 let last = null;
+let streams = new Map();
+const coverage = coveragePanel(el, details);
+$('counts').closest('.section__table-container').before(coverage.root);
 
 function counts(data) {
     const items = [];
@@ -117,12 +122,14 @@ const locationLabel = (team) => team.seat || (team.kind === 'online' ? team.sect
 function tile(team, now, phase) {
     const state = labels[team.state];
     const quiet = (team.state === 'weak' || team.state === 'offline') && team.lastSeen;
-    const detail = [state, quiet ? ago(now - team.lastSeen) + '前' : null, team.capture ? captureLabels[team.capture] : null,
+    const detail = [state, quiet ? ago(now - team.lastSeen) + '前' : null, !streams.has(team.uid) && team.capture ? captureLabels[team.capture] : null,
         team.alerts.length ? team.alerts.length + ' 条告警' : null].filter(Boolean).join(' · ');
     return el('button', { type: 'button', class: 'button presence-seat', 'data-uid': team.uid,
         onclick: () => details(team.uid) },
         el('b', { text: locationLabel(team) }), el('span', { text: team.name }),
-        el('small', { class: 'record-status--text ' + seatTone[team.state], text: detail }));
+        el('small', { class: 'record-status--text ' + seatTone[team.state], text: detail }),
+        streams.has(team.uid) && el('small', { class: streams.get(team.uid).missing.length ? 'record-status--text fail' : '',
+            text: streamStatus(streams.get(team.uid)) }));
 }
 
 function map(data) {
@@ -140,7 +147,7 @@ function alerts(data) {
     $('alerts').replaceChildren(...(items.length ? items : [el('tr', {}, el('td', { colspan: 3, text: '暂无告警' }))]));
 }
 
-function details(uid) {
+function details(uid, existing) {
     const seats = last?.zones.flatMap((zone) => zone.teams) || [];
     const team = seats.find((item) => item.uid === uid);
     if (!team) return;
@@ -154,7 +161,8 @@ function details(uid) {
         team.recent.length > 1 ? ['10 分钟内', team.recent.join('、')] : null,
         team.browser?.name ? ['浏览器', `${team.browser.name} ${team.browser.version}`] : null,
         team.firstSeen ? ['首次上线', dateTime(team.firstSeen)] : null,
-        team.capture === null ? null : ['画面采集', captureLabels[team.capture]],
+        streams.has(uid) ? ['画面采集', streamStatus(streams.get(uid))] :
+            team.capture === null ? null : ['画面采集', captureLabels[team.capture]],
     ].filter(Boolean);
     const issues = (last.alerts || []).filter((alert) => alert.uid === uid);
     if (issues.some((alert) => alert.kind === 'sharedIp')) {
@@ -164,10 +172,15 @@ function details(uid) {
     }
     const seatsUrl = runtime.seatsUrl && team.kind !== 'online' ? new URL(runtime.seatsUrl, location.href) : null;
     if (seatsUrl && team.siteId) seatsUrl.searchParams.set('siteId', team.siteId);
-    const dialog = el('dialog', { class: 'presence-dialog', 'data-uid': uid, 'data-site': team.siteId || '' }, el('form', { method: 'dialog' },
+    const content = el('div', { class: 'presence-detail' },
         el('h2', { text: `${locationLabel(team)} · ${team.name}` }),
         issues.length ? el('ul', { class: 'typo' }, ...issues.map((alert) => el('li', { class: 'record-status--text progress', text: alert.text }))) : null,
-        detailTable(rows, '机位详情'),
+        detailTable(rows, '机位详情'));
+    if (existing) {
+        existing.querySelector('.presence-detail').replaceWith(content);
+        return;
+    }
+    const dialog = el('dialog', { class: 'presence-dialog', 'data-uid': uid, 'data-site': team.siteId || '' }, el('form', { method: 'dialog' }, content,
         el('div', { class: 'resolver-actions' }, seatsUrl ? el('a', { class: 'button', href: seatsUrl.href, text: '座位与 IP' }) : null, el('button', { class: 'button primary', text: '关闭' }))));
     document.getElementById('hydro-resolver-config').append(dialog);
     dialog.addEventListener('close', () => dialog.remove());
@@ -177,6 +190,8 @@ function details(uid) {
 function clearSnapshot() {
     known = null;
     last = null;
+    streams.clear();
+    coverage.update();
     for (const id of ['counts', 'map', 'alerts']) $(id).replaceChildren();
     for (const dialog of document.querySelectorAll('#hydro-resolver-config .presence-dialog')) dialog.close();
 }
@@ -202,17 +217,20 @@ async function refresh() {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (request.signal.aborted) return;
+        last = data;
+        streams = new Map((data.coverage?.teams || []).map(team => [team.uid, team]));
+        const newGap = coverage.update(data.coverage);
         for (const dialog of document.querySelectorAll('#hydro-resolver-config .presence-dialog')) {
             if (!data.zones.some(zone => zone.teams.some(team => String(team.uid) === dialog.dataset.uid
                 && (team.siteId || '') === dialog.dataset.site))) dialog.close();
+            else details(Number(dialog.dataset.uid), dialog);
         }
-        last = data;
         counts(data);
         map(data);
         alerts(data);
         // A beep for alerts that are new since the last refresh (none on the first load).
         const keys = new Set(data.alerts.filter((alert) => loud.has(alert.kind)).map((alert) => `${alert.kind}:${alert.uid}`));
-        if (known && soundOn && [...keys].some((key) => !known.has(key))) beep();
+        if (known && soundOn && (newGap || [...keys].some((key) => !known.has(key)))) beep();
         known = keys;
         $('updated').textContent = `${clock(data.now)} 更新`;
         $('updated').classList.remove('text-red');

@@ -3,6 +3,15 @@
 {% block manage_content %}
 <link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
 <link rel="stylesheet" href="{{ codeBase }}/hydro-manage.css">
+{% if registrationEnabled %}
+<link rel="stylesheet" href="/hcb-registration-profile/form.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">
+<link rel="stylesheet" href="{{ codeBase }}/hydro-manage-profile.css">
+<script defer src="/hcb-registration-profile/form.js?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}" data-manage-users
+        data-major-label="专业" data-major-search="搜索专业名称、简称或代码"
+        data-major-error="请从列表中选择专业" data-major-empty="没有匹配的专业，可选择未分专业或其他"></script>
+<template id="manage-school">{% include "hcb_registration/partials/registration_profile_school.html" %}</template>
+<a id="manage-registration" class="button" href="{{ url('manage_registration_profiles') }}" hidden>注册资料与审批</a>
+{% endif %}
 <div class="resolver-config xcpcio-manage" id="hydro-resolver-config" data-page="users">
   <section class="section visible">
     <div class="section__header"><h1 class="section__title" data-heading>用户、队伍与座位</h1></div>

@@ -239,7 +239,7 @@ export async function serviceAccess(browser, base) {
         await leavePanel();
         const web = await state();
         await operation('participation', { mode: 'cc', revision: web.participation.revision, cliPrint: true, rear: true,
-            contact: '现场举手', retention: '赛后清理', warmup: 42, _versions: web.versions });
+            retention: '赛后清理', warmup: 42, _versions: web.versions });
         await page.reload();
         await page.locator('#control-nav [aria-current][href="#venue"]').waitFor();
         const cc = await state();

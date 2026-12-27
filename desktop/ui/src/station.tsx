@@ -20,6 +20,65 @@ export function toggleHost(s: Props['s'], host: RecordData) {
   })
 }
 
+const roomCodes = (codes: string[]) => codes.includes('*') ? [] : codes.map(code => code.toUpperCase().replace(/-$/, ''))
+const roomScope = (codes: string[]) => roomCodes(codes).length ? codes.join('、') + ' 专用' : '考点共用'
+
+function RoomPicker(p: { rooms: RecordData[]; value: string[]; set: (codes: string[]) => void; id: string }) {
+  const selected = () => roomCodes(p.value)
+  return (
+    <View style={{ ...row, flexWrap: 'wrap', gap: 6 }}>
+      <Btn id={p.id + '-shared'} label="考点共用" primary={!selected().length} press={() => p.set([])} />
+      <Each of={p.rooms} key={room => room.section}>
+        {room => (
+          <Btn id={p.id + '-' + room().section} label={room().section + ' · ' + room().sectionName}
+            primary={selected().includes(room().section)}
+            press={() => p.set(selected().includes(room().section)
+              ? selected().filter(code => code !== room().section) : [...selected(), room().section])} />
+        )}
+      </Each>
+    </View>
+  )
+}
+
+function SitePrinting(p: Props) {
+  const d = p.s.d
+  const rooms = () => rows(d.data().rooms)
+  const issues = () => rooms().filter(room => !room.available || room.offline.length)
+  const expanded = signal(false)
+  const toggle = () => {
+    const { siteId, siteName, revision, printEnabled } = d.data()
+    const action = printEnabled ? '暂停本考点打印' : '开启本考点打印'
+    d.question(action, siteName + ' · 仅调整本考点的文档打印，其他考点和气球小票不受影响。',
+      () => void d.act('station', { action: 'printEnabled', siteId, revision, printEnabled: !printEnabled }, '已更新考点打印设置'))
+  }
+  return (
+    <Panel>
+      <Line title={d.data().siteName + ' · ' + (!rooms().length ? '无现场机房' : d.data().printEnabled ? '考点打印已开启' : '考点打印已暂停')}
+        hint={rooms().length ? '共用机仅接收未配专用机的机房任务。专用机故障请联系维修，不会自动转单。' : '线上分区不使用现场打印。'}>
+        <If when={rooms().length && d.data().manager}>
+          <Btn id="site-print-toggle" label={d.data().printEnabled ? '暂停本考点打印' : '开启本考点打印'}
+            disabled={d.busy() || d.loading()} press={toggle} />
+        </If>
+      </Line>
+      <If when={!!rooms().length}>
+        <Line title={rooms().length + ' 间机房 · ' + issues().length + ' 间需检查'} warn={!!issues().length}>
+          <Btn id="site-print-rooms" label={expanded() ? '收起机房' : '查看机房'} press={() => expanded.set(!expanded())} />
+        </Line>
+        <If when={expanded()}>
+          <Table items={rooms()} hint="搜索机房或故障设备" empty="暂无现场机房">
+            {room => (
+              <Line title={room().section + ' · ' + room().sectionName}
+                warn={!room().available || !!room().offline.length}
+                hint={(room().dedicated ? '机房专用' : '考点共用') + ' · ' + room().available + ' 台主机可用' +
+                  (room().offline.length ? ' · 请检查维修「' + room().offline.join('、') + '」' : '')} />
+            )}
+          </Table>
+        </If>
+      </If>
+    </Panel>
+  )
+}
+
 export function StationPanel(props: Props) {
   const s = props.s,
     d = s.d,
@@ -28,6 +87,8 @@ export function StationPanel(props: Props) {
     zone = signal<string | null>(null),
     reason = signal('')
   const status = computed(() => d.data().station)
+  const scoped = () => !!d.data().siteId && Array.isArray(d.data().rooms)
+  const onsite = () => !scoped() || !!d.data().rooms.length
   const savedZone = () => status()?.prefixes?.join(', ') || ''
   const ready = () => !!status() && s.localStation()
   const setup = () => s.area() === 'devices' || s.printSetup()
@@ -84,9 +145,10 @@ export function StationPanel(props: Props) {
   // Match normalizeServerInput before disconnecting an existing station.
   const prefixes = computed(() => [...new Set(area().split(/[\s,，、;；]+/).filter(Boolean))])
   const pairingError = computed(() => title().length > 40 ? '工作站名称不能超过 40 个字符。'
-    : prefixes().some(p => p.length > 16) ? '每个座位前缀最多 16 个字符，多个前缀请用逗号分隔。' : '')
-  const scopeName = () => prefixes().includes('*') ? '所有座位' : prefixes().length ? '按座位前缀' : '仅未分区'
+    : !scoped() && prefixes().some(p => p.length > 16) ? '每个座位前缀最多 16 个字符，多个前缀请用逗号分隔。' : '')
+  const scopeName = () => scoped() ? roomScope(prefixes()) : prefixes().includes('*') ? '所有座位' : prefixes().length ? '按座位前缀' : '仅未分区'
   const coverage = computed(() => {
+    if (scoped()) return '主机默认范围，可为每台文档打印机单独选择机房。'
     if (prefixes().includes('*')) return '接收所有座位的任务，包括未填写座位的队伍。'
     if (!prefixes().length) return '只接其他工作站范围外的任务。单机负责全场可选「所有座位」。'
     const first = prefixes().slice(0, 3).join('、')
@@ -176,7 +238,10 @@ export function StationPanel(props: Props) {
           </If>
         </Line>
       </If>
-      <If when={held().length > 0}>
+      <If when={scoped() && d.allowed('documents') && s.area() !== 'receipts'}>
+        <SitePrinting s={s} />
+      </If>
+      <If when={held().length > 0 && onsite()}>
         <View style={row}>
           <View style={{ flex: 1 }}>
             <Note text={'本场未开启' + held().join('、') + '，对应任务暂停分发。'} />
@@ -192,15 +257,24 @@ export function StationPanel(props: Props) {
       <If when={s.area() === 'receipts' && !!d.data().dispatch}>
         <TicketDispatch s={s} />
       </If>
-      <If when={!ready() && !!d.updated()}>
+      <If when={!ready() && !!d.updated() && onsite()}>
         <Panel>
           <Line title={'接入工作站  ·  ' + scopeName()} warn={!!pairingError()} hint={pairingError() || coverage()}>
-            <Btn id="station-all" label="所有座位" disabled={area() === '*'} press={() => area.set('*')} />
-            <Btn id="station-rest" label="仅未分区" disabled={!area()} press={() => area.set('')} />
+            <If when={!scoped()}>
+              <Btn id="station-all" label="所有座位" disabled={area() === '*'} press={() => area.set('*')} />
+              <Btn id="station-rest" label="仅未分区" disabled={!area()} press={() => area.set('')} />
+            </If>
           </Line>
+          <If when={scoped()}>
+            <View style={{ padding: 12 }}>
+              <RoomPicker id="station-room" rooms={rows(d.data().rooms)} value={prefixes()} set={codes => area.set(codes.join(', '))} />
+            </View>
+          </If>
           <View style={{ ...row, gap: 8, padding: 14 }}>
             <Field id="station-name" hint={defaultName()} value={name()} set={(v) => name.set(v)} />
-            <Field id="station-area" hint="指定座位前缀，如 A、B" value={area()} set={(v) => area.set(v)} />
+            <If when={!scoped()}>
+              <Field id="station-area" hint="指定座位前缀，如 A、B" value={area()} set={(v) => area.set(v)} />
+            </If>
             <Btn
               primary
               id="station-connect"
@@ -219,7 +293,7 @@ export function StationPanel(props: Props) {
           </View>
         </Panel>
       </If>
-      <If when={setup() && !!d.data().hosts}>
+      <If when={(setup() || (scoped() && s.area() === 'documents' && !s.view().connected)) && onsite() && !!d.data().hosts}>
         <Fleet s={s} />
       </If>
       <If when={ready() && setup() && !d.data().hosts}>
@@ -560,6 +634,42 @@ async function setPrinter(s: Props['s'], host: RecordData, printer: RecordData, 
   }, '设备设置已保存，等待工作站同步')
   if (ok && local && host.id === s.view().stationId && await s.send('refresh'))
     s.say('已保存「' + printer.name + '」的设置')
+  return ok
+}
+
+function PrinterScope(p: Props & { host: RecordData; printer: RecordData; prefix: string; disabled: boolean }) {
+  const draft = signal<{ host: RecordData; printer: RecordData; sections: string[] } | null>(null)
+  const id = () => p.prefix + 'scope-' + p.printer.name
+  const scope = () => roomCodes(p.printer.sections ?? p.host.prefixes)
+  const stale = () => draft()?.host.revision !== p.host.revision || draft()?.host.id !== p.host.id || draft()?.printer.name !== p.printer.name
+  const save = (inherit = false) => {
+    const item = draft()
+    if (!item || stale()) return
+    p.s.d.question('保存打印机范围', item.host.name + ' · ' + item.printer.name + ' · ' + (inherit ? '继承主机 · ' + roomScope(item.host.prefixes) : roomScope(item.sections)) + '。已领取的任务不变。',
+      () => void setPrinter(p.s, item.host, item.printer, { sections: inherit ? null : item.sections }).then(ok => {
+        if (ok) draft.set(null)
+      }))
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <Btn id={id()} label={(p.printer.sections == null ? '继承主机 · ' : '服务范围 · ') + roomScope(scope())}
+        disabled={p.disabled || !!draft()} press={() => draft.set({ host: p.host, printer: p.printer, sections: scope() })} />
+      <If when={!!draft()}>
+        <RoomPicker id={id()} rooms={rows(p.s.d.data().rooms)} value={draft()?.sections || []}
+          set={sections => draft.set({ ...draft()!, sections })} />
+        <If when={stale()}>
+          <Note warn text="主机设置已变化，请取消后重新选择。" />
+        </If>
+        <View style={row}>
+          <Btn label="取消" press={() => draft.set(null)} />
+          <If when={p.printer.sections != null}>
+            <Btn id={id() + '-inherit'} label="恢复继承" disabled={p.disabled || stale()} press={() => save(true)} />
+          </If>
+          <Btn id={id() + '-save'} label="保存范围" primary disabled={p.disabled || stale()} press={() => save()} />
+        </View>
+      </If>
+    </View>
+  )
 }
 
 // The per-queue shortcuts and the fleet editor share the same role and revision checks.
@@ -596,6 +706,9 @@ export function PrinterPurpose(props: Props & { host: RecordData; printer: Recor
           )}
         </Each>
       </If>
+      <If when={allowed('documents') && props.printer.kind === 'document' && !!d.data().rooms?.length}>
+        <PrinterScope s={s} host={props.host} printer={props.printer} prefix={prefix} disabled={blocked()} />
+      </If>
       <Btn id={prefix + 'disable-' + props.printer.name} label="停用"
         disabled={blocked() || !props.printer.enabled || !allowed(props.printer.kind === 'receipt' ? 'receipts' : 'documents')}
         press={() => change('', { enabled: false })} />
@@ -607,6 +720,8 @@ function Fleet(props: Props) {
   const s = props.s,
     d = s.d
   const hosts = () => rows(d.data().hosts)
+  const scoped = () => !!d.data().rooms?.length
+  const editCodes = () => (editing()?.prefixes || '').split(', ').filter(Boolean)
   const expanded = signal<string | null>(null),
     editing = signal<RecordData | null>(null)
   const hostId = () => expanded() ?? (s.localStation() ? d.data().station?.id : '')
@@ -626,7 +741,7 @@ function Fleet(props: Props) {
     }
     d.question(
       '保存主机设置',
-      item.name + ' · ' + (item.prefixes.trim() || '仅接收未划分的座位') + '。已领取的任务不变。',
+      item.name + ' · ' + (scoped() ? '默认范围 · ' + roomScope(editCodes()) : item.prefixes.trim() || '仅接收未划分的座位') + '。已领取的任务不变。',
       () =>
         void change(
           item,
@@ -713,7 +828,7 @@ function Fleet(props: Props) {
                 h().enabled ? (h().online ? '在线' : '离线') : '已断开',
                 h().paused ? '已暂停派单' : '',
                 h().id === s.view().stationId && s.view().paused ? '本机暂停接单' : '',
-                h().prefixes?.includes('*') ? '所有座位' : h().prefixes?.join('、') || '未划分座区',
+                scoped() ? '默认 · ' + roomScope(h().prefixes) : h().prefixes?.includes('*') ? '所有座位' : h().prefixes?.join('、') || '未划分座区',
                 rows(h().printers).length + ' 台设备',
               ]
                 .filter(Boolean)
@@ -776,15 +891,22 @@ function Fleet(props: Props) {
                       set={(name) => editing.set({ ...editing(), name })}
                     />
                   </View>
-                  <View style={row}>
-                    <Small>座位前缀</Small>
-                    <Field
-                      id="host-prefixes"
-                      hint="* 全部，留空仅未划分"
-                      value={editing()?.prefixes || ''}
-                      set={(prefixes) => editing.set({ ...editing(), prefixes })}
-                    />
-                  </View>
+                  <If when={scoped()}>
+                    <Small>主机默认范围 · 已单独设置的打印机不受影响</Small>
+                    <RoomPicker id="host-room" rooms={rows(d.data().rooms)} value={editCodes()}
+                      set={codes => editing.set({ ...editing(), prefixes: codes.join(', ') })} />
+                  </If>
+                  <If when={!scoped()}>
+                    <View style={row}>
+                      <Small>座位前缀</Small>
+                      <Field
+                        id="host-prefixes"
+                        hint="* 全部，留空仅未划分"
+                        value={editing()?.prefixes || ''}
+                        set={(prefixes) => editing.set({ ...editing(), prefixes })}
+                      />
+                    </View>
+                  </If>
                   <View style={row}>
                     <Btn label="取消" press={() => editing.set(null)} />
                     <Btn

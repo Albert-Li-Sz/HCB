@@ -1,5 +1,5 @@
 import type { Participation } from './contest-entry';
-import type { SiteKind, SitePolicy, SitePlan } from './contest-site-types';
+import type { ContestSite, SiteCCOptions, SiteKind, SitePolicy, SitePlan } from './contest-site-types';
 
 export type * from './contest-site-types';
 
@@ -11,6 +11,7 @@ export interface SiteEntry {
     policy: SitePolicy;
     entry: Participation;
     entered: boolean;
+    printEnabled?: boolean;
 }
 
 export class SiteError extends Error {
@@ -33,6 +34,14 @@ export function isPointsRule(rule: unknown) {
     return rule === 'ioi' || rule === 'strictioi';
 }
 
+/** Legacy plans inherit the contest entry until defaults are explicitly saved (including {}). */
+export function siteCCOptions(plan: Pick<SitePlan, 'ccDefaults'>, site: Pick<ContestSite, 'cc'>, base: SiteCCOptions = {}): SiteCCOptions {
+    const defaults = plan.ccDefaults ?? base;
+    const warmup = site.cc?.warmup ?? defaults.warmup;
+    const retention = site.cc?.retention ?? defaults.retention;
+    return { ...(warmup !== undefined ? { warmup } : {}), ...(retention !== undefined ? { retention } : {}) };
+}
+
 /** undefined means a legacy contest, null means no admission yet. Never fall back from null to Web. */
 export function resolveSiteEntry(plan: SitePlan | null, base: Participation, team: number): SiteEntry | null | undefined {
     if (!plan) return undefined;
@@ -43,10 +52,13 @@ export function resolveSiteEntry(plan: SitePlan | null, base: Participation, tea
     if (!site || !section || row.kind !== section.kind || !['online', 'onsite'].includes(section.kind)
         || !['cc', 'web', 'agent'].includes(section.policy) || (section.kind === 'online' && section.policy !== 'cc')) return null;
     const cc = section.policy === 'cc';
+    const { warmup: _warmup, retention: _retention, ...common } = base;
     return {
         siteId: site.id, siteName: site.name, section: section.code,
+        printEnabled: section.kind === 'onsite' && site.printEnabled !== false,
         kind: section.kind, policy: section.policy, entered: !!row.entered,
-        entry: { ...base, mode: cc ? 'cc' : 'web', editor: cc ? 'internal' : 'both', revision: row.version,
+        entry: { ...common, ...(cc ? siteCCOptions(plan, site, base) : {}),
+            mode: cc ? 'cc' : 'web', editor: cc ? 'internal' : 'both', revision: row.version,
             locked: !!row.entered, rear: cc && !!section.rear },
     };
 }

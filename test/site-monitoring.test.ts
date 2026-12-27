@@ -3,6 +3,8 @@ import type { Context, Tdoc } from 'hydrooj';
 import { applyPresence } from '../lib/presence-routes';
 import { applyBeat, presenceSnapshot } from '../lib/presence';
 import { hasRearCamera, observationRetained, observationScope, observedTeam } from '../lib/presence-scope';
+import { readCaptureCoverage } from '../lib/live/capture-coverage';
+import { cameraPolicy, effective, signature } from '../lib/live/capture-policy';
 import { applyCapture } from '../lib/live/capture-routes';
 import { defaultCaptureSettings, newCaptureSecret } from '../lib/live/capture';
 import * as recordingStore from '../lib/recording-store';
@@ -203,6 +205,116 @@ describe('按考点管理机位、监考、录像', () => {
         expect((await read(31)).reports[0].review.done).toBe(true);
         tables.get('hcb.cc.grants')!.get('machine3')!.siteVersion = 1;
         await expect(review('a'.repeat(24))).rejects.toThrow('处理权限');
+    });
+
+    it('counts every admitted team once, including an absent device, in both local monitoring endpoints', async () => {
+        const { make, tables, base } = await fixture();
+        const devices = tables.get('xcpcio.live.capture')!;
+        await base('xcpcio.live.capture').insertOne({ ...devices.get('cameraA'), _id: 'duplicate' });
+        const read = async (watch: boolean, since = '') => {
+            const h = watch ? make('live_capture_data', 31, ['watch'], ['main']) : make('presence_data', 31);
+            h.request.query = watch ? { view: 'watch', since } : {};
+            await h.prepare('school', tid);
+            await h.get();
+            return h.response.body;
+        };
+        const before = await read(true);
+        expect(before.coverage).toMatchObject({ total: 2, online: 1, missing: [
+            { uid: 3, siteId: 'main', connected: false, missing: ['screen', 'webcam'] },
+        ] });
+        expect(JSON.stringify(before.coverage)).not.toMatch(/remote|west|staff-only|machine3|cameraA/);
+        const presence = await read(false);
+        expect(presence.coverage).toEqual(before.coverage);
+        expect(presence.alerts.filter((r: any) => r.kind === 'noCapture')).toMatchObject([
+            { uid: 3, text: expect.stringContaining('主裁') },
+        ]);
+        expect(await read(true, before.revision)).toEqual({ unchanged: true, revision: before.revision });
+        // Only the requirements changed. A feed-only revision would hide this.
+        tables.get('xcpcio.live.capture.config')!.get(key)!.settings.webcam = false;
+        const after = await read(true, before.revision);
+        expect(after.coverage.missing[0].missing).toEqual(['screen']);
+        expect(after.revision).not.toBe(before.revision);
+    });
+
+    it('requires current CC channels and consent, rejects stalled or stale feeds, and clears recovered alerts', async () => {
+        const { ctx, tdoc, tables, base } = await fixture();
+        const now = Date.now();
+        const read = async () => (await readCaptureCoverage(ctx, tdoc, now)).teams.find(t => t.uid === -5);
+        const settings = tables.get('xcpcio.live.capture.config')!.get(key)!.settings;
+        settings.webcam = false;
+        const consent = signature(cameraPolicy(tdoc, effective(settings, tdoc), true));
+        const cameras = base('hcb.cc.cameras');
+        const rear = tables.get('xcpcio.live.capture')!.get('cameraR')!;
+        await base('xcpcio.live.capture').insertOne({ ...rear, _id: 'mainR', ccRearTeam: undefined, teamUid: -5 });
+        expect((await read())?.missing).toEqual(['screen', 'rear']);
+        for (const slot of ['main', 'rear']) await cameras.insertOne({
+            _id: 'machine-5/' + slot, team: -5, grant: 'machine-5', contest: key, slot, consent, channel: 'valid',
+            device: slot === 'main' ? 'mainR' : 'cameraR', streams: ['screen', 'webcam'],
+            readyAt: new Date(now), expires: new Date(now + 50_000),
+        });
+        expect(await read()).toMatchObject({ required: ['screen', 'rear'], missing: [] });
+        const back = tables.get('hcb.cc.cameras')!.get('machine-5/rear')!;
+        back.health = { webcam: 'stalled' };
+        expect((await read())?.missing).toEqual(['rear']);
+        back.health.webcam = 'sending';
+        expect((await read())?.missing).toEqual([]);
+        back.readyAt = new Date(now - 30_001);
+        expect((await read())?.missing).toEqual(['rear']);
+        back.readyAt = new Date(now);
+        tables.get('hcb.cc.grants')!.get('machine-5')!.siteVersion--;
+        expect((await read())?.missing).toEqual(['screen', 'rear']);
+        tables.get('hcb.cc.grants')!.get('machine-5')!.siteVersion++;
+        settings.webcam = true;
+        expect((await read())?.missing).toEqual(['screen', 'webcam', 'rear']);
+    });
+
+    it('excludes previews, stale assignments, withdrawn teams and deadlines, and respects capture switches', async () => {
+        const { ctx, tdoc, tables } = await fixture();
+        const now = Date.now();
+        const read = (at = now) => readCaptureCoverage(ctx, tdoc, at);
+        expect((await read(+tdoc.beginAt - 1)).total).toBe(0);
+        expect((await read(+tdoc.endAt)).total).toBe(0);
+        const assignments = tables.get('hcb.sites')!.get(key)!.assignments;
+        assignments.find((r: any) => r.uid === 3).entered = true;
+        assignments.find((r: any) => r.uid === 2).version++;
+        tables.get('hcb.machines')!.clear();
+        hydro.statuses.mockImplementation(() => ({ project: () => ({ toArray: async () => [
+            { uid: 2, attend: 1 }, { uid: 3, attend: 1 }, { uid: 4, attend: 0 },
+            { uid: -5, attend: 1 }, { uid: 6, attend: 1 }, { uid: 7, attend: 1 },
+        ] }) }));
+        expect(await read()).toMatchObject({ total: 1, online: 0, missing: [{ uid: 3 }] });
+        tables.get('xcpcio.live.capture.config')!.get(key)!.settings.enabled = false;
+        expect((await read()).total).toBe(0);
+        tables.get('xcpcio.live.capture.config')!.get(key)!.settings.enabled = true;
+        hydro.statuses.mockImplementation(() => ({ project: () => ({ toArray: async () => [
+            { uid: 3, attend: 1, endAt: new Date(now) },
+        ] }) }));
+        expect((await read()).total).toBe(0);
+    });
+
+    it('uses the individual clock and current machine epoch for contests without a site plan', async () => {
+        const { ctx, tdoc, tables, base } = await fixture();
+        const now = Date.now();
+        tables.get('hcb.sites')!.delete(key);
+        Object.assign(tdoc, { duration: 1, hcbEntry: { mode: 'web', revision: 7, epoch: 7 } });
+        hydro.statuses.mockImplementation(() => ({ project: () => ({ toArray: async () => [
+            { uid: 2, attend: 1, startAt: new Date(now - 50_000) },
+            { uid: 3, attend: 1, startAt: new Date(now - 3_600_000) },
+            { uid: 4, attend: 1 }, { uid: 5, attend: 1 },
+        ] }) }));
+        for (const uid of [4, 5]) await base('hcb.machines').insertOne({
+            _id: key + '/' + uid, key, uid, team: uid, device: 'current', revision: 1, epoch: uid === 4 ? 7 : 6,
+        });
+        const read = () => readCaptureCoverage(ctx, tdoc, now);
+        expect(await read()).toMatchObject({ total: 2, online: 0, missing: [{ uid: 2 }, { uid: 4 }] });
+        const devices = tables.get('xcpcio.live.capture')!;
+        await base('xcpcio.live.capture').insertOne({ _id: 'web', contestKey: key, recordingTeam: 2, streams: ['screen', 'webcam'],
+            lastSeen: new Date(now), connection: 'active' });
+        expect((await read()).online).toBe(1);
+        devices.get('web')!.lastSeen = new Date(now - 45_000);
+        expect((await read()).online).toBe(0);
+        Object.assign(tdoc, { xcpcioProfile: { features: { capture: false } } });
+        expect((await read()).total).toBe(0);
     });
 
     it('filters the watch catalogue and blocks direct subscriptions, including after a grant is revoked', async () => {

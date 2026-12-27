@@ -15,7 +15,7 @@ module.exports = async function activateTestHTTP(ctx) {
                     new Proxy(ctx, {
                         get(target, key) {
                             if (key === 'on') return (name, hook) => ctx.on(name, hook, true);
-                            if (key === 'oauth') return { providers: {} };
+                            if (key === 'oauth') return target.get('oauth') || { providers: {} };
                             return target[key];
                         },
                     }),

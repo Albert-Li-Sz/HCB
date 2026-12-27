@@ -57,7 +57,7 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
             !v.online && needed ? 'blocked' : !v.total || v.total > v.online ? 'attention' : 'ok',
         );
     };
-    const { roster, judges, printers, capture, screens, review, storage, capacity, recording, snapshots } = health;
+    const { roster, judges, printCheck, capture, screens, review, storage, capacity, recording, snapshots } = health;
     const { settings, staff, problems, capture: policy } = extra;
     const ended = +t.endAt <= health.checkedAt;
     const now = +t.beginAt <= health.checkedAt;
@@ -87,7 +87,9 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
             sites.policies.agent && 'Web + Agent ' + sites.agent + ' 队',
             sites.policies.onsiteCC && '现场 CC ' + sites.onsiteCC + ' 队',
             sites.remote && '网络 CC ' + sites.onlineCC + ' 队'].filter(Boolean);
-        add('参赛入口', 'sites', modes.join(' · '));
+        const missing = roster.missingWarmup || [];
+        if (missing.length) modes.push(missing.slice(0, 3).join('、') + (missing.length > 3 ? ' 等 ' + missing.length + ' 个考点' : '') + ' 未设置自测题');
+        add('参赛入口', 'sites', modes.join(' · '), missing.length ? 'attention' : 'ok');
         add('考点与分区', 'sites', sites.count + ' 个考点 · ' + sites.sections + ' 个分区 · '
             + (sites.pending ? sites.pending + ' 队待分配，完成排区后方可入场' : sites.entered + ' 队已入场'),
         sites.pending ? 'blocked' : 'ok');
@@ -123,11 +125,18 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
     } else disabled('榜单', 'ranking');
     if (!ended) {
         devices('评测机', 'monitor', judges, true);
+        if (!now) {
+            const trial = health.judgeTrial;
+            if (!trial) unknown('评测试交', 'checks');
+            else add('评测试交', 'checks', trial.text, trial.state === 'passed' ? 'ok'
+                : trial.state === 'failed' || trial.state === 'timeout' ? 'blocked' : 'attention');
+        }
         if (!sites || physical) {
             if (!enabled(t, 'print')) disabled('文档打印', 'devices');
             else if (!t.allowPrint) paused('文档打印', 'devices', '已开启文档打印，暂不接受新申请');
-            else if (printers == null) unknown('文档打印', 'devices');
-            else add('文档打印', 'devices', printers + ' 台打印服务可用', printers ? 'ok' : 'blocked');
+            else if (!printCheck) unknown('文档打印', 'devices');
+            else if (printCheck.state === 'off') paused('文档打印', 'devices', printCheck.detail);
+            else add('文档打印', 'devices', printCheck.detail, printCheck.state);
         }
     }
     if (!ended && !points && (!sites || physical)) {
@@ -162,7 +171,18 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
     if (!enabled(t, 'capture')) disabled('视频采集', 'recording');
     else if (!policy) unknown('视频采集', 'recording');
     else {
-        if (policy.enabled && !ended) devices('采集设备', 'recording', capture, now);
+        if (policy.enabled && !ended) {
+            devices('采集设备', 'recording', capture, false);
+            if (now) {
+                const coverage = health.captureCoverage;
+                if (!coverage) unknown('监考画面', 'recording');
+                else if (coverage.total) {
+                    const missing = coverage.total - coverage.online;
+                    add('监考画面', 'recording', coverage.online + ' / ' + coverage.total + ' 队画面齐全'
+                        + (missing ? '，请核查缺失画面并报告主裁。选手可继续答题' : ''), missing ? 'attention' : 'ok');
+                }
+            }
+        }
         else if (!policy.enabled && policy.recording) add('视频采集', 'recording', '尚未启用采集，录像不会开始', 'blocked');
         else if (!policy.enabled) paused('视频采集', 'recording', '已开启采集配置，尚未启动采集');
         const venue = capacity?.venue;

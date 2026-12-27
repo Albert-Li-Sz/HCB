@@ -1,16 +1,72 @@
-import { computed, signal, View } from 'nsh'
+import { cleanup, computed, signal, View } from 'nsh'
+import type { SiteProfile } from '../../../lib/contest-site-types'
 import { Btn, H2, Panel, row, Small } from './kit'
 import { LabSelect } from './lab-select'
 import { Line, Note, Table, type Props } from './parts'
 import { SiteTransfer } from './site-transfer'
-import { assignmentPlan, entryTitle, type SiteAction, type SiteData, type SiteRosterRow, type SiteSection } from './sites-model'
+import { assignmentPlan, entryTitle, sectionCapacity, type SiteAction, type SiteData, type SiteRosterRow, type SiteSection } from './sites-model'
 
 const sectionLabel = (section: SiteSection) => section.code + ' 区 · ' + section.name + ' · ' + entryTitle(section)
 const wrap = { ...row, flexWrap: 'wrap' } as const
 
+const field = (value: string | null) => value?.trim() || '未填写'
+
+function Members(p: Props & { uid: number; close: () => void }) {
+  const d = p.s.d, data = d.data(), owner = d.owner(), uid = p.uid
+  const members = signal<SiteProfile[]>([]), notice = signal('正在读取队员资料…')
+  let closed = false
+  cleanup(() => {
+    closed = true
+    members.set([])
+    p.close()
+  })
+  const current = () => !closed && owner === d.owner() && data === d.data() && data.canViewProfiles === true &&
+    uid === p.uid && !d.busy() && !d.loading()
+  async function read() {
+    if (!current()) return
+    try {
+      const result = await d.get('sites/data?profile=' + uid)
+      if (!current()) return
+      if (!Array.isArray(result.profiles)) throw Error()
+      members.set(result.profiles)
+      notice.set(result.profiles.length ? '' : '未填写')
+    } catch (error) {
+      if (!current()) return
+      if ([401, 403].includes((error as { status?: number }).status || 0)) {
+        d.data.set({ ...data, canViewProfiles: false })
+        d.error.set('报名名单或权限已变化，请刷新名单后再查看。')
+      } else notice.set('未能读取队员资料，请收起后重试。')
+    }
+  }
+  void read()
+  return (
+    <View class="bg-muted" style={{ padding: 14, gap: 10 }}>
+      <If when={!!notice()}><Small>{notice()}</Small></If>
+      <Each of={members()} key={m => m.uid}>
+        {(m) => <View style={{ gap: 4 }}>
+          <H2>{field(m().uname) + ' · UID ' + m().uid}</H2>
+          <Small>{'姓名 ' + field(m().displayName) + '　性别 ' + (m().gender === 0 ? '男' : m().gender === 1 ? '女' : '未填写')}</Small>
+          <Small>{'学校 ' + field(m().school) + '　专业 ' + field(m().major)}</Small>
+          <Small>{'入学年份 ' + field(m().enrollmentYear) + '　学号 ' + field(m().studentId)}</Small>
+        </View>}
+      </Each>
+    </View>
+  )
+}
+
 export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAction, message: string) => Promise<boolean> }) {
   const d = p.s.d
   const locked = () => d.busy() || d.loading()
+  const profile = signal<{ uid: number; data: SiteData; site: string; owner: string } | null>(null)
+  const expanded = computed(() => {
+    const item = profile()
+    return item && item.data === p.data && item.site === d.siteId() && item.owner === d.owner() ? item.uid : null
+  })
+  const closeProfiles = () => profile.set(null)
+  function toggleProfiles(uid: number) {
+    if (expanded() === uid) closeProfiles()
+    else profile.set({ uid, data: p.data, site: d.siteId(), owner: d.owner() })
+  }
   const filter = signal('*')
   const mode = signal<'pending' | 'entered' | 'all'>(p.data.roster.some(team => !team.section) ? 'pending' : 'all')
   const transferring = signal<number | null>(null), transferred = signal('')
@@ -46,11 +102,12 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
   const target = () => bySite().get(targetSite())
   const options = computed(() => (target()?.sections || []).map(section => {
     const used = capacity().get(targetSite() + '/' + section.code) || 0
-    return { value: section.code, title: sectionLabel(section) + ' · ' + used + '/' + section.capacity }
+    return { value: section.code, title: sectionLabel(section) + ' · ' + used + '/' + sectionCapacity(section) }
   }))
   const destination = () => target()?.sections.find(section => section.code === targetSection())
   const canRevoke = () => !!chosen().length && chosen().every(team => team.section && team.siteId === targetSite())
   function clear() {
+    closeProfiles()
     selected.set(new Set())
     targetSite.set('')
     targetSection.set('')
@@ -65,6 +122,7 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
   }
   function choose(team: SiteRosterRow) {
     if (team.entered || locked()) return
+    closeProfiles()
     const next = new Set(selected())
     if (next.has(team.uid)) next.delete(team.uid)
     else {
@@ -137,7 +195,7 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
               <View style={wrap}>
                 <LabSelect id="assignment-site" label="目标考点" placeholder="目标考点" items={siteChoices()}
                   disabled={locked() || !p.data.scope.contest} value={targetSite()}
-                  select={id => { targetSite.set(id); targetSection.set('') }} />
+                  select={id => { closeProfiles(); targetSite.set(id); targetSection.set('') }} />
                 <LabSelect id="assignment-section" label="目标分区" placeholder="选择分区" items={options()}
                   disabled={locked()} value={targetSection()} select={targetSection.set} />
                 <Btn id="assignment-apply" label="确认分配" primary disabled={locked() || !destination()} press={() => assign()} />
@@ -151,17 +209,26 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
           </Panel>
         </If>
         <Table items={visible()} hint="搜索队名、UID、考点或分区" empty={mode() === 'pending' ? '已无待安排队伍。' : mode() === 'entered' ? '暂无已入场队伍。' : '暂无报名记录。'}>
-          {(item) => <Line title={item().team.name} hint={item().detail}>
-            <If when={item().team.entered && !!item().team.section}>
-              <Btn id={'roster-emergency-' + item().id} label="应急调区" disabled={locked() || !!chosen().length}
-                press={() => { if (!locked() && !chosen().length) { clear(); transferring.set(item().id) } }} />
+          {(item) => <View>
+            <Line title={item().team.name} hint={item().detail}>
+              <If when={p.data.canViewProfiles === true}>
+                <Btn id={'roster-profile-' + item().id} label={expanded() === item().id ? '收起资料' : '队员资料'}
+                  disabled={locked()} press={() => toggleProfiles(item().id)} />
+              </If>
+              <If when={item().team.entered && !!item().team.section}>
+                <Btn id={'roster-emergency-' + item().id} label="应急调区" disabled={locked() || !!chosen().length}
+                  press={() => { if (!locked() && !chosen().length) { clear(); transferring.set(item().id) } }} />
+              </If>
+              <If when={!item().team.entered}>
+                <Btn id={'roster-choose-' + item().id} label={selected().has(item().id) ? '已选' : '选择'}
+                  primary={selected().has(item().id)} disabled={locked() || (!p.data.scope.contest && !!chosen().length &&
+                    targetSite() !== item().team.siteId)} press={() => choose(item().team)} />
+              </If>
+            </Line>
+            <If when={p.data.canViewProfiles === true && !locked() && expanded() === item().id}>
+              <Members s={p.s} uid={item().id} close={() => { if (profile()?.uid === item().id) closeProfiles() }} />
             </If>
-            <If when={!item().team.entered}>
-              <Btn id={'roster-choose-' + item().id} label={selected().has(item().id) ? '已选' : '选择'}
-                primary={selected().has(item().id)} disabled={locked() || (!p.data.scope.contest && !!chosen().length &&
-                  targetSite() !== item().team.siteId)} press={() => choose(item().team)} />
-            </If>
-          </Line>}
+          </View>}
         </Table>
       </If>
     </View>

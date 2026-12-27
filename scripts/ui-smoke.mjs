@@ -871,9 +871,9 @@ async function interactions(browser, base) {
         await resolver.waitForTimeout(1200);
         await resolver.selectOption('[name=freezeMode]', 'custom');
         await resolver.fill('[name=freezeMinutes]', '60');
-        await resolver.waitForTimeout(3000);
         await resolver.getByRole('link', { name: '前往滚榜预览' }).click();
         await resolver.locator('#preview-screen').waitFor({ state: 'visible', timeout: 3000 });
+        await resolver.locator('#preview-status[data-state="ready"]').waitFor();
         check(where, (await resolver.locator('#preview-status').innerText()) === '预览已更新', 'preview did not update');
         check(where, await resolver.locator('#start-btn').isEnabled(), 'start button stays disabled');
         await resolver.getByRole('link', { name: '播放设置' }).click();

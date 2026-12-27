@@ -281,6 +281,7 @@ export async function verifyCC(browser, base, profile = null) {
                         tid +
                         '">打开 A</a></div></div>',
                 };
+            if (op === 'downloadRecord') return { path: '/demo/HCB CC/Submissions/A-' + arg.rid + '.cpp' };
             if (op === 'history')
                 return {
                     records: [{ rid: '123', problem: 'A', lang: 'cc', language: 'C++', time: 1000, text: '等待评测' }],
@@ -933,7 +934,12 @@ export async function verifyCC(browser, base, profile = null) {
         await click('继续留场');
         await frame.getByText('Accepted').waitFor();
         assert.equal(await frame.locator('code').textContent(), 'int main() { return 7; }');
-        assert.equal(await frame.getByText('下载').count(), 0);
+        assert.equal(await frame.getByText('下载', { exact: true }).count(), 0);
+        assert.equal(await frame.locator('a[href*="download="]').count(), 0);
+        await frame.getByRole('button', { name: '下载代码' }).click();
+        await page.getByText('代码已下载到 /demo/HCB CC/Submissions/A-' + 'b'.repeat(24) + '.cpp').waitFor();
+        assert.deepEqual(await page.evaluate(() => window.operations.filter(o => o.action === 'downloadRecord')),
+            [{ action: 'downloadRecord', rid: 'b'.repeat(24) }]);
         assert.equal(await frame.locator('code .line-numbers-rows > span').count(), 1);
         assert.ok(await frame.locator('code .token.keyword').count());
         await frame.getByRole('button', { name: '复制代码' }).click();

@@ -124,7 +124,11 @@ describe('安装脚本', () => {
             'licenses/Resolver-Web-Apache-2.0.txt', 'licenses/Resolver-original-MIT.txt',
             'public/hydro-resolver/assets/font/ContestHeros-Regular.otf', 'licenses/GUST-FONT-LICENSE.txt',
             'licenses/ICPC-Software-License.txt',
-            'templates/hcb_code_entry.html',
+            'templates/hcb_code_entry.html', 'docs/registration.md',
+            'lib/registration/index.js', 'lib/registration/data/schools.json', 'lib/registration/data/majors.json',
+            'locales/zh.yaml', 'locales/en.yaml', 'templates/hcb_registration/registration_profile.html',
+            'public/hcb-registration-profile/form.js', 'public/hcb-registration-profile/form.css',
+            'public/hcb-registration-profile/manage.css', `public${resolverCodeBase(pkg.version)}/hydro-manage-profile.css`,
             `public${resolverCodeBase(pkg.version)}/hydro-approval.css`,
             `public${resolverCodeBase(pkg.version)}/js/hydro-approval.js`,
             `public${resolverCodeBase(pkg.version)}/js/short-code.js`,
@@ -314,6 +318,21 @@ fs.copyFileSync(path.join(process.env.TEST_RELEASE, path.basename(url.pathname))
         expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
         expect(registry()).toEqual(['other-plugin', target]);
         expect(calls().some(([command, operation]) => command === 'pm2' && operation === 'restart')).toBe(false);
+    });
+
+    it('声明内置注册资料却缺文件时保留旧版本和加载顺序', () => {
+        makePackage(target, '0.7.8');
+        registry(['other-plugin', target]);
+        const file = path.join(source, 'package.json');
+        const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+        manifest.files.push('docs/registration.md');
+        write(file, JSON.stringify(manifest));
+        write(path.join(source, 'docs/registration.md'), '# 注册资料');
+        const result = invoke('upgrade');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('lib/registration-plugin.ts');
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
+        expect(registry()).toEqual(['other-plugin', target]);
     });
 
     it('1.x 完整包缺少录像或反应模块文件时拒绝安装', () => {

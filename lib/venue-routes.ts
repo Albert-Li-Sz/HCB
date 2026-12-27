@@ -1,3 +1,4 @@
+import { participantPrintEnabled, participantPrintStatus } from './participant-print-access';
 import { applyLab } from './lab-routes';
 import { roomDevice } from './lab-room';
 import { agentById, agentContestLoader, agentSession, currentLoginVenues, ipLoginVenues, loginVenue } from './agent-session';
@@ -780,8 +781,9 @@ export function applyVenue(ctx: Context) {
                 if (!['heartbeat', 'poll', 'window', 'close'].includes(action) || (tid && tid !== grant.tid)) throw conflict();
                 const key = venueKey(domain, grant.tid);
                 const siteKey = siteVenueKey(domain, grant.tid, grant.siteId);
-                const print = enabled(t, 'print') && !!t.allowPrint;
-                if (!grant.uid || !grant.team || (!enabled(t, 'submit') && !print && !enabled(t, 'capture') && !enabled(t, 'presence')))
+                const print = participantPrintEnabled(t, authorization.site);
+                if (!grant.uid || !grant.team || (!enabled(t, 'submit') && !participantPrintStatus(t, authorization.site)
+                    && !enabled(t, 'capture') && !enabled(t, 'presence')))
                     throw conflict();
                 if (action === 'close') {
                     await agents.updateOne({ _id }, { $unset: { capture: '', ticket: '', until: '', windowSeen: '' } });

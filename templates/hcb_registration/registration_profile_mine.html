@@ -1,0 +1,102 @@
+{% extends "layout/basic.html" %}
+{% block content %}
+{% set labels = {displayName:'Full name', gender:'Gender', school:'School', major:'Major', enrollmentYear:'Enrollment year', studentId:'Student Number'} %}
+{% set statusLabels = {pending:'Pending', approved:'Approved', rejected:'Rejected', withdrawn:'Withdrawn'} %}
+{% macro show(field, value) -%}
+{% if value === null %}—{% elif field == 'gender' %}{{ _('Male') if value === 0 else _('Female') }}{% elif field == 'enrollmentYear' %}{{ value }}{{ _('Intake suffix') }}{% else %}{{ value }}{% endif %}
+{%- endmacro %}
+<link rel="stylesheet" href="/hcb-registration-profile/manage.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">
+{% if majorOptions or 'school' in fields %}<link rel="stylesheet" href="/hcb-registration-profile/form.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">{% endif %}
+<div class="row"><div class="medium-9 medium-centered columns">
+  <div class="section rp-panel">
+    <div class="section__header">
+      <h1 class="section__title">{{ _('My registration profile') }}</h1>
+      <div>{{ _('Completeness') }} · {{ profile.percent }}% <progress value="{{ profile.percent }}" max="100" aria-hidden="true"></progress></div>
+    </div>
+    <div class="section__body">
+      {% if formError %}<p class="rp-note rp-error" role="alert" tabindex="-1" autofocus>{{ _(formError) }}</p>{% endif %}
+      {% if profile.locked %}<p class="rp-note">{{ _('Verified fields are locked. You can fill an empty major or enrollment year once. Request a review for other changes.') }}</p>{% endif %}
+      {% if profile.missing.length and not changing %}
+      <p class="rp-note">{{ _('Missing') }} · {% for field in profile.missing %}{{ _(labels[field]) }}{% if not loop.last %} / {% endif %}{% endfor %}
+      {% if required %}<br>{{ _('Complete your profile before continuing.') }}{% endif %}</p>
+      {% endif %}
+      {% if fields.length %}
+      <form method="post" class="rp-editor">
+        <input type="hidden" name="operation" value="{{ 'request' if changing else 'complete' }}">
+        <h2>{{ _('Request a profile change') if changing else _('Complete missing fields') }}</h2>
+        <p class="rp-meta">{{ _('Enter only the changes. The original values remain until approval.') if changing else _('Fill in what you know now. Blank fields can be completed later.') }}</p>
+        <div class="rp-input-grid">
+          {% for key, label in labels %}{% if key in fields %}
+          {% if key == 'school' %}
+          {% include "hcb_registration/partials/registration_profile_school.html" %}
+          {% else %}
+          <label>{{ _(label) }}
+            {% if changing %}<small>{{ _('Current value') }} · {{ show(key, profile[key]) }}</small>{% endif %}
+            {% if key == 'gender' %}
+            <select name="gender">
+              <option value="">{{ _('Select your gender.') }}</option>
+              <option value="0"{% if values.gender === 0 %} selected{% endif %}>{{ _('Male') }}</option><option value="1"{% if values.gender === 1 %} selected{% endif %}>{{ _('Female') }}</option>
+            </select>
+            {% elif key == 'major' %}
+            <select name="major" data-allow-clear="true">
+              {%- for name, text in majorOptions -%}<option value="{{ name }}"{% if name == values.major %} selected{% endif %}>{{ _(text) }}</option>{%- endfor -%}
+            </select>
+            {% elif key == 'enrollmentYear' %}
+            <select name="enrollmentYear">
+              {% for year, text in yearOptions %}<option value="{{ year }}"{% if year == values.enrollmentYear %} selected{% endif %}>{% if year %}{{ year }}{{ _('Intake suffix') }}{% else %}{{ _(text) }}{% endif %}</option>{% endfor %}
+            </select>
+            {% else %}
+            <input name="{{ key }}" type="text" maxlength="64" value="{{ values[key] or '' }}">
+            {% endif %}
+          </label>
+          {% endif %}
+          {% endif %}{% endfor %}
+        </div>
+        {% if changing %}<label>{{ _('Reason for change') }}<textarea name="reason" maxlength="300" rows="3" required>{{ values.reason or '' }}</textarea></label>{% endif %}
+        <div class="rp-actions">
+          <button class="button primary rounded" type="submit">{{ _('Submit request') if changing else _('Save missing information') }}</button>
+          {% if changing %}<a href="{{ url('registration_profile_mine') }}">{{ _('Cancel') }}</a>{% endif %}
+        </div>
+      </form>
+      {% endif %}
+      {% if next and not required and not changing %}
+      <form method="post" class="rp-actions"><button class="button rounded" name="operation" value="continue">{{ _('Skip for now') if profile.missing.length else _('Continue') }}</button></form>
+      {% endif %}
+      {% for key, label in labels %}
+      <div class="rp-line">
+        <span>{{ _(label) }}</span>
+        {% if profile[key] === null %}<span><span class="rp-state rp-warning">{{ _('Missing') }}</span></span>
+        {% else %}<strong>{{ show(key, profile[key]) }}</strong>{% endif %}
+        {% if not profile.locked %}<a href="{{ url('home_settings', category=('domain' if key == 'displayName' else 'account')) }}">{{ _('Edit') }}</a>{% endif %}
+      </div>
+      {% endfor %}
+      {% if profile.locked and not pending and not changing %}
+      <div class="rp-actions"><a class="button primary rounded" href="{{ url('registration_profile_mine', query={change: '1'}) }}">{{ _('Request a profile change') }}</a></div>
+      {% endif %}
+      {% if total %}
+      <h2>{{ _('My change requests') }}</h2>
+      {% for entry in requests %}
+      <div class="rp-note">
+        <strong>{{ _(statusLabels[entry.status]) }}</strong> · {{ datetimeSpan(entry.at)|safe }}
+        {% for change in entry.diff %}<div>{{ _(labels[change.field]) }} · <del>{{ show(change.field, change.before) }}</del> → <strong>{{ show(change.field, change.after) }}</strong></div>{% endfor %}
+        <div>{{ _('Reason for change') }} · <span class="rp-multiline">{{ entry.reason }}</span></div>
+        {% if entry.reply %}<div>{{ _('Review note') }} · <span class="rp-multiline">{{ entry.reply }}</span></div>{% endif %}
+        {% if entry.status == 'pending' and entry.approval %}
+        <p class="rp-meta">{{ _('Approval has already started. Contact an administrator to complete the review.') }}</p>
+        {% elif entry.status == 'pending' %}
+        <form method="post"><input type="hidden" name="requestId" value="{{ entry._id }}">
+          <button class="rp-action" name="operation" value="withdraw">{{ _('Withdraw request') }}</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% if pages > 1 %}<nav class="rp-page">
+        {% if previousUrl %}<a href="{{ previousUrl }}">{{ _('Previous') }}</a>{% endif %} {{ page }} / {{ pages }}
+        {% if nextUrl %}<a href="{{ nextUrl }}">{{ _('Next') }}</a>{% endif %}
+      </nav>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+</div></div>
+{% if majorOptions or 'school' in fields %}{% include "hcb_registration/partials/registration_profile_picker.html" %}{% endif %}
+{% endblock %}

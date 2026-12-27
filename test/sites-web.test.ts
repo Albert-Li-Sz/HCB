@@ -19,7 +19,7 @@ const initial = (): SiteData => ({
     sites: [
         { name: '东校区', id: 'main', admins: [12], groups: ['校内'], sections: [
             { code: 'A', name: '机房甲', kind: 'onsite', policy: 'agent', capacity: 10 },
-            { code: 'B', name: '机房乙', kind: 'onsite', policy: 'cc', capacity: 10 },
+            { code: 'B', name: '机房乙', kind: 'onsite', policy: 'agent', capacity: 10 },
         ] },
         { name: '西校区', id: 'west', admins: [], groups: [], sections: [{ code: 'A', name: '机房甲', kind: 'onsite', policy: 'web', capacity: 10 }] },
         { name: '网络考点', id: 'remote', admins: [], groups: [], sections: [{ code: 'R', name: '远程区', kind: 'online', policy: 'cc', capacity: 10 }] },
@@ -51,7 +51,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         const roster = new Map(data.roster.map(r => [r.uid, [] as number[]]));
         let plan: SitePlan = {
             _id: 'demo', domain: 'school', tid: 'demo', revision: data.revision, sites: data.sites,
-            admins: data.admins, onlineGroups: data.onlineGroups, onlineUids: data.onlineUids,
+            admins: data.admins, onlineGroups: data.onlineGroups, onlineUids: data.onlineUids, ccDefaults: data.ccDefaults,
             assignments: data.roster.filter(r => r.siteId).map(r => ({ ...r, version: 1, kind: r.kind! })),
         };
         page = await browser.newPage();
@@ -93,7 +93,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
             try {
                 plan = editSitePlan(plan, data.scope, body, roster);
                 Object.assign(data, { sites: plan.sites, admins: plan.admins, onlineGroups: plan.onlineGroups, onlineUids: plan.onlineUids,
-                    revision: plan.revision, enabled: true });
+                    revision: plan.revision, enabled: true, ccDefaults: plan.ccDefaults });
                 data.roster = data.roster.map(row => ({ ...row, ...plan.assignments.find(r => r.uid === row.uid) }));
                 return route.fulfill({ json: data });
             } catch (error) {
@@ -375,15 +375,144 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         await page.getByLabel('分区代号').last().fill('r');
         await page.getByLabel('性质').last().selectOption('online');
         expect(await page.getByLabel('参赛方式').last().isDisabled()).toBe(true);
-        await page.getByLabel('后置机位').check();
+        await page.getByLabel('后置机位').last().check();
         await page.getByLabel('考点管理员 UID').fill('20，21');
         await button('保存设置').click();
         await status('已保存');
         expect(posts[0]).toMatchObject({ action: 'save', revision: 3, admins: [11], onlineGroups: ['远程组'] });
         expect(posts[0].action === 'save' && posts[0].sites[1]).toMatchObject({
-            id: 'west', admins: [20, 21], sections: [{ code: 'A' }, { code: 'R', kind: 'online', policy: 'cc', rear: true }],
+            id: 'west', admins: [20, 21], sections: [{ code: 'A', kind: 'online', policy: 'cc' }, { code: 'R', kind: 'online', policy: 'cc', rear: true }],
         });
         expect(page.url()).toBe('https://hcb.invalid' + endpoint);
+    });
+
+    it('requires an explicit choice for mixed legacy rooms and keeps the entered team’s mode', async () => {
+        const data = initial();
+        data.sites[0].sections[1].policy = 'cc';
+        data.roster[1].section = 'B';
+        const posts = await open(data);
+        expect(await page.locator('#hs-site').innerText()).toContain('旧考点混用了多种参赛方式');
+        expect(await page.getByLabel('参赛方式').inputValue()).toBe('');
+        expect(await button('添加分区').isDisabled()).toBe(true);
+        await page.getByLabel('考点名称').fill('东区');
+        await button('保存设置').click();
+        await status('参赛方式不一致');
+        expect(posts).toHaveLength(0);
+        await button('统一为线下 · Web ＋ Agent').click();
+        expect(await page.getByLabel('参赛方式').isDisabled()).toBe(true);
+        page.removeAllListeners('dialog');
+        page.once('dialog', async dialog => {
+            expect(dialog.message()).toContain('1 支已分区队伍');
+            await dialog.dismiss();
+        });
+        await button('保存设置').click();
+        expect(posts).toHaveLength(0);
+        page.once('dialog', dialog => dialog.accept());
+        await button('保存设置').click();
+        await status('已保存');
+        expect(data.sites[0].sections.map(s => s.policy)).toEqual(['agent', 'agent']);
+        expect(data.sites[1].sections[0].policy).toBe('web');
+    });
+
+    it('sets defaults and independent CC overrides, supports clearing and keeps print configuration accessible', async () => {
+        const data = { ...initial(), services: disabled };
+        const posts = await open(data);
+        await page.getByText('全场 CC 默认设置').click();
+        await page.getByLabel('全场赛前自测题编号').fill('17');
+        await page.getByLabel('全场录像保留期限说明').fill('赛后 30 天');
+        await button('西校区').click();
+        await page.getByLabel('参赛方式').selectOption('cc');
+        await button('添加分区').click();
+        await page.getByText('本考点 CC 设置').click();
+        expect(await page.getByLabel('本考点赛前自测题编号').getAttribute('placeholder')).toContain('17');
+        await page.getByLabel('本考点录像保留期限说明').fill('保留 7 天');
+        await page.getByLabel('允许本考点打印').uncheck();
+        for (const width of [1260, 320]) {
+            await page.setViewportSize({ width, height: 900 });
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+            expect(await page.getByLabel('本考点录像保留期限说明').isVisible()).toBe(true);
+        }
+        await button('保存设置').click();
+        await status('已保存');
+        expect(posts[0]).toMatchObject({ ccDefaults: { warmup: 17, retention: '赛后 30 天' } });
+        expect(data.sites[1]).toMatchObject({ printEnabled: false, cc: { retention: '保留 7 天' } });
+        expect(data.sites[1].sections.map(s => s.policy)).toEqual(['cc', 'cc']);
+        expect(data.sites[2].cc).toBeUndefined();
+        expect(await page.getByRole('link', { name: '启用打印' }).isVisible()).toBe(true);
+        await page.getByLabel('允许本考点打印').check();
+        await page.getByLabel('本考点录像保留期限说明').fill('');
+        await button('保存设置').click();
+        await status('已保存');
+        expect(posts[1]).not.toHaveProperty('ccDefaults');
+        expect(data.sites[1].cc).toBeUndefined();
+        expect(data.sites[1].printEnabled).toBe(true);
+        await button('网络考点').click();
+        expect(await page.getByLabel('允许本考点打印').count()).toBe(0);
+        await page.getByText('全场 CC 默认设置').click();
+        await page.getByLabel('全场赛前自测题编号').fill('');
+        await page.getByLabel('全场录像保留期限说明').fill('');
+        await button('保存设置').click();
+        await status('已保存');
+        expect(posts[2].action === 'save' && posts[2].ccDefaults).toEqual({});
+    });
+
+    it('keeps contest defaults read-only for site staff and rejects changes affecting entered teams', async () => {
+        const data = initial();
+        data.ccDefaults = { warmup: 7 };
+        data.scope = { contest: false, siteIds: ['remote'] };
+        data.sites = data.sites.slice(-1);
+        data.roster = data.roster.slice(-1);
+        const posts = await open(data);
+        expect(await page.getByText('全场 CC 默认设置').count()).toBe(0);
+        await page.getByText('本考点 CC 设置').click();
+        await page.getByLabel('本考点赛前自测题编号').fill('0');
+        await button('保存设置').click();
+        await status('正整数编号');
+        expect(posts).toHaveLength(0);
+        await page.getByLabel('本考点赛前自测题编号').fill('8');
+        await button('保存设置').click();
+        await status('已保存');
+        expect(posts[0]).not.toHaveProperty('ccDefaults');
+        expect(data.sites[0].cc).toEqual({ warmup: 8 });
+        data.scope.contest = true;
+        data.roster[0].entered = true;
+        data.roster[0].section = 'R';
+        await page.reload();
+        await page.locator('#hcb-sites[aria-busy=false]').waitFor();
+        expect(await page.getByLabel('本考点赛前自测题编号').isDisabled()).toBe(true);
+        await page.getByText('全场 CC 默认设置').click();
+        await page.getByLabel('全场录像保留期限说明').fill('修改保留说明');
+        await button('保存设置').click();
+        await status('已有队伍入场');
+        expect(posts).toHaveLength(1);
+    });
+
+    it('uses ordinary desks for template limits and includes pending assignments in full-site feedback', async () => {
+        const data = initial();
+        const desks = { start: 1, count: 6, reserved: [3, 4], disabled: [6] };
+        Object.assign(data.templates[0].sites[0].sections[0], { policy: 'agent', desks });
+        data.sites[0].sections[0].desks = desks;
+        data.sites[0].sections.pop();
+        const posts = await open(data);
+        expect(await page.locator('#hs-quota').innerText()).toContain('已满，停止报名');
+        expect(await page.locator('#hs-sections').innerText()).toContain('实际最多可报 3 队');
+        await page.getByText('常用考点模板').click();
+        await button('使用模板').click();
+        expect(await page.getByLabel('报名名额').inputValue()).toBe('3');
+        expect(await page.locator('#hs-sections').innerText()).toContain('机位共 6 · 备用 2 · 停用 1 · 普通机位 3');
+        await page.getByLabel('报名名额').fill('4');
+        await button('保存设置').click();
+        await status('只有 3 个普通机位');
+        expect(posts).toHaveLength(0);
+        await page.getByLabel('报名名额').fill('3');
+        await button('保存设置').click();
+        await status('已保存');
+        expect(data.sites.at(-1)?.sections[0].capacity).toBe(3);
+        await page.getByLabel('报名名额').fill('0');
+        await button('保存设置').click();
+        await status('已保存');
+        expect(data.sites.at(-1)?.sections[0].capacity).toBe(0);
+        expect(await page.locator('#hs-quota').innerText()).toContain('停止报名');
     });
 
     it('opens the campus containing the invalid field and focuses it before any write', async () => {
@@ -534,7 +663,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         const posts = await open(data);
         expect(await page.locator('#hs-services a').allTextContents()).toEqual(['打印设置']);
         expect(await page.locator('#hs-eligibility').isVisible()).toBe(false);
-        await button('复制分区').click();
+        await button('复制考点').click();
         await page.getByLabel('性质').last().selectOption('online');
         await button('粘贴 UID 名单').click();
         await page.getByLabel('线上选手 Hydro UID').fill('31 41');
@@ -622,7 +751,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         await page.getByLabel(/个人选手/).check();
         const select = page.getByLabel(/目标分区/);
         expect((await select.textContent())?.includes('网络考点')).toBe(false);
-        await select.selectOption({ label: '东校区 · B 机房乙 · 现场 CC' });
+        await select.selectOption({ label: '东校区 · B 机房乙 · Web ＋ Agent' });
         await button('确认分配').click();
         await status('已分配到');
         expect(posts[0]).toEqual({ action: 'assign', revision: 3, uids: [-21, 22], siteId: 'main', section: 'B' });

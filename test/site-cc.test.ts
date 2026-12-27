@@ -33,7 +33,7 @@ describe('CC site binding', () => {
         expect(hasCC({}, plan)).toBe(true);
         const campus = plan.sites[0];
         expect(hasCC(old, { ...plan, sites: [{ ...campus, sections: [campus.sections[0]] }] })).toBe(false);
-        expect(awaitingSection({ hcbEntry: { contact: '技术组' } })).toContain('技术组');
+        expect(awaitingSection()).toContain('比赛管理员');
     });
 
     it('keeps a grant bound to the site, section and team allocation version', () => {

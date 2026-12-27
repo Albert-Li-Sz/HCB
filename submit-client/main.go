@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,7 +14,8 @@ import (
 var version = "dev"
 
 const usage = `HCB Agent · 机位、命令行提交与打印
-hcb-agent start [--tid 比赛编号]
+hcb-agent（Windows / Linux 机房包默认全屏配机，其他安装包默认个人授权）
+hcb-agent start [--tid 比赛编号]（个人授权）
 hcb-agent doctor [--kiosk] [--tid 比赛编号] [--site-id 考点编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
 hcb-agent room [--kiosk] [--tid 比赛编号] [--site-id 考点编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
 多考点请使用对应考点安装包。技术组也可用 --site-id 或 HCB_SITE_ID 预置考点，配机时只需填写座位号。
@@ -122,6 +124,14 @@ func run(args []string, out io.Writer) error {
 	return runCommand(os.Args[0], args, out)
 }
 
+func agentDefaultAction(platform string, cfg config) string {
+	// Older site packages carry only siteId. Never infer kiosk permission.
+	if (platform == "windows" || platform == "linux") && (cfg.Room || cfg.SiteID != "") {
+		return "room"
+	}
+	return "start"
+}
+
 func runCommand(executable string, args []string, out io.Writer) error {
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(executable)), ".exe")
 	if name == "print" || name == "hcb-print" {
@@ -136,7 +146,7 @@ func runCommand(executable string, args []string, out io.Writer) error {
 		}
 	}
 	if len(args) == 0 && strings.HasPrefix(name, "hcb-agent") {
-		args = []string{"start"}
+		args = []string{agentDefaultAction(runtime.GOOS, installedConfig())}
 	}
 	o, err := parseArgs(args)
 	if err != nil {

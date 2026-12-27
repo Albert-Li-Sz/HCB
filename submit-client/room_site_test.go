@@ -75,3 +75,39 @@ func TestRoomRequestsKeepTheProvisionedSite(t *testing.T) {
 		t.Error("accepted an admission grant for a different site")
 	}
 }
+
+func TestAgentDefaultAction(t *testing.T) {
+	var roomPackage config
+	if err := json.Unmarshal([]byte(`{"room":true,"tid":"68ea00000000000000000000"}`), &roomPackage); err != nil {
+		t.Fatal(err)
+	}
+	for _, platform := range []string{"linux", "windows"} {
+		for _, cfg := range []config{roomPackage, {SiteID: "east"}} {
+			if agentDefaultAction(platform, cfg) != "room" {
+				t.Errorf("%s workstation package did not start in the waiting room", platform)
+			}
+		}
+		if agentDefaultAction(platform, config{Tid: roomPackage.Tid}) != "start" {
+			t.Errorf("%s personal agent changed behavior", platform)
+		}
+	}
+	if agentDefaultAction("darwin", roomPackage) != "start" {
+		t.Error("changed macOS startup")
+	}
+}
+
+func TestReplacementRequiresAuthorization(t *testing.T) {
+	for _, view := range []roomView{
+		{State: "pending", Online: true, CanBind: true},
+		{State: "revoked", Online: true, CanBind: true},
+		{State: "unbound", Online: true, CanBind: true, NeedsKiosk: true},
+		{State: "unbound", Online: true},
+		{State: "unbound", CanBind: true},
+	} {
+		view.ReplacementOnly = true
+		c := roomController{snapshot: view}
+		if _, err := c.bind(context.Background(), "A-01", ""); err == nil {
+			t.Errorf("unauthorized replacement accepted for %+v", view)
+		}
+	}
+}

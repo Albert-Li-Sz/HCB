@@ -1,0 +1,449 @@
+.registration-profile,
+.registration-profile__school,
+.registration-profile__major {
+  --profile-surface: #fff;
+  --profile-text: #192b42;
+  --profile-muted: #516278;
+  --profile-border: #b7c5d5;
+  --profile-rule: #e3eaf2;
+  --profile-readonly: #f3f6fa;
+  --profile-accent: #2b67a5;
+  --profile-focus: rgb(43 103 165 / 26%);
+  --profile-highlight: #eaf3ff;
+  --profile-button: #245d98;
+  --profile-button-hover: #1b4d83;
+  --profile-button-text: #fff;
+  --profile-error-surface: #fdeeee;
+  --profile-error-border: #e7b4b4;
+  --profile-error-text: #8f1d1d;
+}
+
+.registration-profile {
+  box-sizing: border-box;
+  width: min(calc(100% - 32px), 620px);
+  margin: 24px auto 32px;
+  padding: 26px 30px 28px;
+  border: 1px solid var(--profile-rule);
+  border-radius: 15px;
+  background: var(--profile-surface);
+  color: var(--profile-text);
+  box-shadow: 0 16px 45px rgb(20 39 64 / 19%);
+  color-scheme: light;
+  animation: registration-profile-enter 180ms ease-out both;
+}
+
+:is(html[data-mantine-color-scheme="dark"], .theme--dark) :is(.registration-profile, .registration-profile__major, .registration-profile__school) {
+  --profile-surface: #222a36;
+  --profile-text: #eef3f9;
+  --profile-muted: #afbed0;
+  --profile-border: #657486;
+  --profile-rule: #3b4859;
+  --profile-readonly: #1a222e;
+  --profile-accent: #9acbff;
+  --profile-focus: rgb(154 203 255 / 34%);
+  --profile-highlight: #303f56;
+  --profile-button: #9acbff;
+  --profile-button-hover: #c1ddff;
+  --profile-button-text: #152742;
+  --profile-error-surface: #3d2328;
+  --profile-error-border: #7a3c44;
+  --profile-error-text: #ffd0d0;
+  color-scheme: dark;
+}
+
+.registration-profile h1 {
+  margin: 0 0 20px;
+  color: inherit;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.registration-profile form {
+  display: grid;
+  gap: 20px;
+  margin: 0;
+}
+
+.registration-profile__group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.registration-profile__group > legend {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 11px;
+  padding: 0 0 7px;
+  border-bottom: 1px solid var(--profile-rule);
+  color: var(--profile-muted);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.registration-profile__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 14px;
+}
+
+.registration-profile__wide {
+  grid-column: 1 / -1;
+}
+
+.registration-profile .registration-profile__field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.registration-profile .registration-profile__control {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  margin: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--profile-border);
+  border-radius: 7px;
+  background: var(--profile-surface);
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 400;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.registration-profile__control::placeholder {
+  color: var(--profile-muted);
+  opacity: 1;
+}
+
+.registration-profile .registration-profile__control:disabled,
+.registration-profile .registration-profile__control[readonly] {
+  background: var(--profile-readonly);
+  color: var(--profile-muted);
+  opacity: 1;
+}
+
+.registration-profile .registration-profile__control:focus {
+  border-color: var(--profile-accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--profile-focus);
+}
+
+.registration-profile__major,
+.registration-profile__school,
+.registration-profile__school-control {
+  position: relative;
+}
+
+.registration-profile__school-control {
+  display: block;
+}
+
+.registration-profile .registration-profile__search-icon {
+  position: absolute;
+  display: grid;
+  width: 16px;
+  height: auto;
+  inset-block: 0;
+  inset-inline-start: 12px;
+  place-items: center;
+  margin: 0;
+  color: var(--profile-muted);
+  font-size: 15px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.registration-profile .registration-profile__school-control > input {
+  padding-inline-start: 36px;
+}
+
+.registration-profile__school-panel {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: calc(100% + 6px);
+  inset-inline: 0;
+  overflow: hidden;
+  border: 1px solid var(--profile-border);
+  border-radius: 9px;
+  background: var(--profile-surface);
+  box-shadow: 0 8px 24px rgb(15 28 48 / 20%);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 150ms ease, transform 150ms ease, visibility 0s linear 150ms;
+}
+
+.registration-profile__major {
+  min-width: 0;
+  font-weight: 400;
+  color: var(--profile-text);
+}
+
+.registration-profile__major > input {
+  width: 100%;
+  margin: 0;
+}
+
+.registration-profile__school-panel[data-above] {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + 6px);
+}
+
+.registration-profile__school-panel[data-open] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.registration-profile__school-results {
+  max-height: min(188px, 30vh);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.registration-profile__school-panel[data-open] .registration-profile__school-results {
+  pointer-events: auto;
+}
+
+.registration-profile__school-results > li {
+  margin: 0;
+  padding: 8px 9px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.registration-profile__school-results > li:hover,
+.registration-profile__school-results > li[aria-selected="true"] {
+  background: var(--profile-highlight);
+}
+
+.registration-profile__status {
+  margin: 0;
+  padding: 9px 12px;
+  color: var(--profile-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.registration-profile__announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.registration-profile__school-panel [hidden] {
+  display: none;
+}
+
+.registration-profile__school-results:not([hidden]) + .registration-profile__status {
+  border-top: 1px solid var(--profile-rule);
+}
+
+.registration-profile__submit {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--profile-button);
+  color: var(--profile-button-text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.registration-profile__submit:hover {
+  background: var(--profile-button-hover);
+}
+
+.registration-profile__submit:focus-visible {
+  outline: 2px solid var(--profile-accent);
+  outline-offset: 3px;
+}
+
+.registration-profile__submit:active {
+  transform: translateY(1px);
+}
+
+.registration-profile [hidden] {
+  display: none;
+}
+
+@keyframes registration-profile-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 520px) {
+  .registration-profile {
+    width: calc(100% - 24px);
+    margin: 16px auto 22px;
+    padding: 18px;
+  }
+
+  .registration-profile h1 {
+    margin-bottom: 15px;
+    font-size: 25px;
+  }
+
+  .registration-profile form {
+    gap: 16px;
+  }
+
+  .registration-profile__grid {
+    gap: 9px 10px;
+  }
+
+  .registration-profile__wide-on-mobile {
+    grid-column: 1 / -1;
+  }
+
+  .registration-profile .registration-profile__control {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 360px) {
+  .registration-profile__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .registration-profile {
+    animation: none;
+  }
+
+  .registration-profile .registration-profile__control,
+  .registration-profile__school-panel,
+  .registration-profile__submit {
+    transition: none;
+  }
+
+  .registration-profile__submit:active {
+    transform: none;
+  }
+}
+
+.registration-profile__error {
+  margin: -6px 0 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--profile-error-border);
+  border-radius: 8px;
+  background: var(--profile-error-surface);
+  color: var(--profile-error-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.registration-profile__lead {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.registration-profile__notes {
+  margin: 0 0 22px;
+  padding-inline-start: 20px;
+  color: var(--profile-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.registration-profile__actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.registration-profile__actions form {
+  display: block;
+}
+
+.registration-profile__actions button {
+  width: 100%;
+}
+
+.registration-profile__actions a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.registration-profile__actions > :only-child {
+  grid-column: 1 / -1;
+}
+
+.registration-profile__actions a.registration-profile__submit {
+  color: var(--profile-button-text);
+}
+
+.registration-profile__secondary {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--profile-border);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.registration-profile__secondary:hover {
+  background: var(--profile-highlight);
+}
+
+.registration-profile__secondary:focus-visible {
+  outline: 2px solid var(--profile-accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 360px) {
+  .registration-profile__actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.registration-profile__privacy {
+  margin: -6px 0 18px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--profile-accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--profile-readonly);
+  color: var(--profile-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-line;
+}

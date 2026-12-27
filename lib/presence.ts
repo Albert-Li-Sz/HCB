@@ -3,6 +3,7 @@
  * participant report every few seconds (frontend/presence.js); these pure functions keep the
  * per-team record and turn the records into the seat map and alerts of the monitor page.
  */
+import type { RequiredFeed } from './live/capture-coverage';
 import { zoneOf } from './balloons';
 import { normalizeIp } from './onsite';
 
@@ -109,6 +110,7 @@ export interface PresenceTeam {
     room?: string; zone?: string; host?: string; agentOnline?: boolean; pendingConfirmation?: boolean;
     mapped: string[];
     /** The capture device's connection, or null when the contest does not capture. */
+    missingFeeds?: RequiredFeed[];
     capture: 'recording' | 'connected' | 'disconnected' | null;
 }
 
@@ -176,7 +178,12 @@ export function presenceSnapshot(teams: PresenceTeam[], docs: PresenceDoc[], tim
         if (phase === 'running' && row.state === 'offline') add(row, 'offline', '离线', row.lastSeen);
         if (phase === 'running' && row.state === 'never') add(row, 'never', '未登录', time(times.beginAt));
         if (row.recent.length > 1) add(row, 'multiIp', `10 分钟内 ${row.recent.length} 个 IP：${row.recent.join('、')}`, null);
-        if (phase === 'running' && live && row.capture && row.capture !== 'recording') add(row, 'noCapture', row.capture === 'connected' ? '已连接未采集屏幕' : '画面采集未连接', null);
+        if (phase === 'running' && row.missingFeeds?.length) {
+            const labels = { screen: '屏幕', webcam: '前置摄像头', rear: '后置机位' };
+            add(row, 'noCapture', '缺少' + row.missingFeeds.map(k => labels[k]).join('、') + '，请通知主裁处理，选手可继续答题', null);
+        } else if (phase === 'running' && live && row.capture && row.capture !== 'recording' && !row.missingFeeds) {
+            add(row, 'noCapture', row.capture === 'connected' ? '已连接未采集屏幕' : '画面采集未连接', null);
+        }
         if (row.browser?.old) add(row, 'oldBrowser', `${row.browser.name} ${row.browser.version}`, null);
     }
     alerts.sort((a, b) => severity.indexOf(a.kind) - severity.indexOf(b.kind) || collator.compare(a.seat || '~', b.seat || '~') || a.uid - b.uid);

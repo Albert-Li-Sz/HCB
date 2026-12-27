@@ -5,7 +5,7 @@
 <div class="row xcpcio-workspace resolver-config" id="hydro-resolver-config"><div class="medium-9 columns">
   <section class="section visible">
     <div class="section__header resolver-heading">
-      <h1 class="section__title">滚榜预演与播放</h1>
+      <h1 class="section__title">滚榜设置与播放</h1>
       <div class="xcpcio-actions"><a class="button" href="control#results">返回工作台</a>
         {% if not resultsEnabled and canManageFeatures %}<a class="button" data-hcb-service="results" href="control?setup=results#results">开启成绩快照与导出</a>{% endif %}
         {% if resultsEnabled or canManageFeatures %}<a class="button" data-hcb-enabled="results" {% if not resultsEnabled %}hidden{% endif %} href="results/export/cdp?source={{ exportSource }}&amp;board=all" title="包含封榜后的真实判定，仅供后台滚榜">下载全场 CDP（ZIP）</a>{% endif %}<a class="button" id="back-link" href="{{ contestUrl }}">返回比赛</a></div>
@@ -17,6 +17,7 @@
         <td><span>{{ label }}</span><strong id="stat-{{ key }}">—</strong></td>
         {% endfor %}
       </tr></tbody></table>
+      <p id="resolver-source" class="supplementary"></p>
       <p id="snapshot-time" class="resolver-muted" hidden></p><p id="unjudged-note" class="warn" hidden></p>
       <p id="message" class="resolver-error" role="alert" hidden></p>
     </div>
@@ -25,7 +26,6 @@
     <section class="section visible" id="contest" data-section-view="contest">
       <div class="section__header"><h2 class="section__title">滚法与分榜</h2></div>
       <div class="section__body">
-        <p id="resolver-source" hidden class="supplementary"></p>
         <div class="section__table-container"><table class="data-table xcpcio-detail-table" aria-label="滚榜设置"><tbody>
         <tr><th scope="row"><label for="resolver-input-mode">滚榜方式</label></th><td><select id="resolver-input-mode" class="select" name="mode"><option value="board">仅滚所选榜单</option><option value="official">所选分榜正式，其余非正式</option></select></td></tr>
         <tr><th scope="row"><label for="board-select">选择榜单</label></th><td><select class="select" name="boardId" id="board-select"></select><small class="supplementary" id="resolver-scope-hint" role="status"></small></td></tr>
@@ -34,7 +34,7 @@
       </tbody></table></div>
         <label class="checkbox"><input name="rehearsal" type="checkbox"{% if juryBlock %} disabled{% endif %}><span>仅供彩排</span><small class="resolver-muted" id="rehearsal-hint"{% if not juryBlock %} hidden{% endif %}>{{ juryBlock }}</small></label>
       </div>
-      <footer class="section__footer resolver-actions"><a class="button primary" href="#preview">前往滚榜预览</a></footer>
+      <footer class="section__footer resolver-actions"><button type="button" class="button primary" id="start-direct" disabled>开始正式滚榜</button><a class="button" href="#preview">前往滚榜预览</a></footer>
     </section>
     <section class="section visible" id="awards" data-section-view="awards">
       <div class="section__header"><h2 class="section__title">奖项<button class="icon icon-help xc-help" type="button" id="resolver-award-policy" aria-label="奖项规则帮助"></button></h2></div>

@@ -6,7 +6,8 @@ import { teamPoints, showTeamPoints } from './cc-team-points';
 import { ccDocument } from './cc-document';
 import { clarificationId, announcementImages, ccStatement } from './cc-services';
 import { objectIdPattern } from './contest-entry';
-import { isPointsRule } from './contest-sites';
+import { isPointsRule, type SiteEntry } from './contest-sites';
+import { participantPrintEnabled } from './participant-print-access';
 import { heldProblems, type JuryState } from './jury';
 import { labelOf, describeLanguage, problemByLabel, statusOf, SubmitError } from './submit';
 
@@ -91,7 +92,7 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
             verdicts: Object.fromEntries(rows.filter(mine).map(r => [String(r._id), verdict(r)])),
         };
     }
-    return async (handler: Handler, t: Tdoc, running: boolean) => {
+    return async (handler: Handler, t: Tdoc, running: boolean, site?: SiteEntry) => {
         const h = handler as unknown as ProblemSubmitHandler;
         const { view, language } = h.request.body;
         const { domainId, docId: tid } = t;
@@ -159,7 +160,13 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
                 ? { _id: r._id, domainId, uid: r.uid, pid: r.pid, contest: tid, lang: r.lang, status: 0 } : r);
             data.rdict = Object.fromEntries(data.rdocs.map((r: RecordDoc) => [String(r._id), r]));
             if (isPointsRule(t.rule) && h.team) {
-                teamScores = teamPoints(t.pids, h.tsdoc.detail, t.score, holds, data.canViewRecord);
+                // Ask Hydro for this team's row only. The problem list follows
+                // self-record visibility, independently of the public freeze.
+                // An empty problem dictionary avoids updating submission stats.
+                const row = data.canViewRecord ? await ContestModel.RULES[t.rule].scoreboardRow(
+                    { isExport: false, showDisplayName: false }, (key: string) => key, t, {}, h.user, 0, h.tsdoc,
+                ) : [];
+                teamScores = teamPoints(t.pids, h.tsdoc.detail, row, holds, data.canViewRecord);
             }
             data.psdict = {};
             for (const r of own) {
@@ -221,6 +228,8 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
         }
         const template = h.response.template;
         if (!template) throw new SubmitError('Hydro 未返回竞赛页面', 503);
+        if (h.response.body.tdoc?.allowPrint && !participantPrintEnabled(t, site))
+            h.response.body.tdoc = { ...h.response.body.tdoc, allowPrint: false };
         const document = String(await h.renderHTML(template, {
             ...h.response.body, page_name: name, UiContext: h.UiContext,
         }));

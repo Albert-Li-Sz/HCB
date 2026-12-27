@@ -1,5 +1,7 @@
 import { applyVenue } from './lib/venue-routes';
 import { applySites } from './lib/site-routes';
+import { applyParticipantPrint } from './lib/participant-print';
+import { applyRegistration, registrationConfig } from './lib/registration-plugin';
 import { applySiteRegistration } from './lib/site-registration';
 import { supportedRule } from './lib/contest-sites';
 import { applyContestCenter } from './lib/cc-routes';
@@ -27,6 +29,7 @@ import { resolverCodeBase } from './lib/resolver-data';
 import { applyReactions } from './lib/reactions-routes';
 import { applyScreens } from './lib/screens-routes';
 import { applyRelayAdmin } from './lib/live/relay-admin';
+import { applyCaptureAlerts } from './lib/live/capture-alerts';
 import { applyLive } from './lib/live/routes';
 import { applyMonitor } from './lib/monitor-routes';
 import { applyOverview } from './lib/overview-routes';
@@ -55,6 +58,7 @@ import { setTimeZone } from './lib/time-zone';
 export const name = 'scoreboard-xcpcio-plus';
 export const inject = ['storage'];
 export const Config = Schema.object({
+    registration: registrationConfig,
     asDefault: Schema.boolean().default(true).description('将 ACM 比赛默认计分板替换为增强榜'),
     publicByDefault: Schema.boolean().default(false).description('未保存过设置的比赛默认开放免登录公开榜单'),
     refreshInterval: Schema.number().min(5000).max(300000).default(15000).description('榜单刷新间隔（毫秒）'),
@@ -193,6 +197,7 @@ export async function loadRoster(tdoc: Tdoc, fields: FilterField[] = defaultProf
 
 export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     if (!setTimeZone(config.timeZone)) ctx.logger('xcpcio').warn('timeZone %s is not a known IANA time zone; using Asia/Shanghai', config.timeZone);
+    applyRegistration(ctx, config.registration);
     applyScenarioCreation(ctx, {
         ...(config.live === false ? { live: '站点未启用直播导播' } : {}),
         ...(config.live === false || config.liveCapture === false ? { capture: '站点未启用画面采集' } : {}),
@@ -529,6 +534,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const history = contestHistory(ctx);
     applyDesktop(ctx);
     applySiteRegistration(ctx);
+    applyParticipantPrint(ctx);
     const ccVenue = applyVenue(ctx);
     const monitor = applyMonitor(ctx);
     // 气球配送: its balloons feed the 气球配送图 screen, its tickets the print servers' receipt printers.
@@ -558,6 +564,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const live = config.live !== false
         ? applyLive(ctx, { loadSettings, loadData: (tdoc, identity) => loadData(tdoc, false, identity, 'live'), capture: config.liveCapture !== false, publicVideos: reactions?.publicVideos, staffReplay: reactions?.staffReplay, captureStunPort: config.liveCaptureStunPort ?? 3478, links })
         : null;
+    if (live?.capture) applyCaptureAlerts(ctx);
     applySites(ctx, live?.cc);
     applyContestCenter(ctx, ccVenue.bind, jury.load, (h, t, json) => respond(h, t, false, json, 'contestant'), live?.cc);
     const desk = applyClarificationDesk(ctx, { links, liveTicker: live?.announceOnTicker });

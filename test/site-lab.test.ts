@@ -70,21 +70,25 @@ describe('site-scoped lab assignments', () => {
         expect(() => roomAssignment(east, 17, 17, 'A-02')).toThrow();
     });
 
-    it('relabels anonymous template seats, validates ranges and keeps local desk edits ahead of the template', () => {
+    it('relabels anonymous template seats, validates ranges and preserves authoritative template positions', () => {
         const plan = setup();
+        const online = plan.sites[0].sections.pop()!;
+        plan.sites.push({ id: 'net', name: '网络考点', admins: [], groups: [], sections: [online] });
+        plan.assignments.find(a => a.kind === 'online')!.siteId = 'net';
+        for (const section of plan.sites[0].sections) section.policy = 'agent';
         const copy = structuredClone(plan.sites);
         const apply = () => editSitePlan(plan, { contest: true, siteIds: [] },
             { action: 'save', sites: copy, revision: plan.revision });
         const desks = { start: 8, count: 24, reserved: [9], disabled: [11] };
         copy[0].sections[1].desks = desks;
-        copy[0].sections[3].desks = desks;
+        copy[2].sections[0].desks = desks;
         const next = apply();
-        expect(next.sites[0].sections[3].desks).toBeUndefined();
+        expect(next.sites[2].sections[0].desks).toBeUndefined();
         const site = labSite(next, next.sites[0])!;
         const draft = validateDraft(siteDraft(site, { areas: [], teams: [] }));
         expect(draft.areas[1]).toMatchObject({ code: 'B', start: 8, count: 24, reserved: ['B-09'], disabled: ['B-11'] });
         draft.areas[1].reserved = ['B-13'];
-        expect(siteDraft(site, draft).areas[1].reserved).toEqual(['B-13']);
+        expect(siteDraft(site, draft).areas[1].reserved).toEqual(['B-09']);
         desks.disabled = [9];
         expect(apply).toThrow('不能重复');
         desks.disabled = [32];
@@ -278,7 +282,7 @@ describe('site-scoped lab assignments', () => {
                 return JSON.parse(entries.find(f => f.name === 'submit-server.json')!.data.toString());
             };
             const results = await Promise.all([read('main'), read('west'), read(), read('main')]);
-            expect(results).toEqual([{ tid, server, siteId: 'main' }, { tid, server, siteId: 'west' }, { tid, server }, { tid, server, siteId: 'main' }]);
+            expect(results).toEqual([{ tid, server, siteId: 'main', room: true }, { tid, server, siteId: 'west', room: true }, { tid, server }, { tid, server, siteId: 'main', room: true }]);
             expect(submitDownloads('/agent', 'west').every(item => item.url.endsWith('?siteId=west'))).toBe(true);
             await expect(read('../other')).rejects.toThrow('考点');
         } finally {

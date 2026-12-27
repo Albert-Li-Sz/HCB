@@ -1,0 +1,23 @@
+<div class="registration-profile__school registration-profile__wide"
+        data-school-url="{{ url('registration_profile_schools') }}"
+        data-searching="{{ _('Searching for schools…') }}"
+        data-empty="{{ _('No matching schools. You can submit the name you entered.') }}"
+        data-unavailable="{{ _('School search is unavailable. You can still submit the school name.') }}"
+        data-more="{{ _('Showing the first 20 results. Add a city or more of the school name.') }}">
+  <label class="registration-profile__field">
+    {{ _('School') }}
+    {% if changing %}<small>{{ _('Current value') }} · {{ profile.school or '—' }}</small>{% endif %}
+    <span class="registration-profile__school-control">
+      {% if signup %}<span class="registration-profile__search-icon icon icon-search" aria-hidden="true"></span>{% endif %}
+      <input {% if signup %}class="registration-profile__control" {% endif %}id="registration-profile-school" name="{{ 'registrationSchoolName' if signup else 'school' }}"
+             type="text" maxlength="100" autocomplete="off"
+             placeholder="{{ _('Search or enter your school name') }}"
+             value="{{ (values.registrationSchoolName if signup else values.school) or '' }}"{% if signup %} required{% endif %}>
+    </span>
+  </label>
+  <div class="registration-profile__school-panel" id="registration-profile-school-panel" aria-hidden="true">
+    <ul class="registration-profile__school-results" id="registration-profile-school-results"
+        role="listbox" aria-label="{{ _('Matching schools') }}" hidden></ul>
+    <p class="registration-profile__status" data-search-status hidden></p>
+  </div>
+</div>

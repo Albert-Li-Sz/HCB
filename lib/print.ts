@@ -135,13 +135,29 @@ export function normalizeServerInput(input: unknown, base?: PrintServerInput): P
     if (raw.seatPrefixes !== undefined) {
         const list = Array.isArray(raw.seatPrefixes) ? raw.seatPrefixes : String(raw.seatPrefixes).split(/[\s,，、;；]+/);
         const prefixes = [...new Set(list.map((prefix) => String(prefix).trim()).filter(Boolean))];
-        if (prefixes.some((prefix) => prefix.length > 16)) throw new PrintError('座位前缀不能超过 16 个字符');
+        if (prefixes.some((prefix) => prefix.length > 64)) throw new PrintError('座位前缀不能超过 64 个字符');
         server.seatPrefixes = prefixes.includes('*') ? ['*'] : prefixes;
     }
     return server;
 }
 
+export interface PrintCoverage {
+    available: number;
+    rooms: {
+        siteId: string;
+        siteName: string;
+        section: string;
+        sectionName: string;
+        enabled: boolean;
+        dedicated: boolean;
+        available: number;
+        offline: string[];
+    }[];
+}
+
 export interface PrinterPreference {
+    /** Omitted inherits the host range. An explicit empty array shares this queue within its site. */
+    sections?: string[];
     /** Administrators can take a printer out of rotation. */
     enabled: boolean;
     /** Share of the PC's printouts, 1 to 10. */
@@ -156,11 +172,14 @@ export function normalizePrinterPreference(input: unknown): PrinterPreference {
     const weight = raw.weight === undefined ? 1 : Number(raw.weight);
     if (!Number.isSafeInteger(weight) || weight < 1 || weight > 10) throw new PrintError('打印机权重需为 1 至 10 的整数');
     if (raw.kind !== undefined && raw.kind !== 'document' && raw.kind !== 'receipt') throw new PrintError('打印机类型无效');
+    if (raw.sections != null && (!Array.isArray(raw.sections) || raw.sections.length > 500
+        || raw.sections.some(code => typeof code !== 'string' || !/^[A-Z0-9]{1,64}$/.test(code)))) throw new PrintError('机房编号无效');
     const receipt = (raw.receipt && typeof raw.receipt === 'object' ? raw.receipt : {}) as Record<string, unknown>;
     const width = receipt.width === undefined ? 80 : Number(receipt.width);
     if (width !== 58 && width !== 80) throw new PrintError('小票纸宽只能是 58 或 80 毫米');
     if (receipt.mode !== undefined && receipt.mode !== 'escpos' && receipt.mode !== 'driver') throw new PrintError('小票输出方式无效');
     return {
+        ...(raw.kind !== 'receipt' && Array.isArray(raw.sections) ? { sections: [...new Set<string>(raw.sections)] } : {}),
         enabled: raw.enabled !== false, weight, kind: raw.kind === 'receipt' ? 'receipt' : 'document',
         receipt: { width, mode: receipt.mode === 'driver' ? 'driver' : 'escpos', cut: receipt.cut !== false },
     };

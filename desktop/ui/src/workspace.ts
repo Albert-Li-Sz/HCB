@@ -786,8 +786,7 @@ export function workspace(
     token.set(res.controlToken)
   }
   async function launch(config: string) {
-    const preview = await post('resolver/preview', { config })
-    const result = await post('resolver/sessions', { config, version: preview.version })
+    const result = await post('resolver/sessions', { config })
     await openSession(result.id)
   }
   function start() {

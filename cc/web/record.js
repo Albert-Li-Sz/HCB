@@ -56,12 +56,13 @@ export function recordCode(doc, linkTo, version) {
       const control = document.createElement('button')
       control.type = 'button'
       control.textContent = label
-      linkTo(control, action, { ...version, text })
+      linkTo(control, action, action === 'download-record' ? version.id : { ...version, text })
       item.append(control)
       tools.append(item)
     }
+    addAction('download-record', '下载代码')
     addAction('compare-record', '对比')
     if (version.canEdit) addAction('restore-record', '恢复到答题区')
   }
-  wrapper.append(tools)
+  wrapper.prepend(tools)
 }

@@ -1,0 +1,10 @@
+user_register_with_code: Sign Up
+registration_profile_cpoauth: Link CP OAuth
+registration_profile_cp: My contest accounts
+manage_cpoauth: CP OAuth users
+registration_profile_cpoauth_denied: Unable to sign in with CP OAuth
+registration_privacy_notice: This site uses your full name, school, major, enrollment year and student number for teaching, contests and score statistics. You and authorized site and domain administrators can view these details. After registration, contest administrators can view their contest’s participants and venue administrators only their own venue’s participants. Your gender may be shown on your profile page. Changes to these fields are recorded for administrator review.
+manage_registration_profiles: Registration profiles
+registration_profile_mine: My registration profile
+Example profile row: 102,Alex,M,Example University,00023,080901,2026
+Intake suffix: " intake"

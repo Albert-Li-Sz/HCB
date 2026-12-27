@@ -12,7 +12,7 @@ import { resultBoard, unsetAwards } from '../lib/results';
 import { ResultsStore } from '../lib/results-store';
 import type { BoardSettings } from '../lib/settings';
 import { toScriptJson } from '../lib/settings';
-import { defaultResolverConfig, parseResolverConfig, prepareResolver, verifyPreview, ResolverError, resolverBoards, resolverCodeBase } from '../lib/resolver-data';
+import { defaultResolverConfig, parseResolverConfig, prepareResolver, ResolverError, resolverBoards, resolverCodeBase } from '../lib/resolver-data';
 import { ResolverRecreateRequired, ResolverSessions } from '../lib/resolver-sessions';
 import { previewDatabase } from './resolver-memory-db';
 
@@ -49,7 +49,7 @@ export function createResolverPreview(env: Environment, logoNames: Record<string
         response.setHeader('Cache-Control', 'no-store');
         const json = (value: unknown, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
         try {
-            const source = url.searchParams.get('source') || '';
+            const source = url.searchParams.get('source') === 'current' ? '' : url.searchParams.get('source') || '';
             const fixed = source ? await new ResultsStore(db).read({ domainId: 'preview', contestId: 'demo' }, source) : null;
             if (source && !fixed) throw new ResolverError('成绩版本不存在或已过期', 404);
             if (fixed) ({ data, settings } = fixed);
@@ -103,7 +103,6 @@ export function createResolverPreview(env: Environment, logoNames: Record<string
                 });
                 if (url.pathname.endsWith('/preview')) json({ version: payload.version, game: payload.game, config: payload.config, overview: payload.overview });
                 else {
-                    verifyPreview(payload, body.version);
                     const session = await sessions.create(scope, payload);
                     json({ id: session._id, url: `${base}/sessions/${session._id}`, overview: session.overview });
                 }

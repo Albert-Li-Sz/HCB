@@ -1,4 +1,4 @@
-import { type ContestSite, type SiteAction, SiteError, type SiteKind,
+import { type ContestSite, type SiteAction, type SiteCCOptions, siteCCOptions, SiteError, type SiteKind,
     type SitePlan, type SiteScope, type SiteSection } from './contest-sites';
 
 const fail = (message: string): never => { throw new SiteError(message); };
@@ -46,6 +46,22 @@ function readDesks(value: unknown) {
     return { start, count, reserved: positions(raw.reserved), disabled: positions(raw.disabled) };
 }
 
+export function sectionCapacity(section: SiteSection): number {
+    const { desks, capacity } = section;
+    if (!desks || section.kind === 'online') return capacity;
+    return Math.max(0, Math.min(capacity, desks.count - desks.reserved.length - desks.disabled.length));
+}
+
+function readCC(value: unknown): SiteCCOptions {
+    const { warmup, retention } = object(value);
+    if (warmup !== undefined && (!Number.isSafeInteger(warmup) || Number(warmup) < 1))
+        return fail('请填写公开自测题的数字编号');
+    return {
+        ...(warmup !== undefined ? { warmup: Number(warmup) } : {}),
+        ...(retention !== undefined ? { retention: siteText(retention, '录制保留期限（最多 160 字）', 160) } : {}),
+    };
+}
+
 function readSection(value: unknown): SiteSection {
     const input = object(value);
     const code = siteText(input.code, '分区编号', 64).toUpperCase();
@@ -54,25 +70,42 @@ function readSection(value: unknown): SiteSection {
     if (kind !== 'onsite' && kind !== 'online') return fail('请为分区选择线上或线下');
     if (!['web', 'cc', 'agent'].includes(String(policy)) || typeof policy !== 'string') return fail('参赛方式无效');
     if (kind === 'online' && policy !== 'cc') return fail('线上分区统一使用 CC');
-    if (!Number.isSafeInteger(capacity) || Number(capacity) < 1 || Number(capacity) > 5000) return fail('每个分区的容量应为 1 至 5000 队');
+    const min = kind === 'onsite' && input.desks !== undefined ? 0 : 1;
+    if (!Number.isSafeInteger(capacity) || Number(capacity) < min || Number(capacity) > 5000)
+        return fail('每个分区的容量应为 ' + min + ' 至 5000 队');
     if (rear !== undefined && typeof rear !== 'boolean' || rear && policy !== 'cc') return fail('请核对 CC 后置机位设置');
     return { code, name: siteText(input.name, '分区名称'), kind, policy: policy as SiteSection['policy'],
         capacity: Number(capacity), ...(rear ? { rear: true } : {}),
         ...(kind === 'onsite' && input.desks !== undefined ? { desks: readDesks(input.desks) } : {}) };
 }
 
-function readSite(value: unknown): ContestSite {
+function readSite(value: unknown, previous: Map<string, ContestSite>): ContestSite {
     const input = object(value);
     const id = siteText(input.id, '考点编号', 32);
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(id)) return fail('考点编号无效');
     const sections = list(input.sections, '分区编号', 500, readSection, s => s.code);
     if (!sections.length) return fail('请至少保留一个分区');
+    const { kind, policy } = sections[0];
+    if (sections.some(s => s.kind !== kind || s.policy !== policy))
+        return fail('同一考点的所有机房须统一线上或线下类别和参赛方式，请先统一设置或拆分考点');
+    const old = previous.get(id);
+    for (const section of sections) {
+        if (section.capacity <= sectionCapacity(section)) continue;
+        const orig = old?.sections.find(s => s.code === section.code);
+        if (!orig || orig.capacity !== section.capacity || sectionCapacity(orig) !== sectionCapacity(section))
+            return fail('机房 ' + section.code + ' 的报名上限不能超过扣除备用和停用后的可用机位数');
+    }
+    if (input.printEnabled !== undefined && typeof input.printEnabled !== 'boolean') return fail('请核对考点打印设置');
+    const printEnabled = input.printEnabled ?? old?.printEnabled;
+    const cc = input.cc === undefined ? old?.cc : readCC(input.cc);
     const physical = sections.filter(s => s.kind === 'onsite');
     if (physical.reduce((n, s) => n + s.capacity, 0) > 5000 || physical.reduce((n, s) => n + (s.desks?.count ?? s.capacity), 0) > 5000)
         return fail('每个考点最多配置 5000 个实体座位');
     if (physical.some(s => s.name.includes(','))) return fail('机房名称请使用中文逗号，避免与机位表分隔符冲突');
     return { id, name: siteText(input.name, '考点名称'), admins: admins(input.admins ?? []),
-        groups: groups(input.groups ?? []), sections };
+        groups: groups(input.groups ?? []), sections,
+        ...(kind === 'onsite' && printEnabled !== undefined ? { printEnabled } : {}),
+        ...(policy === 'cc' && cc && Object.keys(cc).length ? { cc } : {}) };
 }
 
 /** Each member must qualify for the same modality. There is no client-supplied choice of modality. */
@@ -91,29 +124,45 @@ export function siteAvailability(plan: SitePlan, memberships: string[][], uids: 
         if (site.groups.length && !memberships.every(names => names.some(name => site.groups.includes(name)))) return [];
         const sections = site.sections.filter(s => s.kind === kind);
         if (sections.length) qualified = true;
-        const capacity = sections.reduce((sum, s) => sum + s.capacity, 0);
+        const capacity = sections.reduce((sum, s) => sum + sectionCapacity(s), 0);
         const remaining = capacity - (taken.get(site.id) || 0);
         return remaining > 0 ? [{ id: site.id, name: site.name, remaining, kind,
             section: sections.length === 1 ? sections[0].code : '' }] : [];
     });
-    const message = qualified ? '符合报名条件的考点已满，请联系比赛管理员。' : '暂无符合报名条件的考点，请联系比赛管理员核对资格。';
+    const message = qualified ? '符合报名条件的考点已满，请联系主办方。' : '暂无符合报名条件的考点，请联系比赛管理员核对资格。';
     return { sites, message: sites.length ? '' : message };
 }
 
-function checkCapacity(plan: SitePlan) {
-    const left = new Map<string, number>();
-    const keys = new Map<string, SiteSection>();
+function capacityLimits(plan: SitePlan) {
+    const limits = new Map<string, number>();
+    const kinds = new Map<string, SiteKind>();
     for (const site of plan.sites) for (const section of site.sections) {
         const kind = site.id + ':' + section.kind;
-        left.set(kind, (left.get(kind) || 0) + section.capacity);
         const key = site.id + '/' + section.code;
-        left.set(key, section.capacity);
-        keys.set(key, section);
+        const capacity = sectionCapacity(section);
+        limits.set(kind, (limits.get(kind) || 0) + capacity);
+        limits.set(key, capacity);
+        kinds.set(key, section.kind);
+    }
+    return { limits, kinds };
+}
+
+export function checkCapacity(plan: SitePlan, previous: SitePlan) {
+    // Existing overbooked layouts remain usable, but cannot grow their deficit.
+    const before = new Map<string, number>();
+    for (const row of previous.assignments) {
+        for (const key of [row.siteId + ':' + row.kind, row.siteId + '/' + row.section])
+            before.set(key, (before.get(key) || 0) + 1);
+    }
+    const { limits: oldCapacity } = capacityLimits(previous);
+    const { limits: left, kinds } = capacityLimits(plan);
+    for (const [key, capacity] of left) {
+        if (capacity >= (oldCapacity.get(key) ?? Infinity)) left.set(key, Math.max(capacity, before.get(key) ?? 0));
     }
     for (const row of plan.assignments) {
         const kind = row.siteId + ':' + row.kind;
         const key = row.siteId + '/' + row.section;
-        if (!left.has(kind) || row.section && keys.get(key)?.kind !== row.kind)
+        if (!left.has(kind) || row.section && kinds.get(key) !== row.kind)
             return fail('已有队伍报名，请先在名单中安排好受影响队伍，再调整考点或分区');
         for (const k of row.section ? [kind, key] : [kind]) {
             const available = left.get(k)!;
@@ -123,8 +172,9 @@ function checkCapacity(plan: SitePlan) {
     }
 }
 
-function saveConfiguration(previous: SitePlan, scope: SiteScope, input: Extract<SiteAction, {action:'save'}>) {
-    const changes = list(input.sites, '考点', 500, readSite, s => s.id);
+function saveConfiguration(previous: SitePlan, scope: SiteScope, input: Extract<SiteAction, {action:'save'}>, base: SiteCCOptions) {
+    const prior = new Map(previous.sites.map(site => [site.id, site]));
+    const changes = list(input.sites, '考点', 500, value => readSite(value, prior), s => s.id);
     if (!changes.length) return fail('请至少保留一个考点');
     const changed = new Map(changes.map(site => [site.id, site]));
     let sites = changes;
@@ -133,21 +183,39 @@ function saveConfiguration(previous: SitePlan, scope: SiteScope, input: Extract<
             const old = previous.sites.find(s => s.id === site.id);
             if (!scope.siteIds.includes(site.id) || !old || site.admins.join(',') !== old.admins.join(',')) return forbidden();
         }
-        if (input.admins?.length || input.onlineGroups?.length || input.onlineUids?.length) return forbidden();
+        if (input.ccDefaults !== undefined || input.admins?.length || input.onlineGroups?.length || input.onlineUids?.length) return forbidden();
         sites = previous.sites.map(site => changed.get(site.id) || site);
     }
     if (new Set(sites.map(s => s.name.toLowerCase())).size !== sites.length) return fail('考点名称不能重复');
+    const ccDefaults = input.ccDefaults === undefined ? previous.ccDefaults : readCC(input.ccDefaults);
+    const ccChanged = new Set(sites.filter(site => {
+        const old = prior.get(site.id);
+        if (!old) return false;
+        const before = siteCCOptions(previous, old, base);
+        const after = siteCCOptions({ ccDefaults }, site, base);
+        return before.warmup !== after.warmup || before.retention !== after.retention;
+    }).map(site => site.id));
     const assignments = previous.assignments.map(row => {
-        if (!row.section) return row;
+        if (!row.section) {
+            if (row.lease) {
+                const old = prior.get(row.siteId);
+                const next = changed.get(row.siteId);
+                if (next && old?.sections.some(s => s.kind === row.kind && (s.policy !== next.sections[0].policy
+                    || s.policy === 'cc' && ccChanged.has(row.siteId))))
+                    return fail('该考点有队伍正在报名，暂时不能更改参赛方式');
+            }
+            return row;
+        }
         const find = (all: ContestSite[]) => all.find(s => s.id === row.siteId)?.sections.find(s => s.code === row.section);
         const orig = find(previous.sites);
         const section = find(sites);
         if (!section || section.kind !== row.kind) return fail('该分区已有队伍，请先安排受影响的队伍');
-        if (section.policy === orig?.policy && !!section.rear === !!orig?.rear) return row;
+        if (section.policy === orig?.policy && !!section.rear === !!orig?.rear
+            && (section.policy !== 'cc' || !ccChanged.has(row.siteId))) return row;
         if (row.entered || row.lease) return fail('该分区已有队伍入场或正在报名，暂时不能更改参赛方式');
         return { ...row, version: previous.revision + 1 };
     });
-    return { ...previous, sites, assignments,
+    return { ...previous, sites, assignments, ...(ccDefaults !== undefined ? { ccDefaults } : {}),
         admins: scope.contest && input.admins !== undefined ? admins(input.admins) : previous.admins,
         ...(scope.contest && input.onlineUids !== undefined ? { onlineUids: onlineUids(input.onlineUids) } : {}),
         onlineGroups: scope.contest && input.onlineGroups !== undefined ? groups(input.onlineGroups) : previous.onlineGroups };
@@ -190,8 +258,8 @@ function distribute(previous: SitePlan, scope: SiteScope, siteId?: string) {
     const assignments = previous.assignments.map(row => {
         if (row.section || row.lease || (siteId && row.siteId !== siteId) || !scope.contest && !scope.siteIds.includes(row.siteId)) return row;
         const get = (s: SiteSection) => used.get(row.siteId + '/' + s.code) || 0;
-        const target = sites.get(row.siteId)?.sections.filter(s => s.kind === row.kind && get(s) < s.capacity)
-            .sort((a, b) => get(a) / a.capacity - get(b) / b.capacity)[0];
+        const target = sites.get(row.siteId)?.sections.filter(s => s.kind === row.kind && get(s) < sectionCapacity(s))
+            .sort((a, b) => get(a) / sectionCapacity(a) - get(b) / sectionCapacity(b))[0];
         if (!target) return fail('没有可用分区，请先增加该考点的名额');
         used.set(row.siteId + '/' + target.code, get(target) + 1);
         return { ...row, section: target.code, version: previous.revision + 1 };
@@ -200,16 +268,17 @@ function distribute(previous: SitePlan, scope: SiteScope, siteId?: string) {
 }
 
 /** Validate the entire candidate before committing anything, including scoped bulk updates. */
-export function editSitePlan(previous: SitePlan, scope: SiteScope, input: SiteAction, roster: ReadonlyMap<number, number[]> = new Map()): SitePlan {
+export function editSitePlan(previous: SitePlan, scope: SiteScope, input: SiteAction, roster: ReadonlyMap<number, number[]> = new Map(),
+    base: SiteCCOptions = {}): SitePlan {
     if (!scope.contest && !scope.siteIds.length) return forbidden();
     if (input.revision !== previous.revision) throw new SiteError('名单或配置已变化，请刷新核对后再保存', 409);
     let next: SitePlan;
     switch (input.action) {
-        case 'save': next = saveConfiguration(previous, scope, input); break;
+        case 'save': next = saveConfiguration(previous, scope, input, base); break;
         case 'assign': next = manual(previous, scope, input, roster); break;
         case 'auto': next = distribute(previous, scope, input.siteId); break;
         default: return fail('不支持的考点操作');
     }
-    checkCapacity(next);
+    checkCapacity(next, previous);
     return { ...next, revision: previous.revision + 1 };
 }

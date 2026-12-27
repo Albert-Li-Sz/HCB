@@ -164,7 +164,7 @@ export function IntakeBar(props: { s: Store }) {
     if (s.intakeBlock()) return s.intakeBlock()
     if (s.view().demo) return '演练只使用模拟设备，不会实际出纸。'
     const scope = s.view().prefixes
-    const seats = scope.includes('*') ? '所有座位' : scope.length > 3 ? scope.length + ' 个座位前缀' : scope.join('、') || '未划分座区'
+    const seats = s.d.data().rooms?.length ? s.d.data().siteName + ' · 按设备分配机房' : scope.includes('*') ? '所有座位' : scope.length > 3 ? scope.length + ' 个座位前缀' : scope.join('、') || '未划分座区'
     const tickets = s.available().filter(p => p.receipt).length
     const docs = s.available().length - tickets
     const printers = [docs && '文档 ' + docs + ' 台', tickets && '小票 ' + tickets + ' 台'].filter(Boolean).join('、')

@@ -21,6 +21,8 @@ const endpoint = '/d/trial/contest/' + 'a'.repeat(24);
 const east = { id: 'east', name: '东校区', remaining: 3 };
 const west = { id: 'west', name: '西校区', remaining: 1 };
 const teams = { '-8': [east], '-9': [], '-10': [east, west] };
+const profileUrl = '/d/trial/profile?tab=mine&from=contest';
+type Profile = { url: string; message?: string; teamMessages?: Record<string, string> };
 
 // Run the installed Hydro page loader, native dialog and actual request.post.
 // All HTTP responses, including the UI chunks, come from this local fixture.
@@ -34,7 +36,8 @@ describe.skipIf(!chrome)('Hydro attendance dialog', () => {
         await page?.close();
         expect(errors).toEqual([]);
     });
-    async function open(width: number, allowTeam: boolean, sites = [east, west]) {
+    async function open(width: number, allowTeam: boolean, sites: typeof east[] | null = [east, west], profile?: Profile,
+        current?: { name: string; section: string; mode: string }) {
         const tdoc = { docId: endpoint.slice(-24), allowTeam, _code: allowTeam ? 'invite' : '' };
         const team_vdocs = allowTeam ? Object.keys(teams).map(_id => ({ _id, displayName: '队伍' + _id })) : [];
         const form = nunjucks.renderString(nativeForm, {
@@ -42,13 +45,17 @@ describe.skipIf(!chrome)('Hydro attendance dialog', () => {
             url: (name: string) => name === 'contest_detail' ? endpoint + '?tab=1' : '/contest/team',
         });
         const config = JSON.stringify({ tdoc, cdn_prefix: '/', hcbSiteRegistration: {
-            sites, teams, teamMessages: { '-9': '队员的线上、线下资格不一致，请联系比赛管理员核对名单。' },
-            message: sites.length ? undefined : '符合报名条件的考点已满，请联系比赛管理员。',
+            profile, current,
+            ...(sites && {
+                sites, teams, teamMessages: { '-9': '队员的线上、线下资格不一致，请联系比赛管理员核对名单。' },
+                message: sites.length ? undefined : '符合报名条件的考点已满，请联系比赛管理员。',
+            }),
         } });
         const html = `<!doctype html><html data-page="contest_detail"><head><meta charset="UTF-8">
             <link rel="stylesheet" href="/theme-${version}.css"></head><body>
             <div class="main"><div class="row"><div class="medium-3 columns">
-            <div class="section side"><ol class="menu"><li class="menu__item">${form}</li></ol></div></div></div></div>
+            <div class="section side"><ol class="menu"><li class="menu__item">
+            ${current ? '<div class="section__body"></div>' : form}</li></ol></div></div></div></div>
             <script>
                 window.UiContext = ${JSON.stringify(config)};
                 window.UserContext = JSON.stringify({_id:48,skipAnimate:true});
@@ -71,11 +78,11 @@ describe.skipIf(!chrome)('Hydro attendance dialog', () => {
         await page.goto(origin + endpoint);
         await page.waitForFunction(() => !!(window as any).Hydro?.pageInstances);
     }
-    async function submit(selector: string, site: string) {
+    async function submit(selector: string, site?: string) {
         const sent = page.waitForRequest(r => r.method() === 'POST');
         await page.locator(selector).click();
         const request = await sent;
-        expect(request.url()).toBe(origin + endpoint + '?tab=1&hcbSite=' + site);
+        expect(request.url()).toBe(origin + endpoint + '?tab=1' + (site ? '&hcbSite=' + site : ''));
         return request.postDataJSON();
     }
     it.each([1280, 320])('keeps the team, invitation code and site synchronized at %ipx', async width => {
@@ -112,5 +119,58 @@ describe.skipIf(!chrome)('Hydro attendance dialog', () => {
         await open(1280, false, []);
         expect(await page.locator('#hcb-registration-site').innerText()).toContain('考点已满');
         expect(await page.locator('[data-contest-attend]').isDisabled()).toBe(true);
+    }, 15000);
+    it('shows a personal profile link inline without sites or an extra dialog', async () => {
+        await open(320, false, null, { url: profileUrl, message: '请先填写个人资料。' });
+        const field = page.locator('#hcb-registration-site');
+        expect(await field.innerText()).toContain('请先填写个人资料。');
+        expect(await field.getByText('去完善资料').getAttribute('href')).toBe(profileUrl);
+        expect(await page.locator('[data-contest-attend]').isDisabled()).toBe(true);
+    }, 15000);
+    it('keeps the confirmed site summary free of registration prompts', async () => {
+        await open(320, false, null, { url: profileUrl, message: '请先填写个人资料。' },
+            { name: east.name, section: 'A 区', mode: 'web' });
+        expect(await page.locator('#hcb-registration-site').innerText()).toBe('东校区 · A 区 · 网页参赛');
+    }, 15000);
+    it.each([1280, 320])('allows a different team without sites at %ipx', async width => {
+        const message = '请提醒队员 <img src=x> 完善资料。';
+        await open(width, true, null, { url: profileUrl, teamMessages: { '-8': message } });
+        await page.locator('[data-contest-attend]').click();
+        const field = page.locator('#hcb-registration-site');
+        const confirm = page.locator('[data-action=ok]');
+        expect(await field.isHidden()).toBe(true);
+        expect(await confirm.isEnabled()).toBe(true);
+        await page.locator('[data-contest-attend-mode=team]').click();
+        expect(await field.innerText()).toContain(message);
+        expect(await field.locator('img').count()).toBe(0);
+        const link = field.getByText('查看我的资料');
+        expect(await link.getAttribute('href')).toBe(profileUrl);
+        expect(await link.evaluate(el => el.getClientRects().length)).toBe(1);
+        expect(await confirm.isDisabled()).toBe(true);
+        await page.locator('[data-contest-attend-mode=personal]').click();
+        expect(await field.isHidden()).toBe(true);
+        expect(await confirm.isEnabled()).toBe(true);
+        await page.locator('[data-contest-attend-mode=team]').click();
+        await page.locator('[name=contest_attend_vuid]').selectOption('-10');
+        expect(await field.isHidden()).toBe(true);
+        await page.locator('[name=contest_attend_code]').fill('invite');
+        expect(await submit('[data-action=ok]')).toEqual({ operation: 'attend', vuid: '-10', code: 'invite' });
+    }, 15000);
+    it('clears the previous site when a team needs profiles and restores normal site checks', async () => {
+        await open(320, true, [west], { url: 'javascript:alert(1)', teamMessages: { '-8': '请提醒队友补齐资料。' } });
+        await page.locator('[data-contest-attend]').click();
+        const field = page.locator('#hcb-registration-site');
+        const action = () => page.locator('form[data-contest-attend-form]').getAttribute('action');
+        expect(await action()).toContain('hcbSite=west');
+        await page.locator('[data-contest-attend-mode=team]').click();
+        expect(await action()).not.toContain('hcbSite');
+        expect(await field.innerText()).toContain('请提醒队友补齐资料。');
+        expect(await field.locator('a').count()).toBe(0);
+        expect(await page.locator('[data-action=ok]').isDisabled()).toBe(true);
+        await page.locator('[name=contest_attend_vuid]').selectOption('-9');
+        expect(await field.innerText()).toContain('资格不一致');
+        await page.locator('[data-contest-attend-mode=personal]').click();
+        expect(await action()).toContain('hcbSite=west');
+        expect(await page.locator('[data-action=ok]').isEnabled()).toBe(true);
     }, 15000);
 });

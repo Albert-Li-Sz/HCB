@@ -1,0 +1,36 @@
+import { expect, open, test } from 'nsh/test'
+
+test('a site manager can configure remote printers from documents before pairing a local PC', async () => {
+  const app = await open('./print-rooms-harness.tsx', { width: 820, height: 720 })
+  async function click(id: string) {
+    await app.waitFor('id:' + id)
+    await app.press('id:' + id)
+  }
+  await app.waitFor('西校区 · 考点打印已开启')
+  expect(app.shows('id:print-service')).toBe(false)
+  expect(app.shows('id:station-area')).toBe(false)
+  await click('site-print-toggle')
+  await click('do-action')
+  await app.waitFor('西校区 · 考点打印已暂停')
+  await click('site-print-rooms')
+  await app.waitUntil(() => app.texts().some(t => t.includes('请检查维修「教室主机 / Laser」')))
+  await click('station-room-B')
+  await app.waitFor('接入工作站  ·  B 专用')
+  await click('manage-host-host')
+  const id = 'host-scope-Laser'
+  await click(id)
+  await click(id + '-shared')
+  await click(id + '-save')
+  await click('do-action')
+  await app.waitFor('服务范围 · 考点共用')
+  await click(id)
+  await click(id + '-A')
+  await click(id + '-B')
+  await click(id + '-save')
+  await click('do-action')
+  await app.waitFor('服务范围 · A、B 专用')
+  await click(id)
+  await click(id + '-inherit')
+  await click('do-action')
+  await app.waitFor('继承主机 · B 专用')
+})

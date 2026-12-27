@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { contestOverview } from '../lib/overview';
+import { pointsOverview } from '../lib/overview-points';
 import { demoData } from './fixture';
 
 const begin = Date.UTC(2026, 10, 16, 1, 0, 0);
@@ -117,4 +118,24 @@ describe('contest overview', () => {
         expect(ended.trend.at(-1)).toMatchObject({ minute: 300, submissions: 14, accepted: 14 });
         expect(overview(at(-1)).trend).toEqual([]);
     });
+});
+
+it('ACM 与得分制均包含赛末窗口起点，排除结束时刻和未来提交', () => {
+    const data = demoData();
+    const times = [289, 290, 299, 300];
+    data.submissions = times.map((minute, index) => ({
+        team_id: '1', submission_id: String(index), problem_id: 0, timestamp: minute * 60000, status: 'PENDING',
+    }));
+    const entries = [{ uid: 1, journal: times.map(minute => ({
+        pid: 1, rid: Math.floor(at(minute) / 1000).toString(16) + '0'.repeat(16), status: 0,
+    })) }];
+    for (const [minute, total, recent] of [[-1, 0, 0], [290, 2, 2], [300, 3, 2], [1740, 3, 2]]) {
+        const now = at(minute);
+        const points = pointsOverview({ title: 't', rule: 'ioi', beginAt: begin, endAt: at(300), lockAt: null, now,
+            entries, pids: [1], standings: null, sites: null, visibleRecords: true });
+        for (const result of [overview(now, data), points]) {
+            expect(result).toMatchObject({ submissions: total, recentSubmissions: recent, pending: total });
+            expect(result.trend.at(-1)?.submissions ?? 0).toBe(total);
+        }
+    }
 });

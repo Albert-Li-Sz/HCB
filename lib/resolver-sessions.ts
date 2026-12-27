@@ -182,9 +182,9 @@ export class ResolverSessions {
     async header(scope: ResolverScope, id: string, forDeletion = false, jury?: JuryPublication) {
         const session = await this.sessions.findOne({ domainId: scope.domainId, contestId: scope.contestId, ownerId: scope.ownerId, _id: id });
         if (session && !forDeletion && !await this.current(session))
-            throw new ResolverError('参赛资格已调整，请重新预览并创建滚榜会话', 410);
+            throw new ResolverError('参赛资格已调整，请重新开始滚榜', 410);
         if (session && !forDeletion && !session.config?.rehearsal && juryChanged(session, jury))
-            throw new ResolverError('裁判暂缓状态已变化，请重新预览并创建滚榜会话', 410);
+            throw new ResolverError('裁判暂缓状态已变化，请重新开始滚榜', 410);
         // Opening a session counts as use, so one being presented without moves is not pruned.
         // (At most hourly: the player polls this every two seconds.)
         if (session?.ready && Date.now() - new Date(session.updatedAt).getTime() > 3600_000) {

@@ -6,13 +6,13 @@ import type { ContestSite, SiteAction, SiteData } from './sites-model'
 const sites: ContestSite[] = [
   { id: 'main', name: '东校区', admins: [11], groups: [], sections: [
     { code: 'A', name: '东楼 201', kind: 'onsite', policy: 'agent', capacity: 8 },
-    { code: 'B', name: '东楼 301', kind: 'onsite', policy: 'cc', capacity: 4 },
+    { code: 'B', name: '东楼 301', kind: 'onsite', policy: 'agent', capacity: 4 },
   ] },
   { id: 'west', name: '西校区', admins: [12], groups: [], sections: [
     { code: 'A', name: '西楼 503', kind: 'onsite', policy: 'web', capacity: 4 },
     { code: 'B', name: '西楼 505', kind: 'onsite', policy: 'web', capacity: 4 },
   ] },
-  { id: 'remote', name: '网络考点', admins: [], groups: [], sections: [
+  { id: 'remote', cc: { warmup: 100 }, name: '网络考点', admins: [], groups: [], sections: [
     { code: 'R', name: '线上区', kind: 'online', policy: 'cc', capacity: 8 },
   ] },
 ]
@@ -64,8 +64,23 @@ function TestApp() {
       points: { labels: ['A', 'B'], rows: [{ rank: '1', name: '甲队', score: '180', points: ['100', '80'] }] },
     })
     if (endpoint === 'control/copy') return ok({ source: event, blocked: '请在考点与分区复用模板。', targets: [], canCreate: false })
+    if (endpoint.startsWith('sites/data?profile=')) {
+      const uid = Number(endpoint.split('=')[1])
+      if (!scoped.canViewProfiles || !scoped.roster.some(row => row.uid === uid) || uid === -29) return fail('失权')
+      return ok({ profiles: [{ uid: 43, uname: 'user43', displayName: '选手甲', gender: 0,
+        school: null, major: null, enrollmentYear: '2026', studentId: '学号样例' + uid }] })
+    }
     if (endpoint === 'sites/data') {
       const scenario = await Storage.getItem('site-test-scenario')
+      if (scenario === 'profiles') {
+        scoped.canViewProfiles = true
+        current.canViewProfiles = true
+      }
+      if (scenario === 'mixed' && current.revision === 1) {
+        const [a, b] = sites[0].sections
+        current = { ...current, sites: [{ ...sites[0], sections: [a, { ...b, policy: 'cc' }] }, ...sites.slice(1)] }
+        return ok(current)
+      }
       if (scenario === 'unscoped' || scenario === 'locked') {
         current = { ...current, sites: [sites[0]], enabled: false, locked: scenario === 'locked', roster: [], onlineGroups: [], onlineUids: [] }
         return ok(current)
@@ -113,7 +128,7 @@ function TestApp() {
           accessEnded = true
           return ok({ accessEnded, revision: current.revision + 1 })
         }
-        current = { ...current, sites: request.sites, admins: request.admins || [],
+        current = { ...current, sites: request.sites, ccDefaults: request.ccDefaults ?? current.ccDefaults, admins: request.admins || [],
           onlineGroups: request.onlineGroups || [], onlineUids: request.onlineUids ?? current.onlineUids }
       } else if (request.action === 'auto') {
         current = { ...current, roster: current.roster.map(row => row.section ? row : { ...row, section: 'A' }) }

@@ -17,7 +17,9 @@ describe('HCB Contest Center entry', () => {
         expect(sameEntry({ hcbEntry: first }, {})).toBe(true);
         expect(currentEpoch({})).toEqual({ epoch: { $exists: false } });
         expect(emergencyEntry(first, 'web')).toEqual({ mode: 'web', editor: 'both', locked: true, revision: 2, epoch: 2,
-            contact: '值班室', retention: '赛后两天' });
+            retention: '赛后两天' });
+        expect(first).not.toHaveProperty('contact');
+        expect(entryOf({ hcbEntry: { ...first, contact: '旧通知' } })).not.toHaveProperty('contact');
         const second = emergencyEntry(first, 'web');
         const third = emergencyEntry(second, 'cc');
         const doc = { hcbEntry: third };

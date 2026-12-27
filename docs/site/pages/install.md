@@ -52,16 +52,16 @@ pm2 list
 
 ## 试装预览版
 
-[V0.9.0-rc.6 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.6) 配套 HCB Plugin 2.8.0-rc.6。先备份数据库，避开比赛时段。已有插件的测试站把下方的 `install --version` 改为 `upgrade --version`。操作会重启 Hydro。
+[V0.9.0-rc.7 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.7) 配套 HCB Plugin 2.8.0-rc.7。先备份数据库，避开比赛时段。RC7 默认对新用户启用全站六项必填，已安装 NianWise Tools 的站点请先看[迁移独立插件](registration.md#迁移独立插件)。已有插件的测试站把下方的 `install --version` 改为 `upgrade --version`。操作会重启 Hydro。
 
 ```bash
 curl -fsSL -o hcb.sh \
-  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.6/install.sh &&
-  bash hcb.sh install --version v0.9.0-rc.6
+  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/install.sh &&
+  bash hcb.sh install --version v0.9.0-rc.7
 bash hcb.sh status
 ```
 
-确认插件版本为 **2.8.0-rc.6** 后，从同一发行页按需下载 Desktop 和 CC **0.9.0-rc.6**。按[多考点指南](rc6.md)核对报名、入场和计分。
+确认插件版本为 **2.8.0-rc.7** 后，从同一发行页按需下载 Desktop 和 CC **0.9.0-rc.7**。按[多考点指南](rc7.md)核对报名、入场和计分。
 
 ## 指定版本与目录
 

@@ -165,9 +165,10 @@ function info() {
   syncRear()
   notify()
   const e = s.exam(),
-    alert = s.error() || s.notice() || (e.review && !e.review.done ? '工作人员提示 · ' + e.review.text : '')
+    message = s.error() || s.notice() || (e.review && !e.review.done ? '工作人员提示 · ' + e.review.text : ''),
+    alert = [message, s.mediaNotice()].filter(Boolean).join(' · ')
   if ($('notice').hidden === !!alert) $('notice').hidden = !alert
-  $('notice').classList.toggle('err', !!s.error())
+  $('notice').classList.toggle('err', !!(s.error() || s.mediaNotice()))
   textIfChanged($('notice').firstElementChild, alert)
   textIfChanged(
     $('network'),
@@ -265,9 +266,13 @@ function welcome(e) {
       item('机房座位　' + x(e.seat || '未分配')) +
       item('交题方式　Hydro 在线编程，可输入或粘贴代码') +
       (e.sharing?.rear ? item('后置机位　入场后在底栏扫码，手机单独授权。仅用于实时监考。') : '') +
-      (s.sharing() && !s.shareReady() ? para('下一步请先检查共享。核对本场要求并完成设备预览后，就能确认入场。')
-        : para('草稿只保留到离场或关闭。已提交的代码可从 Hydro 的提交记录找回。')) +
-      (e.contact ? para('断网求助 · ' + e.contact) : '') +
+      (e.mediaUnavailable ? para(s.shareReady()
+        ? '共享服务暂不可用。可先入场，服务恢复后请重新确认共享。'
+        : '共享服务暂不可用。请刷新重试或联系工作人员。')
+        : s.sharing() && !s.shareReady() ? para('下一步请先检查共享。核对本场要求并完成设备预览后，就能确认入场。')
+        : e.sharing && (!e.sharing.ready || e.sharing.blocked)
+          ? para('共享尚未就绪。可先入场，比赛中可继续答题和交题。画面缺失时系统会提醒考点管理员，请尽快恢复共享。')
+        : para('草稿只保留到离场或关闭。可从提交记录下载 Hydro 允许查看的本人代码。')) +
       (e.takeover ? para('接替后原电脑会离场并清除未提交的代码。请先核对原电脑的提交记录。') : '') +
       actions(
         s.sharing() && !s.shareReady() ? primary('share', s.shareTitle()) : '',
@@ -300,7 +305,7 @@ function syncConsent() {
     return
   }
   const scope = sharingScope(p)
-  if (current?.dataset.scope === scope) return
+  if (current?.dataset.scope === scope && current.dataset.stage === status()) return
   for (const other of document.querySelectorAll('dialog.cc-modal')) {
     other.close()
     other.remove()
@@ -309,6 +314,7 @@ function syncConsent() {
   dialog.id = 'cc-consent'
   dialog.className = 'cc-modal'
   dialog.dataset.scope = scope
+  dialog.dataset.stage = status()
   dialog.setAttribute('aria-labelledby', 'consent-title')
   dialog.setAttribute('aria-describedby', 'consent-summary')
   const devices = ['整个屏幕', p.webcam && '摄像头', p.audio && '麦克风'].filter(Boolean)
@@ -323,6 +329,7 @@ function syncConsent() {
     disclosure(p) +
     '<p role="status">' + (p.blocked ? '中转不可用，请联系工作人员。恢复后可重新确认。' : '') + '</p>' +
     actions(button('leave', '不接受，离场', '', 'danger'),
+      button('defer-sharing', running() ? '稍后处理，继续答题' : '稍后处理'),
       p.blocked ? primary('refresh', '重新检查') : primary('accept-sharing', '确认开启'))
   dialog.oncancel = (e) => e.preventDefault()
   document.body.append(dialog)
@@ -454,6 +461,12 @@ function services() {
         back(),
       )
     : head('<b>打印</b>', button('print', '刷新', '', 'push'), back())
+  if (!mail && !s.exam().can?.print && s.exam().can?.printStatus) {
+    const lookup = s.pendingPrint() ? button('lookup-print', '查收上一份打印申请') : ''
+    return '<section class="mail">' + tabs + '<section class="card inbox">' +
+      para('本考点已暂停接收新申请，仍可查看打印回执。') + lookup +
+      '<div id="printReceipts">' + tasks() + '</div></section></section>'
+  }
   // Before the start Hydro denies access to the problem list. Only general announcements are allowed.
   const panel =
     mail && !running() ? '<section class="card inbox" id="messages">' + messages() + '</section>' : frame()
@@ -910,6 +923,7 @@ function paintKey() {
     p && JSON.stringify(p),
     p && s.exam().mediaIssue,
     s.exam().revision,
+    s.page() === 'print' && !!s.exam().can?.printStatus,
     status() === 'confirm' &&
       JSON.stringify([
         s.exam().review?.at,
@@ -920,6 +934,8 @@ function paintKey() {
         s.exam().retention,
         s.exam().takeover,
         s.exam().returning,
+        s.exam().allowEntryWithMissingMedia,
+        s.exam().mediaUnavailable,
       ]),
     s.label(),
     route,
@@ -949,6 +965,11 @@ async function go(a, b = '') {
   try {
     const consent = $('cc-consent')
     if (consent) {
+      if (a === 'defer-sharing') {
+        s.consentRequired.set(false)
+        info()
+        return
+      }
       if (a === 'accept-sharing') {
         const p = s.sharing()
         if (!s.consentRequired() || !p || p.blocked || consent.dataset.scope !== sharingScope(p)) return
@@ -1015,6 +1036,7 @@ async function go(a, b = '') {
       return
     }
     if (a === 'dismiss') {
+      s.mediaNotice.set('')
       s.notice.set('')
       s.error.set('')
       info()
@@ -1143,6 +1165,10 @@ async function go(a, b = '') {
       const current = document.querySelector('[data-do=question].sel')
       if (current) current.textContent = (marked ? '★ ' : '') + s.label()
       return
+    } else if (a === 'download-record' && s.page() === 'history' && recordId && b === recordId) {
+      await s.downloadRecord(b)
+      info()
+      return
     } else if (a === 'copy-record' && s.page() === 'history' && recordId && typeof b === 'string') {
       const result = JSON.parse(await request('copyRecord', JSON.stringify({ value: b })))
       if (result.error) throw Error(result.error)
@@ -1245,10 +1271,10 @@ async function go(a, b = '') {
     else if (a === 'send-message' && s.page() === 'messages' && running() && can.desk) {
       await s.ask()
       if (!s.askText()) messageMode = 'inbox'
-    } else if (a === 'print' && can.print) {
+    } else if (a === 'print' && (can.print || can.printStatus)) {
       printConfirm = false
       await s.service('print')
-    } else if (a === 'lookup-print' && s.pendingPrint() && can.print && s.page() === 'print') {
+    } else if (a === 'lookup-print' && s.pendingPrint() && (can.print || can.printStatus) && s.page() === 'print') {
       await s.print()
     } else if (a === 'resolve-print' && s.pendingPrint() && can.print && s.page() === 'print') {
       const sent = s.pendingPrint()
@@ -1273,6 +1299,7 @@ async function go(a, b = '') {
       } else printConfirm = true
     } else if (a === 'share' && s.sharing()) s.page.set('share')
     else if (a === 'capture') {
+      if (!s.sharing() || s.sharing().blocked || s.exam().mediaUnavailable || s.page() !== 'share') return
       const result = JSON.parse(await request('capture', JSON.stringify({ slot: 'main', scope: sharingScope(s.sharing()) })))
       if (result.error) throw Error(result.error)
       return
@@ -1465,6 +1492,7 @@ setInterval(async () => {
   if (awaiting && !s.pending() && !s.busy() && $('submission') && !s.revoked()) render()
   if (s.revoked()) resetPages()
   const pane = $('hydro')
+  if ($('printReceipts')) $('printReceipts').innerHTML = tasks()
   if (pane?.dataset.loaded === 'print') {
     const queue = queueKey()
     if (pane.dataset.queue !== queue) {

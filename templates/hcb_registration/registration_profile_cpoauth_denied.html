@@ -1,0 +1,35 @@
+{% set page_name = "registration_profile_cpoauth_denied" %}
+{% set registration_profile_version = global.Hydro.version['hydro-scoreboard-xcpcio-plus'] %}
+{% extends "layout/immersive.html" %}
+
+{% block ogp %}
+{{ super() }}
+<link rel="stylesheet" href="/hcb-registration-profile/form.css?v={{ registration_profile_version }}">
+{% endblock %}
+
+{% block content %}
+<div class="registration-profile registration-profile--prompt">
+  <h1>{{ _('registration_profile_cpoauth_denied') }}</h1>
+  <p class="registration-profile__lead" role="alert">{{ _(error.message) }}</p>
+  <div class="registration-profile__actions">
+    {% if retryUrl %}
+      {% if retryLink %}
+      <form action="{{ retryUrl }}" method="post">
+        <input type="hidden" name="operation" value="link_account">
+        <input type="hidden" name="platform" value="cpoauth">
+        <button class="registration-profile__submit" type="submit">{{ _('Authorize again') }}</button>
+      </form>
+      {% else %}
+      <a class="registration-profile__submit" href="{{ retryUrl }}">{{ _('Authorize again') }}</a>
+      {% endif %}
+    {% elif securityUrl %}
+      <a class="registration-profile__submit" href="{{ securityUrl }}">{{ _('Go to Security') }}</a>
+    {% else %}
+      {% if registerUrl %}
+        <a class="registration-profile__submit" href="{{ registerUrl }}">{{ _('Register a local account') }}</a>
+      {% endif %}
+      <a class="registration-profile__secondary" href="{{ loginUrl }}">{{ _('Sign in with an existing account') }}</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

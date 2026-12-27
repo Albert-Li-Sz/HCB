@@ -39,6 +39,30 @@ test('every CC launch asks the native verifier and never treats a failed check a
   expect(attempts).toBe(3)
 })
 
+test('a contest pin takes precedence over checks and pending installations', async () => {
+  const address = 'https://oj.example.org/d/qa/contest/' + 'a'.repeat(24)
+  let current = true
+  const u = updates(async (op, arg) => {
+    expect(op).toBe('version')
+    expect(JSON.parse(arg).address).toBe(address)
+    return JSON.stringify({ current, channel: 'preview', latest: '0.9.0-rc.6', source: 'opening' })
+  })
+  u.setInstalledVersion('0.9.0-rc.6')
+  for (const op of ['startup', 'check', 'download', 'install']) {
+    const result = await u.run(op, '0.9.0-rc.7', address)
+    expect(result.current).toBe(true)
+    expect(result.source).toBe('opening')
+    expect(result.ready).toBe(false)
+  }
+  current = false
+  for (const version of ['0.9.0-rc.5', '0.9.0-rc.7']) {
+    u.setInstalledVersion(version)
+    const result = await u.run('startup', undefined, address)
+    expect(result.error?.includes('0.9.0-rc.6')).toBe(true)
+    expect(result.ready).toBe(false)
+  }
+})
+
 test('failed admission stays on confirmation and can be retried without reconnecting', async () => {
   let rejected = true
   const s = createContest(async (op) => {
@@ -54,6 +78,75 @@ test('failed admission stays on confirmation and can be retried without reconnec
   rejected = false
   await s.enter()
   expect(s.stage()).toBe('running')
+})
+
+test('only a server-authorized fallback or a returning team can skip a required preview', async () => {
+  const sharing = { webcam: true, ready: false, blocked: false }
+  for (const state of [{ sharing }, { sharing: { ...sharing, blocked: true } }, { mediaUnavailable: true }]) {
+    let admitted = false
+    let returning = false
+    const calls: string[] = []
+    const s = createContest(async op => {
+      calls.push(op)
+      return JSON.stringify({ stage: op === 'enter' ? 'running' : 'confirm', ...state,
+        allowEntryWithMissingMedia: returning ? undefined : admitted, returning })
+    })
+    s.exam.set({ stage: 'pending' })
+    await s.refresh()
+    expect(s.shareReady()).toBe(false)
+    await s.enter()
+    expect(calls.join(',')).toBe('status')
+    returning = true
+    await s.refresh()
+    expect(s.shareReady()).toBe(true)
+    returning = false
+    admitted = true
+    await s.refresh()
+    expect(s.shareReady()).toBe(true)
+    await s.enter()
+    expect(s.stage()).toBe('running')
+    expect(s.consentRequired()).toBe(false)
+    expect(s.mediaNotice().includes('可继续答题')).toBe(true)
+    expect(s.mediaNotice().includes('考点管理员')).toBe(true)
+    expect(calls.includes('capture')).toBe(false)
+  }
+})
+
+test('capture outages keep drafts and submissions available without automatic device activation', async () => {
+  const calls: string[] = []
+  const sharing = { webcam: true, ready: false, screenOn: false, policyId: 'current' }
+  let state: Record<string, unknown> = { sharing }
+  const s = createContest(async op => {
+    calls.push(op)
+    if (op === 'problem') return JSON.stringify({ label: 'A', content: 'A', languages: [{ key: 'cc' }] })
+    if (op === 'submit') return '{"state":"received","rid":"23"}'
+    return JSON.stringify({ stage: 'running', problems: ['A'], ...state })
+  })
+  s.exam.set({ stage: 'confirm', allowEntryWithMissingMedia: true })
+  await s.enter()
+  s.edit({ text: 'int draft;' })
+  state = { mediaUnavailable: true, sharing: { ...sharing, ready: true, recording: true } }
+  await s.refresh()
+  expect(s.sharing()).toBe(undefined)
+  expect(s.page()).toBe('work')
+  expect(s.draft().text).toBe('int draft;')
+  await s.send()
+  expect(s.draft().sent).toBe('int draft;')
+  state = { sharing }
+  await s.refresh()
+  expect(s.consentRequired()).toBe(false)
+  expect(s.shareTitle()).toBe('检查共享')
+  s.mediaNotice.set('')
+  await s.refresh()
+  expect(s.mediaNotice()).toBe('')
+  state = { sharing: { ...sharing, ready: true, screenOn: true, webcamOn: true } }
+  await s.refresh()
+  expect(s.mediaNotice()).toBe('')
+  state = { sharing }
+  await s.refresh()
+  expect(s.mediaNotice().includes('共享中断')).toBe(true)
+  expect(s.draft().text).toBe('int draft;')
+  expect(calls.includes('capture')).toBe(false)
 })
 
 test('mid-contest sharing requires consent for a new purpose, not for heartbeat or connection changes', async () => {
@@ -76,7 +169,7 @@ test('mid-contest sharing requires consent for a new purpose, not for heartbeat 
   state.sharing = screen
   await s.refresh()
   expect(s.consentRequired()).toBe(false)
-  expect(s.notice().includes('共享中断')).toBe(true)
+  expect(s.mediaNotice().includes('共享中断')).toBe(true)
   for (const extra of [{ broadcast: true }, { webcam: true }, { recording: true, archive: true, relay: true }]) {
     state.sharing = { ...screen, ...extra }
     await s.refresh()
@@ -226,6 +319,37 @@ test('the print preview is separate from the online editor and never sends autom
   expect(s.printCode()).toBe('')
   expect(s.printUndo()).toBe('')
   expect(s.draft().text).toBe('')
+})
+
+test('a paused site keeps pending print receipts readable without resending the document', async () => {
+  const calls: string[] = []
+  const s = createContest(async (action, body) => {
+    if (action === 'enter') return '{"stage":"running","can":{"print":true}}'
+    if (action === 'status') return '{"stage":"running","can":{"print":false,"printStatus":true}}'
+    if (action === 'print') {
+      calls.push(action)
+      throw Error('timeout')
+    }
+    if (action === 'printStatus' && JSON.parse(body).nonce) {
+      calls.push(body)
+      return '{"queued":true,"taskId":"print-2"}'
+    }
+    return '{"tasks":[]}'
+  }, () => 'job-2')
+  s.exam.set({ stage: 'confirm' })
+  await s.enter()
+  await s.service('print')
+  s.previewPrint('print this once')
+  await s.print()
+  await s.tick()
+  expect(s.pendingPrint()).toBe('job-2')
+  expect(menu(s.exam()).find(item => item[0] === 'print')?.[1]).toBe('打印回执')
+  await s.print()
+  expect(s.pendingPrint()).toBe('')
+  s.previewPrint('blocked')
+  expect(s.printCode()).toBe('')
+  await s.print()
+  expect(calls.join('|')).toBe('print|{"nonce":"job-2"}')
 })
 
 test('lost print reply keeps the preview, retries only by receipt number and forgets it on exit', async () => {
@@ -428,6 +552,30 @@ test('an unavailable Hydro pretest never falls back to running or submitting the
   expect(lab.message()).toBe('评测服务不可用')
   expect(lab.running()).toBe(false)
   expect(lab.output().length).toBe(0)
+})
+
+test('downloads submit only a record id and respect history visibility and revocation', async () => {
+  const rid = 'a'.repeat(24)
+  const calls: string[] = []
+  const s = createContest(async (action, arg) => {
+    calls.push(action + arg)
+    return calls.length === 1 ? '{"status":403,"error":"记录不可见"}' : '{"path":"A.cpp"}'
+  })
+  s.exam.set({ stage: 'running' })
+  await s.downloadRecord(rid)
+  s.page.set('history')
+  await s.downloadRecord('../invalid')
+  expect(calls.length).toBe(0)
+  await s.downloadRecord(rid)
+  expect(s.error()).toBe('记录不可见')
+  expect(s.notice()).toBe('')
+  s.exam.set({ stage: 'ended' })
+  await s.downloadRecord(rid)
+  expect(s.notice()).toBe('代码已下载到 A.cpp')
+  s.revoked.set(true)
+  await s.downloadRecord(rid)
+  expect(calls.length).toBe(2)
+  expect(calls[0]).toBe('downloadRecord' + JSON.stringify({ rid }))
 })
 
 test('only Hydro submissions survive leaving, with direct submission and no disk operations', async () => {

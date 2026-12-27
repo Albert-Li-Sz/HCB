@@ -127,5 +127,5 @@ export async function agentById(ctx: Context, id: string, domain: string, ip: st
         }, { $max: { expires: current.endAt } });
         if (!update.matchedCount) return null;
     }
-    return { auth, contest: current };
+    return { auth, contest: current, site };
 }

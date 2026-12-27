@@ -57,9 +57,17 @@ module.exports = async function sitePages({ ctx, host, browser: auth, request, u
             assert.equal(await name.inputValue(), '东校区');
             assert.equal((await request(endpoint + '/sites/data', auth)).enabled, false);
             await frame.getByLabel('考点管理员 UID').fill(String(uid));
+            await frame.getByLabel('允许本考点打印').uncheck();
+            await frame.getByText('全场 CC 默认设置', { exact: true }).click();
+            await frame.getByLabel('全场录像保留期限说明').fill('赛后 30 天');
             await frame.getByRole('button', { name: '添加考点', exact: true }).click();
             await name.fill('网络考点');
-            await frame.getByLabel('性质').selectOption('online');
+            await frame.getByRole('button', { name: '添加分区', exact: true }).click();
+            await frame.getByLabel('考点性质').selectOption('online');
+            assert.equal(await frame.getByLabel('允许本考点打印').count(), 0);
+            assert.equal(await frame.getByLabel('参赛方式（全部分区）').isDisabled(), true);
+            await frame.getByText('本考点 CC 设置', { exact: true }).click();
+            await frame.getByLabel('本考点录像保留期限说明').fill('赛后 7 天');
             await frame.getByText(/^线上 UID 名单/).click();
             await frame.getByLabel('线上选手 Hydro UID').fill('83，83');
             // Try both intake choices in a nested panel and return to the unsaved draft.
@@ -81,7 +89,10 @@ module.exports = async function sitePages({ ctx, host, browser: auth, request, u
             assert.equal(!!(await ContestModel.get('trial', tid)).allowPrint, allowPrint);
             assert.deepEqual(state.onlineUids, [83]);
             assert.deepEqual(state.sites.map(s => s.name), ['东校区', '网络考点']);
-            assert.equal(state.sites[1].sections[0].policy, 'cc');
+            assert.deepEqual(state.ccDefaults, { retention: '赛后 30 天' });
+            assert.equal(state.sites[0].printEnabled, false);
+            assert.deepEqual(state.sites[1].cc, { retention: '赛后 7 天' });
+            assert.deepEqual(state.sites[1].sections.map(s => [s.kind, s.policy]), [['online', 'cc'], ['online', 'cc']]);
             const local = await request(endpoint + '/sites/data', first);
             assert.deepEqual(local.sites.map(s => s.name), ['东校区']);
             assert.deepEqual(local.onlineUids, []);

@@ -18,7 +18,7 @@ import { resultBoard, unsetAwards, type ResultsData } from './results';
 import { ResultsStore } from './results-store';
 import type { BoardSettings } from './settings';
 import { toScriptJson } from './settings';
-import { defaultResolverConfig, parseResolverConfig, prepareResolver, verifyPreview, ResolverError, resolverAssetBase, resolverBoards, resolverCodeBase } from './resolver-data';
+import { defaultResolverConfig, parseResolverConfig, prepareResolver, ResolverError, resolverAssetBase, resolverBoards, resolverCodeBase } from './resolver-data';
 import { ResolverSessions, ResolverSession, ResolverScope, ResolverRecreateRequired } from './resolver-sessions';
 import { ceremonyScript } from './ceremony';
 import { juryPublication, juryReleasePending, sameJuryPublication, type JuryLoader, type JuryPublication } from './jury';
@@ -53,7 +53,7 @@ export function applyResolver(ctx: Context, dependencies: {
     const publication = async (tdoc: Tdoc) => juryPublication(await dependencies.loadJury(tdoc), tdoc.pids);
     const verifyPublication = async (tdoc: Tdoc, expected: JuryPublication) => {
         if (!sameJuryPublication(expected, await publication(tdoc))) {
-            throw new ResolverError('裁判暂缓状态已变化，请刷新预览后重新确认', 409);
+            throw new ResolverError('裁判暂缓状态已变化，请重新开始滚榜', 409);
         }
     };
     ctx.on('app/started', () => Promise.all([photos.ensureIndexes(), sessions.ensureIndexes(), sessions.prune(sessionTtl)]).catch((error) => console.warn('[xcpcio] 滚榜索引或清理失败', error)));
@@ -61,24 +61,25 @@ export function applyResolver(ctx: Context, dependencies: {
     ctx.on('domain/delete', (domainId) => { void sessions.removeByScope({ domainId }).catch(() => null); });
 
     async function sourceFor(tdoc: Tdoc, privateInfo: boolean, source = '') {
+        if (source === 'current') source = '';
         if (source && !enabled(tdoc, 'results')) throw new ResolverError('成绩快照未启用', 404);
         const [fixed, capturedJury] = await Promise.all([
             source ? versions.read({ domainId: tdoc.domainId, contestId: String(tdoc.docId) }, source) : null,
             publication(tdoc),
         ]);
-        if (source && !fixed) throw new ResolverError('成绩版本已过期或不存在，请从成绩页重新进入', 404);
-        const settings = fixed?.settings ?? await dependencies.loadSettings(tdoc);
+        if (source && (!fixed?.data || !fixed.settings)) throw new ResolverError('成绩版本已过期或不存在，请从成绩页重新进入', 404);
+        const settings = fixed ? fixed.settings : await dependencies.loadSettings(tdoc);
         const identity = settings.showIdentity || privateInfo;
         const state = await dependencies.qualification(tdoc);
-        const data = scoreData(fixed?.data ?? await dependencies.loadData(tdoc, true, identity, true, settings), state);
+        const data = scoreData(fixed ? fixed.data : await dependencies.loadData(tdoc, true, identity, true, settings), state);
         const results: ResultsData = fixed ? { ...fixed, data } : { settings, data, beginAt: tdoc.beginAt.getTime(), endAt: tdoc.endAt.getTime(),
             lockAt: tdoc.lockAt?.getTime() ?? null, unlocked: !!tdoc.unlocked, coaches: {}, problemIds: tdoc.pids, at: Date.now(), jury: capturedJury };
         const jury = await publication(tdoc);
         const juryBlock = jury.holdCount ? `尚有 ${jury.holdCount} 条裁判暂缓，请解除后再开始正式滚榜。`
-            : juryReleasePending(results.jury, jury) ? '成绩版本早于最新裁判暂缓状态，请用当前成绩重新预览。' : '';
+            : juryReleasePending(results.jury, jury) ? '成绩版本早于最新裁判暂缓状态，请用当前成绩重新开始滚榜。' : '';
         const boards = resolverBoards(data, settings, identity);
         const visible = fixed && !identity ? { ...data, teams: data.teams.map(team => ({ ...team, organization: '', members: [] })) } : data;
-        return { qualificationRevision: state.revision, settings, data: visible, boards, results, jury, juryBlock,
+        return { source, qualificationRevision: state.revision, settings, data: visible, boards, results, jury, juryBlock,
             ended: results.at >= results.endAt && ContestModel.isDone(tdoc) };
     }
 
@@ -153,7 +154,7 @@ export function applyResolver(ctx: Context, dependencies: {
         async readSession(session: ResolverSession) {
             const payload = await sessions.read(session);
             if (!session.config?.rehearsal && juryReleasePending(session.jury, await publication(this.tdoc))) {
-                throw new ResolverError('裁判暂缓状态已变化，请重新预览并创建滚榜会话', 410);
+                throw new ResolverError('裁判暂缓状态已变化，请重新开始滚榜', 410);
             }
             return payload;
         }
@@ -175,8 +176,8 @@ export function applyResolver(ctx: Context, dependencies: {
     class ResolverConfigHandler extends ResolverHandler {
         @param('source', Types.String, true)
         @param('board', Types.String, true)
-        async get(_domain: string, source = '', board = 'all') {
-            const { settings, data, boards, ended, results, juryBlock } = await this.source(source);
+        async get(_domain: string, selectedSource = '', board = 'all') {
+            const { source, settings, data, boards, ended, results, juryBlock } = await this.source(selectedSource);
             if (!boards.some(b => b.id === board)) throw new ResolverError('成绩版本中没有可见的所选榜单');
             const users = await UserModel.getList(this.tdoc.domainId, data.teams.map(team => Number(team.team_id)));
             this.response.template = 'xcpcio_resolver_config.html';
@@ -186,7 +187,7 @@ export function applyResolver(ctx: Context, dependencies: {
                 tdoc: this.tdoc, assetBase: resolverAssetBase, codeBase, settingsUrl: `${this.base.slice(0, -'/resolver'.length)}/xcpcio-settings`, contestUrl: this.base.slice(0, -'/resolver'.length),
                 runtimeJson: toScriptJson({
                     base: this.base, contestUrl: this.base.slice(0, -'/resolver'.length),
-                    title: data.contest.contest_name, boards, ended, source, sourceAt: results.at, unsetAwards: unsetAwards(results, 'all'), opening: await openings.url(key(this.tdoc), this.base), photos: await photos.urls(key(this.tdoc), this.base),
+                    title: data.contest.contest_name, boards, ended, juryBlock, source, sourceAt: results.at, unsetAwards: unsetAwards(results, 'all'), opening: await openings.url(key(this.tdoc), this.base), photos: await photos.urls(key(this.tdoc), this.base),
                     teams: data.teams.map(team => ({ uid: team.team_id, account: users[Number(team.team_id)]?.uname, name: team.name })),
                     initialStats: {
                         teamCount: data.teams.length,
@@ -272,10 +273,9 @@ export function applyResolver(ctx: Context, dependencies: {
         }
 
         @param('config', Types.String)
-        @param('version', Types.String, true)
-        async post(_domainId: string, config: string, version?: string) {
+        async post(_domainId: string, config: string) {
+            // A preview is advisory. Resolve and persist the source once per start, even for older clients sending a version.
             const payload = await this.payload(config);
-            verifyPreview(payload, version);
             await sessions.prune(sessionTtl);
             const { jury, capturedJury, qualificationRevision, ...game } = payload;
             const session = await sessions.create(this.scope, game, qualificationRevision, {
@@ -403,5 +403,5 @@ export function applyResolver(ctx: Context, dependencies: {
         handler.UiContext.xcpcioFeatures = mode === 'cc' ? { ...profile?.features, submit: false } : profile?.features;
         handler.UiContext.xcpcioResolverUrl = base + '/resolver';
     });
-    ctx.i18n.load('zh', { contest_resolver: '滚榜预演与播放', contest_resolver_play: '滚榜播放' });
+    ctx.i18n.load('zh', { contest_resolver: '滚榜设置与播放', contest_resolver_play: '滚榜播放' });
 }

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Context, Tdoc } from 'hydrooj';
 import { labSeat, type LabTeam } from './lab-seating';
+import { claimKey, incompleteAccount, incompleteParticipants } from './registration-attendance';
 import { siteVenueKey } from './contest-sites';
 import type { LabSite } from './lab-site';
 
@@ -101,7 +102,6 @@ const accountFields = { _id: 1, uname: 1, unameLower: 1, mailLower: 1, school: 1
 const accountKey = (value: string) => value.trim().toLowerCase();
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const accountVersion = (account: Account) => digest([account._id, account.unameLower, account.regat || null]);
-const claimKey = (t: Tdoc, username: string) => `${t.domainId}/${t.docId}/${accountKey(username)}`;
 const isAttending = (registration: Registration) => Number(registration.attend) > 0;
 const matchesRegistration = (registration: Registration, uid: number) =>
     isAttending(registration) && (registration.uid === uid || (registration.uid < 0 && registration.members?.includes(uid)));
@@ -371,6 +371,14 @@ export function createLabRoster(host: Host, ctx: Context) {
                 ...(registration ? { currentUnrank: !!registration.unrank } : {}) };
         });
         markDuplicates(rows, item => item.team === undefined ? '' : String(item.team), '本场参赛身份');
+        const pending = rows.flatMap(item => item.action === 'register' && item.uid !== undefined ? [item.uid] : []);
+        const missing = await incompleteParticipants(ctx, t, pending);
+        for (const item of rows) {
+            if (item.action === 'register' && item.uid !== undefined && missing.has(item.uid)) {
+                item.action = 'conflict';
+                item.message = incompleteAccount;
+            }
+        }
         const scope = access.site ? [access.site.id, access.site.revision] : [];
         return { revision: digest([t.domainId, String(t.docId), t.allowTeam, t.endAt, t.assign, rows, ...scope]), rows };
     }
@@ -440,6 +448,10 @@ export function createLabRoster(host: Host, ctx: Context) {
         let message: string | undefined;
         if (!registration) {
             if (ContestModel.isDone(t)) throw new LabRosterError('比赛已结束，不能新增报名', 409);
+            // Creation has already verified the private claim and joined this
+            // account. Only new registrations of existing users need a recheck.
+            if (!create && (await incompleteParticipants(ctx, t, [uid])).size)
+                throw new LabRosterError(incompleteAccount, 409);
             try {
                 await ContestModel.attend(t.domainId, t.docId, uid, { subscribe: 1, ...(requestedUnrank !== undefined ? { unrank: requestedUnrank } : {}) });
             } catch (error) {

@@ -1,0 +1,170 @@
+{% extends "manage_base.html" %}
+{% block manage_content %}
+{% set fields = {displayName:'Full name', gender:'Gender', school:'School', major:'Major', enrollmentYear:'Enrollment year', studentId:'Student Number'} %}
+{% macro show(field, value) -%}
+{% if value === null %}—{% elif field == 'enrollmentYear' %}{{ value }}{{ _('Intake suffix') }}{% elif field == 'gender' %}{{ _('Male') if value === 0 else _('Female') }}{% else %}{{ value }}{% endif %}
+{%- endmacro %}
+{% macro differences(diff, labels) %}
+<div class="rp-changes">
+{% for change in diff %}
+  <div>{{ _(labels[change.field]) }} · <del>{{ show(change.field, change.before) }}</del> → <strong>{{ show(change.field, change.after) }}</strong></div>
+{% endfor %}
+</div>
+{% endmacro %}
+<link rel="stylesheet" href="/hcb-registration-profile/manage.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">
+<div class="section rp-panel">
+  <div class="section__header">
+    <h1 class="section__title">{{ _('manage_registration_profiles') }}</h1>
+    <a class="button rounded" href="{{ url('manage_xcpcio_users') }}#users">{{ _('manage_xcpcio_users') }}</a>
+    {% if summary %}
+      <div class="rp-actions">
+      <a class="button rounded" href="{{ url('manage_registration_profiles', query={requests:'pending'}) }}">{{ _('Change requests') }} · {{ pendingCount }}</a>
+      <a class="button primary rounded" href="{{ url('manage_registration_profiles', query={edit:'1'}) }}">{{ _('Update by UID') }}</a></div>
+    {% else %}
+      <a class="button rounded" href="{{ url('manage_registration_profiles') }}">{{ _('Back to profiles') }}</a>
+    {% endif %}
+  </div>
+  <div class="section__body">
+    {% if queue %}
+      {% include "hcb_registration/partials/registration_profile_queue.html" %}
+    {% elif history %}
+      <h2>{{ _('Change history') }} · UID {{ uid }}</h2>
+      <p class="rp-meta">{{ _('Changes recorded in this domain') }} · {{ total }}</p>
+      {% for entry in history %}
+      <div class="rp-note"><strong>{{ _(entry.action) }}</strong>
+        <small>{{ datetimeSpan(entry.at)|safe }} · {{ _('Operator') }} UID {{ entry.actor }}</small>
+        {{ differences(entry.diff, fields) }}
+      </div>
+      {% else %}<p>{{ _('No matching records.') }}</p>{% endfor %}
+    {% elif result %}
+      <p class="rp-note">{{ _('Saved profiles') }} · {{ result.saved.length }}</p>
+      {% if result.failed.length %}<p class="rp-note rp-error">{{ _('Review these UIDs before retrying. Some fields may already be saved.') }} {{ result.failed|join(', ') }}</p>{% endif %}
+      <a href="{{ url('manage_registration_profiles', query={edit:'1'}) }}">{{ _('Update by UID') }}</a>
+    {% elif editor or preview %}
+      <h2>{{ _('Update by UID') }}</h2>
+      {% if errors.length %}<div role="alert" class="rp-note rp-error">
+        {% for message in errors %}<p>{{ message }}</p>{% endfor %}
+      </div>{% endif %}
+      {% if preview %}
+        <p class="rp-meta">{{ _('Profiles to update') }} · {{ rows.length }} &nbsp; {{ _('Skipped') }} · {{ skipped }}</p>
+        {% if rows.length %}
+        <div class="rp-scroll"><table class="rp-table"><thead><tr><th>UID</th><th>{{ _('Changes') }}</th></tr></thead><tbody>
+        {% for row in rows %}<tr>
+          <td data-label="UID"><div>{{ row.uid }} · {{ row.uname }}</div></td>
+          <td data-label="{{ _('Changes') }}">{{ differences(row.diff, fields) }}</td>
+        </tr>{% endfor %}
+        </tbody></table></div>
+        {% endif %}
+        {% if token %}
+        <form method="post" class="rp-actions">
+          <input type="hidden" name="operation" value="confirm"><input type="hidden" name="token" value="{{ token }}">
+          <button class="button rounded primary" type="submit">{{ _('Confirm previewed changes') }}</button>
+          <span>{{ _('This preview is valid for 10 minutes.') }}</span>
+        </form>
+        {% endif %}
+      {% endif %}
+      <form method="post">
+        <input type="hidden" name="operation" value="preview">
+        <div class="rp-note">
+          <strong>UID · {{ _('Full name') }} · {{ _('Gender') }} · {{ _('School') }} · {{ _('Student Number') }} · {{ _('Major') }} · {{ _('Enrollment year') }}</strong>
+          <p>{{ _('Paste up to 200 rows separated by tabs or commas. Leave a cell blank to keep its value. Names are domain-specific. Other fields apply site-wide.') }}</p>
+          <p>{{ _('Columns six and seven accept a major name or code and enrollment year. Leave them blank to keep existing data.') }}</p>
+        </div>
+        <label>{{ _('Profile data') }}
+          <textarea name="input" rows="8" maxlength="200000" spellcheck="false" required placeholder="{{ _('Example profile row') }}">{{ input }}</textarea>
+        </label>
+        <label><input type="radio" name="mode" value="fill" {% if mode != 'replace' %}checked{% endif %}> {{ _('Only fill missing fields') }}</label>
+        <label><input type="radio" name="mode" value="replace" {% if mode == 'replace' %}checked{% endif %}> {{ _('Replace existing values after review') }}</label>
+        <div class="rp-actions"><button type="submit" class="button rounded {{ 'primary' if not token }}">{{ _('Preview changes') }}</button></div>
+      </form>
+    {% else %}
+      <div class="rp-summary">
+        <a href="{{ url('manage_registration_profiles') }}">{{ _('All profiles') }}<strong>{{ summary.all }}</strong></a>
+        <a href="{{ url('manage_registration_profiles', query={filter:'complete'}) }}">{{ _('Complete') }}<strong>{{ summary.complete }}</strong></a>
+        <a href="{{ url('manage_registration_profiles', query={filter:'incomplete'}) }}">{{ _('Incomplete') }}<strong>{{ summary.all - summary.complete }}</strong></a>
+        <a href="{{ url('manage_registration_profiles', query={filter:'duplicates'}) }}">{{ _('Duplicate numbers') }}<strong>{{ summary.duplicates }}</strong></a>
+        <a href="{{ url('manage_registration_profiles', query={filter:'locked'}) }}">{{ _('Locked') }}<strong>{{ summary.locked }}</strong></a>
+      </div>
+      <link rel="stylesheet" href="/hcb-registration-profile/form.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">
+      {# Native GET buttons let users filter or download again while Hydro throttles explicit submit clicks for 5s. #}
+      <form method="get">
+        <div class="rp-filter-grid">
+        <label class="rp-search">{{ _('Search users') }}<input type="search" name="q" maxlength="100" value="{{ filters.q }}" placeholder="{{ _('Name, ID or keyword') }}"></label>
+        <label>{{ _('School') }}<input type="search" name="school" list="rp-schools" value="{{ filters.school }}" maxlength="100" placeholder="{{ _('Full school name') }}"></label>
+        <datalist id="rp-schools">{% for school in schools %}<option value="{{ school }}"></option>{% endfor %}</datalist>
+        <label>{{ _('Major') }}<select name="major" data-allow-clear="true">
+          {% if legacyMajor %}<option value="{{ filters.major }}" selected>{{ filters.major }}</option>{% endif %}
+          {% for name, label in majorOptions %}<option value="{{ name }}"{% if name == filters.major %} selected{% endif %}>{{ _(label) if name else _('All majors') }}</option>{% endfor %}
+        </select></label>
+        <label>{{ _('Enrollment year') }}<select name="enrollmentYear">
+          {% if legacyYear %}<option value="{{ filters.enrollmentYear }}" selected>{{ filters.enrollmentYear }}</option>{% endif %}
+          {% for year, label in yearOptions %}<option value="{{ year }}"{% if year == filters.enrollmentYear %} selected{% endif %}>{% if year %}{{ year }}{{ _('Intake suffix') }}{% else %}{{ _('All years') }}{% endif %}</option>{% endfor %}
+        </select></label>
+        <label>{{ _('Gender') }}<select name="gender"><option value="">{{ _('All') }}</option>
+          <option value="0"{% if filters.gender == '0' %} selected{% endif %}>{{ _('Male') }}</option>
+          <option value="1"{% if filters.gender == '1' %} selected{% endif %}>{{ _('Female') }}</option>
+        </select></label>
+        <label>{{ _('Review') }}<select name="verified"><option value="">{{ _('All') }}</option>
+          <option value="yes"{% if filters.verified == 'yes' %} selected{% endif %}>{{ _('Locked') }}</option>
+          <option value="no"{% if filters.verified == 'no' %} selected{% endif %}>{{ _('Not verified') }}</option>
+        </select></label>
+        <label>{{ _('Change requests') }}<select name="pending">
+          <option value="">{{ _('All') }}</option>
+          <option value="yes"{% if filters.pending == 'yes' %} selected{% endif %}>{{ _('Awaiting review') }}</option>
+          <option value="no"{% if filters.pending == 'no' %} selected{% endif %}>{{ _('No pending request') }}</option>
+        </select></label>
+        <label>{{ _('Profile status') }}<select name="filter">
+          <option value="">{{ _('All profiles') }}</option>
+          {% for key, label in {complete:'Complete',incomplete:'Incomplete',duplicates:'Duplicate numbers',locked:'Locked'} %}
+          <option value="{{ key }}"{% if filters.filter == key %} selected{% endif %}>{{ _(label) }}</option>
+          {% endfor %}
+          {% for key, label in fields %}
+          <option value="{{ key }}"{% if filters.filter == key %} selected{% endif %}>{{ _('Missing') }} · {{ _(label) }}</option>
+          {% endfor %}
+        </select></label>
+        </div>
+        <div class="rp-actions">
+          <button class="button primary rounded">{{ _('Filter') }}</button>
+          <a class="button rounded" href="{{ url('manage_registration_profiles') }}">{{ _('Reset') }}</a>
+          <button class="button rounded" name="format" value="xlsx">{{ _('Export results') }} · Excel</button>
+          <button class="button rounded" name="format" value="csv">{{ _('Export results') }} · CSV</button>
+        </div>
+      </form>
+      {% include "hcb_registration/partials/registration_profile_picker.html" %}
+      <p class="rp-meta">{{ _('Matching records') }} · {{ total }} &nbsp; {{ _('Uniqueness check') }} · {{ _('Disabled') if uniqueness == 'off' else (_('Site-wide') if uniqueness == 'global' else _('Same school')) }}
+        <br>{{ _('Duplicates are counted within each school.') if scope == 'school' else _('Duplicates are counted site-wide.') }} {{ _('Verified fields are locked. You can fill an empty major or enrollment year once. Request a review for other changes.') }}</p>
+      {% if rows.length %}
+      <div class="rp-scroll"><table class="rp-table"><thead><tr>
+        <th>{{ _('Username') }}</th><th>{{ _('Full name') }}</th><th>{{ _('School') }}</th><th>{{ _('Completeness') }}</th><th>{{ _('Review') }}</th>
+      </tr></thead><tbody>
+      {% for row in rows %}
+        <tr>
+          <td data-label="{{ _('Username') }}"><div><a href="{{ url('user_detail', uid=row.uid) }}">{{ row.uname }}</a><small>UID {{ row.uid }}</small></div></td>
+          <td data-label="{{ _('Full name') }}"><div>{{ row.displayName or '—' }}<small>{{ show('gender', row.gender) }}</small></div></td>
+          <td data-label="{{ _('School') }}"><div>{{ row.school or '—' }}<small>{{ _('Major') }} · {{ row.major or '—' }}</small><small>{% if row.enrollmentYear %}{{ row.enrollmentYear }}{{ _('Intake suffix') }} · {% endif %}{{ _('Student Number') }} · {{ row.studentId or '—' }}</small>
+            {% if row.duplicate %}<span class="rp-state rp-warning">{{ _('Duplicate number') }}</span>{% endif %}</div></td>
+          <td data-label="{{ _('Completeness') }}"><div>{{ row.percent }}% <progress value="{{ row.percent }}" max="100" aria-hidden="true"></progress>
+            {% for key in row.missing %}<small>{{ _('Missing') }} · {{ _(fields[key]) }}</small>{% endfor %}</div></td>
+          <td data-label="{{ _('Review') }}"><div>
+            {% if row.locked %}<span class="rp-state rp-ok">{{ _('Locked') }}</span>{% endif %}
+            <form method="post">
+              <input type="hidden" name="operation" value="lock"><input type="hidden" name="uid" value="{{ row.uid }}">
+              <input type="hidden" name="locked" value="{{ '0' if row.locked else '1' }}">
+              <button class="rp-action" type="submit">{{ _('Unlock') if row.locked else _('Verify and lock') }}</button>
+            </form>
+            {% if row.hasPending %}<div><a class="rp-state rp-warning" href="{{ url('manage_registration_profiles', query={requests:'pending', applicant:'uid:' ~ row.uid}) }}">{{ _('Awaiting review') }}</a></div>{% endif %}
+            <a href="{{ url('manage_registration_profiles', query={history: row.uid}) }}">{{ _('Change history') }}</a>
+          </div></td>
+        </tr>
+      {% endfor %}
+      </tbody></table></div>
+      {% else %}<p class="rp-note">{{ _('No matching records.') }}</p>{% endif %}
+    {% endif %}
+    {% if pages > 1 %}<nav class="rp-page">
+      {% if previousUrl %}<a href="{{ previousUrl }}">{{ _('Previous') }}</a>{% endif %}
+      {{ page }} / {{ pages }}
+      {% if nextUrl %}<a href="{{ nextUrl }}">{{ _('Next') }}</a>{% endif %}
+    </nav>{% endif %}
+  </div>
+</div>
+{% endblock %}

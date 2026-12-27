@@ -1,0 +1,95 @@
+{% set page_name = "user_register_with_code" %}
+{% set registration_profile_version = global.Hydro.version['hydro-scoreboard-xcpcio-plus'] %}
+{% extends "layout/immersive.html" %}
+
+{% block ogp %}
+{{ super() }}
+<link rel="stylesheet" href="/hcb-registration-profile/form.css?v={{ registration_profile_version }}">
+{% endblock %}
+
+{% block content %}
+<div class="registration-profile">
+  <h1>{{ _('Sign Up') }}</h1>
+  {% if profileError %}
+  <p class="registration-profile__error" id="registration-profile-error" role="alert" tabindex="-1" autofocus>
+    {{ _(profileError.message).formatFromArray(profileError.params) }}
+  </p>
+  {% endif %}
+  {% if privacyNotice %}
+  <p class="registration-profile__privacy" id="registration-profile-privacy">{{ _(privacyNotice) }}</p>
+  {% endif %}
+  <form method="post" id="registration-profile-form">
+    <fieldset class="registration-profile__group">
+      <legend>{{ _('Account information') }}</legend>
+      <div class="registration-profile__grid">
+        <label class="registration-profile__field registration-profile__wide-on-mobile">
+          {{ _('Email') }}
+          <input class="registration-profile__control" type="text" value="{{ mail }}" disabled>
+        </label>
+        <label class="registration-profile__field registration-profile__wide-on-mobile">
+          {{ _('Username') }}
+          <input class="registration-profile__control" name="uname" value="{{ values.uname or username or '' }}" type="text"
+                 autocomplete="username" {% if lockUsername %}readonly{% else %}required{% if not profileError %} autofocus{% endif %}{% endif %}>
+        </label>
+        <label class="registration-profile__field">
+          {{ _('Password') }}
+          <input class="registration-profile__control" name="password" type="password" autocomplete="new-password"
+                 required {% if lockUsername and not profileError %}autofocus{% endif %}>
+        </label>
+        <label class="registration-profile__field">
+          {{ _('Repeat Password') }}
+          <input class="registration-profile__control" name="verifyPassword" type="password" autocomplete="new-password" required>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset class="registration-profile__group"{% if privacyNotice %} aria-describedby="registration-profile-privacy"{% endif %}>
+      <legend>{{ _('Personal information') }}</legend>
+      <div class="registration-profile__grid">
+        <label class="registration-profile__field">
+          {{ _('Full name') }}
+          <input class="registration-profile__control" name="displayName" type="text" maxlength="64" autocomplete="name"
+                 value="{{ values.displayName or '' }}" required>
+        </label>
+        <label class="registration-profile__field">
+          {{ _('Gender') }}
+          <select class="registration-profile__control" name="registrationGender" required>
+            {% set gender = values.registrationGender %}
+            <option value="" disabled{% if gender != 'male' and gender != 'female' %} selected{% endif %}>{{ _('Select your gender.') }}</option>
+            <option value="male"{% if gender == 'male' %} selected{% endif %}>{{ _('Male') }}</option>
+            <option value="female"{% if gender == 'female' %} selected{% endif %}>{{ _('Female') }}</option>
+          </select>
+        </label>
+        {% set signup = true %}
+        {% include "hcb_registration/partials/registration_profile_school.html" %}
+        <label class="registration-profile__field registration-profile__wide-on-mobile">
+          {{ _('Major') }}
+          <select class="registration-profile__control" name="registrationMajor" required>
+            {%- for name, label in majorOptions -%}
+            <option value="{{ name }}"{% if name == values.registrationMajor %} selected{% endif %}>{{ _(label) }}</option>
+            {%- endfor -%}
+          </select>
+        </label>
+        <label class="registration-profile__field registration-profile__wide-on-mobile">
+          {{ _('Enrollment year') }}
+          <select class="registration-profile__control" name="registrationEnrollmentYear" required>
+            {% for year, label in yearOptions %}
+            <option value="{{ year }}"{% if year == values.registrationEnrollmentYear %} selected{% endif %}>{% if year %}{{ year }}{{ _('Intake suffix') }}{% else %}{{ _(label) }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="registration-profile__field registration-profile__wide">
+          {{ _('Student Number') }}
+          <input class="registration-profile__control" name="registrationStudentNumber" type="text"
+                 maxlength="64" autocomplete="off" value="{{ values.registrationStudentNumber or '' }}" required>
+        </label>
+      </div>
+    </fieldset>
+    <button type="submit" class="registration-profile__submit">{{ _('user_register') }}</button>
+  </form>
+</div>
+{% endblock %}
+
+{% block script %}
+{% include "hcb_registration/partials/registration_profile_picker.html" %}
+{% endblock %}

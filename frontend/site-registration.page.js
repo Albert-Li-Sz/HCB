@@ -19,7 +19,9 @@ addPage(new NamedPage(['contest_detail', 'contest_print', 'discussion_node'], un
     }
 
     const form = document.querySelector('form[data-contest-attend-form]');
-    if (!form || !Array.isArray(view.sites)) return;
+    const hasSites = Array.isArray(view.sites);
+    const profile = view.profile;
+    if (!form || (!hasSites && !profile)) return;
     const url = new URL(form.action, location.href);
     if (url.origin !== location.origin) return;
     const body = document.querySelector('.dialog__body--contest-attend > div');
@@ -41,21 +43,41 @@ addPage(new NamedPage(['contest_detail', 'contest_print', 'discussion_node'], un
     const mode = body?.querySelector('[name=contest_attend_mode]');
     // The native handler builds its own JSON payload and reads form.action
     // after confirmation. Keep the selection local to this specific form.
-    function setSite(id) {
-        if (id) url.searchParams.set('hcbSite', id);
-        else url.searchParams.delete('hcbSite');
-        form.action = url.pathname + url.search;
+    function setSite(id, blocked = false) {
+        if (hasSites) {
+            if (id) url.searchParams.set('hcbSite', id);
+            else url.searchParams.delete('hcbSite');
+            form.action = url.pathname + url.search;
+        }
+        const disabled = blocked || (hasSites && !id);
         const submit = dialog
             ? body.closest('.dialog')?.querySelector('[data-action=ok]')
             : form.querySelector('[data-contest-attend]');
         if (submit) {
-            submit.disabled = !id;
-            submit.classList.toggle('disabled', !id);
+            submit.disabled = disabled;
+            submit.classList.toggle('disabled', disabled);
         }
     }
     function show(asTeam) {
-        const sites = asTeam ? view.teams?.[team?.value] || [] : view.sites;
+        const message = asTeam ? profile?.teamMessages?.[team?.value] : profile?.message;
         field.replaceChildren();
+        field.hidden = !hasSites && !message;
+        if (message) {
+            field.textContent = message;
+            const link = document.createElement('a');
+            link.className = 'typo-a';
+            link.style.whiteSpace = 'nowrap';
+            link.textContent = profile.message ? '去完善资料' : '查看我的资料';
+            link.href = profile.url;
+            if (link.origin === location.origin && link.protocol === location.protocol) field.append(' ', link);
+            setSite('', true);
+            return;
+        }
+        if (!hasSites) {
+            setSite('');
+            return;
+        }
+        const sites = asTeam ? view.teams?.[team?.value] || [] : view.sites;
         if (sites.length < 2) {
             field.textContent = sites.length
                 ? '报名考点 · ' + sites[0].name

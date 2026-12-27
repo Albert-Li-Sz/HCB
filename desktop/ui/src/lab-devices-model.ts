@@ -54,6 +54,7 @@ export interface LabDeviceData {
   enabled?: boolean
   permissions: { manage: boolean; pair: boolean; release: boolean }
   settings: LabDeviceSettings
+  recoverySeats?: string[]
   pairingUntil: number
   beginAt: number
   now: number

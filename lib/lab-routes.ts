@@ -26,6 +26,7 @@ export function applyLab(ctx: Context, invalidateSeats: InvalidateSeats) {
             presence.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
             presence.createIndex({ domain: 1, tid: 1 }),
             claims.createIndex({ domain: 1, tid: 1 }),
+            claims.createIndex({ domain: 1, uid: 1 }),
         ]);
     });
     async function cleanup(domain: string, tid?: string) {

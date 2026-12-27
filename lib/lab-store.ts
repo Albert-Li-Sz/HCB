@@ -67,7 +67,7 @@ export function currentLab(t: Tdoc, venue: Venue): LabState {
     if (venue.lab.epoch === epoch) return venue.lab;
     // A whole-contest handover retires all old device secrets. A change to the
     // public start time does not cause a handover and must not reset a session.
-    return { ...venue.lab, epoch, pairingUntil: 0, devices: [] };
+    return { ...venue.lab, epoch, pairingUntil: 0, devices: [], replacements: [] };
 }
 
 function readable(draft: LabDraft, manage: boolean) {
@@ -112,6 +112,7 @@ export async function labView(ctx: Context, t: Tdoc, venue: Venue, permissions: 
     return {
         revision: venue.revision, operator, enabled: labActive(t, site), permissions, draft, published, ...clock, ...labSiteFields(site),
         ...(stale ? { needsRepublish: true } : {}),
+        recoverySeats: showDevices ? (lab.replacements || []).map(row => row.seat) : [],
         mode, canUndo: permissions.manage && !!lab.undo, settings: lab.settings, logos, publishedLogos, devices,
         publishedVersion: lab.publishedVersion, pairingUntil: lab.pairingUntil, assets: showAssets ? lab.assets : [],
         previousSeats: permissions.manage && !lab.published && mode === 'web' ? venue.seats.length : 0,
@@ -183,10 +184,9 @@ export async function changeLab(
         return { revision: preview.revision, rows: checked(preview.rows) };
     }
     const metadata = { updatedAt: new Date(), updatedBy: operator };
-    if (action === 'roster-apply') {
-        if (typeof input.previewRevision !== 'string') throw new LabRosterError('请重新预览名单', 409);
-        // Claim the revision *before* any Hydro writes. Independent devices can
-        // continue reporting status and checking in during a large import.
+    // Reserve the venue before touching another collection. Heartbeats can
+    // continue, so commits under this lease only write the draft and undo.
+    async function claimDraft() {
         const labImport = { id: desktopSecret(), until: new Date(Date.now() + 600000) };
         const acquired = await collection.updateOne({ ...match, ...free }, {
             $set: { labImport }, ...(venue.revision === 0 ? {
@@ -198,7 +198,11 @@ export async function changeLab(
             throw error;
         });
         if (!acquired.matchedCount && !acquired.upsertedCount) throw labConflict();
-        const own = { _id: venue._id, 'labImport.id': labImport.id };
+        return { _id: venue._id, 'labImport.id': labImport.id };
+    }
+    if (action === 'roster-apply') {
+        if (typeof input.previewRevision !== 'string') throw new LabRosterError('请重新预览名单', 409);
+        const own = await claimDraft();
         try {
             const applied = await roster.apply(t, input.teams, {
                 allowCreate, revision: input.previewRevision, validateRows: checked, site,
@@ -243,17 +247,38 @@ export async function changeLab(
         };
         const published = site ? { ...lab.draft, teams: lab.draft.teams.map(team =>
             ({ ...team, siteVersion: site.placements.get(team.team)?.version })) } : lab.draft;
-        next = { ...lab, previous, published, publishedVersion: lab.publishedVersion + 1 };
+        const seats = new Map(published.teams.map(team => [team.seat, team]));
+        const replacements = (lab.replacements || []).filter(row => {
+            const team = seats.get(row.seat);
+            return team && team.uid === row.uid && team.team === row.team && team.siteVersion === row.siteVersion;
+        });
+        next = { ...lab, previous, published, replacements, publishedVersion: lab.publishedVersion + 1 };
         Object.assign(fields, publication, { labPublished: true });
     } else if (action === 'unpublish') {
         if (!lab.published || locked.length) throw new LabSeatingError('请先解绑已配机的座位，再撤下座位表', 409);
-        next = { ...lab, published: null, pairingUntil: 0, publishedVersion: lab.publishedVersion + 1 };
+        next = { ...lab, published: null, pairingUntil: 0, replacements: [], publishedVersion: lab.publishedVersion + 1 };
         delete next.previous;
         Object.assign(fields, lab.previous || { seats: [], layout: [], policy: 'manual', hasLoginOverrides: false }, { labPublished: false });
     } else {
         next = editLab(lab, input, clock);
     }
     if (site) checkSiteDraft(site, next.draft);
+    if (site && (action === 'areas' || action === 'undo')) {
+        if (input.siteRevision !== site.revision) throw labConflict();
+        const own = await claimDraft();
+        try {
+            await site.saveDesks(ctx, venue, next.draft.areas);
+            const committed = await collection.updateOne(own, {
+                $set: { 'lab.draft': next.draft, ...metadata, ...(next.undo ? { 'lab.undo': next.undo } : {}) },
+                $unset: { labImport: '', ...(!next.undo ? { 'lab.undo': '' as const } : {}) }, $inc: { revision: 1 },
+            });
+            if (!committed.matchedCount) throw labConflict();
+            return { ok: true, revision: venue.revision + 1 };
+        } catch (error) {
+            await collection.updateOne(own, { $unset: { labImport: '' } });
+            throw error;
+        }
+    }
     const value = { ...fields, ...metadata, lab: next, domain: venue.domain, tid: venue.tid, ...(site ? { siteId: site.id } : {}) };
     const result = await collection.updateOne({ ...match, ...free }, {
         $set: value, $inc: { revision: 1 }, $setOnInsert: { staff: [], ...(!fields.seats ? { seats: [], policy: 'manual' as const } : {}) },

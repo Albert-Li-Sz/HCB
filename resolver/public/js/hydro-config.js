@@ -5,7 +5,7 @@ import { actionIndicesFor, startIndexFor } from './playback-model.js';
 const runtime = JSON.parse(document.getElementById('resolver-runtime').textContent);
 const form = document.getElementById('resolver-form');
 const message = document.getElementById('message');
-const startButton = document.getElementById('start-btn');
+const startButtons = [document.getElementById('start-direct'), document.getElementById('start-btn')];
 const previewStatus = document.getElementById('preview-status');
 let view;
 let previewStage;
@@ -16,7 +16,6 @@ let requestNumber = 0;
 let previewController;
 let debounceTimer;
 let previewConfig;
-let previewVersion;
 let creating = false;
 const fixButton = document.getElementById('preview-fix');
 const previewFrame = document.getElementById('preview-frame');
@@ -77,7 +76,11 @@ function updateFreeze() {
     document.getElementById('resolver-opening').hidden = form.elements.startScreen.value !== 'splash';
     const rehearsal = !runtime.ended || form.elements.rehearsal.checked;
     document.getElementById('rehearsal-note').hidden = !rehearsal;
-    if (!creating) startButton.textContent = rehearsal ? '开始彩排' : '开始正式滚榜';
+    const disabled = creating || !!missingFreeze() || !!invalidField();
+    for (const button of startButtons) {
+        button.textContent = creating ? '正在创建…' : rehearsal ? '开始彩排' : '开始正式滚榜';
+        button.disabled = disabled;
+    }
     document.getElementById('preview-summary').textContent = [
         form.elements.boardId.selectedOptions[0]?.text, form.elements.renderer.selectedOptions[0]?.text,
         form.elements.autoplay.checked ? '自动播放' : '手动主持',
@@ -148,7 +151,7 @@ function updateStats(overview) {
 function updateOverview(overview) {
     updateStats(overview);
     const snapshot = document.getElementById('snapshot-time');
-    snapshot.textContent = `开赛后 ${clock(overview.freezeAtSeconds)} 封榜 · 数据读取于 ${new Date(overview.capturedAt).toLocaleString('zh-CN')}`;
+    snapshot.textContent = `开赛后 ${clock(overview.freezeAtSeconds)} 封榜 · 预览生成于 ${new Date(overview.capturedAt).toLocaleString('zh-CN')}`;
     snapshot.hidden = false;
     const warning = document.getElementById('unjudged-note');
     warning.hidden = !overview.unjudgedCount;
@@ -206,12 +209,11 @@ async function refreshPreview() {
     if (creating) return;
     clearTimeout(debounceTimer);
     updateFreeze();
-    previewVersion = null;
+    if (previewPanel.hidden) return;
     previewConfig = JSON.stringify(readConfig());
     const number = ++requestNumber;
     previewController?.abort();
     previewController = new AbortController();
-    startButton.disabled = true;
     const invalid = invalidField();
     const missing = missingFreeze() || (invalid && (invalid.labels?.[0]?.textContent || '配置') + ' · ' + invalid.validationMessage);
     fixButton.hidden = !missing;
@@ -237,7 +239,6 @@ async function refreshPreview() {
         updateOverview(data.overview);
         if (data.config) updateAwards(selectedBoard(), data.config);
         clearPreview();
-        previewVersion = data.version;
         game = data.game;
         actions = actionIndicesFor(game.steps);
         position = 0;
@@ -255,7 +256,6 @@ async function refreshPreview() {
         seekPreview(startIndexFor(game));
         previewStatus.textContent = fallback || '预览已更新';
         previewStatus.dataset.state = 'ready';
-        startButton.disabled = false;
     } catch (error) {
         if (error.name === 'AbortError' || number !== requestNumber) return;
         previewStatus.textContent = error.message;
@@ -323,11 +323,9 @@ async function loadSessions() {
 
 document.getElementById('contest-title').textContent = runtime.title;
 document.getElementById('back-link').href = runtime.contestUrl;
-if (runtime.source) {
-    const notice = document.getElementById('resolver-source');
-    notice.hidden = false;
-    notice.textContent = '使用成绩页固定版本 · ' + new Date(runtime.sourceAt).toLocaleString('zh-CN') + '。后续改判不会改变此版本。';
-}
+document.getElementById('resolver-source').textContent = runtime.source
+    ? '使用历史快照 · ' + new Date(runtime.sourceAt).toLocaleString('zh-CN') + '。后续改判不会改变此版本。'
+    : '开始时读取最新成绩，之后重测不影响本次播放。如需更新成绩，请重新开始滚榜。';
 const select = form.elements.boardId;
 for (const board of runtime.boards) select.add(new Option(board.name, board.id));
 document.getElementById('session-retention').dataset.help = runtime.sessionDays > 0
@@ -352,42 +350,39 @@ form.addEventListener('input', (event) => {
     if (event.target.id === 'opening-file') return;
     if (event.target.name === 'boardId' || event.target.name === 'mode') updateSelectedAwards();
     updateFreeze();
+    document.getElementById('snapshot-time').hidden = true;
+    document.getElementById('unjudged-note').hidden = true;
     previewStatus.textContent = '设置已修改，正在更新预览…';
     previewStatus.dataset.state = 'loading';
     clearTimeout(debounceTimer);
     ++requestNumber;
     previewController?.abort();
-    startButton.disabled = true;
     debounceTimer = setTimeout(refreshPreview, 300);
 });
 // Editing numeric fields must never implicitly create a session.
 form.addEventListener('submit', event => event.preventDefault());
-startButton.addEventListener('click', async () => {
-    if (creating || previewPanel.hidden || !form.reportValidity()) return;
-    if (!previewVersion || previewConfig !== JSON.stringify(readConfig())) { await refreshPreview(); return; }
+for (const button of startButtons) button.addEventListener('click', async () => {
+    if (creating || !form.reportValidity() || missingFreeze()) return;
     creating = true;
     form.inert = true;
     clearTimeout(debounceTimer);
     previewController?.abort();
     ++requestNumber;
-    startButton.disabled = true;
-    startButton.textContent = '正在创建…';
+    updateFreeze();
     message.hidden = true;
     try {
         const data = await request(`${runtime.base}/sessions`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ config: JSON.stringify(readConfig()), version: previewVersion }),
+            body: JSON.stringify({ config: JSON.stringify(readConfig()) }),
         });
-        updateOverview(data.overview);
-        if (data.config) updateAwards(selectedBoard(), data.config);
+        if (!data.url) throw new Error('未收到滚榜会话地址，请刷新会话列表');
         location.assign(data.url);
     } catch (error) {
         previewStatus.textContent = error.message;
         previewStatus.dataset.state = 'error';
-        previewVersion = null;
+        showError(error);
         creating = false;
         form.inert = false;
-        startButton.disabled = false;
         updateFreeze();
     }
 });
@@ -407,6 +402,9 @@ document.getElementById('preview-next').addEventListener('click', () => {
     showPreviewPosition();
 });
 const previewPanel = document.getElementById('preview');
+document.addEventListener('xcpcio:sectionchange', event => {
+    if (event.detail.key === 'preview') refreshPreview();
+});
 function frame(now) {
     if (view && !previewPanel.hidden) {
         view.update(Math.min(64, now - lastFrame));

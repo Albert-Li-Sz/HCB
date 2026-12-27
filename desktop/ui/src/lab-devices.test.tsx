@@ -94,6 +94,14 @@ test('requests the selected school emblem and previews bilingual published ident
   expect(app.shows('id:lab-waiting-preview-screen')).toBe(false)
 })
 
+test('revokes a faulty computer without preselecting a spare', async () => {
+  const app = await open(fixture, { width: 820, height: 960 })
+  await app.press('id:lab-device-replace-a')
+  await app.press('id:lab-repair')
+  await app.press('id:fixture-confirm')
+  expect(app.texts()).toContain(JSON.stringify({ revision: 5, action: 'repair', fromId: 'a' }))
+})
+
 test('uses both device IDs in the replacement request', async () => {
   const app = await open(fixture, { width: 820, height: 960 })
   await app.press('id:lab-device-replace-a')

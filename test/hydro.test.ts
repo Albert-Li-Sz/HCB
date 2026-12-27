@@ -42,7 +42,7 @@ vi.mock('hydrooj', async () => {
     const schema = () => new Proxy({}, { get: () => (..._args: any[]) => schema() });
     const names = ['ACCEPTED', 'WRONG_ANSWER', 'COMPILING', 'WAITING', 'JUDGING', 'TIME_LIMIT_EXCEEDED', 'MEMORY_LIMIT_EXCEEDED', 'RUNTIME_ERROR', 'SYSTEM_ERROR', 'COMPILE_ERROR', 'FETCHED', 'OUTPUT_LIMIT_EXCEEDED', 'ETC', 'CANCELED', 'HACKED', 'FORMAT_ERROR', 'IGNORED', 'HACK_SUCCESSFUL', 'HACK_UNSUCCESSFUL'];
     return {
-        ObjectId, Handler, ConnectionHandler, Schema: { object: schema, boolean: schema, number: schema, string: schema, array: schema },
+        ObjectId, Handler, ConnectionHandler, Schema: { union: schema, object: schema, boolean: schema, number: schema, string: schema, array: schema },
         requireSudo: () => {},
         param: realParam,
         Types: { Int: [Number], ObjectId: [(value: any) => new ObjectId(value)], Boolean: [(value: unknown) => value === true || value === 'true'], String: [(value: unknown) => String(value)] },
@@ -68,6 +68,7 @@ vi.mock('hydrooj', async () => {
 });
 import { ObjectId, RecordModel, STATUS, StorageModel, UserModel } from 'hydrooj';
 import { apply, loadContestData, loadRoster } from '../index';
+const registration = { enabled: false } as Parameters<typeof apply>[1]['registration'];
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const stop of cleanup.splice(0)) await stop(); });
 
@@ -115,7 +116,7 @@ function setup(saved = new Map<string, any>(), config: Record<string, unknown> =
     };
     return {
         saved,
-        init: () => apply(ctx as Context, { asDefault: true, publicByDefault: true, refreshInterval: 15000, resolverSessionDays: 0, live: true, liveCapture: true, liveCaptureStunPort: 0, timeZone: 'Asia/Shanghai', profileFields: defaultProfileFields, ...config }),
+        init: () => apply(ctx as Context, { registration, asDefault: true, publicByDefault: true, refreshInterval: 15000, resolverSessionDays: 0, live: true, liveCapture: true, liveCaptureStunPort: 0, timeZone: 'Asia/Shanghai', profileFields: defaultProfileFields, ...config }),
         settings: () => new (routes.get('contest_xcpcio_plus_settings'))(),
         publicBoard: () => new (routes.get('contest_xcpcio_plus_public'))(),
         middleware: () => middleware,
@@ -1036,21 +1037,32 @@ describe('Hydro Resolver routes', () => {
         expect([...app.resolverTables.values()].every((table) => table.size === 0)).toBe(true);
         expect((await loadContestData(state.contest, false)).submissions[0].status).toBe('FROZEN');
     });
-    it('blocks starting a formal session from an absent or stale preview', async () => {
+    it('starts directly and pins the verdicts at each start, including after a stale preview', async () => {
         const app = setup(); await app.init();
-        const preview = app.resolver('_preview'); preview.user.own = () => true;
         const start = app.resolver('_sessions'); start.user.own = () => true;
-        await preview.prepare('system', tid()); await start.prepare('system', tid());
-        await preview.post('system', config);
+        await start.prepare('system', tid());
+        const saved = (id: string) => {
+            const chunks = [...app.resolverTables.get('xcpcio.resolver.chunks')!.values()]
+                .filter(c => c.sessionId === id).sort((a, b) => a.sequence - b.sequence);
+            return JSON.parse(Buffer.concat(chunks.map(c => Buffer.from(c.data, 'base64'))).toString());
+        };
+        await start.post('system', config);
+        const initial = start.response.body.id;
+        const original = saved(initial);
+        const preview = app.resolver('_preview'); preview.user.own = () => true;
+        await preview.prepare('system', tid()); await preview.post('system', config);
         const { version } = preview.response.body;
         expect(version).toMatch(/^[a-f0-9]{64}$/);
-        await expect(start.post('system', config)).rejects.toMatchObject({ status: 409 });
         state.entries[0].journal = [record(state.contest.beginAt.getTime() / 1000 + 30, STATUS.STATUS_WRONG_ANSWER)];
-        await expect(start.post('system', config, version)).rejects.toMatchObject({ status: 409 });
-        expect(app.resolverTables.get('xcpcio.resolver.sessions')?.size || 0).toBe(0);
-        await preview.post('system', config);
-        await start.post('system', config, preview.response.body.version);
-        expect(start.response.body.id).toBeTruthy();
+        await start.post('system', config, version);
+        const second = start.response.body.id;
+        const pinned = saved(second);
+        expect(second).not.toBe(initial);
+        expect(pinned.version).not.toEqual(version);
+        expect(pinned.snapshot.submissions[0]).toMatchObject({ status: 'failed' });
+        state.entries[0].journal = [];
+        expect(saved(initial)).toEqual(original);
+        expect(saved(second)).toEqual(pinned);
     });
     it('checks ownership, domain, revoked permissions and control token on every session request', async () => {
         const app = setup(); await app.init(); const creator = app.resolver('_sessions'); creator.user.own = () => true;
@@ -1734,7 +1746,7 @@ describe('闭幕式观众与设备路由', () => {
             inject: (_deps: string[], callback: any) => callback({ scoreboard: { addView: vi.fn() }, server: { addHandlerLayer: vi.fn() } }),
             on: vi.fn(),
         };
-        await apply(ctx as Context, { asDefault: true, publicByDefault: true, refreshInterval: 15000, resolverSessionDays: 0, live: true, liveCapture: true, liveCaptureStunPort: 0, timeZone: 'Asia/Shanghai', profileFields: defaultProfileFields });
+        await apply(ctx as Context, { registration, asDefault: true, publicByDefault: true, refreshInterval: 15000, resolverSessionDays: 0, live: true, liveCapture: true, liveCaptureStunPort: 0, timeZone: 'Asia/Shanghai', profileFields: defaultProfileFields });
         const Control = routes.get('contest_xcpcio_control');
         const first = new Control(); first.user.own = () => true;
         const second = new Control(); second.user.own = () => true;
@@ -1764,7 +1776,7 @@ describe('闭幕式观众与设备路由', () => {
             inject: (_deps: string[], callback: any) => callback({ scoreboard: { addView: vi.fn() }, server: { addHandlerLayer: vi.fn() } }),
             on: vi.fn(),
         };
-        await apply(ctx as Context, { asDefault: true, publicByDefault: true, refreshInterval: 15000, resolverSessionDays: 0, live: true, liveCapture: true, liveCaptureStunPort: 0, timeZone: 'Asia/Shanghai', profileFields: defaultProfileFields });
+        await apply(ctx as Context, { registration, asDefault: true, publicByDefault: true, refreshInterval: 15000, resolverSessionDays: 0, live: true, liveCapture: true, liveCaptureStunPort: 0, timeZone: 'Asia/Shanghai', profileFields: defaultProfileFields });
         const key = `system/${state.contest.docId}`;
         const balloonCol = (name: string): any => resolverDb.db.collection(name as any);
         await balloonCol('xcpcio.balloon.settings').insertOne({

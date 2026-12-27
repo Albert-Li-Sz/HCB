@@ -164,7 +164,12 @@ module.exports = async function labTrial({ ctx, tid, path, host, request, app, b
     await change('devices', { deviceAction: 'approve', ids: [initial.id], pairArea: 'A' }, 200, first);
     assert.equal((await send(limited, 'status')).pairArea, 'A');
     await send(limited, 'bind', 'AA-01', 403);
-    await group('revoke', [initial.id], 200, first);
+    const reserve = device(), pending = device(), foreign = device();
+    const reserveId = (await send(reserve, 'register')).id;
+    const foreignId = (await send(foreign, 'register')).id;
+    const pendingId = (await send(pending, 'register')).id;
+    await group('approve', [reserveId], 200, first);
+    await change('devices', { deviceAction: 'approve', ids: [foreignId], pairArea: 'AA' }, 200, first);
     const original = await send(primary, 'status');
     const correct = async (seat, bindingRevision, status = 200) => request('/hcb-agent/room', primary,
         { tid: String(tid), action: 'correct', seat, bindingRevision }, status);
@@ -274,6 +279,7 @@ module.exports = async function labTrial({ ctx, tid, path, host, request, app, b
     await group('hold', [mainId], 409, first);
     await change('replace', { fromId: mainId, toId: spareId });
     assert.equal((await send(primary, 'status')).state, 'revoked');
+    await send(primary, 'enter', '', 403);
     await request(path.slice(0, -1), cookie, undefined, 403);
     await request('/xcpcio-submit/info', agentHeaders, undefined, 403);
     await request('/xcpcio-submit/print', agentHeaders, print, 403);
@@ -294,8 +300,35 @@ module.exports = async function labTrial({ ctx, tid, path, host, request, app, b
     await request(path.slice(0, -1), await join(applied.rows[1].uid), undefined, 403);
     assert.equal((await request(path.slice(0, -1), await join(83))).tsdoc.attend, 1);
     assert.equal((await send(spare, 'status')).state, 'opened');
-    await group('revoke', [spareId]);
+    // An operator retires the failed machine without knowing which approved spare will start.
+    await change('repair', { fromId: spareId }, 403, first);
+    await change('repair', { fromId: spareId });
     await request(path.slice(0, -1), await join(83), undefined, 403);
+    assert.equal((await send(spare, 'register')).state, 'revoked');
+    await send(spare, 'bind', 'A-01', 403);
+    await send(spare, 'enter', '', 403);
+    await send(pending, 'bind', 'A-01', 403);
+    await send(device(), 'register', '', 403);
+    assert.equal((await send(foreign, 'status')).canBind, false);
+    await send(foreign, 'bind', 'A-01', 403);
+    const ready = await send(limited, 'register');
+    assert.ok(ready.canBind && ready.replacementOnly && !ready.teamName && !ready.seat);
+    assert.deepEqual((await read()).recoverySeats, ['A-01']);
+    await send(limited, 'bind', '01', 400);
+    await send(reserve, 'bind', 'AA-01', 403);
+    const candidates = [limited, reserve];
+    const claims = await Promise.all(candidates.map(h => send(h, 'bind', 'A-01', [200, 403, 409])));
+    assert.equal(claims.filter(status => status === 200).length, 1);
+    const chosen = claims.indexOf(200);
+    assert.equal((await send(candidates[1 - chosen], 'status')).canBind, false);
+    assert.deepEqual((await read()).recoverySeats, []);
+    const recovered = await send(candidates[chosen], 'enter');
+    assert.ok(recovered.manualLogin && !recovered.proof && recovered.seat === 'A-01' && recovered.teamName === '星河队');
+    const replacement = await exchange(recovered.ticket);
+    const rejoined = { cookie: replacement.cookie + '; ' + (await teamCookie(83)).cookie };
+    assert.equal((await request(path.slice(0, -1), rejoined)).tsdoc.attend, 1);
+    await group('revoke', [initial.id, reserveId, pendingId, foreignId]);
+    await request(path.slice(0, -1), rejoined, undefined, 403);
     if (process.env.HCB_ROOM_E2E === '1') {
         await ContestModel.edit('trial', tid, { beginAt: clock.beginAt });
         await require('./lab-room-browser.cjs')({ ctx, tid, host, read, change, group, staffSession: browser });

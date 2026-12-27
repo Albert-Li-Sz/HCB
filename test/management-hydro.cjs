@@ -1,6 +1,6 @@
 // Run through the actual Hydro HTTP, user, domain, ACL and MongoDB layers.
 const assert = require('node:assert/strict');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 
 async function readFiles(bytes) {
     const { Uint8ArrayReader, Uint8ArrayWriter, ZipReader } = require('@zip.js/zip.js');
@@ -28,10 +28,91 @@ async function readBundle(bytes) {
     return files;
 }
 
+async function checkUserManagement(request, browser) {
+    const { UserModel, DomainModel, PRIV, PERM, TokenModel } = require('hydrooj');
+    const uid = 423;
+    await UserModel.create('profile@example.invalid', 'ProfileTest', randomUUID(),
+        uid, '127.0.0.1', PRIV.PRIV_USER_PROFILE);
+    const [sid] = await TokenModel.add(TokenModel.TYPE_SESSION, 600, { uid, scope: PERM.PERM_ALL.toString() });
+    const restricted = { cookie: 'sid=' + sid };
+    const base = '/manage/xcpcio-users';
+    const history = base + '/data?tab=profile-history&id=' + uid;
+    const get = async (q = 'ProfileTest') => (await request(base + '/data?q=' + encodeURIComponent(q), browser))
+        .users.find(row => row._id === uid).profile;
+    const post = (operation, data, status = 200) =>
+        request(base, browser, { operation, payload: JSON.stringify({ uid, ...data }) }, status);
+    await request(history, restricted, undefined, 403);
+    await request(base, restricted, { operation: 'profile_lock', payload: JSON.stringify({ uid, locked: true }) }, 403);
+    const original = await get();
+    assert.equal(original.locked, false);
+    await post('profile_lock', { uid: 82, before: original, locked: true }, 403);
+    await post('update_user', { before: original, edit: { gender: 2 } }, 400);
+    await post('update_user', { edit: { school: '南京大学' } }, 409);
+    await post('update_user', { before: original, edit: {
+        displayName: '李同学', school: '南京大学', gender: 0, major: '计科', enrollmentYear: '2024级', studentId: 'Ｓ００１',
+    } });
+    const before = await get('计科');
+    assert.equal(before.percent, 100);
+    assert.equal(before.gender, 0);
+    assert.equal(before.enrollmentYear, '2024');
+    assert.equal((await DomainModel.collUser.findOne({ domainId: 'trial', uid })).displayName, '李同学');
+    const account = await UserModel.coll.findOne({ _id: uid });
+    assert.equal(account.school, '南京大学');
+    assert.equal(account.studentId, 'S001');
+    await post('profile_lock', { before: original, locked: true }, 409);
+    await post('profile_lock', { before, locked: true });
+    const locked = await get();
+    assert.equal(locked.locked, true);
+    await post('update_user', { before: locked, edit: { school: '东南大学' } }, 409);
+    await post('profile_lock', { before: locked, locked: false });
+    const race = await Promise.all(['乙同学', '丙同学'].map(displayName =>
+        post('update_user', { before, edit: { displayName } }, [200, 409])));
+    assert.deepEqual(race.sort(), [200, 409]);
+    const updated = await get();
+    assert.ok(['乙同学', '丙同学'].includes(updated.displayName));
+    assert.deepEqual(updated, { ...before, displayName: updated.displayName });
+    const log = await request(history, browser);
+    assert.equal(log.total, 4);
+    assert.deepEqual(log.history.map(row => row.action), ['Admin edit', 'Profile unlocked', 'Profile locked', 'Admin edit']);
+    assert.deepEqual(log.history[0].diff, [{ field: 'displayName', before: '李同学', after: updated.displayName }]);
+    assert.ok(log.history.every(row => row.actor === 82));
+
+    // The legacy Onsite form posts all visible fields even when only an IP or seat changes.
+    const onsite = '/manage/xcpcio-onsite';
+    const save = (payload, status = 200) => request(onsite, browser,
+        { operation: 'save_onsite', payload: JSON.stringify(payload) }, status);
+    const row = { id: 'onsite423', name: 'TeamOnsite423', displayName: '南京队', school: '南京大学' };
+    await save({ row: { ...row, school: '<非法>' } }, 400);
+    assert.equal(await UserModel.coll.findOne({ mail: row.id + '@onsite.local' }), null);
+    await save({ row });
+    const read = async () => (await request(onsite + '/data?q=' + row.id, browser)).rows[0];
+    const editUid = (await read()).uid;
+    const readProfile = async () => (await request(base + '/data?q=' + row.name, browser)).users[0].profile;
+    await post('profile_lock', { uid: editUid, before: await readProfile(), locked: true });
+    await save({ editUid, row: { ...row, school: '其他学校', name: 'ShouldNotRename' } }, 409);
+    await save({ editUid, row: { ...row, displayName: '改名' } }, 409);
+    await save({ editUid, row: { ...row, seat: 'A-01', members: ['乙'] }, ips: ['192.0.2.77'] });
+    const unchanged = await read();
+    assert.equal(unchanged.name, row.name);
+    assert.equal(unchanged.seat, 'A-01');
+    assert.deepEqual(unchanged.members, ['乙']);
+    assert.deepEqual(unchanged.ips, ['192.0.2.77']);
+    await post('profile_lock', { uid: editUid, before: await readProfile(), locked: false });
+    await save({ editUid, row: { ...row, school: '东南大学' } });
+    const audit = await request(base + '/data?tab=profile-history&id=' + editUid, browser);
+    assert.equal(audit.total, 4);
+    assert.equal(audit.history[0].actor, 82);
+    assert.deepEqual(audit.history[0].diff, [{ field: 'school', before: '南京大学', after: '东南大学' }]);
+    const onsiteAccount = await UserModel.coll.findOne({ _id: editUid });
+    assert.equal(onsiteAccount.contestMode, 'trial');
+    assert.equal(onsiteAccount.mail, row.id + '@onsite.local');
+}
+
 module.exports = async function management({ ctx, tid, path, request, app, browser, first, second, uid, connect }) {
     assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
     assert.equal(ctx.db.db.databaseName, process.env.TRIAL_DB);
     const { ContestModel, ProblemModel, DomainModel, ObjectId } = require('hydrooj');
+    await checkUserManagement(request, browser);
     await DomainModel.setUserRole('trial', 83, 'default', true);
     const call = (route, body, credentials = app, status = 200) => request(path + route, credentials, body, status);
     const add = (params = {}) =>
@@ -269,6 +350,7 @@ module.exports = async function management({ ctx, tid, path, request, app, brows
     const beforeLegacy = await readConfig();
     assert.equal(beforeLegacy.links.submit, null);
     assert.equal(beforeLegacy.participation.rear, true);
+    assert.equal(beforeLegacy.participation.contact, undefined);
     assert.ok(!('cliSubmit' in beforeLegacy.participation) && !('cliPrint' in beforeLegacy.participation));
     await request(admin, browser, participant(1, { ...notices, cliSubmit: true }));
     const afterLegacy = await readConfig();

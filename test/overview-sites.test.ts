@@ -1,6 +1,6 @@
 import type { Context, Tdoc } from 'hydrooj';
 import { describe, expect, it, vi } from 'vitest';
-import { inspectContest } from '../lib/contest-health';
+import { inspectContest, checkPrintCoverage } from '../lib/contest-health';
 import type { SitePlan } from '../lib/contest-sites';
 import { attendanceBySite } from '../lib/overview-sites';
 import { pointsOverview } from '../lib/overview-points';
@@ -69,8 +69,40 @@ describe('多考点赛前检查', () => {
         } });
         const { items } = preflight(contest, health, extra);
         expect(items).toContainEqual(expect.objectContaining({ title: '考点与分区', page: 'sites', state: 'blocked' }));
-        expect(items.find(row => row.title === '参赛入口')?.detail).toBe('Web 1 队 · Web + Agent 1 队 · 现场 CC 1 队 · 网络 CC 1 队');
+        expect(items.find(row => row.title === '参赛入口')).toMatchObject({ state: 'attention',
+            detail: 'Web 1 队 · Web + Agent 1 队 · 现场 CC 1 队 · 网络 CC 1 队 · 西校区 未设置自测题' });
+        expect(items.find(row => row.title === '评测试交')).toMatchObject({ state: 'attention', detail: expect.stringContaining('尚未试交') });
         expect(items.find(row => row.title === '机位分配')?.detail).toBe('现场 3 队 · 1 队尚未安排座位');
+    });
+
+    it('设备在线不代表每队都有画面，监考缺路只提醒，试交只在赛前显示', async () => {
+        const t = { ...contest, beginAt: new Date(Date.now() - 1000) } as Tdoc;
+        const health = await inspectContest(context({ ...plan, ccDefaults: { warmup: 23 } }), contest, deps);
+        const policy = { enabled: true, recording: false, relay: false, online: false, standby: false, standbyOnline: false, warning: '' };
+        const { items } = preflight(t, { ...health, capture: { total: 1, online: 1 }, captureCoverage: { total: 6, online: 1 } },
+            { ...extra, capture: policy });
+        expect(items.find(row => row.title === '参赛入口')?.state).toBe('ok');
+        expect(items.find(row => row.title === '采集设备')?.state).toBe('ok');
+        expect(items.find(row => row.title === '监考画面')).toMatchObject({ state: 'attention', detail: expect.stringContaining('1 / 6') });
+        expect(items.find(row => row.title === '评测试交')).toBeUndefined();
+    });
+    it('东区打印在线不掩盖西区专用机掉线，可区分全部暂停及未核实', async () => {
+        const t = { ...contest, allowPrint: true } as Tdoc;
+        const shared = { siteId: 'main', siteName: '主校区', section: 'A', sectionName: '机房 1',
+            enabled: true, available: 1, dedicated: false, offline: [] as string[] };
+        const west = { ...shared, siteId: 'west', siteName: '西校区', dedicated: true, available: 0, offline: ['专用机'] };
+        const health = await inspectContest(context(plan), t, {
+            ...deps, printers: async () => ({ available: 1, rooms: [shared, west] }),
+        });
+        const print = preflight(t, health, extra).items.find(item => item.title === '文档打印');
+        expect(health.printers).toBe(1);
+        expect(print).toMatchObject({ state: 'blocked', detail: expect.stringMatching(/西校区.*机房 1.*专用.*不会转/) });
+        expect(checkPrintCoverage({ available: 1, rooms: [shared, { ...west, enabled: false }] }, true)?.state).toBe('ok');
+        expect(checkPrintCoverage({ available: 0, rooms: [{ ...west, enabled: false }] }, true)?.state).toBe('off');
+        expect(checkPrintCoverage({ available: 1, rooms: [{ ...west, available: 1 }] }, true)?.state).toBe('attention');
+        expect(checkPrintCoverage(1, true)).toBeNull();
+        expect(checkPrintCoverage(1, false)?.state).toBe('ok');
+        expect(checkPrintCoverage(1, undefined)).toBeNull();
     });
 
     it('入场需要已保存报名且所属考点、分区和参赛方式一致', () => {

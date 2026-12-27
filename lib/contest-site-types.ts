@@ -10,7 +10,13 @@ export interface SiteSection {
     /** Physical sequence numbers only. A copied section can use a different code. */
     desks?: { start: number; count: number; reserved: number[]; disabled: number[] };
 }
+export interface SiteCCOptions {
+    warmup?: number;
+    retention?: string;
+}
 export interface ContestSite {
+    cc?: SiteCCOptions;
+    printEnabled?: boolean;
     id: string;
     name: string;
     admins: number[];
@@ -34,6 +40,7 @@ export interface SitePlan {
     tid: string;
     revision: number;
     admins: number[];
+    ccDefaults?: SiteCCOptions;
     onlineGroups: string[];
     onlineUids?: number[];
     sites: ContestSite[];
@@ -42,6 +49,16 @@ export interface SitePlan {
 export interface SiteScope {
     contest: boolean;
     siteIds: string[];
+}
+export interface SiteProfile {
+    uid: number;
+    uname: string;
+    displayName: string | null;
+    gender: number | null;
+    school: string | null;
+    major: string | null;
+    enrollmentYear: string | null;
+    studentId: string | null;
 }
 export interface SiteRosterRow {
     uid: number;
@@ -73,6 +90,7 @@ export interface SiteTransferPreview {
 }
 /** GET sites/data and the response to every successful POST sites. */
 export interface SiteData {
+    canViewProfiles?: boolean;
     transfer?: SiteTransferPreview;
     warning?: string;
     enabled: boolean;
@@ -83,6 +101,7 @@ export interface SiteData {
     sites: ContestSite[];
     admins: number[];
     groups: string[];
+    ccDefaults?: SiteCCOptions;
     onlineGroups: string[];
     onlineUids?: number[];
     roster: SiteRosterRow[];
@@ -94,7 +113,7 @@ export interface SiteData {
 export type SiteAction = {
     revision: number;
 } & (
-    | { action: 'save'; sites: ContestSite[]; admins?: number[]; onlineGroups?: string[]; onlineUids?: number[] }
+    | { action: 'save'; sites: ContestSite[]; ccDefaults?: SiteCCOptions; admins?: number[]; onlineGroups?: string[]; onlineUids?: number[] }
     | { action: 'assign'; uids: number[]; siteId: string; section: string }
     | { action: 'preview-transfer'; uid: number; siteId: string; section: string }
     | { action: 'transfer'; uid: number; siteId: string; section: string; reason: string; expires: number; version: string; confirm: true }

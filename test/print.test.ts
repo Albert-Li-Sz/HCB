@@ -96,6 +96,15 @@ describe('打印服务器', () => {
         expect(() => normalizePrinterPreference({ weight: 11 })).toThrow('权重');
     });
 
+    it('文档机区分继承、共用和指定机房，小票机不沿用文档范围', () => {
+        expect(normalizePrinterPreference({ sections: null })).not.toHaveProperty('sections');
+        expect(normalizePrinterPreference({ sections: [] }).sections).toEqual([]);
+        expect(normalizePrinterPreference({ sections: ['A', 'AA', 'A'] }).sections).toEqual(['A', 'AA']);
+        expect(normalizePrinterPreference({ kind: 'receipt', sections: ['A'] })).not.toHaveProperty('sections');
+        for (const sections of ['A', ['*'], ['A-01'], [42], ['A'.repeat(65)]])
+            expect(() => normalizePrinterPreference({ sections })).toThrow('机房编号');
+    });
+
     it('星号覆盖本场全部座位和缺少座位的任务，留空仍只接收未划分的任务', () => {
         const contest = 'system/6740a0000000000000000001';
         const all = { id: 'w', ...normalizeServerInput({ name: '全场', contests: [contest], seatPrefixes: 'A、B；*，C' }) };

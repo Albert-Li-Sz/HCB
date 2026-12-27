@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { defaultBalloonSettings, firstBalloons, reconcile, ticketsForSite } from '../lib/balloons';
 import type { SitePlan } from '../lib/contest-sites';
-import { matchesSeatPrefix, seatOf, serverTakes, useSeatZone } from '../lib/print';
+import { checkPrintRooms, printCoverage, sitePrintRoutes } from '../lib/print-coverage';
+import { normalizePrinterPreference, ONLINE_MS, matchesSeatPrefix, seatOf, serverTakes, useSeatZone } from '../lib/print';
 import { serviceFilters, serviceSite, siteStationKey } from '../lib/print-sites';
 import { deliverySites, loadBoardProfiles, loadPrintSeats, loadSeats } from '../lib/teams';
 import { previewDatabase } from '../preview/resolver-memory-db';
@@ -116,5 +117,71 @@ describe('多考点现场配送', () => {
         expect([...firstBalloons(inserts, () => true)]).toEqual(['30']);
         expect(inserts.filter(row => row.ticket.status === 'pending').map(row => row.uid)).toEqual([20]);
         expect(ticketsForSite(tickets, overrides, 'new').enabled).toBe(false);
+    });
+});
+
+describe('按考点和机房检查文档打印', () => {
+    const east = plan._id;
+    const west = siteStationKey(east, 'west');
+    const now = 1900000000000;
+    const device = (name: string, status = 'idle') => ({ name, status });
+    const host = (_id: string, contest = east) => ({
+        _id, name: _id, contests: [contest], enabled: true, reportedAt: now, seatPrefixes: [] as string[],
+        printers: [device('A4')], preferences: { A4: normalizePrinterPreference({}) },
+    });
+    const sites = structuredClone(plan.sites);
+    sites[0].sections.push({ code: 'AA', name: '二机房', kind: 'onsite', policy: 'agent', capacity: 24 });
+
+    it('一台共用主机不能覆盖另一个同名机房，未排座的空机房也检查，线上除外', () => {
+        const shared = { ...host('大厅'), seatPrefixes: ['*'] };
+        const legacy = { ...host('旧全场'), contests: [] };
+        const coverage = printCoverage(east, sites, [shared, legacy], now);
+        expect(coverage.available).toBe(1);
+        expect(coverage.rooms.map(r => [r.siteId, r.section, r.available])).toEqual([
+            ['main', 'A', 1], ['main', 'AA', 1], ['west', 'A', 0],
+        ]);
+        expect(printCoverage(east, undefined, [legacy, shared, host('西', west)], now)).toEqual({ available: 2, rooms: [] });
+        expect(printCoverage(east, sites, [shared, host('西', west)], now).available).toBe(2);
+        expect(printCoverage(east, [{ ...sites[0], printEnabled: false }], [shared], now))
+            .toMatchObject({ available: 0, rooms: [{ enabled: false }, { enabled: false }] });
+    });
+
+    it('同一台主机上的专用、共用打印机各有范围，机房按报名分区精确匹配，允许人工接管', () => {
+        const main = { ...host('东'), seatPrefixes: ['a-'], printers: [device('A4'), device('共享'), device('票据')],
+            preferences: { A4: normalizePrinterPreference({}), 共享: normalizePrinterPreference({ sections: [] }),
+                票据: normalizePrinterPreference({ kind: 'receipt' }) } };
+        const hosts = [main, host('西', west), { ...host('备用'), seatPrefixes: ['*'] }];
+        const routes = sitePrintRoutes(hosts, east, now);
+        expect(routes.pick('东', 'A')).toBe('A4');
+        expect(routes.pick('东', 'AA')).toBe('共享');
+        expect(routes.pick('备用', 'A')).toBeUndefined();
+        expect(routes.pick('备用', 'AA')).toBe('A4');
+        expect(routes.pick('备用', 'A', true)).toBe('A4');
+        expect(routes.pick('西', 'A', true)).toBeUndefined();
+        expect(printCoverage(east, sites, hosts, now).rooms.map(r => [r.dedicated, r.available]))
+            .toEqual([[true, 1], [false, 2], [false, 1]]);
+    });
+
+    it('专用机暂停、遗失、超时或禁用时持续保留范围并告警，普通轮询不能续设备报告', () => {
+        const dedicated = { ...host('专用'), preferences: { A4: normalizePrinterPreference({ sections: ['A'] }) } };
+        for (const bad of [
+            { ...dedicated, paused: true }, { ...dedicated, enabled: false }, { ...dedicated, printers: [] },
+            { ...dedicated, printers: [device('A4', 'offline')] },
+            { ...dedicated, reportedAt: now - ONLINE_MS, lastSeen: now },
+            { ...dedicated, preferences: { A4: normalizePrinterPreference({ sections: ['A'], enabled: false }) } },
+        ]) {
+            const hosts = [host('大厅'), bad];
+            expect(sitePrintRoutes(hosts, east, now).pick('大厅', 'A')).toBeUndefined();
+            expect(printCoverage(east, sites, hosts, now).rooms[0])
+                .toMatchObject({ dedicated: true, offline: ['专用 / A4'], available: 0 });
+        }
+        const receipt = { ...dedicated, jobs: ['receipts'] };
+        expect(sitePrintRoutes([host('大厅'), receipt], east, now).pick('大厅', 'A')).toBe('A4');
+    });
+
+    it('只能绑定本考点真实线下机房', () => {
+        expect(() => checkPrintRooms(sites[0], ['A', 'AA'])).not.toThrow();
+        expect(() => checkPrintRooms(sites[1], ['AA'])).toThrow('本考点');
+        expect(() => checkPrintRooms(sites[0], ['R'])).toThrow('线下');
     });
 });

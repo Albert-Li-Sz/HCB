@@ -1,4 +1,5 @@
 import type { pointsReport } from './points-report';
+import { RECENT_WINDOW } from './overview';
 import { statusLabel } from './monitor';
 import { alphabeticId } from './submit';
 import type { SitePlan } from './contest-sites';
@@ -61,7 +62,7 @@ export function pointsOverview(input: Input) {
             attempted.add(run.pid);
             submissions++;
             row.submissions++;
-            if (beginAt + elapsed - at < 600_000) recentSubmissions++;
+            if (at >= beginAt + elapsed - RECENT_WINDOW) recentSubmissions++;
             const bucket = trend[Math.min(steps - 1, Math.floor((at - beginAt) / width))];
             if (bucket) bucket.submissions++;
             if (!visibleRecords) continue;

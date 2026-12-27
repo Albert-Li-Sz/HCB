@@ -16,6 +16,7 @@ const minutes = (minute) => `${Math.floor(minute / 60)}:${pad(minute % 60)}`;
 const thousands = (value) => Number(value).toLocaleString('zh-CN');
 const timeOfDay = venueClock(runtime.timeZone, {});
 const timeWithSeconds = venueClock(runtime.timeZone);
+const windowTime = venueClock(runtime.timeZone, { year: 'numeric', month: '2-digit', day: '2-digit', second: '2-digit' });
 const statusText = { before: '未开始', running: '进行中', frozen: '已封榜', ended: '已结束' };
 function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -55,6 +56,7 @@ function kpi(id, label, value, { format = thousands, unit = '', note = '' } = {}
         const group = ['teams', 'schools', 'problems', 'solved'].includes(id) ? 'teams' : 'runs';
         $('kpis-' + group).append(item);
     }
+    item.firstChild.textContent = label;
     item.lastChild.replaceChildren(el('strong', { text: format(value) + (unit ? ' ' + unit : '') }),
         ...(note ? [el('span', { class: 'supplementary', text: note })] : []));
 }
@@ -81,7 +83,6 @@ function pointsPanel(data) {
     kpi('schools', '计分规则', data.rule === 'strictioi' ? '严格 IOI' : 'IOI', { format: String });
     kpi('problems', '比赛题目', data.problems, { unit: '题' });
     kpi('accepted', '通过', data.accepted, { format: value => value == null ? '未公开' : thousands(value) });
-    kpi('recent', '近 10 分钟提交', data.recentSubmissions);
     fill('rank', ['名次', '队伍 / 选手', '总分'], data.topTeams.map(row => el('tr', {},
         cell(row.rank, 'ov-num'), cell(row.name), cell(row.score, 'ov-num'))), data.scoreVisible ? '暂无正式队伍' : '当前账号暂不可查看得分榜');
     fill('problems', ['题目', '尝试队伍', '提交数', '得分队伍'],
@@ -217,13 +218,17 @@ function render() {
         kpi('accepted', '通过', data.accepted, { note: data.submissions ? `通过率 ${data.acceptRate.toFixed(1)}%` : '暂无提交' });
         kpi('solved', '已过题队伍', data.solvedTeams, { note: data.teams ? `占参赛队伍 ${data.solvedTeamsRate.toFixed(1)}%` : '暂无队伍' });
         kpi('average', '队均过题', data.averageSolved, { format: (v) => v.toFixed(1), unit: '题' });
-        kpi('recent', '近 10 分钟提交', data.recentSubmissions, { note: `其中通过 ${thousands(data.recentAccepted)}` });
         rankPanel(data.topTeams);
         problemPanel(data.problemStats);
         schoolPanel(data.schoolStats, data.schools);
         recentPanel(data.recentAccepts);
         histogramPanel(data.histogram);
     }
+    const end = Math.min(data.serverTime, data.endAt);
+    const start = Math.max(data.beginAt, end - 600_000);
+    kpi('recent', data.status === 'ended' ? '赛末 10 分钟提交' : '近 10 分钟提交', data.recentSubmissions,
+        { note: data.recentAccepted == null ? '' : `其中通过 ${thousands(data.recentAccepted)}` });
+    $('kpi-recent').title = end < start ? '比赛尚未开始' : `${windowTime(start)} 至 ${windowTime(end)}`;
     const totalMinutes = Math.round((data.endAt - data.beginAt) / 60_000);
     $('accepted-key').hidden = data.visibleRecords === false;
     if (data.visibleRecords === false) fill('verdicts', ['评测结果'], [], '当前账号暂不可查看评测结果');
@@ -281,22 +286,44 @@ function tick() {
         }
         // The status changes with the clock between polls (start, freeze, end).
         const status = now < data.beginAt ? 'before' : now >= data.endAt ? 'ended' : data.lockAt && now >= data.lockAt ? 'frozen' : 'running';
-        if ($('status').dataset.status !== status) { $('status').dataset.status = status; $('status').textContent = statusText[status]; }
+        if ($('status').dataset.status !== status) {
+            $('status').dataset.status = status;
+            $('status').textContent = statusText[status];
+            if (status !== data.status && !polling) {
+                clearTimeout(pollTimer);
+                poll();
+            }
+        }
     }
 }
 
+let polling = false;
+let pollTimer;
+const denied = el('p', { role: 'alert', text: '登录已失效或无权查看赛况总览，请检查 Hydro 登录和比赛权限。' });
 async function poll() {
+    if (document.hidden || polling) return;
+    polling = true;
     try {
         const response = await fetch(runtime.dataUrl, { cache: 'no-store', headers: { Accept: 'application/json' } });
-        if (!response.ok) throw new Error(response.status === 403 || response.status === 401 ? '登录已失效，请重新登录 Hydro' : `HTTP ${response.status}`);
+        if ([401, 403, 404].includes(response.status) || response.redirected) {
+            data = null;
+            if (document.fullscreenElement === overview) await document.exitFullscreen().catch(() => {});
+            overview.hidden = true;
+            overview.before(denied);
+            return;
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         data = await response.json();
+        denied.remove();
+        overview.hidden = false;
         offset = data.serverTime - Date.now();
         tick();
         render();
     } catch (error) {
         $('updated').textContent = `更新失败：${error.message || error}，稍后重试`;
     } finally {
-        setTimeout(poll, runtime.refreshMs);
+        polling = false;
+        if (!document.hidden) pollTimer = setTimeout(poll, runtime.refreshMs);
     }
 }
 
@@ -341,6 +368,10 @@ function scheduleRender() {
 }
 window.addEventListener('resize', scheduleRender);
 document.addEventListener('xcpcio:sectionchange', scheduleRender);
+document.addEventListener('visibilitychange', () => {
+    clearTimeout(pollTimer);
+    if (!document.hidden) poll();
+});
 setInterval(tick, 250);
 tick();
 poll();

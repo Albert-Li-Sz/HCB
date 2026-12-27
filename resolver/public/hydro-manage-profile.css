@@ -1,0 +1,18 @@
+#hydro-resolver-config .manage-account-tabs { margin: 0; }
+#hydro-resolver-config dialog.manage-profile h1 { color: inherit; overflow-wrap: anywhere; }
+#hydro-resolver-config dialog.manage-profile .registration-profile__major input { height: 2.2rem; box-sizing: border-box; }
+#hydro-resolver-config dialog.manage-profile select { color: inherit; }
+#hydro-resolver-config dialog.manage-profile .section__table-container { overflow: visible; }
+#hydro-resolver-config dialog.manage-profile .xcpcio-detail-table { table-layout: fixed; }
+#hydro-resolver-config dialog.manage-profile .xcpcio-detail-table :is(th, td) { padding-block: 4px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+#hydro-resolver-config dialog.manage-profile :is(.textbox, select) { width: 100%; min-width: 0; margin: 0; }
+#hydro-resolver-config dialog.manage-profile .registration-profile__school-panel { color: var(--profile-text); }
+.manage-profile-history { margin-top: .75rem; overflow-wrap: anywhere; line-height: 1.6; }
+.manage-profile-history summary { cursor: pointer; }
+.manage-profile-history > div > div { padding: .5rem 0; border-top: 1px solid var(--manage-line); }
+@media (max-width: 540px) {
+    #hydro-resolver-config dialog.manage-profile .dialog__content { padding: 12px; }
+    #hydro-resolver-config dialog.manage-profile .xcpcio-detail-table :is(th, td) { padding: 6px; }
+    #hydro-resolver-config dialog.manage-profile .manage-password { flex-wrap: wrap; }
+    #hydro-resolver-config dialog.manage-profile .manage-password .textbox { flex-basis: 100%; }
+}

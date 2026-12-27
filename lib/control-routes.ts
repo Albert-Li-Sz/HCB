@@ -16,6 +16,7 @@ import { isScenarioId, scenarioEntry, scenarioPlan, scenarioState, type Scenario
 import { checkRevision, contestFields, contestHistory, editReason, revisions, RevisionConflict } from './contest-ops';
 import type { ReviewState, inspectContest } from './contest-health';
 import { preflight, type CheckInputs } from './preflight';
+import { startTrial, trialStatus, type JudgeTrial } from './preflight-trial';
 import { formatShortDateTime, timeZone, zoneLabel } from './time-zone';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -468,6 +469,23 @@ export function applyControl(ctx: Context, dependencies: {
     }
     class HealthHandler extends ControlBase {
         notUsage = true;
+
+        get mayTrial() {
+            return canEditContest(this.user, this.tdoc) && (!deskGrant(this) || isDesk(this, this.tdoc, 'control')) &&
+                this.user.hasPerm(PERM.PERM_VIEW_PROBLEM) && this.user.hasPerm(PERM.PERM_SUBMIT_PROBLEM);
+        }
+
+        describeTrial(trial?: JudgeTrial | null) {
+            return trial && { ...trial, available: !!this.mayTrial && Date.now() < +this.tdoc.beginAt };
+        }
+
+        async post() {
+            if (!this.mayTrial) throw new ControlError('需要比赛编辑、题目查看和提交权限，工作台还需现场控制权限', 403);
+            const body = this.request.body;
+            if (!body || Object.keys(body).some(key => key !== 'pid')) throw new ControlError('试交只接受公开自测题数字编号');
+            this.response.body = { judgeTrial: this.describeTrial(await startTrial(ctx, this.tdoc, this, body.pid)) };
+        }
+
         async get() {
             const t = this.tdoc;
             if (this.request.query?.view === 'incident') {
@@ -476,8 +494,13 @@ export function applyControl(ctx: Context, dependencies: {
                 this.response.body = await incidentStatus(ctx, t, !deskGrant(this) || isDesk(this, t, 'presence'));
                 return;
             }
+            if (this.request.query?.view === 'trial') {
+                this.response.body = { judgeTrial: this.describeTrial(await trialStatus(ctx, t)) };
+                return;
+            }
             if (this.request.query?.view !== 'full') {
-                this.response.body = await dependencies.health(t);
+                const health = await dependencies.health(t);
+                this.response.body = { ...health, judgeTrial: this.describeTrial(health.judgeTrial) };
                 return;
             }
             const now = Date.now();
@@ -490,7 +513,7 @@ export function applyControl(ctx: Context, dependencies: {
                 serviceEnabled(t, 'balloons') && +t.endAt > now
                     ? dependencies.balloons.checkTickets(t, now).catch(() => null) : null,
             ]);
-            this.response.body = { ...health, report: preflight(t, health, { settings, staff, problems, tickets, capture: health.policy }) };
+            this.response.body = { ...health, judgeTrial: this.describeTrial(health.judgeTrial), report: preflight(t, health, { settings, staff, problems, tickets, capture: health.policy }) };
         }
     }
     class HistoryHandler extends ControlBase {

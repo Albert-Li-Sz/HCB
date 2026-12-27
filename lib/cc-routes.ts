@@ -1,3 +1,4 @@
+import { applyCCContestVersion } from './cc-contest-version';
 import { ccActivity } from './cc-activity';
 import { ccReceipts } from './cc-receipts';
 import { enabled } from './contest-features';
@@ -66,6 +67,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
     });
     const grants = ctx.db.collection('hcb.cc.grants');
     const note = ccActivity(ctx);
+    // Once a binding is revoked, a camera cleanup failure must not strand the
+    // team between machines. The channel also checks the active grant itself.
+    const retireMedia = async (id: string, endedAt?: number) => {
+        try { await camera?.close(id, undefined, endedAt); }
+        catch (error) { console.warn('[HCB CC] 关闭旧采集通道失败', (error as Error)?.name); }
+    };
     const receiptStore = ccReceipts(ctx);
     const { receipts } = receiptStore;
     let submit: ProblemSubmitHandler;
@@ -105,7 +112,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         if (!status?.attend || (team !== uid && !status.members?.includes(uid)))
             return reject('请先在 Hydro 报名参加这场比赛');
         const site = await siteEntry(ctx, t, team, plan);
-        if (site === null) return reject(awaitingSection(t));
+        if (site === null) return reject(awaitingSection());
         const entry = site?.entry ?? entryOf(t);
         if (entry.mode !== 'cc') return reject('请使用浏览器打开比赛，你所在的分区使用网页参赛');
         const key = siteVenueKey(t.domainId, String(t.docId), site?.siteId);
@@ -145,6 +152,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         }
     }
     ctx.Route('hcb_cc_version', '/hcb-cc/version/:channel', CCVersion);
+    applyCCContestVersion(ctx, latest);
 
     // Browser authorization confirms identity only. It never takes the active machine.
     class Approval extends Handler {
@@ -167,7 +175,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             const t = this.contest, uid = this.user._id;
             const team = (t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) || uid;
             const site = await siteEntry(ctx, t, team);
-            if (site === null) return reject((await ccStatus(t, team))?.attend ? awaitingSection(t) : '请先在 Hydro 报名参加这场比赛');
+            if (site === null) return reject((await ccStatus(t, team))?.attend ? awaitingSection() : '请先在 Hydro 报名参加这场比赛');
             if ((site?.entry ?? entryOf(t)).mode !== 'cc') return reject('请使用浏览器打开比赛，你所在的分区使用网页参赛');
             this.site = site;
         }
@@ -178,7 +186,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             const contest = ccPath(this.contest).slice(0, -3);
             const origin = new URL(this.context.protocol + '://' + this.request.host).origin;
             this.response.body = { title: this.contest.title, account: this.user.uname, done, nonce, embedded: this.request.query.embedded === '1',
-                location: ccLocation(this.site), contact: (this.site?.entry ?? entryOf(this.contest)).contact,
+                location: ccLocation(this.site),
                 codeBase: resolverCodeBase(pkg.version), contest, address: origin + contest };
         }
         async get() { this.page(); }
@@ -260,7 +268,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (action === 'exit') {
                 const exited = await grants.deleteOne({ _id });
                 if (exited.deletedCount && grant.machine && grant.team) await note(t, grant.team, 'exit');
-                await camera?.close(_id);
+                await retireMedia(_id);
                 const key = siteVenueKey(domain, tid, grant.siteId);
                 await ctx.db.collection('hcb.machines').updateOne({ key, device: _id }, { $inc: { revision: 1 }, $set: { device: '', updatedAt: new Date() } });
                 this.response.body = { exited: true };
@@ -360,17 +368,31 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 return;
             }
             let joining = false;
-            if ((action === 'status' || action === 'enter') && clock.stage === 'ended') await camera?.close(_id, undefined, clock.end);
-            const detail = { helpEnabled: enabled(t, 'presence'), help: grant.help, plugin: pkg.version, contact: entry.contact, retention: entry.retention, warmup: clock.stage === 'waiting' ? entry.warmup : undefined,
+            const allowEntryWithMissingMedia = clock.stage === 'running' || !!current?.revision;
+            let mediaUnavailable = false;
+            const inspectMedia = async (active: boolean) => {
+                try {
+                    const sharing = await camera?.inspect(t, _id, active, site);
+                    mediaUnavailable = false;
+                    return sharing;
+                } catch {
+                    // Leave the grant and the contestant's submissions alone. Only
+                    // the preview may fail, never the checks of the team or seat.
+                    mediaUnavailable = true;
+                    return null;
+                }
+            };
+            if ((action === 'status' || action === 'enter') && clock.stage === 'ended') await retireMedia(_id, clock.end);
+            const detail = { helpEnabled: enabled(t, 'presence'), help: grant.help, plugin: pkg.version, retention: entry.retention, warmup: clock.stage === 'waiting' ? entry.warmup : undefined,
                 trial: grant.trial, testPrint: grant.testPrint, review: grant.review, testPrintEnabled: services.printEnabled(t, site) };
             if (!grant.machine) {
                 if (clock.stage === 'ended') return reject('比赛已结束，无法重新入场');
                 if (action === 'status') {
                     const [sharing] = await Promise.all([
-                        camera?.inspect(t, _id, false, site),
+                        inspectMedia(false),
                         grants.updateOne({ _id }, { $set: { lastSeen: new Date() } }),
                     ]);
-                    this.response.body = { ...clock, ...detail, stage: 'confirm', sharing, returning: !!current?.revision, title: t.title, account: this.user.uname,
+                    this.response.body = { ...clock, ...detail, stage: 'confirm', sharing, allowEntryWithMissingMedia, mediaUnavailable, returning: !!current?.revision, title: t.title, account: this.user.uname,
                         team: status.displayName || this.user.uname, editor: entry.editor,
                         seat,
                         revision: current?.revision ?? 0, takeover: !!current?.device };
@@ -379,13 +401,13 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 if (action !== 'enter' || clock.stage === 'ended') return reject('请先确认队伍，比赛结束后不能重新入场');
                 try {
                     if (body.revision !== (current?.revision ?? 0) || (current?.device && body.takeover !== true)) throw stale();
-                    const sharing = await camera?.inspect(t, _id, false, site);
-                    if (!current?.revision && sharing && (!sharing.ready || sharing.blocked))
+                    const sharing = await inspectMedia(false);
+                    if (!allowEntryWithMissingMedia && (mediaUnavailable || (sharing && (!sharing.ready || sharing.blocked))))
                         throw new SubmitError('请先完成本场要求的共享预览', 409);
                     joining = !!sharing?.ready;
                     await lockEntry(ctx, t, site ? team : undefined, site);
                     const active = await bind(this, t, team, body.revision, _id, site);
-                    if (current?.device && current.device !== _id) await camera?.close(current.device);
+                    if (current?.device && current.device !== _id) await retireMedia(current.device);
                     const result = await grants.updateOne({ _id, machine: { $exists: false } }, {
                         $set: { lastSeen: new Date(), machine: active.revision, ...(current?.device ? { replacement: Date.now() } : {}), expires: new Date(+t.endAt + 3600000) },
                     });
@@ -404,9 +426,9 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 const [inbox, summary, sharing] = await Promise.all([can.desk && clock.stage !== 'ended'
                     ? services.inbox(this, t, status, running, true) : undefined,
                 clock.stage === 'ended' ? this.finish(t) : undefined,
-                clock.stage !== 'ended' ? camera?.inspect(t, _id, true, site) : null]);
+                clock.stage !== 'ended' ? inspectMedia(true) : null]);
                 const health = sharing?.health;
-                const signal = !sharing ? '' : sharing.blocked ? '中转不可用' : joining ? '' : [
+                const signal = mediaUnavailable ? '采集状态暂不可用' : !sharing ? '' : sharing.blocked ? '中转不可用' : joining ? '' : [
                     !sharing.screenOn ? '屏幕中断' : health?.screen === 'stalled' && '屏幕传输停滞',
                     sharing.webcam && (!sharing.webcamOn ? '摄像头中断' : health?.webcam === 'stalled' && '摄像头传输停滞'),
                     sharing.rear && sharing.rearState === 'offline' && '后置机位中断',
@@ -450,7 +472,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     }
                 }
                 this.response.body = { ...clock, ...detail, title: t.title, account: this.user.uname, team: status.displayName || this.user.uname,
-                    sharing, mediaIssue: signal,
+                    sharing, mediaUnavailable, mediaIssue: signal,
                     seat, can, summary, unread: inbox?.unread || 0,
                     notifications: inbox?.items.filter(m => m.unread && !m.delivered).slice(0, 10).map(m => ({
                         id: m.id, announcement: m.announcement, corrected: m.corrected, topic: m.topic,
@@ -476,7 +498,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     const can = services.availability(this, t, running, site);
                     if (!running || !(body.view === 'print' ? can.print : can.desk)) return reject('本场暂未开放这项服务');
                 }
-                this.response.body = await page(this, t, running);
+                this.response.body = await page(this, t, running, site);
                 return;
             }
             if (['ask', 'messages', 'read', 'print', 'printStatus'].includes(action)) {
@@ -590,6 +612,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (ContestModel.isDone(t) && !visible) return reject('本场赛后提交记录暂未开放');
             const query = { contest: t.docId, uid: this.user._id, pid: { $in: t.pids } };
             if (source) {
+                if (!visible) throw new SubmitError('本场暂未开放提交记录', 403);
                 if (typeof body.rid !== 'string' || !objectIdPattern.test(body.rid)) throw new SubmitError('提交编号无效');
                 const record = await RecordModel.getMulti(t.domainId, { ...query, _id: new ObjectId(body.rid) },
                     { projection: { pid: 1, code: 1, lang: 1 } }).next();

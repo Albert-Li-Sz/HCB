@@ -3,6 +3,11 @@
 const assert = require('node:assert/strict');
 const { randomUUID, randomBytes } = require('node:crypto');
 
+function student(uid) {
+    return { displayName: '测试学生' + uid, gender: uid % 2, school: '南京大学', major: '计算机科学与技术',
+        enrollmentYear: '2024', studentId: '2024' + uid };
+}
+
 async function createCampus({ ctx, request, uid }) {
     assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
     assert.equal(ctx.db.db.databaseName, process.env.TRIAL_DB);
@@ -20,6 +25,9 @@ async function createCampus({ ctx, request, uid }) {
     const create = async (id) => {
         await UserModel.create('site' + id + '@example.invalid', 'site' + id, randomUUID(), id, '127.0.0.1', PRIV.PRIV_USER_PROFILE);
         await DomainModel.setUserRole(domain, id, 'default', true);
+        const { displayName, ...fields } = student(id);
+        await UserModel.setById(id, fields);
+        await DomainModel.setUserInDomain(domain, id, { displayName });
         return session(id);
     };
     const [captain, member, remote, west, challenger, manager, localCC] = await Promise.all(
@@ -35,6 +43,7 @@ async function createCampus({ ctx, request, uid }) {
     await request(website, member, { operation: 'accept', vuid });
     await UserModel.updateGroup(domain, 'remote', [903]);
     await UserModel.updateGroup(domain, 'east', [901, 902, 907]);
+    await UserModel.updateGroup(domain, 'eastcc', [907]);
 
     const future = new Date(Date.now() + 3600000);
     const end = new Date(Date.now() + 7200000);
@@ -42,9 +51,11 @@ async function createCampus({ ctx, request, uid }) {
     const setup = {
         action: 'save', admins: [906], onlineGroups: ['remote'],
         sites: [
-            { id: 'main', name: '东校区', admins: [uid], groups: ['east'], sections: [section('A', 'web', 1), section('B', 'cc', 1)] },
+            { id: 'main', name: '东校区', admins: [uid], groups: ['east'], sections: [section('A', 'web', 1), section('B', 'web', 1)] },
             { id: 'west', name: '西校区', admins: [], groups: [], sections: [section('A', 'agent', 1)] },
             { id: 'net', name: '网络考点', admins: [], groups: [], sections: [section('R', 'cc', 2, 'online')] },
+            { id: 'eastcc', name: '东校区二号楼', admins: [uid], groups: ['eastcc'],
+                sections: [section('B', 'cc', 1), section('C', 'cc', 1)] },
         ],
     };
 
@@ -83,7 +94,7 @@ module.exports = async function sitesTrial(data) {
     await request(sites + '/data', member, undefined, 403);
     const configured = await change(old, setup, app);
     assert.equal(configured.enabled, true);
-    assert.equal(configured.sites.length, 3);
+    assert.equal(configured.sites.length, 4);
     await change(old, setup, browser, 409);
     const invalid = structuredClone(setup);
     invalid.sites[2].sections[0].policy = 'web';
@@ -108,9 +119,9 @@ module.exports = async function sitesTrial(data) {
     const local = await read(first);
     await change(local, { action: 'enableTeam' }, first, 403);
     await change(configured, setup, browser, 409);
-    assert.deepEqual(local.scope, { contest: false, siteIds: ['main'] });
+    assert.deepEqual(local.scope, { contest: false, siteIds: ['main', 'eastcc'] });
     assert.equal(local.services.balloons, true);
-    assert.deepEqual(local.sites.map(s => s.id), ['main']);
+    assert.deepEqual(local.sites.map(s => s.id), ['main', 'eastcc']);
     assert.deepEqual(local.admins, []);
     assert.deepEqual((await read(eastAdmin)).sites, local.sites);
     const sitePage = await request(sites, eastAdmin);
@@ -135,7 +146,7 @@ module.exports = async function sitesTrial(data) {
     assert.deepEqual(deskContests.map(c => c.id), [String(tid)]);
     assert.equal(deskContests[0].manager, false);
     assert.equal(deskContests[0].siteManager, true);
-    assert.deepEqual(deskContests[0].siteAccess.map(s => s.id), ['main']);
+    assert.deepEqual(deskContests[0].siteAccess.map(s => s.id), ['main', 'eastcc']);
     const profile = await request(path + '/control/data?view=profile', first);
     assert.equal(profile.manager, false);
     assert.equal(profile.siteManager, true);
@@ -186,7 +197,7 @@ module.exports = async function sitesTrial(data) {
     assert.equal((await choices(member)).teams[vuid].find(s => s.id === 'main').remaining, 2);
     await attend(member, 'main', { vuid });
     await attend(remote); // Exactly one eligible site.
-    await attend(localCC, 'main');
+    await attend(localCC, 'eastcc');
 
     // Two individuals race for the final west-campus place. Only one may
     // appear both on the Hydro attendance list and in site management.
@@ -203,6 +214,8 @@ module.exports = async function sitesTrial(data) {
     assert.equal(byUid(state, vuid).siteId, 'main');
     assert.equal(byUid(state, vuid).section, '');
     assert.equal(byUid(state, vuid).kind, 'onsite');
+    assert.equal(byUid(state, 907).siteId, 'eastcc');
+    assert.equal(byUid(state, 907).section, '');
     assert.equal(byUid(state, 903).kind, 'online');
     assert.equal(byUid(state, winner).siteId, 'west');
     const checks = () => request(path + '/control/checks?view=full', app);
@@ -222,6 +235,8 @@ module.exports = async function sitesTrial(data) {
     assert.equal(byUid(await read(), 903).siteId, 'net');
     state = await change(east, assign(vuid, 'main', 'A'), first);
     state = await change(state, { action: 'auto', siteId: 'main' }, eastAdmin);
+    assert.equal(byUid(state, 907).section, '');
+    state = await change(state, { action: 'auto', siteId: 'eastcc' }, eastAdmin);
     assert.equal(byUid(state, 907).section, 'B');
     state = await change(await read(), { action: 'auto' }, manager);
     assert.equal(byUid(state, winner).section, 'A');
@@ -268,7 +283,7 @@ module.exports = async function sitesTrial(data) {
     const run = async (siteId, auth, action, payload = {}, status = 200) =>
         request(lab, auth, { siteId, revision: (await room(siteId, auth)).revision, action, ...payload }, status);
     await run('main', first, 'roster-preview', { teams: [] }, 403);
-    for (const [id, auth, expected] of [['main', first, [vuid, 907]], ['west', app, [winner]]]) {
+    for (const [id, auth, expected] of [['main', first, [vuid]], ['eastcc', first, [907]], ['west', app, [winner]]]) {
         await run(id, auth, 'sync');
         const { draft, siteId } = await room(id, auth);
         assert.equal(siteId, id);
@@ -276,7 +291,7 @@ module.exports = async function sitesTrial(data) {
         for (const team of draft.teams) await run(id, auth, 'manual', { teamId: team.id, seat: team.area + '-01' });
         await run(id, auth, 'publish', { confirmLegacy: true });
         const { published } = await room(id, auth);
-        assert.equal(published.teams.find(r => r.seat === 'A-01').team, id === 'main' ? vuid : winner);
+        assert.equal(published.teams.find(r => r.seat === (id === 'eastcc' ? 'B-01' : 'A-01')).team, expected[0]);
     }
     const device = { 'X-HCB-Room': randomBytes(32).toString('hex') };
     const agent = (siteId, action, seat, status = 200) => request('/hcb-agent/room', device,
@@ -379,7 +394,7 @@ module.exports = async function sitesTrial(data) {
     await request(sites + '/data', managerDesktop, undefined, 403);
     state = await read();
     const withoutEastAdmin = structuredClone(state.sites);
-    withoutEastAdmin.find(s => s.id === 'main').admins = [];
+    for (const site of withoutEastAdmin) site.admins = site.admins.filter(id => id !== uid);
     await change(state, { action: 'save', sites: withoutEastAdmin, admins: [], onlineGroups: state.onlineGroups });
     await request(sites + '/data', first, undefined, 403);
     await request(sites + '/data', eastAdmin, undefined, 403);
@@ -401,7 +416,7 @@ module.exports = async function sitesTrial(data) {
     await request(sparePath, browser, retire, 400);
     await venues.updateOne({ _id: key }, { $set: { 'lab.devices': [] } });
     const remaining = await request(sparePath, browser, retire);
-    assert.deepEqual(remaining.sites.map(site => site.id), ['west', 'net']);
+    assert.deepEqual(remaining.sites.map(site => site.id), ['west', 'net', 'eastcc']);
     assert.deepEqual((await venues.findOne({ _id: key })).staff, staff);
     await venues.insertOne({ _id: key + '/site/west', domain, tid: String(spare), siteId: 'west', staff, seats: [] });
     await request(sparePath, browser, { action: 'save', revision: remaining.revision,
@@ -418,11 +433,12 @@ module.exports = async function sitesTrial(data) {
     assert.deepEqual(reusable.sites, [
         { name: '西校区', sections: [{ ...setup.sites[1].sections[0], desks: { start: 8, count: 4, reserved: [9], disabled: [11] } }] },
         { name: '网络考点', sections: setup.sites[2].sections },
+        { name: '东校区二号楼', sections: setup.sites[3].sections },
     ]);
     console.log('OK multi-site Hydro registration, seat limits, scoped authority and Web/CC routing');
 };
 
-module.exports.transfer = async function transferTrial(data) {
+module.exports.transfer = async function transferTrial(data, legacy = false) {
     const { ctx, request, browser, first } = data;
     const { ContestModel, domain, pid, future, end, setup, localCC, manager, remote, eastAdmin } = await createCampus(data);
     const { PERM, ProblemModel } = require('hydrooj');
@@ -435,15 +451,28 @@ module.exports.transfer = async function transferTrial(data) {
     const base = '/contest/' + tid;
     const sites = base + '/sites';
     const read = () => request(sites + '/data', browser);
-    const change = (state, patch, who = first, expected = 200) =>
+    const actor = legacy ? first : browser;
+    const change = (state, patch, who = actor, expected = 200) =>
         request(sites, who, { revision: state.revision, ...patch }, expected);
     setup.sites[1].groups = ['remote'];
+    const plans = ctx.db.collection('hcb.sites');
+    const key = domain + '/' + tid;
     await change(await read(), setup, browser);
-    await request(base + '?hcbSite=main', localCC, { operation: 'attend' });
+    // The previous schema allowed CC and Web rooms under one site. Only
+    // pre-existing documents may still use that configuration.
+    if (legacy) {
+        await plans.updateOne({ _id: key }, { $set: { 'sites.0.sections.1.policy': 'cc' } });
+        const previous = await read();
+        await change(previous, { action: 'save', sites: previous.sites }, browser, 400);
+    }
+    const origin = legacy ? 'main' : 'eastcc';
+    const machineKey = legacy ? key : key + '/site/eastcc';
+    await request(base + '?hcbSite=' + origin, localCC, { operation: 'attend' });
     await request(base + '?hcbSite=net', remote, { operation: 'attend' });
-    await change(await read(), { action: 'assign', uids: [907], siteId: 'main', section: 'B' });
+    await change(await read(), { action: 'assign', uids: [907], siteId: origin, section: 'B' }, first);
     const preview = { action: 'preview-transfer', uid: 907, siteId: 'main', section: 'A' };
-    await change(await read(), preview, first, 400);
+    await change(await read(), preview, actor, 400);
+    if (!legacy) await change(await read(), preview, first, 403);
     await ContestModel.edit(domain, tid, { beginAt: new Date(Date.now() - 30000) });
     const enter = async (who, expected = 200) => {
         const { proof, code } = await request(base + '/cc/connect', {}, { client: '0.6.0', protocol: 2, build: '7.000000000abc', manual: true });
@@ -458,11 +487,9 @@ module.exports.transfer = async function transferTrial(data) {
     const oldAuth = await enter(localCC);
     const netAuth = await enter(remote);
     const state = await read();
-    const plans = ctx.db.collection('hcb.sites');
-    const key = domain + '/' + tid;
     const local = { domain, tid: String(tid), team: 907 };
     const grant = await ctx.db.collection('hcb.cc.grants').findOne(local);
-    assert.equal(grant.siteId, 'main');
+    assert.equal(grant.siteId, origin);
     const send = () => request(base + '/cc/submit', oldAuth,
         { nonce: randomBytes(16).toString('hex'), problem: 'A', lang: 'cc', code: 'int main() {}', origin: 'internal' });
     const received = await send();
@@ -488,7 +515,7 @@ module.exports.transfer = async function transferTrial(data) {
     // Model deletion and re-entry between reading the current machine and
     // writing a takeover. The replacement has the same _id and revision.
     const machines = ctx.db.collection('hcb.machines');
-    const original = await machines.findOne({ key, team: 907 });
+    const original = await machines.findOne({ key: machineKey, team: 907 });
     const replacement = { ...original, siteVersion: original.siteVersion + 1, device: randomUUID() };
     const bind = proto.findOneAndUpdate;
     proto.findOneAndUpdate = async function(filter, ...rest) {
@@ -513,19 +540,19 @@ module.exports.transfer = async function transferTrial(data) {
     assert.match(initial.from, /东校区.*B.*CC/);
     assert.match(initial.to, /东校区.*A.*Web/);
     await change(state, confirm(initial), manager, 409);
-    await change(state, { ...confirm(initial), reason: '  ' }, first, 400);
-    await change(state, { ...confirm(initial), reason: '甲\n乙' }, first, 400);
-    await change(state, { ...confirm(initial), expires: 0 }, first, 409);
+    await change(state, { ...confirm(initial), reason: '  ' }, actor, 400);
+    await change(state, { ...confirm(initial), reason: '甲\n乙' }, actor, 400);
+    await change(state, { ...confirm(initial), expires: 0 }, actor, 409);
     await receipts.insertOne({ ...local, _id: 'unconfirmed', digest: 'example', state: 'pending', created: new Date() });
     const blocked = (await change(state, preview)).transfer;
     assert.equal(blocked.pending, 1);
-    await change(state, confirm(blocked), first, 409);
+    await change(state, confirm(blocked), actor, 409);
     await receipts.deleteOne({ _id: 'unconfirmed' });
-    await change(state, confirm(blocked), first, 409);
+    await change(state, confirm(blocked), actor, 409);
     const cameras = ctx.db.collection('hcb.cc.cameras');
     await cameras.insertOne({ _id: randomUUID(), contest: key, team: 907, grant: grant._id, slot: 'main',
         channel: randomUUID(), health: { backlog: 2 }, expires: end });
-    await change(state, confirm(initial), first, 409);
+    await change(state, confirm(initial), actor, 409);
     const ready = (await change(state, preview)).transfer;
     assert.deepEqual([ready.pending, ready.cameras, ready.backlog], [0, 1, 1]);
     // Pause the move between taking the short hold and checking the receipt
@@ -546,10 +573,12 @@ module.exports.transfer = async function transferTrial(data) {
         const moved = await change(state, confirm(ready));
         assert.match(moved.warning, /旧授权已失效/);
         assert.equal(moved.revision, state.revision + 1);
-        assert.equal(moved.roster.length, 1);
-        assert.equal(moved.roster[0].entered, false);
-        assert.equal(moved.roster[0].section, 'A');
-        assert.equal(moved.roster[0].kind, 'onsite');
+        assert.equal(moved.roster.length, legacy ? 1 : 2);
+        const row = moved.roster.find(item => item.uid === 907);
+        assert.equal(row.entered, false);
+        assert.equal(row.siteId, 'main');
+        assert.equal(row.section, 'A');
+        assert.equal(row.kind, 'onsite');
     } finally {
         proto.updateOne = update;
         proto.deleteOne = remove;
@@ -561,8 +590,8 @@ module.exports.transfer = async function transferTrial(data) {
     assert.deepEqual(await receipts.findOne({ _id: historic._id }), historic);
     assert.equal((await plans.findOne({ _id: key })).transferHold, undefined);
     assert.equal(await ctx.db.collection('hcb.cc.grants').countDocuments(local), 0);
-    assert.equal(await ctx.db.collection('hcb.machines').countDocuments({ key, team: 907 }), 0);
-    await change(state, confirm(ready), first, 409);
+    assert.equal(await ctx.db.collection('hcb.machines').countDocuments({ key: machineKey, team: 907 }), 0);
+    await change(state, confirm(ready), actor, 409);
     await request(base + '/cc/status', oldAuth, {}, 403);
     assert.equal((await request(base + '/cc/status', netAuth, {})).stage, 'running');
     assert.equal((await request(base + '/problems', localCC)).tsdoc.attend, 1);
@@ -645,4 +674,237 @@ module.exports.points = async function pointsTrial(data) {
     await request(basic, member, { operation: 'attend' });
     assert.equal((await request(basic + '/problems', member)).tsdoc.attend, 1);
     console.log('OK points-rule registration, setup recovery and weekly compatibility');
+};
+
+module.exports.options = async function optionsTrial(data) {
+    const { request, browser, first, ctx } = data;
+    const { ContestModel, domain, pid, future, end, setup, remote, localCC, west, challenger } = await createCampus(data);
+    const { ProblemModel } = require('hydrooj');
+    const { builtIn } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/contest-features.ts');
+    const warmup = pid + 1;
+    await ProblemModel.addWithId(domain, warmup, 'P7302', 'Warmup', 'Example', 82);
+    for (const id of [pid, warmup])
+        await ProblemModel.edit(domain, id, { config: 'time: 1s\nmemory: 256m\nlangs: [cc]\n', hidden: false });
+    const tid = await ContestModel.add(domain, 'Per-site settings', 'Trial', 82, 'ioi', future, end, [pid]);
+    await ContestModel.edit(domain, tid, { xcpcioProfile: { ...builtIn('xcpc-onsite', 'ioi'), revision: 1 }, allowPrint: true });
+    const base = '/contest/' + tid;
+    const endpoint = base + '/sites';
+    const read = (who = browser) => request(endpoint + '/data', who);
+    const save = (state, patch, who = browser, status = 200) => request(endpoint, who, {
+        action: 'save', revision: state.revision, sites: state.sites, ...patch,
+    }, status);
+    setup.ccDefaults = { warmup, retention: '赛后 30 天' };
+    const [, physical, network, onsite] = setup.sites;
+    physical.sections[0].desks = { start: 1, count: 3, reserved: [2], disabled: [3] };
+    network.printEnabled = true;
+    const initial = await read();
+    for (const [siteId, patch] of [['main', { policy: 'agent' }], [onsite.id, { kind: 'online' }]]) {
+        const mixed = structuredClone(setup);
+        Object.assign(mixed.sites.find(site => site.id === siteId).sections[1], patch);
+        await save(initial, mixed, browser, 400);
+    }
+    const overflow = structuredClone(setup);
+    overflow.sites[1].sections[0].capacity = 2;
+    await save(initial, overflow, browser, 400);
+    await save(initial, { ...setup, ccDefaults: { warmup: pid } }, browser, 400);
+    assert.equal((await read()).enabled, false);
+    const configured = await save(initial, setup);
+    assert.deepEqual(configured.ccDefaults, setup.ccDefaults);
+    assert.equal(configured.sites.find(s => s.id === network.id).printEnabled, undefined);
+    const scoped = await read(first);
+    await save(scoped, { ccDefaults: {} }, first, 403);
+    await save(scoped, { sites: [{ ...onsite, cc: { warmup: pid } }] }, first, 400);
+    const cc = { retention: '赛后 7 天' };
+    const changed = await save(scoped, { sites: [{ ...onsite, cc, printEnabled: false }] }, first);
+    assert.deepEqual(changed.sites.find(s => s.id === onsite.id).cc, cc);
+    const updated = await read();
+    assert.deepEqual(updated.ccDefaults, setup.ccDefaults);
+    assert.deepEqual(updated.sites.find(s => s.id === network.id), configured.sites.find(s => s.id === network.id));
+    assert.equal(updated.sites.find(s => s.id === onsite.id).printEnabled, false);
+
+    // One physical place, even though the diagram has three numbered desks.
+    const attend = (who, id, status = 200) => request(base + '?hcbSite=' + id, who, { operation: 'attend' }, status);
+    await attend(west, physical.id);
+    const full = (await request(base, challenger)).hcbSiteRegistration;
+    assert.deepEqual(full.sites, []);
+    assert.match(full.message, /已满/);
+    await attend(challenger, physical.id, 403);
+    assert.ok(!(await ContestModel.getStatus(domain, tid, 905))?.attend);
+    const plan = await ctx.db.collection('hcb.sites').findOne({ _id: domain + '/' + tid });
+    assert.deepEqual(plan.assignments.map(a => a.uid), [904]);
+    await attend(localCC, onsite.id);
+    await attend(remote, network.id);
+    await request(endpoint, browser, { action: 'auto', revision: (await read()).revision });
+    const sessions = [];
+    for (const [who, retention] of [[localCC, cc.retention], [remote, setup.ccDefaults.retention]]) {
+        const { proof, code } = await request(base + '/cc/connect', {}, {
+            client: '0.9.0', protocol: 2, build: '5.000000000abc', manual: true,
+        });
+        const auth = { 'X-HCB-CC': proof };
+        const { nonce } = await request(base + '/cc', who);
+        await request(base + '/cc', who, { code, nonce });
+        const status = await request(base + '/cc/status', auth, {});
+        assert.equal(status.stage, 'confirm');
+        assert.equal(status.retention, retention);
+        assert.equal(status.warmup, warmup);
+        assert.equal(status.testPrintEnabled, false);
+        await request(base + '/cc/trialPrint', auth, {}, 403);
+        const entered = await request(base + '/cc/enter', auth, { revision: status.revision });
+        assert.equal(entered.stage, 'waiting');
+        sessions.push(auth);
+    }
+    const locked = await read();
+    await save(locked, { ccDefaults: { warmup } }, browser, 400);
+    await save(locked, { sites: [{ ...onsite, cc: {} }] }, first, 400);
+    assert.deepEqual(await read(), locked);
+
+    // Printing may be reopened after entry without changing CC credentials.
+    // The same participant can still check old tasks while intake is closed.
+    await ContestModel.edit(domain, tid, { beginAt: new Date(Date.now() - 30000) });
+    const status = auth => request(base + '/cc/status', auth, {});
+    const [localAuth, remoteAuth] = sessions;
+    const before = await status(localAuth);
+    assert.equal(before.can.print, false);
+    assert.equal(before.can.printStatus, true);
+    await ContestModel.addPrintTask(domain, tid, 907, 'local.cpp', 'int main() {}');
+    await ContestModel.addPrintTask(domain, tid, 904, 'west.cpp', 'int main() {}');
+    const history = await request(base + '/cc/printStatus', localAuth, {});
+    assert.deepEqual(history.tasks.map(task => task.title), ['local.cpp']);
+    await request(base + '/cc/printStatus', remoteAuth, {}, 403);
+    await request(base + '/cc/print', localAuth, {
+        nonce: randomBytes(16).toString('hex'), filename: 'new.cpp', code: 'int main() {}',
+    }, 403);
+    await save(locked, { sites: [{ ...onsite, printEnabled: true }] }, first);
+    const reopened = await status(localAuth);
+    assert.equal(reopened.can.print, true);
+    assert.equal(reopened.retention, cc.retention);
+    assert.equal((await status(remoteAuth)).can.print, false);
+
+    // This is a throwaway Hydro database with synthetic users. No monitor
+    // page is open and neither team has a camera attached.
+    const { applyCaptureAlerts } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/live/capture-alerts.ts');
+    const selector = { _id: domain + '/' + tid };
+    const alerts = ctx.db.collection('hcb.capture.alerts');
+    const messages = ctx.db.collection('message');
+    const notifications = () => messages.find({ from: 1, content: /监考画面缺失/ }).toArray();
+    await ctx.db.collection('xcpcio.live.capture.config').updateOne(selector,
+        { $set: { settings: { enabled: true, webcam: true } } }, { upsert: true });
+    const scan = applyCaptureAlerts(ctx);
+    await scan();
+    assert.equal((await notifications()).length, 0);
+    const held = await alerts.findOne(selector);
+    assert.deepEqual(held.sites.map(s => s.id).sort(), [onsite.id, network.id].sort());
+    // Advance only the sampling timestamps in this fixture. The real Hydro
+    // model, recipient lookup and stored unread message remain in use.
+    for (const s of held.sites) for (const k of Object.keys(s.faults)) s.faults[k] -= 7000;
+    await alerts.updateOne(selector, { $set: { next: 0, sites: held.sites } });
+    await scan();
+    await alerts.updateOne(selector, { $set: { next: 0 } });
+    await scan();
+    const sent = await notifications();
+    assert.equal(sent.length, 2);
+    for (const [site, recipient] of [[onsite, data.uid], [network, 82]]) {
+        const notice = sent.find(m => JSON.parse(m.content).params[0] === site.name);
+        assert.deepEqual(notice.to, [recipient]);
+        assert.deepEqual(JSON.parse(notice.content).params.slice(1, 4), [1, 1, 1]);
+        assert.equal(JSON.parse(notice.content).url, '/d/trial' + base + '/presence?siteId=' + site.id);
+        assert.doesNotMatch(notice.content, /测试学生|202490[0-9]|site90[0-9]/);
+    }
+    assert.equal((await status(localAuth)).can.print, true);
+};
+
+module.exports.profiles = async function profilesTrial(data) {
+    const { ctx, request, browser, first, host } = data;
+    const { ContestModel, UserModel, domain, pid, future, end, setup, vuid, captain, member,
+        remote, localCC, manager, domainAdmin, eastAdmin } = await createCampus(data);
+    const { DomainModel } = require('hydrooj');
+    const tid = await ContestModel.add(domain, 'Registration profiles', 'Trial', 82, 'ioi', future, end, [pid],
+        false, { allowTeam: true });
+    const path = '/contest/' + tid;
+    const sites = path + '/sites';
+    const read = (who = browser) => request(sites + '/data', who);
+    const profile = (who, id, status = 200) => request(sites + '/data?profile=' + id, who, undefined, status);
+    const attend = (who, site, fields = {}, status = 200) =>
+        request(path + '?hcbSite=' + site, who, { operation: 'attend', ...fields }, status);
+    const registration = async who => (await request(path, who)).hcbSiteRegistration;
+    const configured = await request(sites, browser, { ...setup, revision: 0 });
+    assert.equal(configured.canViewProfiles, true);
+
+    // A name in another domain cannot complete the current domain's registration.
+    await DomainModel.setUserInDomain('elsewhere', 903, { displayName: '外域姓名' });
+    await DomainModel.setUserInDomain(domain, 903, { displayName: '' });
+    await UserModel.setById(902, {}, { studentId: '' });
+    const individual = await registration(remote);
+    assert.match(individual.profile.message, /真实姓名/);
+    assert.ok(individual.profile.url);
+    const team = await registration(captain);
+    assert.equal(team.profile.message, undefined);
+    assert.match(team.profile.teamMessages[vuid], /有队员尚未补齐/);
+    assert.doesNotMatch(JSON.stringify(team.profile), /测试学生|studentId|2024902|学号/);
+    assert.match((await registration(member)).profile.message, /学号/);
+    await attend(remote, 'net', {}, 403);
+    await attend(captain, 'main', { vuid }, 403);
+    await request(path + '/user', browser, { operation: 'add_user', uids: [907, 903] }, 403);
+    const plans = ctx.db.collection('hcb.sites');
+    const key = { _id: domain + '/' + tid };
+    assert.deepEqual((await plans.findOne(key)).assignments, []);
+    assert.equal((await read()).revision, configured.revision);
+    assert.equal((await ContestModel.get(domain, tid)).attend, 0);
+    assert.equal((await registration(remote)).sites[0].remaining, 2);
+    assert.equal((await registration(captain)).teams[vuid].find(site => site.id === 'main').remaining, 2);
+
+    await DomainModel.setUserInDomain(domain, 903, { displayName: student(903).displayName });
+    await UserModel.setById(902, { studentId: student(902).studentId });
+    assert.equal((await registration(captain)).profile, undefined);
+    await attend(captain, 'main', { vuid });
+    await attend(remote, 'net');
+    await attend(localCC, 'eastcc');
+    for (const who of [manager, domainAdmin, first, eastAdmin]) {
+        const state = await read(who);
+        assert.equal(state.canViewProfiles, true);
+        assert.doesNotMatch(JSON.stringify(state), /"profiles"|studentId|enrollmentYear|gender|school|major|南京大学|测试学生|外域姓名/i);
+    }
+    const expected = (...ids) => ({ profiles: ids.map(uid => ({ uid, uname: 'site' + uid, ...student(uid) })) });
+    for (const who of [manager, domainAdmin]) {
+        assert.deepEqual(await profile(who, 903), expected(903));
+        assert.deepEqual(await profile(who, vuid), expected(901, 902));
+    }
+    for (const who of [first, eastAdmin]) {
+        assert.deepEqual(await profile(who, vuid), expected(901, 902));
+        assert.deepEqual(await profile(who, 907), expected(907));
+        await profile(who, 903, 403);
+        await profile(who, 901, 403);
+    }
+    await profile(captain, 901, 403);
+    await profile(captain, vuid, 403);
+    const response = await fetch(host + '/d/trial' + sites + '/data?profile=' + vuid,
+        { headers: { ...eastAdmin, Accept: 'application/json' } });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /private.*no-store/);
+    assert.deepEqual(await response.json(), expected(901, 902));
+
+    // Check the same credentials again immediately after each roster change.
+    await request(sites, manager, { action: 'assign', revision: (await read()).revision,
+        uids: [vuid], siteId: 'west', section: 'A' });
+    await profile(first, vuid, 403);
+    await profile(eastAdmin, vuid, 403);
+    assert.deepEqual(await profile(manager, vuid), expected(901, 902));
+    await request(path + '/user', browser, { operation: 'remove_user', uid: 907 });
+    await profile(first, 907, 403);
+    await profile(eastAdmin, 907, 403);
+    await profile(manager, 907, 403);
+    await profile(domainAdmin, 907, 403);
+
+    // Losing a field later must not interrupt this registration. The same
+    // account still needs to complete its profile before joining another event.
+    await UserModel.setById(903, {}, { major: '' });
+    assert.equal((await registration(remote)).current.mode, 'cc');
+    const ordinary = await ContestModel.add(domain, 'Ordinary IOI', 'Trial', 82, 'ioi', future, end, [pid]);
+    const plain = '/contest/' + ordinary;
+    const detail = await request(plain, remote);
+    assert.match(detail.hcbSiteRegistration.profile.message, /专业/);
+    await request(plain, remote, { operation: 'attend' }, 403);
+    await UserModel.setById(903, { major: student(903).major });
+    await request(plain, remote, { operation: 'attend' });
+    assert.equal((await request(plain, remote)).tsdoc.attend, 1);
 };

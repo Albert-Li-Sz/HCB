@@ -101,7 +101,7 @@ function entries(url, { live = true, capture = false, features = {}, mode, openP
             item('awards', 'xcpcio-settings', 'award', '榜单规则与奖项'),
             item('results', 'results', 'download', points ? '成绩与导出' : '成绩快照与导出'),
             item('archive', null, 'download', '比赛代码归档'),
-            item('resolver', 'resolver', 'statistics', '滚榜预演与播放')),
+            item('resolver', 'resolver', 'statistics', '滚榜设置与播放')),
         group(points ? '监考与录像' : '直播与大屏',
             item('screens', 'screens', 'preview', '大屏画面与链接'),
             item('live', 'live', 'play', '直播导播与 OBS'),

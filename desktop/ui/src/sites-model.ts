@@ -11,7 +11,36 @@ export const entryOptions = [
 
 export const entryValue = (section: SiteSection) => section.kind === 'online' ? 'online' : section.policy
 export const entryTitle = (section: SiteSection) => entryOptions.find(item => item.value === entryValue(section))?.title || ''
-export const siteCapacity = (site: ContestSite) => site.sections.reduce((sum, section) => sum + section.capacity, 0)
+export function siteEntry(site: ContestSite) {
+  const first = site.sections[0]
+  return first && site.sections.every(s => s.kind === first.kind && s.policy === first.policy) ? entryValue(first) : ''
+}
+
+export function ordinaryDesks(section: SiteSection) {
+  const desks = section.desks
+  return desks ? Math.max(0, desks.count - desks.reserved.length - desks.disabled.length) : section.capacity
+}
+
+export const sectionCapacity = (s: SiteSection) => s.kind === 'onsite' ? Math.min(s.capacity, ordinaryDesks(s)) : s.capacity
+export const siteCapacity = (site: ContestSite) => site.sections.reduce((sum, section) => sum + (sectionCapacity(section) || 0), 0)
+
+export type CCSettings = NonNullable<ContestSite['cc']>
+function readCC(cc: CCSettings, label: string) {
+  const { warmup, retention } = cc
+  if (warmup !== undefined && (!Number.isSafeInteger(warmup) || warmup < 1))
+    throw Error(label + '的公开自测题号应为正整数。')
+  if (retention && (retention.length > 160 || /[\x00-\x1f]/.test(retention)))
+    throw Error(label + '的录像保留期限须为单行，最多 160 字。')
+  return { ...(warmup ? { warmup } : {}), ...(retention?.trim() ? { retention: retention.trim() } : {}) }
+}
+
+function equalCC(a?: CCSettings, b?: CCSettings) {
+  return a?.warmup === b?.warmup && a?.retention === b?.retention
+}
+
+function effectiveCC(site: ContestSite, defaults?: CCSettings) {
+  return { warmup: site.cc?.warmup ?? defaults?.warmup, retention: site.cc?.retention || defaults?.retention }
+}
 
 export function changeEntry(section: SiteSection, value: string): SiteSection {
   const { rear, ...shared } = section
@@ -27,7 +56,7 @@ export function nextSection(sections: SiteSection[], source?: SiteSection): Site
   const codeAt = () => i < 26 ? String.fromCharCode(65 + i) : 'A' + (i - 25)
   while (used.has(codeAt())) i++
   const code = codeAt()
-  const defaults = source ?? { kind: 'onsite', policy: 'web', capacity: 40 }
+  const defaults = source ?? { kind: sections[0]?.kind ?? 'onsite', policy: sections[0]?.policy ?? 'web', capacity: 40 }
   return { ...defaults, code, name: code + (defaults.kind === 'online' ? ' 线上区' : ' 机房') }
 }
 
@@ -41,7 +70,7 @@ export function newSite(existing: ContestSite[], source?: SiteTemplate['sites'][
   const id = existing.length ? 's' + Math.floor(Math.random() * 2 ** 48).toString(16).padStart(12, '0') : 'main'
   return {
     id, name: source && !names.has(source.name) ? source.name : name(), groups: [], admins: [],
-    sections: source ? source.sections.map(section => ({ ...section })) : [nextSection([])],
+    sections: source ? source.sections.map(section => ({ ...section, capacity: sectionCapacity(section) })) : [nextSection([])],
   }
 }
 
@@ -82,12 +111,13 @@ export type SiteDraft = {
   admins: string
   localAdmins: Record<string, string>
   onlineGroups: string[]
+  ccDefaults?: CCSettings
   onlineUidText?: string
   sites: ContestSite[]
 }
 export function siteDraft(data: SiteData): SiteDraft {
   return {
-    revision: data.revision, admins: data.admins.join(', '), onlineGroups: data.onlineGroups,
+    revision: data.revision, ccDefaults: data.ccDefaults, admins: data.admins.join(', '), onlineGroups: data.onlineGroups,
     sites: data.sites, localAdmins: Object.fromEntries(data.sites.map(site => [site.id, site.admins.join(', ')])),
   }
 }
@@ -98,6 +128,8 @@ export function saveSites(draft: SiteDraft, data: SiteData): Extract<SiteAction,
   // An untouched editor preserves the saved list. An explicit blank removes it.
   const online = data.scope.contest && draft.onlineUidText !== undefined ? parseOnlineUids(draft.onlineUidText) : null
   if (online?.error) throw Error(online.error)
+  const ccDefaults = data.scope.contest && draft.ccDefaults ? readCC(draft.ccDefaults, '全场') : data.ccDefaults
+  const before = new Map(data.sites.map(site => [site.id, site]))
   const known = new Set<string>()
   const sites = draft.sites.map(site => {
     const name = site.name.trim()
@@ -106,22 +138,47 @@ export function saveSites(draft: SiteDraft, data: SiteData): Extract<SiteAction,
     if (!data.scope.contest && !data.scope.siteIds.includes(site.id)) throw Error('只能修改已授权的考点。')
     const codes = new Set<string>()
     if (!site.sections.length) throw Error('请为「' + name + '」添加分区。')
+    if (!siteEntry(site)) throw Error('「' + name + '」各分区的参赛方式不同，请先统一或拆分考点。')
     const sections = site.sections.map(section => {
       const code = section.code.trim().toUpperCase()
       if (!/^[A-Z0-9]{1,64}$/.test(code) || codes.has(code)) throw Error('「' + name + '」的分区编号需为不重复的字母或数字。')
       codes.add(code)
       if (!section.name.trim()) throw Error('请填写「' + name + '」' + code + ' 区的名称。')
-      if (!Number.isInteger(section.capacity) || section.capacity < 1 || section.capacity > 5000)
-        throw Error('请将「' + name + '」' + code + ' 区的名额设为 1 至 5000。')
+      const minimum = section.kind === 'onsite' && section.desks ? 0 : 1
+      if (!Number.isInteger(section.capacity) || section.capacity < minimum || section.capacity > 5000)
+        throw Error('请将「' + name + '」' + code + ' 区的名额设为 ' + minimum + ' 至 5000。')
+      if (section.capacity > sectionCapacity(section)) {
+        const old = before.get(site.id)?.sections.find(item => item.code === code)
+        if (!old || section.capacity !== old.capacity || sectionCapacity(section) !== sectionCapacity(old))
+          throw Error('「' + name + '」' + code + ' 区仅有 ' + ordinaryDesks(section) + ' 个普通机位，请减少名额或调整机位。')
+      }
       return { ...section, code, name: section.name.trim() }
     })
     if (sections.filter(s => s.kind === 'onsite').reduce((sum, s) => sum + s.capacity, 0) > 5000)
       throw Error('「' + name + '」的线下分区合计最多容纳 5000 队。')
     const admins = data.scope.contest ? adminIds(draft.localAdmins[site.id] || '') : site.admins
-    return { ...site, name, admins, sections }
+    const { cc, printEnabled, ...shared } = site
+    return { ...shared, name, admins, sections,
+      ...(cc && sections[0].policy === 'cc' ? { cc: readCC(cc, name) } : {}),
+      ...(sections[0].kind === 'onsite' && printEnabled !== undefined ? { printEnabled } : {}),
+    }
   })
+  const after = new Map(sites.map(site => [site.id, site]))
+  for (const team of data.roster) {
+    if (!team.siteId) continue
+    const old = before.get(team.siteId), next = after.get(team.siteId)
+    if (!next || (team.kind && next.sections[0].kind !== team.kind))
+      throw Error('已有报名队伍，请先在「报名分配」调整考点，再更改线上或线下类别。')
+    if (!team.entered || !old) continue
+    const previous = old.sections.find(s => s.code === team.section)
+    const current = next.sections.find(s => s.code === team.section)
+    if (!previous || !current || entryValue(previous) !== entryValue(current) || !!previous.rear !== !!current.rear ||
+      (current.policy === 'cc' && !equalCC(effectiveCC(old, data.ccDefaults), effectiveCC(next, ccDefaults))))
+      throw Error('「' + next.name + '」已有队伍入场，不能修改其参赛方式、后置机位或生效的 CC 设置。')
+  }
   return { action: 'save', revision: data.revision, sites,
     ...(data.scope.contest ? {
+      ...(ccDefaults && !equalCC(ccDefaults, data.ccDefaults) ? { ccDefaults } : {}),
       admins: adminIds(draft.admins), onlineGroups: draft.onlineGroups, onlineUids: online?.uids ?? data.onlineUids,
     } : {}),
   }
@@ -145,16 +202,22 @@ export function siteChanges(next: ReturnType<typeof saveSites>, data: SiteData) 
     if (added || removed) details.push((after.size ? '线上 UID 名单 ' + after.size + ' 人' : '清空线上 UID 名单') +
       ' · 新增 ' + added + ' 人，移除 ' + removed + ' 人')
   }
+  if (next.ccDefaults && !equalCC(next.ccDefaults, data.ccDefaults)) details.push('修改全场 CC 默认设置，未覆盖的考点将同步生效。')
   const previous = new Map(data.sites.map(site => [site.id, site]))
   for (const site of next.sites) {
     const old = previous.get(site.id)
     previous.delete(site.id)
+    if (site.sections[0].kind === 'onsite' && (old?.printEnabled === false) !== (site.printEnabled === false))
+      details.push(site.name + (site.printEnabled === false ? ' · 关闭打印' : ' · 开启打印'))
+    if (!equalCC(old?.cc, site.cc)) details.push(site.name + (site.cc?.warmup || site.cc?.retention ? ' · 修改 CC 设置' : ' · 清除 CC 覆盖设置'))
     members(site.name + '管理员', old?.admins ?? [], site.admins)
     const entries = new Map(old?.sections.map(s => [s.code, s]))
     for (const s of site.sections) {
       const last = entries.get(s.code)
+      if (last && last.capacity !== s.capacity)
+        details.push(site.name + ' ' + s.code + ' 区 · 名额 ' + last.capacity + ' → ' + (s.capacity || '停止报名'))
       if (last && (entryValue(s) !== entryValue(last) || !!last.rear !== !!s.rear))
-        details.push(site.name + ' ' + s.code + ' 区 · ' + entryTitle(s) + (s.rear ? ' · 后置机位' : ''))
+        details.push(site.name + ' ' + s.code + ' 区 · ' + entryTitle(last) + ' → ' + entryTitle(s) + (s.rear ? ' · 后置机位' : ''))
     }
   }
   for (const site of previous.values()) details.push('移除考点 · ' + site.name)
@@ -173,9 +236,13 @@ export function assignmentPlan(data: SiteData, selected: SiteRosterRow[], site: 
   if (section) {
     if (selected.some(member => member.kind && member.kind !== section.kind))
       throw Error('所选队伍的参赛资格与目标分区不符。')
+    const taken = data.roster.filter(row => row.siteId === site.id && row.kind === section.kind).length
+    const incoming = selected.filter(row => row.siteId !== site.id).length
+    const capacity = site.sections.filter(s => s.kind === section.kind).reduce((n, s) => n + sectionCapacity(s), 0)
+    if (taken + incoming > capacity) throw Error('目标考点名额不足，待分区队伍也占用报名名额。')
     const inSection = (member: SiteRosterRow) => member.siteId === site.id && member.section === section.code
     const count = data.roster.filter(inSection).length + selected.filter(member => !inSection(member)).length
-    if (count > section.capacity) throw Error('目标分区还差 ' + (count - section.capacity) + ' 个名额。')
+    if (count > sectionCapacity(section)) throw Error('目标分区还差 ' + (count - sectionCapacity(section)) + ' 个名额。')
   }
   return { action: 'assign' as const, revision: data.revision, uids: selected.map(member => member.uid), siteId: site.id, section: section?.code || '' }
 }
@@ -198,11 +265,11 @@ export function transferTargets(data: SiteData, uid: number) {
     if (!data.scope.contest && !local) return []
     const sections = site.sections.filter(section => section.kind === team.kind)
     // A team waiting for a section still counts against its site's capacity.
-    if (!local && (used.get(site.id) || 0) >= sections.reduce((sum, section) => sum + section.capacity, 0)) return []
+    if (!local && (used.get(site.id) || 0) >= sections.reduce((sum, section) => sum + (sectionCapacity(section) || 0), 0)) return []
     return sections.flatMap(section => {
       if (local && section.code === team.section) return []
       const value = site.id + '/' + section.code
-      const remaining = section.capacity - (used.get(value) || 0)
+      const remaining = sectionCapacity(section) - (used.get(value) || 0)
       if (remaining < 1) return []
       const title = [site.name, section.code + ' 区', section.name, entryTitle(section)].join(' · ')
       return [{ value, title, siteId: site.id, section: section.code, remaining }]

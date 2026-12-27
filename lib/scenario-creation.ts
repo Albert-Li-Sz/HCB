@@ -2,15 +2,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type Context, DocumentModel, type Handler, ValidationError } from 'hydrooj';
 import { builtIn, type ScenarioId } from './contest-features';
 import { contestScenarios, isScenarioId, scenarioDefaults, type ScenarioOptions } from './contest-scenarios';
-import { supportedRule } from './contest-sites';
 import { initializeMixedSites } from './site-store';
+
+// Existing strict contests keep their saved profiles and scoring rule.
+// New strict contests belong entirely to Hydro's own creation flow.
+const scenarioRule = (rule: unknown) => rule === 'acm' || rule === 'ioi';
 
 /** Use Hydro's native creator and its permission, input and schedule checks. */
 export function applyScenarioCreation(ctx: Context, unavailable: ScenarioOptions['unavailable']) {
     const pending = new AsyncLocalStorage<{ id: ScenarioId; domain: string; owner: number; applied?: boolean }>();
 
     ctx.on('contest/before-add', doc => {
-        if (!supportedRule(doc.rule)) return;
+        if (!scenarioRule(doc.rule)) return;
         const scope = pending.getStore();
         if (scope && !scope.applied && scope.owner === doc.owner) {
             scope.applied = true;
@@ -39,7 +42,7 @@ export function applyScenarioCreation(ctx: Context, unavailable: ScenarioOptions
         if (handler.args.tid || handler.request.body?.operation !== 'update') return;
         const id = handler.request.body.hcbScenario;
         if (id === undefined || id === '') return;
-        if (!isScenarioId(id) || !supportedRule(handler.args.rule)) throw new ValidationError('hcbScenario', '比赛场景支持 ACM、IOI 和严格 IOI');
+        if (!isScenarioId(id) || !scenarioRule(handler.args.rule)) throw new ValidationError('hcbScenario', '比赛场景支持 ACM 和 IOI');
         const native = handler as Handler & { postUpdate(args: Handler['args']): Promise<unknown> };
         const create = native.postUpdate.bind(native);
         native.postUpdate = args => pending.run({ id, owner: handler.user._id, domain: handler.domain._id }, async () => {

@@ -108,7 +108,7 @@ export async function rc2Workflows(browser, base, { open, checkLayout }) {
         assert.equal(await control.getByLabel(/本次允许终端/).count(), 0);
         await control.getByLabel('本次允许后置机位').check();
         await click(control, '预览全场切换');
-        await control.getByText(/本次允许后置机位/).waitFor();
+        await control.getByText(/需重新登录并确认共享。本次允许后置机位。/).waitFor();
         await compact(control, 'restore CC');
         await control.getByLabel(/切换原因/).fill('恢复监考');
         await ack.check();

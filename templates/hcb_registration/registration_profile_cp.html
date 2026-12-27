@@ -1,0 +1,125 @@
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="/hcb-registration-profile/manage.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">
+<div class="row">
+  <div class="medium-12 columns">
+    <div class="section rp-panel">
+      <div class="section__header">
+        <h1 class="section__title">{{ _('My contest accounts') }}</h1>
+      </div>
+      <div class="section__body typo">
+        {% if justLinked %}
+          <p role="status"><strong>{{ _('CP OAuth linked successfully.') }}</strong> {{ _('You can sync your contest accounts now or come back later.') }}</p>
+        {% endif %}
+        {% if canSync %}
+          <p>{{ _('Sync status') }} · <strong>{{ _(statusLabel) }}</strong>
+          {% if lastAttempt and lastAttempt.at %} · {{ datetimeSpan(lastAttempt.at)|safe }}{% endif %}</p>
+          {% if status == 'failed' and not syncWarning %}<blockquote class="warn">{{ _('CP OAuth sync failed. Previously synced data is still available.') }}</blockquote>{% endif %}
+          {% if lastAttempt and not lastAttempt.linked and not lastAttempt.failed %}
+            <blockquote class="warn">{{ _('The linked accounts were not refreshed. Any previous list is retained.') }}</blockquote>
+          {% endif %}
+        {% endif %}
+        {% if syncWarning %}
+          <blockquote class="warn" role="status">{{ _(syncWarning) }}</blockquote>
+        {% endif %}
+        {% if not linked %}
+          <p>{{ _('Link CP OAuth to show the contest accounts you verified there, such as Codeforces, AtCoder and Luogu, together with their ratings.') }}</p>
+    {% elif canSync and not data %}
+          <p>{{ _('CP OAuth is linked, but no contest data has been received yet. Sync once to fetch it.') }}</p>
+        {% else %}
+          {% if data.stats and data.syncedAt %}
+            <p>{{ _('Last rating sync') }}: {{ datetimeSpan(data.syncedAt)|safe }}</p>
+          {% endif %}
+          {% if data.linkedSyncedAt %}
+            <p>{{ _('Last linked-accounts sync') }}: {{ datetimeSpan(data.linkedSyncedAt)|safe }}</p>
+          {% endif %}
+        {% endif %}
+        {% if available %}
+          {% if linked and not canSync %}
+            <p>{{ _('Unlink your CP OAuth accounts in Security settings and link one account to sync contest data.') }}</p>
+          {% else %}
+            <form method="post">
+              <input type="hidden" name="operation" value="{{ 'sync' if linked else 'link' }}">
+              <button type="submit" class="rounded primary button">{{ _('Sync now') if justLinked else (_('Sync from CP OAuth') if linked else _('Link CP OAuth')) }}</button>
+              {% if continueUrl %}<a class="rounded button" href="{{ continueUrl }}">{{ _('Continue') }}</a>{% endif %}
+            </form>
+          {% endif %}
+        {% else %}
+          <p>{{ _('CP OAuth sign-in is not set up on this site yet. Please contact the administrator.') }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if data %}
+    <div class="section rp-panel">
+      <div class="section__header">
+        <h2 class="section__title">{{ _('Linked accounts') }}</h2>
+      </div>
+      <div class="section__body">
+        {% if data.linked and data.linked.length %}
+        <table class="rp-table">
+          <thead><tr><th>{{ _('Platform') }}</th><th>{{ _('Account') }}</th></tr></thead>
+          <tbody>
+            {%- for account in data.linked -%}
+            <tr>
+              <td data-label="{{ _('Platform') }}">{{ account.name }}</td>
+              <td data-label="{{ _('Account') }}">{% if account.url %}<a href="{{ account.url }}" target="_blank" rel="noopener noreferrer">{{ account.label }}</a>{% else %}{{ account.label }}{% endif %}</td>
+            </tr>
+            {%- endfor -%}
+          </tbody>
+        </table>
+        {% else %}
+        <p class="typo">{{ _('No linked accounts were returned.') }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="section rp-panel">
+      <div class="section__header">
+        <h2 class="section__title">{{ _('Rating stats') }}</h2>
+      </div>
+      <div class="section__body">
+        {% if data.ratingUnavailable %}
+        <blockquote class="warn" role="status">
+          {{ _('Rating is unavailable.') }}
+          {% if data.ratingUnavailable.message %}{{ _(data.ratingUnavailable.message) }}{% endif %}
+          {% if data.stats and data.syncedAt %}{{ _('Showing the last successfully synced Rating data.') }}{% endif %}
+        </blockquote>
+        {% if status == 'clist' %}
+        <ol>
+          <li><a href="https://clist.by/" target="_blank" rel="noopener noreferrer">Clist.by</a> · {{ _('Sign in and check your contest accounts.') }}</li>
+          <li><a href="https://www.cpoauth.com/" target="_blank" rel="noopener noreferrer">CP OAuth</a> · {{ _('Connect your Clist.by account and approve access.') }}</li>
+          <li>{{ _('Return here and sync again.') }}</li>
+        </ol>
+        {% endif %}
+        {% endif %}
+        {% if data.stats %}
+        <p class="typo">
+          {{ _('Current highest rating') }}: {{ data.stats.highestRating if data.stats.highestRating !== null else '-' }}{% if data.stats.highestResource %} ({{ data.stats.highestResource }}){% endif %}
+          · {{ _('Rated contests') }}: {{ data.stats.totalContests if data.stats.totalContests !== null else '-' }}
+        </p>
+        {% if data.stats.accounts.length %}
+        <table class="rp-table">
+          <thead><tr><th>{{ _('Platform') }}</th><th>{{ _('Account') }}</th><th>{{ _('Rating') }}</th><th>{{ _('Max rating') }}</th><th>{{ _('Rated contests') }}</th></tr></thead>
+          <tbody>
+            {%- for account in data.stats.accounts -%}
+            <tr>
+              <td data-label="{{ _('Platform') }}">{{ account.resource }}</td>
+              <td data-label="{{ _('Account') }}">{{ account.handle or '-' }}</td>
+              <td data-label="{{ _('Rating') }}">{{ account.rating if account.rating !== null else '-' }}</td>
+              <td data-label="{{ _('Max rating') }}">{{ account.maxRating if account.maxRating !== null else '-' }}</td>
+              <td data-label="{{ _('Rated contests') }}">{{ account.contests if account.contests !== null else '-' }}</td>
+            </tr>
+            {%- endfor -%}
+          </tbody>
+        </table>
+        {% endif %}
+        {% elif not data.ratingUnavailable %}
+        <p class="typo">{{ _('No rating stats were returned.') }}</p>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

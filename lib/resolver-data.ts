@@ -21,13 +21,6 @@ export class ResolverError extends Error {
     constructor(message: string, public status = 400) { super(message); }
 }
 
-// Capture time and playback ids change on each request. Only compare what the operator approved.
-export function verifyPreview(payload: ReturnType<typeof prepareResolver>, version: unknown) {
-    if (!payload.config.rehearsal && payload.version !== version) {
-        throw new ResolverError('比赛数据或配置已变化，请刷新预览并确认后再正式滚榜。', 409);
-    }
-}
-
 export function resolverBoards(data: BoardData, settings: BoardSettings, identity: boolean): ResolverBoard[] {
     return projectBoards(data, settings, identity).boards;
 }

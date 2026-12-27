@@ -10,7 +10,14 @@ const policies = { web: 'Web', agent: 'Web ＋ Agent', cc: '现场 CC' };
 const mode = section => section.kind === 'online' ? '网络 CC' : policies[section.policy];
 const siteId = () => 's' + Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2, '0')).join('');
 const current = () => draft.sites.find(site => site.id === active);
-const sum = sections => sections.reduce((n, s) => n + (Number(s.capacity) || 0), 0);
+const ordinary = desks => desks.count - desks.reserved.length - desks.disabled.length;
+const minimum = s => s.kind === 'onsite' && s.desks ? 0 : 1;
+const limit = s => s.kind === 'onsite' && s.desks ? ordinary(s.desks) : 5000;
+const availableSeats = s => Math.max(0, Math.min(limit(s), Number(s.capacity) || 0));
+const sum = sections => sections.reduce((n, s) => n + availableSeats(s), 0);
+const ccKeys = ['warmup', 'retention'];
+const ccDiffers = (a, b) => ccKeys.some(key => a?.[key] !== b?.[key]);
+const mixedMode = site => site.sections.some(s => s.kind !== site.sections[0].kind || s.policy !== site.sections[0].policy);
 let saved, draft, active, dirty = false, busy = false, conflict = false;
 const checked = new Set();
 // Draft codes can temporarily collide. Only the original section owns its roster.
@@ -108,7 +115,10 @@ function renderServices(sections) {
             },
             onClose() {
                 summary();
-                if (current() && !$('editor').hidden) renderSiteActions(current());
+                if (current() && !$('editor').hidden) {
+                    renderSiteActions(current());
+                    printNote(current());
+                }
             },
         });
         row.append(link);
@@ -137,6 +147,7 @@ function summary() {
             : '当前只有一种参赛类别。以下资格仅在线上线下并行时生效。';
     }
     $('summary').textContent = draft.sites.length + ' 个考点 · ' + sections.length + ' 个分区 · ' + sum(sections) + ' 个名额';
+    if ($('quota') && current()) renderQuota(current());
     const missing = saved.roster.filter(r => !r.siteId).length;
     $('jump').textContent = '已报名 ' + saved.roster.length + (missing ? ' · 待定考点 ' + missing : '')
         + ' · 待分区 ' + saved.roster.filter(r => r.siteId && !r.section).length + ' ↓';
@@ -231,6 +242,38 @@ function onlineList() {
         box('hs-row hs-between', feedback, clear));
 }
 
+function ccSettings(site) {
+    const key = site ? 'cc' : 'ccDefaults';
+    const owner = site || draft;
+    const settings = owner[key] || {};
+    const prefix = site ? '本考点' : '全场';
+    function update(name, value) {
+        owner[key] = settings;
+        if (value === '') delete settings[name];
+        else settings[name] = value;
+        if (!site) {
+            const input = $('site').querySelector('[name="' + name + '"]');
+            if (input) input.placeholder = inherited(name);
+        }
+    }
+    const inherited = name => '继承全场' + (draft.ccDefaults?.[name] ? ' · ' + draft.ccDefaults[name] : '（未设置）');
+    const warmup = field(settings.warmup ?? '', value => update('warmup', value), {
+        name: 'warmup', inputMode: 'numeric', placeholder: site ? inherited('warmup') : '公开题目的数字编号',
+    });
+    const retention = field(settings.retention ?? '', value => update('retention', value), {
+        name: 'retention', maxLength: 160, placeholder: site ? inherited('retention') : '例如，赛后保留 30 天',
+    });
+    const locked = site && saved.roster.some(r => r.siteId === site.id && r.entered
+        && site.sections.some(s => s.code === r.section && s.policy === 'cc'));
+    warmup.disabled = retention.disabled = !!locked;
+    const note = locked ? '已有队伍使用 CC 入场，生效的设置已锁定。'
+        : site ? '只需填写与全场不同的项目。留空或清除后继承全场设置。'
+            : '适用于未单独设置的 CC 考点。自测题须公开且不在正赛题单中。已有队伍入场的考点不能改变生效值。';
+    return el('details', { className: 'hs-cc', open: !!site && !!(settings.retention || settings.warmup) },
+        el('summary', {}, site ? '本考点 CC 设置' : '全场 CC 默认设置'), sub(note),
+        box('hs-fields', label(prefix + '赛前自测题编号', warmup), label(prefix + '录像保留期限说明', retention)));
+}
+
 function renderGeneral() {
     $('general').hidden = !saved.scope.contest;
     $('access').replaceChildren();
@@ -266,7 +309,7 @@ function renderGeneral() {
     const eligibility = box('hs-eligibility', note, box('hs-fields', choices, uids), warning);
     eligibility.id = 'hs-eligibility';
     $('access').append(box('hs-fields', admins('比赛管理员 UID', draft),
-        sub('比赛管理员可以管理整场比赛。只负责某个考点的人员，请在下方对应考点授权。')), eligibility);
+        sub('比赛管理员可以管理整场比赛。只负责某个考点的人员，请在下方对应考点授权。')), ccSettings(), eligibility);
 }
 
 function uniqueName(name) {
@@ -282,7 +325,9 @@ function applyTemplate(template) {
     for (const site of template.sites) {
         const id = draft.sites.length ? siteId() : 'main';
         first ||= id;
-        draft.sites.push({ id, name: uniqueName(site.name), sections: structuredClone(site.sections), groups: [], admins: [] });
+        const sections = structuredClone(site.sections);
+        for (const section of sections) section.capacity = availableSeats(section);
+        draft.sites.push({ id, name: uniqueName(site.name), sections, groups: [], admins: [] });
     }
     changed();
     renderSite(first);
@@ -292,6 +337,8 @@ function addSite(copy) {
     const site = {
         id: draft.sites.length ? siteId() : 'main',
         name: uniqueName(copy ? copy.name + ' 副本' : '新考点'), admins: [], groups: [],
+        ...(copy?.cc && { cc: structuredClone(copy.cc) }),
+        ...(copy?.printEnabled === false && { printEnabled: false }),
         sections: copy ? structuredClone(copy.sections) : [{ code: 'A', name: 'A 机房', kind: 'onsite', policy: 'web', capacity: 50 }],
     };
     draft.sites.push(site);
@@ -374,16 +421,93 @@ function renderSiteActions(site) {
     }
 }
 function renderSite(id) {
+    closeProfiles();
     active = id;
     const site = current();
     renderTabs();
     $('add-site').hidden = !saved.scope.contest;
+    $('add-section').disabled = mixedMode(site);
     $('site').replaceChildren(box('hs-fields',
         label('考点名称', field(site.name, name => { site.name = name; renderTabs(); }, { name: 'site', maxLength: 80 })),
         saved.scope.contest && admins('考点管理员 UID', site),
-        groups('限制报名组', site.groups, '留空时所有符合本场资格的队伍均可选择这个考点。')));
+        groups('限制报名组', site.groups, '留空时所有符合本场资格的队伍均可选择这个考点。')), siteMode(site));
+    renderQuota(site);
+    printNote(site);
     $('sections').replaceChildren(...site.sections.map(section => renderSection(site, section)));
     renderSiteActions(site);
+}
+
+function renderQuota(site) {
+    const count = saved.roster.filter(row => row.siteId === site.id).length;
+    const quota = sum(site.sections);
+    $('quota').textContent = '本考点已报名 ' + count + ' / ' + quota + ' 队 · '
+        + (quota > count ? '剩余 ' + (quota - count) + ' 个名额' : quota === count ? '已满，停止报名' : '名额不足，请调整');
+    $('quota').classList.toggle('hs-danger', quota < count);
+}
+
+function printNote(site) {
+    if (!$('print-note')) return;
+    $('print-note').textContent = site.printEnabled === false ? '本考点打印已关闭，可在此重新开启。'
+        : saved.services?.print === false ? '全场打印未开启，开启后本考点才可打印。' : '跟随全场打印服务。';
+}
+
+function siteMode(site) {
+    const sections = site.sections;
+    const first = sections[0];
+    const rows = saved.roster.filter(r => r.siteId === site.id);
+    const entered = rows.filter(r => r.entered);
+    const mixed = mixedMode(site);
+    const differentKinds = sections.some(s => s.kind !== first.kind);
+    const online = !differentKinds && first.kind === 'online';
+    function apply(kind, policy, focus) {
+        for (const section of sections) {
+            section.kind = kind;
+            section.policy = policy;
+            if (policy !== 'cc') delete section.rear;
+        }
+        changed();
+        renderSite(site.id);
+        $('site').querySelector('[name="' + focus + '"]').focus();
+    }
+    const kind = options(Object.entries(kinds), first.kind, value => apply(value, value === 'online' ? 'cc' : 'web', 'kind'));
+    kind.name = 'kind';
+    kind.disabled = !!rows.length;
+    const policy = options(online ? [['cc', '网络 CC']] : Object.entries(policies),
+        first.policy, value => apply(first.kind, value, 'policy'));
+    policy.name = 'policy';
+    policy.disabled = !!entered.length || online || differentKinds;
+    const block = box('hs-mode');
+    if (mixed) {
+        for (const input of differentKinds ? [kind, policy] : [policy]) {
+            const placeholder = new Option('旧设置不一致，请统一', '');
+            placeholder.disabled = true;
+            input.add(placeholder, 0);
+            input.value = '';
+        }
+        const message = el('p', { className: 'hs-danger' }, '旧考点混用了多种参赛方式。保存前请统一，或将不同方式的队伍移至其他考点。');
+        block.append(message, sub(sections.map(s => s.code + ' 区 · ' + mode(s)).join('，')));
+        const locked = sections.filter(s => entered.some(r => r.section === originalCodes.get(s)));
+        const target = locked[0] || sections.find(s => s.kind === rows[0]?.kind);
+        if (target && (entered.length || differentKinds) && rows.every(r => r.kind === target.kind)
+            && locked.every(s => s.policy === target.policy)) {
+            block.append(button('统一为' + kinds[target.kind] + ' · ' + mode(target), () => apply(target.kind, target.policy, 'policy')));
+        }
+    }
+    const quota = el('strong', { id: 'hs-quota' });
+    block.append(box('hs-fields', label('考点性质', kind), label('参赛方式（全部分区）', policy), quota));
+    if (entered.length) block.append(sub('已有队伍入场，考点性质和参赛方式已锁定。'));
+    else if (rows.length) block.append(sub('调整线上或线下性质前，请先移出本考点已报名的队伍。'));
+    if (!online) {
+        const note = sub('');
+        note.id = 'hs-print-note';
+        block.append(box('hs-row', check('允许本考点打印', site.printEnabled !== false, yes => {
+            site.printEnabled = yes;
+            printNote(site);
+            changed();
+        }), note));
+    }
+    if (sections.some(s => s.policy === 'cc')) block.append(ccSettings(site));
+    return block;
 }
 
 function renderSection(site, section) {
@@ -393,35 +517,24 @@ function renderSection(site, section) {
     const locked = occupants.some(row => row.entered);
     const online = section.kind === 'online';
     const panel = box('hs-section');
-    function redraw(control) {
-        changed();
-        const replacement = renderSection(site, section);
-        panel.replaceWith(replacement);
-        replacement.querySelectorAll('select')[control].focus();
-    }
-    const kind = options(Object.entries(kinds), section.kind, value => {
-        section.kind = value;
-        section.policy = value === 'online' ? 'cc' : 'web';
-        delete section.rear;
-        renderSiteActions(site);
-        redraw(0);
-    });
-    const policy = options(online ? [['cc', '网络 CC']] : Object.entries(policies), section.policy, value => {
-        section.policy = value;
-        delete section.rear;
-        redraw(1);
-    });
-    kind.disabled = occupied;
-    policy.disabled = locked || online;
     const code = field(section.code, value => { section.code = value.trim().toUpperCase(); }, {
         name: 'code', maxLength: 64, spellcheck: false, disabled: occupied,
         onchange(event) { event.target.value = section.code; },
     });
     const name = field(section.name, value => { section.name = value; }, { name: 'section', maxLength: 80 });
-    const capacity = field(section.capacity, value => { section.capacity = Number(value); },
-        { name: 'capacity', type: 'number', min: Math.max(1, occupants.length), max: 5000, step: 1 });
-    panel.append(box('hs-section-fields', label('分区代号', code), label('分区名称', name), label('性质', kind),
-        label('参赛方式', policy), label('报名名额', capacity)));
+    const discrepancy = el('span', { className: 'hs-danger' });
+    function compare() {
+        discrepancy.textContent = section.capacity > limit(section) ? '名额超过普通机位数，实际最多可报 ' + limit(section) + ' 队。请核对机位。' : '';
+    }
+    const capacity = field(section.capacity, value => { section.capacity = value === '' ? '' : Number(value); compare(); },
+        { name: 'capacity', type: 'number', min: Math.max(minimum(section), occupants.length), max: limit(section), step: 1 });
+    panel.append(box('hs-section-fields', label('分区代号', code), label('分区名称', name), label('报名名额', capacity)));
+    if (!online && section.desks) {
+        const d = section.desks;
+        compare();
+        panel.append(box('hs-row', sub('机位共 ' + d.count + ' · 备用 ' + d.reserved.length + ' · 停用 ' + d.disabled.length
+            + ' · 普通机位 ' + ordinary(d) + '（名额填 0 可关闭本区报名）'), discrepancy));
+    }
     const note = online ? '网络 CC，无实体座位' : section.policy === 'agent' ? '浏览器答题，Agent 管理机房与候赛'
         : section.policy === 'cc' ? '现场座位，CC 页面答题' : '使用浏览器答题';
     const actions = box('hs-row', el('span', { className: 'hs-sub' }, '已分配 ' + occupants.length + ' · ' + note));
@@ -430,7 +543,9 @@ function renderSection(site, section) {
         else delete section.rear;
         changed();
     }, locked));
-    const buttons = box('hs-row', button('复制分区', () => addSection(section)));
+    const copy = button('复制分区', () => addSection(section));
+    copy.disabled = $('add-section').disabled;
+    const buttons = box('hs-row', copy);
     if (!occupied && site.sections.length > 1) buttons.append(button('移除分区', () => {
         site.sections.splice(site.sections.indexOf(section), 1);
         changed();
@@ -455,10 +570,25 @@ function saveSettings() {
     const sites = structuredClone(draft.sites);
     const change = { action: 'save', sites };
     let targetSite, targetIndex, target = 'admins';
+    function cleanCC(settings) {
+        const result = {};
+        if (settings.warmup !== undefined) {
+            target = 'warmup';
+            if (!/^\d+$/.test(settings.warmup) || !Number.isSafeInteger(Number(settings.warmup)) || Number(settings.warmup) < 1)
+                throw new Error('请填写赛前自测题的正整数编号，或留空。');
+            result.warmup = Number(settings.warmup);
+        }
+        if (settings.retention?.trim()) result.retention = settings.retention.trim();
+        return result;
+    }
     try {
         if (saved.scope.contest) {
             change.admins = cleanIds(draft.admins, '比赛管理员');
             change.onlineGroups = draft.onlineGroups;
+            if (draft.ccDefaults) {
+                const defaults = cleanCC(draft.ccDefaults);
+                if (ccDiffers(defaults, saved.ccDefaults)) change.ccDefaults = defaults;
+            }
             target = 'onlineUids';
             if (draft.online.error) throw new Error(draft.online.error);
             if (draft.online.raw !== undefined) change.onlineUids = draft.online.ids;
@@ -473,6 +603,11 @@ function saveSettings() {
             names.add(key);
             target = 'admins';
             site.admins = cleanIds(site.admins, site.name + '的管理员');
+            target = 'policy';
+            if (mixedMode(site)) throw new Error(site.name + ' 的参赛方式不一致，请先统一或拆分考点。');
+            if (site.cc && site.sections[0].policy === 'cc') site.cc = cleanCC(site.cc);
+            else delete site.cc;
+            if (site.sections[0].kind === 'online') delete site.printEnabled;
             const codes = new Set();
             let seats = 0;
             for (const [index, section] of site.sections.entries()) {
@@ -488,9 +623,15 @@ function saveSettings() {
                 if (section.kind === 'onsite' && section.name.includes(','))
                     throw new Error('机房名称中请使用中文逗号，以免与机位表的分隔符冲突。');
                 target = 'capacity';
-                if (!Number.isInteger(section.capacity) || section.capacity < 1 || section.capacity > 5000)
-                    throw new Error(site.name + ' ' + section.code + ' 的名额应为 1 至 5000 的整数。');
-                if (section.kind === 'onsite') seats += section.capacity;
+                if (!Number.isInteger(section.capacity) || section.capacity < minimum(section) || section.capacity > 5000)
+                    throw new Error(site.name + ' ' + section.code + ' 的名额应为 ' + minimum(section) + ' 至 5000 的整数。');
+                if (section.capacity > limit(section)) {
+                    const previous = saved.sites.find(s => s.id === site.id)?.sections.find(s => s.code === section.code);
+                    if (!previous || previous.capacity !== section.capacity || availableSeats(previous) !== availableSeats(section))
+                        throw new Error(site.name + ' ' + section.code + ' 只有 ' + limit(section) + ' 个普通机位，请减少名额或调整机位。');
+                }
+                if (section.kind === 'online') delete section.desks;
+                else seats += section.capacity;
                 if (seats > 5000) throw new Error(site.name + ' 的线下名额总计不能超过 5000。');
             }
         }
@@ -510,15 +651,22 @@ function saveSettings() {
         }
         return;
     }
+    const changedCC = new Set(sites.filter(site => {
+        const before = saved.sites.find(s => s.id === site.id);
+        return before && ccDiffers({ ...saved.ccDefaults, ...before.cc },
+            { ...(change.ccDefaults ?? saved.ccDefaults), ...site.cc });
+    }).map(site => site.id));
     const affected = saved.roster.filter(row => {
         if (!row.siteId || !row.section) return false;
         const find = list => list.find(site => site.id === row.siteId)?.sections.find(s => s.code === row.section);
         const previous = find(saved.sites), next = find(sites);
-        return previous && (!next || next.policy !== previous.policy || !!next.rear !== !!previous.rear);
+        return previous && (!next || next.policy !== previous.policy || !!next.rear !== !!previous.rear
+            || next.policy === 'cc' && changedCC.has(row.siteId));
     });
     if (!saved.enabled && saved.roster.length && !confirm('已有 ' + saved.roster.length
         + ' 支队伍报名。启用后，请在本页为这些队伍安排分区，未安排的队伍暂时不能入场。确认启用？')) return;
-    if (affected.length && !confirm('将调整 ' + affected.length + ' 支已分区队伍的参赛方式或机位要求，原授权将失效。确认保存？')) return;
+    if (affected.some(row => row.entered)) return status('已有队伍入场，不能修改其参赛方式、机位要求或生效的 CC 设置。', true);
+    if (affected.length && !confirm('将调整 ' + affected.length + ' 支已分区队伍的参赛方式、机位要求或 CC 设置，原授权将失效。确认保存？')) return;
     request(change, '已保存，本场报名和入场按分区执行。');
 }
 
@@ -570,7 +718,67 @@ function renderTeams() {
     renderRows();
 }
 
+// Keep private fields out of the reusable roster, draft and transfer preview.
+let profilePanel;
+function closeProfiles() {
+    if (!profilePanel) return;
+    const { controller, toggle, panel } = profilePanel;
+    profilePanel = null;
+    controller.abort();
+    toggle.textContent = '队员资料';
+    toggle.setAttribute('aria-expanded', 'false');
+    panel.remove();
+}
+function revokeProfiles() {
+    closeProfiles();
+    if (saved?.canViewProfiles === true) saved.canViewProfiles = false;
+    for (const toggle of root.querySelectorAll('.hs-profile-toggle')) toggle.remove();
+}
+function profileFields(member) {
+    const gender = member.gender === 0 ? '男' : member.gender === 1 ? '女' : null;
+    const fields = [['姓名', member.displayName], ['性别', gender], ['学校', member.school],
+        ['专业', member.major], ['入学年份', member.enrollmentYear], ['学号', member.studentId]];
+    return box('hs-member', el('strong', {}, String(member.uname || '').trim() || '未填写', ' · UID ', member.uid),
+        el('dl', {}, ...fields.map(([key, value]) => el('div', {}, el('dt', {}, key),
+            el('dd', {}, String(value ?? '').trim() || '未填写')))));
+}
+async function toggleProfiles(uid, toggle) {
+    const collapse = profilePanel?.toggle === toggle;
+    closeProfiles();
+    if (collapse || busy || saved?.canViewProfiles !== true || !toggle.isConnected) return;
+    const controller = new AbortController();
+    const panel = el('div', { className: 'hs-profiles', role: 'status' }, '正在读取队员资料…');
+    profilePanel = { controller, toggle, panel };
+    toggle.textContent = '收起资料';
+    toggle.setAttribute('aria-expanded', 'true');
+    toggle.closest('.hs-team').append(panel);
+    try {
+        const response = await fetch(endpoint + '/data?profile=' + encodeURIComponent(uid), {
+            credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+        });
+        if (controller.signal.aborted) return;
+        if ([401, 403].includes(response.status) || response.redirected) {
+            revokeProfiles();
+            status('报名名单或权限已变化，请刷新名单后再查看。', true);
+            return;
+        }
+        const data = response.ok && await response.json();
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data?.profiles) || data.error) throw new Error();
+        panel.replaceChildren(...(data.profiles.length ? data.profiles.map(profileFields) : ['未填写']));
+    } catch {
+        if (!controller.signal.aborted) panel.replaceChildren('未能读取队员资料。', button('重试', () => {
+            closeProfiles();
+            toggle.focus();
+            toggleProfiles(uid, toggle);
+        }, 'hs-link'));
+    }
+}
+window.addEventListener('pagehide', closeProfiles);
+
 function renderRows() {
+    closeProfiles();
     const needle = query.trim().toLowerCase();
     const rows = saved.roster.filter(row => (!filterSite || row.siteId === filterSite)
         && (!filterState || filterState === (!row.siteId ? 'missing' : !row.section ? 'pending' : row.entered ? 'entered' : 'assigned'))
@@ -599,6 +807,7 @@ function renderRows() {
         const detail = [kinds[row.kind], section && mode(section)].filter(Boolean).join(' · ');
         const title = el('span', {}, row.name, el('small', {}, 'UID ' + row.uid));
         const selected = check(title, checked.has(row.uid), yes => {
+            closeProfiles();
             if (yes) checked.add(row.uid);
             else checked.delete(row.uid);
             all.querySelector('input').checked = available.every(r => checked.has(r.uid));
@@ -608,6 +817,11 @@ function renderRows() {
         const state = el('span', { className: row.section ? 'hs-sub' : 'hs-label' },
             row.entered ? '已入场' : row.section ? '已分区' : row.siteId ? '待分区' : '待定考点');
         const actions = box('hs-team-state', state);
+        if (saved.canViewProfiles === true) {
+            const toggle = button('队员资料', () => toggleProfiles(row.uid, toggle), 'hs-link hs-profile-toggle');
+            toggle.setAttribute('aria-expanded', 'false');
+            actions.append(toggle);
+        }
         if (row.entered && section) {
             const move = button('应急调区', () => openTransfer(row), 'hs-link');
             move.disabled = dirty || conflict;
@@ -644,7 +858,7 @@ function destinations(selected) {
         for (const section of site.sections) {
             if (selected.some(row => row.kind && row.kind !== section.kind)) continue;
             const count = taken.get(site.id + '/' + section.code) || 0;
-            if (Math.min(free[section.kind], section.capacity - count) < selected.length) continue;
+            if (Math.min(free[section.kind], availableSeats(section) - count) < selected.length) continue;
             if (selected.every(row => row.siteId === site.id && row.section === section.code)) continue;
             targets.push({ siteId: site.id, section: section.code, title: site.name + ' · ' + section.code + ' ' + section.name + ' · ' + mode(section) });
         }
@@ -657,6 +871,7 @@ function destinations(selected) {
 // An entered team needs a fresh server preview for each move. Keep its
 // authorization inside the dialog, never in the DOM, the draft or the roster.
 function openTransfer(row) {
+    closeProfiles();
     if (busy || $('transfer') || !committed() || !row.entered) return;
     root.append($('transfer-template').content.cloneNode(true));
     const dialog = $('transfer'), zone = $('transfer-zone'), reason = $('transfer-reason');
@@ -815,11 +1030,12 @@ function renderBatch() {
 }
 
 function display(data, review = false, teamUpdate = false) {
+    closeProfiles();
     if (!data.sites?.length) throw new Error('当前没有可管理的考点，请核对权限。');
     if (teamUpdate && data.allowTeam !== true) throw new Error('未能确认团队报名状态，请重新读取。');
     // Registrations also bump revision. Keep a pending edit only when the
     // committed layout, eligibility and permissions are completely unchanged.
-    const changed = (review || teamUpdate) && ['enabled', 'locked', 'scope', 'sites', 'onlineGroups', 'onlineUids', 'admins', 'groups'].some(
+    const changed = (review || teamUpdate) && ['enabled', 'locked', 'scope', 'sites', 'ccDefaults', 'onlineGroups', 'onlineUids', 'admins', 'groups'].some(
         key => JSON.stringify(saved[key]) !== JSON.stringify(data[key]));
     if (review && changed) {
         conflict = true;
@@ -829,14 +1045,16 @@ function display(data, review = false, teamUpdate = false) {
     // Enabling team registration is independent of saving the plan. Leave
     // partially typed values, expanded settings and roster selections intact.
     if (teamUpdate && !changed && JSON.stringify(saved.roster) === JSON.stringify(data.roster)) {
+        const gainedProfiles = saved.canViewProfiles !== true && data.canViewProfiles === true;
         saved = data;
+        if (gainedProfiles && saved.enabled && saved.roster.length) renderRows();
         $('reload').hidden = true;
         renderTeamRegistration(data);
         summary();
         return;
     }
     if (!review) {
-        draft = structuredClone({ sites: data.sites, onlineGroups: data.onlineGroups,
+        draft = structuredClone({ sites: data.sites, ccDefaults: data.ccDefaults, onlineGroups: data.onlineGroups,
             online: { ids: data.onlineUids || [] }, admins: data.admins });
         for (const site of draft.sites) for (const section of site.sections) originalCodes.set(section, section.code);
     }
@@ -861,6 +1079,7 @@ function display(data, review = false, teamUpdate = false) {
 }
 
 async function fetchSites(body) {
+    closeProfiles();
     const response = await fetch(endpoint + (body ? '' : '/data'), {
         method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
         signal: AbortSignal.timeout(30000),
@@ -868,6 +1087,7 @@ async function fetchSites(body) {
         ...(body ? { body: JSON.stringify({ ...body, revision: saved.revision }) } : {}),
     });
     const latest = await response.json().catch(() => null);
+    if ([401, 403].includes(response.status) || response.redirected || (response.ok && latest?.canViewProfiles !== true)) revokeProfiles();
     if (response.ok && body?.action === 'save' && latest?.accessEnded === true && !latest.error
         && Number.isSafeInteger(latest.revision) && latest.revision > saved.revision) return latest;
     if (!response.ok || !latest?.scope || latest.error) {

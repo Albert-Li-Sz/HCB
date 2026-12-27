@@ -147,5 +147,5 @@ export function scenarioState(contest: ScenarioContest, options: ScenarioOptions
 export function scenarioEntry(contest: object, mode: Participation['mode']) {
     const current = entryOf(contest);
     if (mode === current.mode) return undefined;
-    return nextEntry(contest, { mode, revision: current.revision, contact: current.contact, retention: current.retention });
+    return nextEntry(contest, { mode, revision: current.revision, retention: current.retention });
 }

@@ -1,5 +1,5 @@
-// Read-only checks and history use independent requests so an unavailable device cannot block a setting.
-import { el, get, formatTime, runtime } from './hydro-manage-common.js';
+// Checks and history use independent requests so an unavailable device cannot block a setting.
+import { el, get, postJson, formatTime, runtime } from './hydro-manage-common.js';
 
 const endpoint = name => runtime.dataUrl.replace(/\/data(?=\?|$)/, '/' + name);
 const action = (text, onclick) => el('button', { class: 'button', type: 'button', text, onclick });
@@ -60,6 +60,8 @@ function report({ contest, board, capture, reactions, balloons, links, services 
         item('比赛时间', formatTime(start) + ' 至 ' + formatTime(end), end > start ? 'ok' : 'warn', links.edit, '编辑');
         item('封榜时间', contest.lockAt ? formatTime(lock) : '未启用', !contest.lockAt ? 'off' : lock > start && lock < end ? 'ok' : 'warn', links.edit, '编辑');
         item('参赛队伍', roster && roster.count + ' 支', roster?.count ? 'ok' : 'warn', sites ? links.sites : links.presence || links.seats);
+        if (roster?.missingWarmup?.length)
+            item('CC 自测题', roster.missingWarmup.slice(0, 3).join('、') + ' 未设置自测题', 'warn', links.sites, '设置');
         if (sites?.physical || (!sites && flags.presence))
             item('座位分配', roster && (roster.count ? (sites ? '现场 ' + sites.onsite + ' 队 · ' : '') + roster.missing + ' 支队伍未分配' : '暂无队伍'),
                 !roster?.count ? 'off' : roster.missing ? 'warn' : 'ok', links.seats || links.presence);
@@ -67,7 +69,7 @@ function report({ contest, board, capture, reactions, balloons, links, services 
             if (links.seats) item('机位分配', '可提前安排座位或更换机位', 'off', links.seats, '设置');
             off('机位监控', 'presence', false);
         }
-        if (points) item('计分规则', health.rule === 'strictioi' ? '严格 IOI · 各子任务取最高分' : 'IOI · 每题取最高分', 'ok', links.board);
+        if (points) item('计分规则', (health.rule || contest.rule) === 'strictioi' ? '严格 IOI · 各子任务取最高分' : 'IOI · 每题取单次最高分', 'ok', links.board);
         else if (flags.board) item('观众榜单', board.publicAccess ? '公开访问已开启' : '公开访问未启用', board.publicAccess ? 'ok' : 'off', links.publicBoard || links.audience || '#access', '查看');
         else off('观众榜单', 'ranking', false);
     }
@@ -80,14 +82,27 @@ function report({ contest, board, capture, reactions, balloons, links, services 
             online + ' / ' + judges.total + ' 在线' + (!online ? ' · ' + remedy : ''),
             online && online === judges.total ? 'ok' : 'warn', target, target ? '检查' : '设置', !target && setups.monitor);
         if (!sites || sites.physical) {
-            if (flags.print && contest.allowPrint) item('文档打印', printers == null ? null : printers + ' 台打印服务在线且可用', printers ? 'ok' : 'warn', links.printers || '#venue');
+            if (flags.print && contest.allowPrint) {
+                const check = health.printCheck;
+                if (check) item('文档打印', check.detail, check.state === 'off' ? 'off' : check.state === 'ok' ? 'ok' : 'warn',
+                    check.state === 'off' && links.sites || links.printers || '#venue', check.state === 'off' ? '设置' : '查看');
+                else item('文档打印', printers == null || sites ? null : printers + ' 台打印服务在线且可用',
+                    !sites && printers ? 'ok' : 'warn', links.printers || '#venue');
+            }
             else off('文档打印', 'devices', flags.print);
         }
         if (!points && flags.balloons && balloons.enabled && (!sites || sites.physical)) {
             const policy = balloonFreezePolicies.find(([key]) => key === balloons.afterFreeze);
             item('气球配送', '已启用 · ' + (policy?.[1] || '请核对封榜后的发放规则'), policy ? 'ok' : 'warn', policy ? links.balloons : '#venue');
         } else if (!points && (!sites || sites.physical)) off('气球配送', 'receipts', flags.balloons);
-        if (capture?.enabled) devices('采集设备', health.capture, links.capture);
+        if (capture?.enabled) {
+            devices('采集设备', health.capture, links.capture);
+            const coverage = health.captureCoverage;
+            if (coverage?.total) item('监考画面', coverage.online + ' / ' + coverage.total + ' 队画面齐全'
+                + (coverage.online < coverage.total ? '，请核查并报告主裁，选手可继续答题' : ''),
+                coverage.online === coverage.total ? 'ok' : 'warn', links.capture);
+            else if (coverage === null) item('监考画面', null, 'warn', links.capture);
+        }
         else off('采集设备', 'recording', !!capture);
         if (!points && (!sites || sites.physical)) {
             if (!flags.screens) off('大屏设备', 'screens', false);
@@ -148,9 +163,70 @@ export function checks(data, reload, setupLink) {
     let pendingOnly = !!resumeChecks?.pendingOnly;
     let returnTo = resumeChecks?.name;
     resumeChecks = null;
-    let serial = 0;
-    async function read() {
+    const pid = el('input', { class: 'textbox', type: 'number', min: 1, step: 1, placeholder: '公开题数字编号', 'aria-label': '试交题号' });
+    const status = el('span', { role: 'status' });
+    const error = el('div', { role: 'alert', class: 'manage-error' });
+    const submit = action('自动试交', () => runTrial());
+    const controls = el('div', {}, el('div', { class: 'control-row' }, el('label', {}, '试交题号', pid), submit),
+        muted('一键检查会试交填写的题号或全场自测题。使用正赛外公开题运行固定 A+B 程序，仅核对评测通路，不验证正赛判题器。'));
+    const trialPanel = el('div', { hidden: true }, el('strong', { text: '独立试交' }), controls, el('p', {}, status), error);
+    let serial = 0, timer, sending = false;
+    function showTrial() {
+        clearTimeout(timer);
+        const trial = current?.judgeTrial;
+        trialPanel.hidden = !trial || (stage !== 0 && stage !== full) || stageOf(data.contest.phase) !== 0;
+        if (trialPanel.hidden) return;
+        const pending = trial.state === 'pending';
+        controls.hidden = !trial.available;
+        pid.placeholder = trial.warmup ? '默认 ' + trial.warmup : '公开题数字编号';
+        submit.disabled = pid.disabled = !trial.available || sending || pending;
+        status.textContent = sending ? '正在投递…' : [trial.text, trial.at && formatTime(trial.at),
+            trial.at && '题号 ' + trial.pid, trial.lang, trial.rid && '记录 ' + trial.rid].filter(Boolean).join(' · ');
+        if (pending && !sending) {
+            const snapshot = current;
+            timer = setTimeout(async () => {
+                if (!trialPanel.isConnected || current !== snapshot) return;
+                try {
+                    const result = await get({ view: 'trial' }, endpoint('checks'));
+                    if (current !== snapshot || !trialPanel.isConnected) return;
+                    if (!result.judgeTrial) throw Error('未收到试交状态');
+                    current.judgeTrial = result.judgeTrial;
+                    showTrial();
+                    if (result.judgeTrial.state !== 'pending' && stage === full) void read();
+                } catch (failure) {
+                    if (current === snapshot) error.textContent = '请重新检查试交状态。' + failure.message;
+                }
+            }, 3000);
+        }
+    }
+    async function runTrial() {
+        const snapshot = current;
+        if (!snapshot?.judgeTrial?.available || sending || snapshot.judgeTrial.state === 'pending') return;
+        const value = pid.value ? Number(pid.value) : snapshot.judgeTrial.warmup;
+        if (pid.validity.badInput || !Number.isSafeInteger(value) || value < 1) {
+            error.textContent = '请填写正赛题单外的公开题数字编号。';
+            return;
+        }
+        sending = true;
+        showTrial();
+        error.textContent = '';
+        try {
+            const result = await postJson(endpoint('checks'), { pid: value });
+            if (!result.judgeTrial) throw Error('未收到试交记录');
+            if (current === snapshot) current.judgeTrial = result.judgeTrial;
+        } catch (failure) {
+            error.textContent = '本次试交未确认。' + failure.message;
+        } finally {
+            sending = false;
+            if (current !== snapshot && trialPanel.isConnected) void read();
+            else showTrial();
+        }
+    }
+    async function read(autoTrial = false) {
         const version = ++serial;
+        clearTimeout(timer);
+        trialPanel.hidden = true;
+        error.textContent = '';
         summary.textContent = '正在读取比赛状态…';
         filter.hidden = true;
         content.replaceChildren();
@@ -160,6 +236,8 @@ export function checks(data, reload, setupLink) {
             if (stage === full && !health.report?.items) throw Error('请升级 HCB Plugin 后重试');
             current = health;
             render();
+            if (autoTrial && stage === full && trialPanel.isConnected && !trialPanel.hidden && (pid.value || health.judgeTrial.warmup))
+                void runTrial();
         } catch (error) {
             if (version === serial) summary.textContent = '检查失败，' + error.message;
         }
@@ -168,7 +246,7 @@ export function checks(data, reload, setupLink) {
         stage = index;
         returnTo = null;
         pendingOnly = false;
-        if (stage === full || !current) { current = null; void read(); }
+        if (stage === full || !current) { current = null; void read(stage === full); }
         render();
     }));
     const refresh = action('重新检查', async () => {
@@ -179,12 +257,13 @@ export function checks(data, reload, setupLink) {
     const filter = action('只看待核对', () => { pendingOnly = !pendingOnly; render(); });
     filter.hidden = true;
     const wrap = el('div', {}, el('div', { class: 'control-row control-stages' }, ...tabs, refresh),
-        el('div', { class: 'control-heading control-summary' }, summary, filter), content);
+        el('div', { class: 'control-heading control-summary' }, summary, filter), trialPanel, content);
     function render() {
         tabs.forEach((tab, i) => {
             tab.classList.toggle('primary', i === stage);
             tab.setAttribute('aria-pressed', String(i === stage));
         });
+        showTrial();
         if (!current) return;
         const rows = stage === full ? checklist(data, current) : report(data, current, stage).sort((a, b) => Number(b.state === 'warn') - Number(a.state === 'warn'));
         const count = rows.filter(r => r.state === 'warn').length;

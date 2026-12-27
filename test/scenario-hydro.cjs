@@ -21,6 +21,11 @@ module.exports = async function scenarioTrial({ ctx, browser, app, request }) {
         allowPrint: true, autoHide: false, rated: false };
     await request('/contest/create', browser, { ...creation, hcbScenario: 'constructor' }, 403);
     await request('/contest/create', browser, { ...creation, rule: 'oi', hcbScenario: 'mixed' }, 403);
+    await request('/contest/create', browser, { ...creation, rule: 'strictioi', hcbScenario: 'mixed' }, 403);
+    const native = await request('/contest/create', browser, { ...creation, rule: 'strictioi' });
+    const strictTarget = await ContestModel.get('trial', new (require('hydrooj').ObjectId)(native.tid));
+    assert.equal(strictTarget.rule, 'strictioi');
+    assert.equal(strictTarget.xcpcioProfile, undefined);
     const planOf = t => ctx.db.collection('hcb.sites').findOne({ _id: t.domainId + '/' + t.docId });
     const create = async ([id, mode], rule = 'acm') => {
         const result = await request('/contest/create', browser, {
@@ -49,7 +54,9 @@ module.exports = async function scenarioTrial({ ctx, browser, app, request }) {
         return t;
     };
     const created = await Promise.all(cases.map(item => create(item)));
-    const [strict, ioi] = await Promise.all([create(['mixed', 'web'], 'strictioi'), create(['xcpc-online', 'cc'], 'ioi')]);
+    // Seed an empty historical strict contest with an existing mixed plan.
+    const [strict, ioi] = await Promise.all([create(['mixed', 'web'], 'ioi'), create(['xcpc-online', 'cc'], 'ioi')]);
+    await ContestModel.edit('trial', strict.docId, { rule: 'strictioi' });
     const pointsPath = '/contest/' + ioi.docId + '/control';
     const points = await request(pointsPath + '/data', browser);
     assert.match(points.services.names.board, /得分榜/);
@@ -106,8 +113,12 @@ module.exports = async function scenarioTrial({ ctx, browser, app, request }) {
         await request(endpoint, browser, { ...copyOptions, action: 'preview' }, 409);
         await request(endpoint, browser, { ...copyOptions, action: 'apply' }, 409);
     }
-    const [target, reserved, strictTarget] = await Promise.all([
-        create(['casual', 'web'], 'ioi'), create(['mixed', 'web'], 'ioi'), create(['casual', 'web'], 'strictioi'),
+    const strictCopy = '/contest/' + strictTarget.docId + '/control/copy';
+    assert.equal((await request(strictCopy, browser)).canCreate, false);
+    for (const action of ['preview', 'apply']) await request(strictCopy, browser, { ...copyOptions, action }, 409);
+    assert.equal((await ContestModel.get('trial', strictTarget.docId)).rule, 'strictioi');
+    const [target, reserved] = await Promise.all([
+        create(['casual', 'web'], 'ioi'), create(['mixed', 'web'], 'ioi'),
     ]);
     const api = pointsPath + '/copy';
     const targets = await request(api, browser);

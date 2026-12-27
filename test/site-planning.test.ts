@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveSiteEntry, siteVenueKey, type SiteAssignment, type SitePlan, type SiteSection } from '../lib/contest-sites';
-import { editSitePlan, siteAvailability } from '../lib/site-planning';
+import { editSitePlan, sectionCapacity, siteAvailability } from '../lib/site-planning';
 import { desktopMutation } from '../lib/desktop-access';
 import { planTransfer } from '../lib/site-transfer';
 
@@ -23,6 +23,13 @@ function contest(...assignments: SiteAssignment[]): SitePlan {
         ],
         assignments,
     };
+}
+
+function uniform(...assignments: SiteAssignment[]) {
+    const plan = contest(...assignments);
+    plan.sites[0].sections = [section('A', 'web', 1), section('B', 'web', 2)];
+    plan.sites.push({ id: 'net', name: '网络', admins: [], groups: [], sections: [section('R', 'cc', 1, 'online')] });
+    return plan;
 }
 
 describe('site qualification and allocation', () => {
@@ -67,7 +74,7 @@ describe('site qualification and allocation', () => {
     });
 
     it('mixes pasted participants and online groups without modifying the domain or old assignments', () => {
-        const initial = contest(row(5, 'A'));
+        const initial = uniform(row(5, 'A'));
         const next = editSitePlan(initial, manager, { action: 'save', sites: initial.sites, revision: 7, onlineUids: [5, 7] });
         expect(eligibleSites(next, [[], ['remote']], [7, 8])[0].kind).toBe('online');
         expect(eligibleSites(next, [[], []], [7, 8])).toEqual([]);
@@ -126,7 +133,7 @@ describe('site qualification and allocation', () => {
     });
 
     it('rejects changes to the wrong site or higher-level grants even in a partial save', () => {
-        const plan = contest();
+        const plan = uniform();
         const save = (sites: SitePlan['sites'], admins?: number[]) => editSitePlan(plan, east,
             { action: 'save', revision: 7, sites, admins });
         expect(() => save(plan.sites)).toThrow('授权');
@@ -139,9 +146,10 @@ describe('site qualification and allocation', () => {
     });
 
     it('only revokes affected credentials and never changes a section already in use', () => {
-        const plan = contest(row(1, 'A'), row(2, 'B', { entered: true }), row(3, 'A', { siteId: 'west' }));
+        const plan = uniform(row(1, 'A'), row(2, 'B', { entered: true }), row(3, 'A', { siteId: 'west' }));
+        plan.sites[0].sections[1].policy = 'cc';
         const sites = structuredClone(plan.sites);
-        sites[0].sections[0].policy = 'agent';
+        sites[0].sections[0].policy = 'cc';
         const update = () => editSitePlan(plan, manager, { action: 'save', revision: 7, sites });
         expect(update().assignments.map(a => a.version)).toEqual([8, 2, 2]);
         sites[0].sections[1].rear = true;
@@ -151,15 +159,15 @@ describe('site qualification and allocation', () => {
     });
 
     it('accepts matching room numbers in different sites but rejects ambiguous codes within one site', () => {
-        const plan = contest();
+        const plan = uniform();
         const save = () => editSitePlan(plan, manager, { action: 'save', revision: 7, sites: plan.sites });
-        expect(save().sites).toHaveLength(2);
+        expect(save().sites).toHaveLength(3);
         expect(siteVenueKey('school', '42', 'main')).toEqual('school/42');
         expect(siteVenueKey('school', '42', 'east')).not.toEqual(siteVenueKey('school', '42', 'west'));
         plan.sites[0].sections[1].code = 'a';
         expect(save).toThrow('重复');
         plan.sites[0].sections[1].code = 'B';
-        plan.sites[0].sections[2].policy = 'agent';
+        plan.sites[2].sections[0].policy = 'agent';
         expect(save).toThrow('线上分区统一使用 CC');
     });
 
@@ -169,5 +177,89 @@ describe('site qualification and allocation', () => {
         expect(desktopMutation(path, { action: 'disableTeam', revision: 0 })).toBe(false);
         expect(desktopMutation(path, { action: 'enableTeam', revision: -1 })).toBe(false);
         expect(desktopMutation(path, { action: 'enableTeam', revision: 0, operation: 'change' })).toBe(false);
+    });
+});
+
+describe('site-wide participation and admission settings', () => {
+    it('keeps legacy access but requires a single policy and kind for every submitted site', () => {
+        const plan = contest(row(1, 'A'));
+        expect(resolveSiteEntry(plan, entry, 1)?.policy).toBe('web');
+        const sites = structuredClone(plan.sites);
+        const save = () => editSitePlan(plan, manager, { action: 'save', revision: 7, sites });
+        expect(save).toThrow('同一考点');
+        sites[0].sections[0].policy = 'cc';
+        expect(save).toThrow('同一考点');
+        sites[0].sections.pop();
+        expect(save().sites[0].sections.map(s => s.policy)).toEqual(['cc', 'cc']);
+    });
+
+    it('uses one ordinary desk per team across signup, allocation, transfers and explicit caps', () => {
+        const plan = uniform(row(-8, 'A', { members: [15, 16] }), row(2));
+        const [a, b] = plan.sites[0].sections;
+        a.policy = b.policy = 'agent';
+        a.capacity = 4;
+        a.desks = { start: 8, count: 3, reserved: [8], disabled: [9] };
+        b.desks = { start: 1, count: 5, reserved: [], disabled: [] };
+        expect(sectionCapacity(a)).toBe(1);
+        expect(sectionCapacity(b)).toBe(2);
+        expect(eligibleSites(plan, [[]])[0].remaining).toBe(1);
+        const next = editSitePlan(plan, manager, { action: 'auto', revision: 7 });
+        expect(next.assignments[1].section).toBe('B');
+        expect(() => editSitePlan(plan, manager, { action: 'assign', revision: 7, siteId: 'east', section: 'A', uids: [2] },
+            new Map([[2, []]]))).toThrow('名额不足');
+        const sites = structuredClone(plan.sites);
+        sites[0].sections[1].capacity = 6;
+        expect(() => editSitePlan(plan, manager, { action: 'save', revision: 7, sites })).toThrow('可用机位');
+        plan.assignments.push(row(3, '', { lease: 'lease' }));
+        expect(siteAvailability(plan, [[]]).message).toContain('考点已满，请联系主办方');
+        plan.assignments.push(row(4, 'A'));
+        expect(editSitePlan(plan, manager, { action: 'save', revision: 7, sites: plan.sites }).assignments).toEqual(plan.assignments);
+    });
+
+    it('closes a templated room without offering a waitlist or dividing by zero', () => {
+        const plan = uniform(row(4));
+        const sites = structuredClone(plan.sites);
+        const [a, b] = sites[0].sections;
+        a.capacity = 0;
+        const save = () => editSitePlan(plan, manager, { action: 'save', revision: 7, sites });
+        expect(save).toThrow('1 至 5000');
+        a.desks = { start: 1, count: 1, reserved: [1], disabled: [] };
+        const next = save();
+        expect(editSitePlan(next, manager, { action: 'auto', revision: 8 }).assignments[0].section).toBe('B');
+        b.capacity = 0;
+        b.desks = { ...a.desks };
+        expect(save).toThrow('名额不足');
+        plan.assignments = [];
+        expect(siteAvailability(save(), [[]]).message).toContain('联系主办方');
+        sites[2].sections[0].capacity = 0;
+        expect(save).toThrow('1 至 5000');
+    });
+
+    it('resolves CC overrides by field, clears legacy defaults explicitly and enforces permissions', () => {
+        const plan = uniform(row(1, 'A'), row(2, 'R', { siteId: 'net', kind: 'online' }), row(3, 'A', { siteId: 'west' }));
+        const base = { ...entry, warmup: 11, retention: '旧期限' };
+        for (const s of plan.sites[0].sections) s.policy = 'cc';
+        expect(resolveSiteEntry(plan, base, 1)?.entry.warmup).toBe(11);
+        const sites = structuredClone(plan.sites);
+        sites[0].cc = { retention: '  一周  ' };
+        sites[0].printEnabled = false;
+        sites[2].printEnabled = true;
+        const save = (ccDefaults: SitePlan['ccDefaults']) =>
+            editSitePlan(plan, manager, { action: 'save', revision: 7, sites, ccDefaults }, new Map(), base);
+        const saved = save({ warmup: 12, retention: '一月' });
+        expect(saved.assignments.map(a => a.version)).toEqual([8, 8, 2]);
+        expect(resolveSiteEntry(saved, base, 1)).toMatchObject({ printEnabled: false, entry: { warmup: 12, retention: '一周' } });
+        expect(resolveSiteEntry(saved, base, 2)).toMatchObject({ printEnabled: false, entry: { warmup: 12, retention: '一月' } });
+        expect(resolveSiteEntry(saved, base, 3)?.printEnabled).toBe(true);
+        expect(resolveSiteEntry(saved, base, 3)?.entry).not.toHaveProperty('warmup');
+        expect(resolveSiteEntry(save({}), base, 2)?.entry).not.toHaveProperty('warmup');
+        expect(() => save({ warmup: 0 })).toThrow('自测题');
+        expect(() => save({ retention: 'x'.repeat(161) })).toThrow('160');
+        expect(() => editSitePlan(saved, east, { action: 'save', revision: 8, sites: [saved.sites[0]], ccDefaults: {} })).toThrow('授权');
+        const cleared = editSitePlan(saved, east, { action: 'save', revision: 8, sites: [{ ...saved.sites[0], cc: {} }] });
+        expect(resolveSiteEntry(cleared, base, 1)?.entry.retention).toBe('一月');
+        plan.assignments[1].entered = true;
+        expect(() => save({ warmup: 13 })).toThrow('已有队伍入场');
+        expect(save({ warmup: 11, retention: '旧期限' }).assignments[1].version).toBe(2);
     });
 });

@@ -2,6 +2,7 @@
 // action with the capture page so staff can review both sources and their combined bandwidth.
 import { openManagementPanel } from './management-panel.js';
 import { incidentPanel } from './hydro-incident.js';
+import { sitePrinting } from './hydro-control-print.js';
 import { copyPanel } from './hydro-control-copy.js';
 import { checks, historyPanel, auditPanel, stageOf, balloonFreezePolicies } from './hydro-control-review.js';
 import { venueClock } from './venue-time.js';
@@ -217,10 +218,10 @@ const serviceHints = {
     recording: '设置全程留档、画质和存储用量。',
     reactions: '选择录制哪些提交、片段时长和视频版式。',
     live: '设置直播场景和 OBS 输出。',
-    board: '配置榜单、奖项和公开范围。',
+    get board() { return pointsRule() ? '查看 Hydro 当前可见的排名、各题得分和总分。' : '配置榜单、奖项和公开范围。'; },
     resolver: '预演滚榜，配置颁奖和播放顺序。',
     screens: '配对场馆设备，选择投屏画面和现场通知。',
-    results: '保存成绩快照，比较并导出成绩。',
+    get results() { return pointsRule() ? '查看 Hydro 当前成绩并导出 CSV。' : '保存成绩快照，比较并导出成绩。'; },
     archive: '选择要归档的队伍和提交范围，下载仍需源码权限。',
     overview: '查看比赛进度、提交量和解题情况。',
     perspective: '检查指定队伍实际看到的比赛内容。',
@@ -456,8 +457,7 @@ function entryPanel(entry) {
     };
     const warmup = options('warmup', '自测题数字编号', '选填，独立公开题', 'number');
     const retention = options('retention', '录像保存与删除安排', '例：赛后 7 天由组委会删除');
-    const contact = options('contact', '断网求助方式', '例：举手或拨打赛场电话');
-    const settings = row(...[warmup, contact, retention].map(input =>
+    const settings = row(...[warmup, retention].map(input =>
         el('label', { class: 'control-field' }, input.getAttribute('aria-label'), input)));
     const rearSetting = check('允许手机扫码作为后置机位', editing.rear === true, update, { disabled: locked, 'data-entry': 'rear' });
     const rear = rearSetting.querySelector('input');
@@ -473,12 +473,11 @@ function entryPanel(entry) {
         title: '确认本场参赛方式', confirm: '确认保存',
         body: [note(mode === 'cc' ? '所有队伍须使用 HCB CC。网页和 Agent 不能交题。' : '全部选手改用网页参赛，CC 授权将失效。'),
             note('请重新通知选手。首支队伍正式入场后，参赛方式锁定。')],
-        submit: () => save('participation', { mode, revision: entry.revision, rear: rear.checked, warmup: warmup.value ? Number(warmup.value) : null, retention: retention.value, contact: contact.value },
+        submit: () => save('participation', { mode, revision: entry.revision, rear: rear.checked, warmup: warmup.value ? Number(warmup.value) : null, retention: retention.value },
             featureDraft ? '参赛方式已保存。请核对下方功能，再点「应用到本场比赛」。' : '参赛方式已保存'),
     }), true);
     const restoreEntry = action('恢复参赛方式', () => {
         warmup.value = entry.warmup || '';
-        contact.value = entry.contact || '';
         retention.value = entry.retention || '';
         rear.checked = !!entry.rear;
         const select = modeChoice.querySelector('select');
@@ -501,12 +500,11 @@ function entryPanel(entry) {
             !f.presence ? '机位与在线状态已关闭，Desktop 无法查看自测报告。' : '',
             f.capture ? '请预览屏幕和本场要求的摄像头。' : '',
             f.recording ? '录制须接入 Relay。' + (retention.value || '请补充录像删除安排。') : '',
-            contact.value ? '断网求助：' + contact.value : '建议预留断网求助方式。',
         ].join(' ') : f.submit ? '命令行交题需安装 HCB Agent，其他选手可直接使用浏览器。' : '直接使用浏览器，无需安装 Agent。';
         confirm.disabled = locked || (mode === entry.mode && (mode !== 'cc' ||
-            (rear.checked === !!entry.rear && Number(warmup.value) === (entry.warmup || 0) && retention.value === (entry.retention || '') && contact.value === (entry.contact || ''))));
+            (rear.checked === !!entry.rear && Number(warmup.value) === (entry.warmup || 0) && retention.value === (entry.retention || ''))));
         entryDraft = confirm.disabled ? null : { revision: entry.revision, mode,
-            rear: rear.checked, warmup: warmup.value, retention: retention.value, contact: contact.value };
+            rear: rear.checked, warmup: warmup.value, retention: retention.value };
         restoreEntry.hidden = !entryDraft;
         showDraft();
     }
@@ -893,7 +891,8 @@ function venue({ balloons, contest, links, participation }) {
             row(check('允许选手打印', contest.allowPrint, allowPrint => save('print', { allowPrint })),
                 !contest.allowPrint && note('选手暂时不能申请打印，可以先检查设备。')),
             cc && note('选手在 CC 页面选择文件或粘贴内容后申请打印。'),
-            !links.printers && note('打印机和座区由打印工作站管理，设备清单仅站点管理员可见。'),
+            participation?.bySite && (data.manager || data.siteManager) && data.services.current.features.print && sitePrinting(),
+            !participation?.bySite && !links.printers && note('打印机和座区由打印工作站管理，设备清单仅站点管理员可见。'),
             related(settingsLink('打印设备与队列', links.printers)))),
         service('balloons', links.balloons && group('气球与小票',
             row(check('气球配送', balloons.enabled, enabled => save('balloons', { enabled })),
@@ -972,7 +971,7 @@ function work(state) {
             taskLink('balloons', 'venue', '气球配送', links.balloons && links.balloons + '#deliver'),
             taskLink('screens', 'screens', '大屏管理', links.screens && '#screens')],
         () => [taskLink('jury', 'jury', '裁判操作', links.jury), taskLink('results', 'results', pointsRule() ? '成绩与导出' : '成绩快照与导出', links.results),
-            !pointsRule() && link('奖项核对', '#awards'), taskLink('resolver', 'results', '滚榜预演与播放', links.resolver)],
+            !pointsRule() && link('奖项核对', '#awards'), taskLink('resolver', 'results', '滚榜设置与播放', links.resolver)],
     ];
     return [
         group(['赛前准备', '赛中常用操作', '赛后常用操作'][stage], related(...actions[stage]())),
@@ -1016,7 +1015,7 @@ function results({ links }) {
         missing('resolver'),
         tagged('resolver', group('颁奖与滚榜', related(focusedSetup ? settingsLink('核对奖项', setupUrl('board', 'awards')) : link('核对奖项', '#awards'),
             settingsLink('特别奖', links.settings + '#special-awards'),
-            settingsLink('滚榜预演与播放', links.resolver), settingsLink('滚榜画面', links.resolver && links.screens && links.screens + '#screen-resolver')))),
+            settingsLink('滚榜设置与播放', links.resolver), settingsLink('滚榜画面', links.resolver && links.screens && links.screens + '#screen-resolver')))),
     ];
 }
 function pointRules({ contest, links }) {
@@ -1024,8 +1023,8 @@ function pointRules({ contest, links }) {
     return [
         group(strict ? '严格 IOI 计分' : 'IOI 计分', note(strict
             ? '每题合并各子任务历次最高分，再按题目权重计算总分。'
-            : '每题取历次提交的最高分，再按题目权重计算总分。'),
-        note('所有考点共用赛制、题目和评测。反馈和榜单可见时间沿用 Hydro。'),
+            : 'Hydro 取每题的单次最高分，再按题目权重计算总分。'),
+        note('所有考点共用 Hydro 的题目、评测和重测流程。提交反馈和榜单可见时间沿用 Hydro。'),
         related(link('编辑比赛规则', links.edit))),
         service('board', links.board && group('Hydro 得分榜', related(link('查看得分榜', links.board), settingsLink('成绩与导出', links.results)))),
     ];

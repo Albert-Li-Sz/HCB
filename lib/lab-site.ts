@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { matchesDesks, saveSiteDesks } from './lab-site-seats';
 import type { ContestSite, SiteAssignment, SitePlan, SiteSection } from './contest-sites';
 import { LabSeatingError, type LabDraft, type LabTeam } from './lab-seating';
 import { deviceIdentity, type LabDevice, type LabState } from './lab-state';
@@ -13,6 +14,7 @@ export interface LabSite {
     placements: Map<number, SiteAssignment>;
     managers: Set<number>;
     canImport: boolean;
+    saveDesks: ReturnType<typeof saveSiteDesks>;
 }
 
 export function labSite(plan: SitePlan | null, site: ContestSite | null, canImport = false): LabSite | undefined {
@@ -27,7 +29,7 @@ export function labSite(plan: SitePlan | null, site: ContestSite | null, canImpo
     // Only changes affecting this seating plan should invalidate a pending edit or export.
     // Keep the token exact in JSON/JS and avoid calculating it on Agent heartbeats.
     let revision: number | undefined;
-    return { id: site.id, name: site.name, sections, agentAreas, placements, managers, canImport,
+    return { id: site.id, name: site.name, sections, agentAreas, placements, managers, canImport, saveDesks: saveSiteDesks(plan, site),
         get revision() {
             if (revision === undefined) {
                 const roster = [...placements.values()].map(({ uid, section, version, members }) => [uid, section, version,
@@ -87,7 +89,7 @@ export function siteDraft(site: LabSite, draft: LabDraft): LabDraft {
     return {
         areas: [...site.sections.values()].map(({ code, name, capacity, desks }) => {
             const saved = areas.get(code);
-            if (saved) return { ...saved, name };
+            if (saved && !desks) return { ...saved, name };
             if (!desks) return { code, name, start: 1, count: capacity, reserved: [], disabled: [] };
             const label = (n: number) => code + '-' + String(n).padStart(2, '0');
             return { code, name, start: desks.start, count: desks.count,
@@ -116,7 +118,7 @@ export function sitePublication(site: LabSite, published: LabDraft): LabDraft {
 export function needsRepublish(site: LabSite, published: LabDraft, visible: LabDraft) {
     return visible.teams.length !== published.teams.length || visible.teams.some(team => team.siteVersion === undefined)
         || visible.areas.length !== published.areas.length || visible.areas.length !== site.sections.size
-        || visible.areas.some(area => site.sections.get(area.code)?.name !== area.name);
+        || visible.areas.some(area => !matchesDesks(site.sections.get(area.code), area));
 }
 
 export function restrictLab(site: LabSite, lab: LabState): LabState {
@@ -126,8 +128,13 @@ export function restrictLab(site: LabSite, lab: LabState): LabState {
         if (device.status !== 'approved' || currentApproval(site, device)) return device;
         return deviceIdentity(device.id, device.host, device.os);
     });
+    // An external template change retires the old undo snapshot. An ordinary
+    // local layout edit can be undone through the same capacity checks as save.
+    const undo = lab.undo && lab.draft.areas.length === site.sections.size
+        && lab.draft.areas.every(area => matchesDesks(site.sections.get(area.code), area))
+        ? { ...lab.undo, teams: siteTeams(site, lab.undo.teams) } : undefined;
     return { ...lab, devices, pairingUntil: site.agentAreas.length ? lab.pairingUntil : 0, draft: siteDraft(site, lab.draft),
-        ...(lab.undo ? { undo: siteDraft(site, lab.undo) } : {}) };
+        undo };
 }
 
 export function checkSiteDraft(site: LabSite, draft: LabDraft) {

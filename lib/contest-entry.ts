@@ -1,11 +1,11 @@
 import { SubmitError } from './submit';
 
-export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; epoch?: number; locked?: boolean; rear?: boolean; warmup?: number; retention?: string; contact?: string };
+export type Participation = { mode: 'web' | 'cc'; editor: 'both' | 'internal'; revision: number; epoch?: number; locked?: boolean; rear?: boolean; warmup?: number; retention?: string };
 const fallback: Participation = { mode: 'web', editor: 'both', revision: 0 };
 export function entryOf(doc: unknown): Participation {
-    const stored = (doc as { hcbEntry?: Participation & { cliSubmit?: unknown; cliPrint?: unknown } } | null)?.hcbEntry;
+    const stored = (doc as { hcbEntry?: Participation & { cliSubmit?: unknown; cliPrint?: unknown; contact?: unknown } } | null)?.hcbEntry;
     if (!stored) return fallback;
-    const { cliSubmit: _submit, cliPrint: _print, ...entry } = stored;
+    const { cliSubmit: _submit, cliPrint: _print, contact: _contact, ...entry } = stored;
     // Old contests can still have the original 'file' or 'internal' setting.
     return entry.mode === 'cc' ? { ...entry, editor: 'internal' } : entry;
 }
@@ -26,11 +26,10 @@ export function nextEntry(doc: unknown, input: Record<string, unknown>): Partici
             if (!Number.isSafeInteger(input.warmup) || Number(input.warmup) < 1) throw new SubmitError('请填写公开自测题的数字编号');
             result.warmup = Number(input.warmup);
         }
-        for (const name of ['retention', 'contact'] as const) {
-            const value = input[name];
-            if (value == null || value === '') continue;
-            if (typeof value !== 'string' || value.length > 160 || /[\u0000-\u001f]/.test(value)) throw new SubmitError('保留期限和求助方式各限 160 字');
-            if (value.trim()) result[name] = value.trim();
+        const value = input.retention;
+        if (value != null && value !== '') {
+            if (typeof value !== 'string' || value.length > 160 || /[\u0000-\u001f]/.test(value)) throw new SubmitError('录像保留说明限 160 字');
+            if (value.trim()) result.retention = value.trim();
         }
     }
     return result;
@@ -62,7 +61,6 @@ export function emergencyEntry(current: Participation, mode: unknown, choices: R
     const revision = current.revision + 1;
     // Carry forward organizer notices. Require an explicit choice for a rear camera.
     const next: Participation = { mode, editor: mode === 'cc' ? 'internal' : 'both', revision, epoch: revision, locked: true,
-        ...(current.contact ? { contact: current.contact } : {}),
         ...(current.retention ? { retention: current.retention } : {}) };
     if (choices.rear !== undefined && choices.rear !== false) {
         if (mode !== 'cc' || choices.rear !== true) throw new SubmitError('请核对本次 CC 入场的后置机位设置');

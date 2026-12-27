@@ -2,6 +2,8 @@ import { managesContest } from './contest-manager';
 import { ContestModel, type Context, DocumentModel, type Handler, PERM, PRIV, ProblemModel, type Tdoc } from 'hydrooj';
 import { copyDigest, newSchedule } from './contest-copy';
 import { entryOf, stagedContest } from './contest-entry';
+import { readSitePlan } from './site-store';
+import { siteCCOptions } from './contest-sites';
 import { RevisionConflict } from './contest-ops';
 
 export function canEditContest(user: Handler['user'], t: Tdoc) {
@@ -130,7 +132,11 @@ export async function saveSchedule(ctx: Context, user: Handler['user'], t: Tdoc,
     )
         throw Error('请按顺序填写不重复的题目数字编号');
     if (patch.open && !pids.length) throw Error('请先添加比赛题目再开放');
-    if (pids.includes(entryOf(t).warmup)) throw Error('请先更换 CC 赛前测试题，测试题不能出现在正赛题单中');
+    const plan = await readSitePlan(ctx, t, 0);
+    const entry = entryOf(t);
+    const warmups = new Set([entry.warmup, plan?.ccDefaults?.warmup,
+        ...(plan?.sites.map(site => siteCCOptions(plan, site, entry).warmup) ?? [])]);
+    if (pids.some(pid => warmups.has(pid))) throw Error('请先更换 CC 赛前测试题，测试题不能出现在正赛题单中');
     await verifyProblemList(user, t.domainId, pids);
     const fields = { ...when, pids, lockAt, ...(patch.open ? { assign: [] } : {}) } as Partial<Tdoc>;
     const clearDraft = patch.open ? { hcbDraft: '' as const } : undefined;

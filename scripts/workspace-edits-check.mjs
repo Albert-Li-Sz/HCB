@@ -117,6 +117,20 @@ async function resolver(page, base) {
     await page.keyboard.press('Escape');
     await page.locator('#resolver-delete-confirm[open]').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#session-list a.primary').count(), 1);
+
+    let previews = 0;
+    page.on('request', req => { if (new URL(req.url()).pathname.endsWith('/resolver/preview')) previews++; });
+    await page.goto(base + '/resolver?source=current');
+    await page.locator('[name=freezeMode]').selectOption('custom');
+    await minutes.fill('60');
+    await page.getByRole('button', { name: '开始正式滚榜' }).click();
+    await page.waitForURL('**/resolver/sessions/*');
+    assert.equal(previews, 0);
+    assert.equal(writes.length, 2);
+    const body = writes[1].postDataJSON();
+    assert.equal(body.version, undefined);
+    assert.equal(JSON.parse(body.config).source, undefined);
+    assert.equal(JSON.parse(body.config).rehearsal, false);
 }
 
 async function screenPicker(page, base) {
@@ -579,7 +593,9 @@ async function results(page, base) {
     assert.match(await page.locator('#results-export-source').innerText(), /请先应用/);
     await after.selectOption('current');
     assert.equal(await links.count(), 7);
-    const pinned = await links.evaluateAll(list => list.map(a => new URL(a.href).searchParams.get('source')));
+    const roll = page.locator('[data-results-export][href*="/resolver?"]');
+    assert.equal(new URL(await roll.getAttribute('href'), base).searchParams.get('source'), 'current');
+    const pinned = await page.locator('[data-results-export][href]:not([href*="/resolver?"])').evaluateAll(list => list.map(a => new URL(a.href).searchParams.get('source')));
     assert.equal(new Set(pinned).size, 1);
     assert.match(pinned[0], /\/view-/);
     const bundle = page.locator('#bundle-preview');
@@ -603,6 +619,7 @@ async function results(page, base) {
     await page.getByRole('button', { name: '应用', exact: true }).click();
     await page.locator('[data-results-export][href*="source=demo-manual-snapshot"]').first().waitFor();
     assert.match(await page.locator('#results-export-source').innerText(), /示例快照/);
+    assert.equal(new URL(await roll.getAttribute('href'), base).searchParams.get('source'), 'demo-manual-snapshot');
     for (const url of await links.evaluateAll(list => list.map(link => link.href))) {
         const response = await page.request.get(url);
         assert(response.ok());

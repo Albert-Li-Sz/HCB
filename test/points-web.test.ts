@@ -8,14 +8,14 @@ const chrome = process.env.CHROME_PATH || [
     '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath(),
 ].find(existsSync);
 
-it.skipIf(!chrome)('keeps IOI score cells readable and searchable in the Hydro mobile and desktop themes', async () => {
+it.skipIf(!chrome).each(['ioi', 'strictioi'])('keeps %s scores readable and searchable on mobile and desktop', async rule => {
     const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(['templates', 'preview/templates']), { autoescape: true });
     const base = '/d/trial/contest/abcdef012345abcdef012345';
     const labels = Array.from('ABCDEFGHIJKL');
     const rows = ['星河队', 'Team <em>A&B</em>', 'A very long team name on a small display'].map((name, i) =>
         ({ rank: String(i + 1), name, score: '123.75', points: labels.map(() => '10.3125') }));
     const body = env.render('hcb_points_results.html', {
-        title: '春季邀请赛', rule: 'strictioi', locked: false, publicVisible: false, points: { labels, rows },
+        title: '春季邀请赛', rule, locked: false, publicVisible: rule === 'ioi', points: { labels, rows },
         links: { contest: base, results: base + '/results', scoreboard: base + '/scoreboard', standings: base + '/results/export/standings' },
     });
     const browser = await chromium.launch({ executablePath: chrome });
@@ -30,6 +30,9 @@ it.skipIf(!chrome)('keeps IOI score cells readable and searchable in the Hydro m
                 : route.fulfill({ contentType: 'text/html', body });
         });
         await page.goto('http://127.0.0.1' + base + '/results');
+        const text = await page.locator('body').innerText();
+        expect(text).toContain(rule === 'ioi' ? '单次提交的最高分' : '各子任务的历次最高分');
+        expect(text.includes('严格 IOI')).toBe(rule === 'strictioi');
         for (const width of [320, 390, 768, 1260]) {
             await page.setViewportSize({ width, height: 880 });
             for (const dark of [false, true]) {

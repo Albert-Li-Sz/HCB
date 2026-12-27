@@ -2,6 +2,7 @@
 mod attachment;
 mod reader;
 mod runner;
+mod submission;
 #[cfg(target_os = "linux")]
 mod update_pipe;
 mod version;
@@ -340,6 +341,9 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
         "enter" if !session.proof.is_empty() => {
             version::check(&session.base)?;
         }
+        "downloadRecord" if !session.proof.is_empty() => {
+            arg = json!({"rid":submission::record_id(&arg)?});
+        }
         "urgent" | "status" | "board" | "page" | "problem" | "submit" | "receipt" | "history"
         | "exit" | "messages" | "read" | "ask" | "print" | "printStatus" | "file" | "capture"
         | "closeCapture" | "ping" | "check" | "trial" | "trialPrint" | "trialResult"
@@ -347,7 +351,12 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
             if !session.proof.is_empty() => {}
         _ => return Err("请先连接本场比赛"),
     }
-    let (mut lock, status, content) = post_contest(&SESSION, lock, action, &arg.to_string())?;
+    let endpoint = if action == "downloadRecord" {
+        "source"
+    } else {
+        action
+    };
+    let (mut lock, status, content) = post_contest(&SESSION, lock, endpoint, &arg.to_string())?;
     let session = lock.as_mut().ok_or(CHANGED)?;
     if status.is_redirection() {
         return Err("比赛地址发生跳转，请直接填写最终的 Hydro 比赛地址");
@@ -393,6 +402,9 @@ fn dispatch(action: &str, data: &str) -> Result<Value, &'static str> {
         };
         let link = format!("{}/{}#{}", session.base, page, ticket);
         reply["url"] = json!(link);
+    }
+    if action == "downloadRecord" {
+        return submission::download(&arg, &reply);
     }
     if action == "file" && arg["view"] == true {
         let book = reader::receive(&reply)?;

@@ -1,0 +1,107 @@
+{% extends "manage_base.html" %}
+{% block manage_content %}
+<link rel="stylesheet" href="/hcb-registration-profile/manage.css?v={{ global.Hydro.version['hydro-scoreboard-xcpcio-plus'] }}">
+<div class="section rp-panel">
+  <div class="section__header">
+    <h1 class="section__title">{{ _('manage_cpoauth') }}</h1>
+  </div>
+  <div class="section__body">
+    <div class="rp-summary">
+      <a href="{{ url('manage_cpoauth') }}">{{ _('Active bindings') }}<strong>{{ summary.active }}</strong></a>
+      <span>{{ _('Accounts synced') }}<strong>{{ summary.accounts }}</strong></span>
+      <span>{{ _('Rating stats') }}<strong>{{ summary.stats }}</strong></span>
+      {% for key in ['clist', 'never', 'orphan', 'duplicate'] %}
+        <a href="{{ url('manage_cpoauth', query={status:key}) }}">{{ _(statuses[key]) }}<strong>{{ summary[key] }}</strong></a>
+      {% endfor %}
+    </div>
+    {# Native GET buttons let users filter or download again while Hydro throttles explicit submit clicks for 5s. #}
+    <form method="get" class="rp-filters">
+      <label class="rp-search">{{ _('Search users') }}
+        <input type="search" name="q" maxlength="100" placeholder="{{ _('Username, UID, name, school, major or number') }}" value="{{ filters.q }}">
+      </label>
+      <label>{{ _('Sync status') }}
+        <select name="status"><option value="">{{ _('Active bindings') }}</option>
+          {% for key, label in statuses %}<option value="{{ key }}"{% if filters.status == key %} selected{% endif %}>{{ _(label) }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>{{ _('Platform') }}
+        <select name="platform"><option value="">{{ _('All platforms') }}</option>
+          {% for platform in platforms %}<option value="{{ platform }}"{% if filters.platform == platform %} selected{% endif %}>{{ platform }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>{{ _('Sort by') }}
+        <select name="sort">
+        {% for key, label in {uid:'UID',rating:'Rating',contests:'Rated contests',time:'Last synced'} %}
+        <option value="{{ key }}"{% if filters.sort == key %} selected{% endif %}>{{ _(label) }}</option>
+        {% endfor %}
+        </select>
+      </label>
+      <label>{{ _('Order') }}<select name="order">
+        <option value="asc">{{ _('Ascending') }}</option>
+        <option value="desc"{% if filters.order == 'desc' %} selected{% endif %}>{{ _('Descending') }}</option>
+      </select></label>
+      <button class="button rounded primary">{{ _('Filter') }}</button>
+      <a class="button rounded" href="{{ url('manage_cpoauth') }}">{{ _('Reset') }}</a>
+      <button class="button rounded" name="format" value="csv">{{ _('Export filtered CSV') }}</button>
+    </form>
+    {% set review = filters.status == 'orphan' or filters.status == 'duplicate' %}
+    {% if review %}<p class="rp-note rp-error">{{ _('Verify ownership first. Removing a binding also removes its saved contest data. It does not transfer the identity.') }}</p>{% endif %}
+    <p class="rp-meta">{{ _('Matching records') }} · {{ total }} &nbsp; {{ _('Page') }} {{ page }} / {{ pages }}</p>
+    {% if rows.length %}
+    <div class="rp-scroll"><table class="rp-table"><thead><tr>
+      <th>{{ _('Username') }}</th><th>{{ _('Full name') }}</th>
+      {% if review %}
+        <th>{{ _('CP OAuth ID') }}</th><th>{{ _('Review') }}</th>
+      {% else %}
+        <th>{{ _('Linked accounts') }}</th><th>{{ _('Current highest rating') }}</th><th>{{ _('Rated contests') }}</th>
+        <th>{{ _('Sync status') }}</th>
+      {% endif %}
+    </tr></thead><tbody>
+    {% for row in rows %}
+      <tr>
+        <td data-label="{{ _('Username') }}"><div>{% if row.uname %}<a href="{{ url('user_detail', uid=row.uid) }}">{{ row.uname }}</a>{% endif %}<small>UID {{ row.uid }}</small></div></td>
+        <td data-label="{{ _('Full name') }}"><div>{{ row.displayName or '—' }}<small>{{ row.school }} {{ row.studentId }}</small>{% if row.major or row.enrollmentYear %}<small>{{ row.major }}{% if row.enrollmentYear %} · {{ row.enrollmentYear }}{{ _('Intake suffix') }}{% endif %}</small>{% endif %}</div></td>
+        {% if review %}
+        <td data-label="{{ _('CP OAuth ID') }}"><div>{{ row.sub }}<small>{{ _(statuses[row.status]) }}</small></div></td>
+        <td data-label="{{ _('Review') }}">
+          <details><summary>{{ _('Review binding') }}</summary>
+            <form method="post">
+              <input type="hidden" name="operation" value="resolve">
+              <input type="hidden" name="uid" value="{{ row.uid }}">
+              <input type="hidden" name="issue" value="{{ row.issue }}">
+              <input type="hidden" name="key" value="{{ row.reviewKey }}">
+              <label><input type="checkbox" name="reviewed" value="yes" required> {{ _('I verified this binding.') }}</label>
+              <button type="submit" class="rp-action rp-remove">{{ _('Remove this binding') }}</button>
+            </form>
+          </details>
+        </td>
+        {% else %}
+        <td data-label="{{ _('Linked accounts') }}"><div>
+          {% for account in row.data.linked %}
+            {{ account.name }} · {% if account.url %}<a href="{{ account.url }}" target="_blank" rel="noopener noreferrer">{{ account.label }}</a>{% else %}{{ account.label }}{% endif %}<br>
+          {% else %}—{% endfor %}
+          {% if row.data.linkedSyncedAt %}<small>{{ _('Synced') }} · {{ datetimeSpan(row.data.linkedSyncedAt)|safe }}</small>{% endif %}
+        </div></td>
+        <td data-label="{{ _('Current highest rating') }}"><div>
+          {% if row.data.stats and row.data.stats.highestRating !== null %}{{ row.data.stats.highestRating }}{% if row.data.stats.highestResource %} ({{ row.data.stats.highestResource }}){% endif %}{% else %}—{% endif %}
+          {% if row.data.syncedAt %}<small>{{ _('Synced') }} · {{ datetimeSpan(row.data.syncedAt)|safe }}</small>{% endif %}
+          {% if row.data.ratingUnavailable %}<small>{{ _('Rating is unavailable.') }}</small>{% endif %}
+        </div></td>
+        <td data-label="{{ _('Rated contests') }}">{{ row.data.stats.totalContests if row.data.stats and row.data.stats.totalContests !== null else '—' }}</td>
+        <td data-label="{{ _('Sync status') }}"><div>
+          <span class="rp-state {{ 'rp-ok' if row.status == 'success' else ('rp-warning' if row.status != 'never' else '') }}">{{ _(statuses[row.status]) }}</span>
+          {% if row.status != 'success' %}<small>{{ _('Authorize a sync from My contest accounts.') if row.status == 'never' else (_('Connect Clist.by in CP OAuth, then sync again.') if row.status == 'clist' else _('Keep the last valid data and retry later.')) }}</small>{% endif %}
+        </div></td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="rp-note">{{ _('No matching records.') }}</p>{% endif %}
+    {% if pages > 1 %}<nav class="rp-page">
+      {% if previousUrl %}<a href="{{ previousUrl }}">{{ _('Previous') }}</a>{% endif %}
+      {{ page }} / {{ pages }}
+      {% if nextUrl %}<a href="{{ nextUrl }}">{{ _('Next') }}</a>{% endif %}
+    </nav>{% endif %}
+  </div>
+</div>
+{% endblock %}

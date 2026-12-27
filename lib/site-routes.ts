@@ -1,19 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import {
-    ContestModel, type Context, DocumentModel, ForbiddenError, Handler, NotFoundError, ObjectId, PERM, PRIV,
+    ContestModel, type Context, DocumentModel, ForbiddenError, Handler, NotFoundError, ObjectId, PERM, PRIV, ProblemModel,
     type Tdoc, UserModel, param, Types,
 } from 'hydrooj';
 import { entryOf, entryMatch } from './contest-entry';
 import type { CCCamera } from './cc-camera';
 import { enabled } from './contest-features';
 import { contestHistory } from './contest-ops';
-import { siteVenueKey, supportedRule, type SiteAction, type SiteData, SiteError, SiteNotInitialized, type SitePlan, type SiteScope } from './contest-sites';
-import { editSitePlan, siteText } from './site-planning';
+import { siteCCOptions, supportedRule, type SiteAction, type SiteData, SiteError, SiteNotInitialized, type SitePlan, type SiteScope } from './contest-sites';
+import { editSitePlan, sectionCapacity, siteText } from './site-planning';
 import { bindSiteHost, defaultSitePlan, readSitePlan, recoverSiteReservations, siteScope } from './site-store';
 import { siteTransfer } from './site-transfer';
-import type { LabArea } from './lab-seating-types';
+import { checkSiteSeats, withLegacyDesks } from './lab-site-seats';
 import { resolverCodeBase } from './resolver-data';
 import { deskGrant } from './workstations';
+import { registrationFor } from './registration-service';
+import { siteProfiles } from './site-profiles';
 import pkg from '../package.json';
 
 const conflict = () => new SiteError('报名、权限或考点设置已更新，请核对后再保存', 409);
@@ -23,6 +25,16 @@ const locked = (t: Tdoc, plan: SitePlan | null) => plan ? plan.assignments.some(
 const actions = { save: '考点与权限', assign: '安排分区', auto: '自动排区', enableTeam: '开启团队报名',
     'preview-transfer': '预览应急调区', transfer: '应急调区',
     'save-template': '保存考点模板', 'remove-template': '移除考点模板' };
+
+async function managementPlan(ctx: Context, t: Tdoc, actor: Handler['user'], team?: number) {
+    try {
+        return await readSitePlan(ctx, t, team);
+    } catch (error) {
+        // Full contest administrators can manage a partially initialized contest.
+        if (!(error instanceof SiteNotInitialized) || !(await siteScope(ctx, t, actor, null)).contest) throw error;
+        return null;
+    }
+}
 
 async function participants(t: Tdoc, plan: SitePlan, scope: SiteScope) {
     const candidates = scope.contest ? undefined : plan.assignments
@@ -46,6 +58,8 @@ async function data(ctx: Context, t: Tdoc, plan: SitePlan | null, scope: SiteSco
     const sites = current.sites.filter(s => scope.contest || scope.siteIds.includes(s.id));
     return {
         title: t.title, rule: t.rule, revision: current.revision, scope, sites, enabled: !!plan,
+        ...(registrationFor(ctx) && (scope.contest || scope.siteIds.length) ? { canViewProfiles: true } : {}),
+        ccDefaults: siteCCOptions(current, {}, entryOf(t)),
         locked: locked(t, plan), allowTeam: !!t.allowTeam, groups: groups.map(g => g.name),
         services: { presence: enabled(t, 'presence'), submit: enabled(t, 'submit'), capture: enabled(t, 'capture'),
             print: enabled(t, 'print'), balloons: enabled(t, 'balloons') },
@@ -65,22 +79,32 @@ async function data(ctx: Context, t: Tdoc, plan: SitePlan | null, scope: SiteSco
 /** Save only the physical room layout. Team identifiers, fixed assignments,
  * operators, login settings and machine addresses are private to this contest. */
 async function templateSites(ctx: Context, plan: SitePlan) {
-    const key = (id: string) => siteVenueKey(plan.domain, plan.tid, id);
-    const sources = await ctx.db.collection('hcb.venues').find({ _id: { $in: plan.sites.map(s => key(s.id)) } },
-        { projection: { 'lab.draft.areas': 1 } }).toArray();
-    const rooms = new Map(sources.map(v => [v._id, new Map(v.lab?.draft?.areas?.map(a => [a.code, a]))]));
-    const position = (label: string) => Number(label.slice(label.lastIndexOf('-') + 1));
-    const numbers = ({ start, count, reserved, disabled }: LabArea) =>
-        ({ start, count, reserved: reserved.map(position), disabled: disabled.map(position) });
-    return plan.sites.map(({ id, name, sections }) => ({
-        name, sections: sections.map(section => {
-            const area = section.kind === 'onsite' && rooms.get(key(id))?.get(section.code);
-            return area ? { ...section, desks: numbers(area) } : section;
-        }),
+    const physical = await withLegacyDesks(ctx, plan);
+    return physical.sites.map(({ name, sections }) => ({
+        name, sections: sections.map(section => ({ ...section, capacity: sectionCapacity(section) })),
     }));
 }
 
-async function validateChanges(ctx: Context, t: Tdoc, before: SitePlan, next: SitePlan) {
+async function validateChanges(ctx: Context, t: Tdoc, before: SitePlan, next: SitePlan, scope: SiteScope) {
+    const warmups = new Set<number>();
+    if (scope.contest && next.ccDefaults?.warmup) warmups.add(next.ccDefaults.warmup);
+    for (const site of next.sites) {
+        if (!scope.contest && !scope.siteIds.includes(site.id)) continue;
+        if (site.sections.some(s => s.policy === 'cc')) {
+            const { warmup } = siteCCOptions(next, site, entryOf(t));
+            if (warmup) warmups.add(warmup);
+        }
+    }
+    if (warmups.size) {
+        const problems = await ProblemModel.getList(t.domainId, [...warmups], false, false,
+            ['docId', 'hidden', 'reference', 'config'], true);
+        for (const id of warmups) {
+            const task = problems[id];
+            if (!task || task.docId !== id || t.pids.includes(id) || task.hidden || task.reference ||
+                typeof task.config !== 'object' || task.config?.type !== 'default')
+                throw new SiteError('请单独准备一道非本场、公开且可运行的普通编程题用于自测');
+        }
+    }
     const knownUsers = new Set(before.onlineUids);
     const newcomers = next.onlineUids?.filter(uid => !knownUsers.has(uid));
     if (newcomers?.length) {
@@ -195,15 +219,7 @@ export function applySites(ctx: Context, camera?: Pick<CCCamera, 'close'>) {
             const t = await ContestModel.get(domainId, tid);
             if (!t || !supportedRule(t.rule)) throw new NotFoundError('找不到这场比赛');
             this.t = t;
-            let plan: SitePlan | null;
-            try {
-                plan = await readSitePlan(ctx, t);
-            } catch (error) {
-                // Only full administrators can retry an interrupted initialization.
-                // All participant entry points continue to fail closed in this state.
-                if (!(error instanceof SiteNotInitialized) || !(await siteScope(ctx, t, this.user, null)).contest) throw error;
-                plan = null;
-            }
+            const plan = await managementPlan(ctx, t, this.user);
             this.scope = await siteScope(ctx, t, this.user, plan);
             if (!this.scope.contest && !this.scope.siteIds.length) throw noAccess();
             this.plan = plan ? await recoverSiteReservations(ctx, t, plan) : null;
@@ -262,9 +278,11 @@ export function applySites(ctx: Context, camera?: Pick<CCCamera, 'close'>) {
             } else {
                 if (!this.plan && input.action !== 'save') throw new SiteError('请先保存考点设置');
                 const roster = input.action === 'assign' ? await participants(t, previous, this.scope) : [];
-                const next = editSitePlan(previous, this.scope, input, new Map(roster.map(r => [r.uid, r.members || []])));
-                if (input.action === 'save') await validateChanges(ctx, t, previous, next);
-                await commit(ctx, t, previous, next);
+                const next = editSitePlan(previous, this.scope, input, new Map(roster.map(r => [r.uid, r.members || []])), entryOf(t));
+                if (input.action === 'save') {
+                    await validateChanges(ctx, t, previous, next, this.scope);
+                    await checkSiteSeats(ctx, previous, next, () => commit(ctx, t, previous, next));
+                } else await commit(ctx, t, previous, next);
                 await history.write(t, this.user._id, actions[input.action], '考点与分区',
                     { revision: previous.revision, 考点数量: previous.sites.length, 已排区: previous.assignments.filter(a => a.section).length },
                     { revision: next.revision, 考点数量: next.sites.length, 已排区: next.assignments.filter(a => a.section).length });
@@ -285,7 +303,35 @@ export function applySites(ctx: Context, camera?: Pick<CCCamera, 'close'>) {
     }
     class SiteDataHandler extends SiteHandler {
         notUsage = true;
-        async get() { this.response.body = await data(ctx, this.t, this.plan, this.scope, this.user); }
+        async get() {
+            const profile = this.request.query?.profile;
+            if (profile === undefined) {
+                this.response.body = await data(ctx, this.t, this.plan, this.scope, this.user);
+                return;
+            }
+            const service = registrationFor(ctx);
+            if (!service) throw noAccess();
+            const { domainId, docId } = this.t;
+            const grant = deskGrant(this);
+            this.response.body = await siteProfiles(profile, async uid => {
+                const [t, actor, registration, valid] = await Promise.all([
+                    ContestModel.get(domainId, docId),
+                    UserModel.getById(domainId, this.user._id, this.user.scope),
+                    ContestModel.getMultiStatus(domainId, { docId, uid, attend: 1 })
+                        .project<{ uid: number; attend: number; members?: number[] }>({ uid: 1, attend: 1, members: 1 }).next(),
+                    grant ? grant.valid() : true,
+                ]);
+                if (!valid || !t || !supportedRule(t.rule) || !actor?.hasPriv(PRIV.PRIV_USER_PROFILE)) throw noAccess();
+                const plan = await managementPlan(ctx, t, actor, uid);
+                const scope = await siteScope(ctx, t, actor, plan);
+                const assignment = plan?.assignments[0];
+                if (registrationFor(ctx) !== service) throw noAccess();
+                // A fresh lookup must not broaden the requesting session's original scope.
+                if (!this.scope.contest && (scope.contest || !assignment || !this.scope.siteIds.includes(assignment.siteId)))
+                    throw noAccess();
+                return { scope, assignment, registration };
+            }, ids => service.load(domainId, ids));
+        }
         async post() { throw new SiteError('请使用考点设置接口', 405); }
     }
     ctx.Route('contest_hcb_sites', '/contest/:tid/sites', SiteHandler);

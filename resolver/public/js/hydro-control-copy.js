@@ -34,7 +34,9 @@ function editor({ canCreate, source, targets, next, blocked }) {
     }
     const points = source.rule === 'ioi' || source.rule === 'strictioi';
     const rule = source.rule === 'strictioi' ? '严格 IOI' : points ? 'IOI' : 'ACM';
-    if (!canCreate && !targets.length && !next) return hint('当前账号不能新建比赛，也没有可套用的同赛制空比赛。');
+    if (!canCreate && !targets.length && !next) return hint(source.rule === 'strictioi'
+        ? '本场只能套用到同赛制的已有空比赛，当前没有可用的目标比赛。'
+        : '当前账号不能新建比赛，也没有可套用的同赛制空比赛。');
     const status = el('div', { role: 'status' });
     const mode = el(
         'select',

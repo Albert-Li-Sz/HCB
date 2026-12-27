@@ -1,3 +1,5 @@
+import { effective } from './capture-policy';
+import { readCaptureCoverage, type CaptureEntry } from './capture-coverage';
 import { CaptureHeartbeat } from './capture-heartbeat';
 import { Admission, admissionSource, type Release, type Rule } from '../admission';
 import { currentMachine, ownsMachine, isAgentWindow } from '../venue-routes';
@@ -118,17 +120,6 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         try { return readCaptureSettings(doc?.settings); } catch { return defaultCaptureSettings(); }
     }
 
-    function effective(settings: CaptureSettings, tdoc: Tdoc): CaptureSettings {
-        const { recording } = settings;
-        return { ...settings, enabled: settings.enabled && featureEnabled(tdoc, 'capture'),
-            allowBroadcast: settings.allowBroadcast !== false && featureEnabled(tdoc, 'live'),
-            screenDuringContest: settings.screenDuringContest && featureEnabled(tdoc, 'live'),
-            recording: { ...recording,
-                archive: { ...recording.archive, enabled: relayEnabled() && recording.archive.enabled && featureEnabled(tdoc, 'recording') },
-                clips: { ...recording.clips, enabled: relayEnabled() && recording.clips.enabled && featureEnabled(tdoc, 'reactions') },
-            } };
-    }
-
     const rawSettings = async (contestKey: string) => savedSettings(await configs.findOne({ _id: contestKey }));
     async function loadSettings(contestKey: string, contest?: Tdoc): Promise<CaptureSettings & { relayMissing?: boolean }> {
         const doc: CaptureConfigDoc | null = await configs.findOne({ _id: contestKey });
@@ -155,7 +146,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
     async function roster(tdoc: Tdoc, scope?: ObservationScope) {
         const entries = (await ContestModel.getMultiStatus(tdoc.domainId, {
             docId: tdoc.docId, ...(scope?.uids ? { uid: { $in: scope.uids } } : {}),
-        }).project<TeamEntry>({ _id: 0, uid: 1, members: 1, displayName: 1 }).toArray())
+        }).project<CaptureEntry>({ _id: 0, uid: 1, members: 1, displayName: 1, attend: 1, startAt: 1, endAt: 1 }).toArray())
             .filter(e => !scope?.limited || scope.teams.has(e.uid));
         const uids = entries.map(entry => entry.uid);
         const missing = entries.filter(entry => !entry.displayName).map(entry => entry.uid);
@@ -165,7 +156,7 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
         ]);
         const seats = new Map(entries.map(e => [e.uid, seatOf(mapped, e.uid, isTeamEntry(e) ? e.members : [])]));
         const names = new Map(entries.map(e => [e.uid, e.displayName || users[e.uid]?.displayName || users[e.uid]?.uname]));
-        return { seats, teamName: (uid: number) => names.get(uid) || `UID ${uid}` };
+        return { entries, seats, teamName: (uid: number) => names.get(uid) || `UID ${uid}` };
     }
 
     /** A team without a seat uses its first seated member's assignment. */
@@ -551,9 +542,13 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 : { contestKey });
             if (watch) query.project({ ccRearTeam: 1, name: 1, seat: 1, teamUid: 1, recordingTeam: 1, siteId: 1, siteVersion: 1,
                 lastSeen: 1, connection: 1, streams: 1 });
-            const [list, settings, { seats, teamName }, relayInfo] = await Promise.all([
+            const [list, settings, { entries, seats, teamName }, relayInfo] = await Promise.all([
                 query.toArray() as Promise<(CaptureDevice & ObservedDevice)[]>, config, roster(this.tdoc, this.scope), watch ? undefined : status(),
             ]);
+            const coverage = await readCaptureCoverage(ctx, this.tdoc, now, {
+                scope: this.scope, entries, seats, teamName, devices: list,
+                settings: settings.relayMissing ? undefined : settings,
+            });
             if (watch) {
                 // Only unbound sources need seat lookups. Resolve duplicate seats
                 // as in the sorted admin view, without sorting the whole roster.
@@ -581,16 +576,16 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 const since = this.request.query?.since;
                 if (view === 'watch' && typeof since === 'string') {
                     const revision = createHash('sha256')
-                        .update(JSON.stringify([contestKey, deskGrant(this)?.grant, [...this.scope.sites.keys()], feeds])).digest('hex');
-                    this.response.body = since === revision ? { revision, unchanged: true } : { revision, devices: feeds };
-                } else this.response.body = { devices: feeds };
+                        .update(JSON.stringify([contestKey, deskGrant(this)?.grant, [...this.scope.sites.keys()], feeds, coverage])).digest('hex');
+                    this.response.body = since === revision ? { revision, unchanged: true } : { revision, devices: feeds, coverage };
+                } else this.response.body = { devices: feeds, coverage };
                 return;
             }
             const teams = [...seats].map(([uid, seat]) => ({ uid, name: teamName(uid), seat })).sort(byLocation);
             const byUid = new Map(teams.map(team => [team.uid, team]));
             const bySeat = new Map(teams.filter((team) => team.seat).map((team) => [team.seat.toLowerCase(), team]));
             this.response.body = {
-                relay: relayInfo,
+                relay: relayInfo, coverage,
                 allowLive: featureEnabled(this.tdoc, 'live'),
                 allowRecordings: featureEnabled(this.tdoc, 'recording') || featureEnabled(this.tdoc, 'reactions'),
                 canManageFeatures: this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST),

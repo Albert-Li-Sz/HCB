@@ -1,0 +1,29 @@
+{% set page_name = "registration_profile_cpoauth" %}
+{% set registration_profile_version = global.Hydro.version['hydro-scoreboard-xcpcio-plus'] %}
+{% extends "layout/immersive.html" %}
+
+{% block ogp %}
+{{ super() }}
+<link rel="stylesheet" href="/hcb-registration-profile/form.css?v={{ registration_profile_version }}">
+{% endblock %}
+
+{% block content %}
+<div class="registration-profile registration-profile--prompt">
+  <h1>{{ _('Link CP OAuth') }}</h1>
+  <p class="registration-profile__lead">{{ _('Your account is ready. Link CP OAuth to sign in here with your CP OAuth account next time.') }}</p>
+  <ul class="registration-profile__notes">
+    <li>{{ _('Your CP OAuth e-mail address is not used as your sign-in e-mail here.') }}</li>
+    <li>{{ _('You can link or unlink it later on the Security page.') }}</li>
+  </ul>
+  <div class="registration-profile__actions">
+    <form method="post">
+      <input type="hidden" name="operation" value="link">
+      <button type="submit" class="registration-profile__submit">{{ _('Link CP OAuth') }}</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="operation" value="skip">
+      <button type="submit" class="registration-profile__secondary">{{ _('Not now') }}</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -7,8 +7,8 @@ import { SettingsBody, Tabs } from './settings-form'
 import { EnableService } from './service-access'
 import { SiteRoster } from './site-roster'
 import {
-  applyTemplate, changeEntry, entryOptions, entryValue, newSite, nextSection, parseOnlineUids, saveSites, siteCapacity, siteChanges, siteDraft,
-  type ContestSite, type SiteAction, type SiteData, type SiteDraft, type SiteSection, type SiteTemplate,
+  applyTemplate, changeEntry, entryOptions, entryTitle, entryValue, newSite, ordinaryDesks, siteEntry, nextSection, parseOnlineUids, saveSites, siteCapacity, siteChanges, siteDraft,
+  type CCSettings, type ContestSite, type SiteAction, type SiteData, type SiteDraft, type SiteSection, type SiteTemplate,
 } from './sites-model'
 
 const wrap = { ...row, flexWrap: 'wrap' } as const
@@ -33,6 +33,25 @@ function Groups(p: {
         <If when={!p.groups.length}><Small>域内暂无用户组</Small></If>
       </View>
       <Small>{p.hint}</Small>
+    </View>
+  )
+}
+
+function CCFields(p: { id: string; value?: CCSettings; defaults?: CCSettings; change: (value: CCSettings) => void }) {
+  return (
+    <View style={wrap}>
+      <View style={{ ...field, maxWidth: 185 }}>
+        <Small>公开自测题号</Small>
+        <Field id={p.id + '-warmup'} value={String(p.value?.warmup ?? '')}
+          hint={p.defaults?.warmup ? '继承 ' + p.defaults.warmup : '填写数字编号'}
+          set={value => { if (/^\d{0,16}$/.test(value)) p.change({ ...p.value, warmup: value ? Number(value) : undefined }) }} />
+      </View>
+      <View style={{ ...field, flex: 2 }}>
+        <Small>录像保留期限</Small>
+        <Field id={p.id + '-retention'} value={p.value?.retention ?? ''}
+          hint={p.defaults?.retention ? '继承 ' + p.defaults.retention : '例如赛后 30 天'}
+          set={retention => p.change({ ...p.value, retention })} />
+      </View>
     </View>
   )
 }
@@ -68,17 +87,22 @@ function Section(p: {
         </View>
         <View style={{ ...field, maxWidth: 115 }}>
           <Small>名额（队）</Small>
-          <Field id={id('capacity')} value={String(p.section.capacity || '')} hint="1 至 5000"
-            set={value => { if (/^\d{0,4}$/.test(value)) p.change({ capacity: Number(value) }) }} />
-        </View>
-        <View style={{ gap: 4, width: 170 }}>
-          <Small>统一参赛方式</Small>
-          <LabSelect id={id('entry')} label="参赛方式" placeholder="选择方式" items={p.used
-            ? entryOptions.filter(item => (item.value === 'online') === (p.section.kind === 'online')) : entryOptions}
-            value={entryValue(p.section)} disabled={p.entered}
-            select={value => p.change({ rear: undefined, ...changeEntry(p.section, value) })} />
+          <Field id={id('capacity')} value={Number.isFinite(p.section.capacity) ? String(p.section.capacity) : ''}
+            hint={p.section.kind === 'onsite' && !!p.section.desks ? '0 至 5000' : '1 至 5000'}
+            set={value => { if (/^\d{0,4}$/.test(value)) p.change({ capacity: value ? Number(value) : NaN }) }} />
         </View>
       </View>
+      <If when={p.section.kind === 'onsite' && !!p.section.desks}>
+        <Small>{'机位共 ' + p.section.desks?.count + ' 个 · 备用 ' + p.section.desks?.reserved.length +
+          ' · 停用 ' + p.section.desks?.disabled.length + ' · 普通机位 ' + ordinaryDesks(p.section) + ' 个'}</Small>
+        <Small>{p.section.capacity === 0 ? '本分区已停止报名。' : '名额设为 0 可关闭本分区报名。'}</Small>
+        <If when={!ordinaryDesks(p.section) && !!p.section.capacity}>
+          <Note warn text="没有普通机位，请将本分区名额设为 0。" />
+        </If>
+        <If when={!!ordinaryDesks(p.section) && ordinaryDesks(p.section) < p.section.capacity}>
+          <Note warn text="名额超过普通机位数，实际报名以普通机位数为上限。请核对名额。" />
+        </If>
+      </If>
       <If when={p.section.policy === 'cc'}>
         <View style={wrap}>
           <Small>{p.section.kind === 'online' ? '线上不排座，不装 Agent。' : '现场有座位，使用 CC。'}</Small>
@@ -130,6 +154,16 @@ export function Sites(p: Props) {
     }
     return counts
   })
+  const entry = computed(() => siteEntry(site()))
+  const entered = computed(() => assigned().some(team => team.entered))
+  const choices = computed(() => {
+    const locked = new Set<string>(site().sections.filter(section => sectionCounts().get(originalCode(section))?.entered).map(entryValue))
+    const kinds = new Set(assigned().map(team => team.kind).filter(Boolean))
+    return entryOptions.filter(item => (!locked.size || locked.size === 1 && locked.has(item.value)) &&
+      (!kinds.size || kinds.size === 1 && kinds.has(item.value === 'online' ? 'online' : 'onsite')))
+  })
+  const onsite = () => site().sections.some(section => section.kind === 'onsite')
+  const usesCC = () => entry() === 'cc' || entry() === 'online'
   const agent = () => site().sections.some(section => section.policy === 'agent')
   const monitored = () => site().sections.some(section => section.policy === 'cc' || section.policy === 'agent')
   const pending = () => data().roster.filter(team => !team.section).length
@@ -155,8 +189,20 @@ export function Sites(p: Props) {
     originalCodes.set(next, originalCode(previous))
     editSite({ sections: site().sections.map((item, i) => i === index ? next : item) })
   }
+  function selectEntry(value: string) {
+    if (!choices().some(item => item.value === value) || entry() === value) return
+    editSite({ sections: site().sections.map(section => {
+      const next = changeEntry(section, value)
+      originalCodes.set(next, originalCode(section))
+      return next
+    }) })
+  }
   function addSite(source?: ContestSite) {
     const item = newSite(sites(), source)
+    if (source) {
+      item.cc = source.cc
+      item.printEnabled = source.printEnabled
+    }
     change({ sites: [...sites(), item] })
     active.set(item.id)
   }
@@ -206,7 +252,7 @@ export function Sites(p: Props) {
     try {
       const request = saveSites(current(), data())
       const summary = siteChanges(request, data())
-      if (!data().enabled) summary.push('启用后由分区决定入口，已有报名队伍需在「报名分配」核对。')
+      if (!data().enabled) summary.push('启用后由考点决定入口，已有报名队伍需在「报名分配」核对。')
       if (mixed() && full() && !request.onlineGroups?.length && !request.onlineUids?.length)
         summary.push('线上用户组和 UID 名单均为空，只开放线下报名。')
       d.question(data().enabled ? '保存考点设置' : '启用分区参赛', summary.join('\n'),
@@ -271,7 +317,7 @@ export function Sites(p: Props) {
         </If>
         <If when={!data().enabled}>
           <Note text={data().locked ? '已有选手正式入场，本场保留原参赛方式，无法编辑考点与分区或套用模板。'
-            : d.profile().services?.current?.kind === 'mixed' ? '已预填线下和线上分区。请核对考点、名额和线上资格，再启用分区参赛。'
+            : d.profile().services?.current?.kind === 'mixed' ? '已预填线下和线上考点。请核对考点、名额和线上资格，再启用分区参赛。'
               : '当前沿用全场入口。需要多个考点或不同参赛方式时，核对下方设置后启用。普通周赛可保持原样。'} />
         </If>
         <If when={data().locked && data().enabled}>
@@ -308,8 +354,24 @@ export function Sites(p: Props) {
                   <Small>考点名称</Small>
                   <Field id="site-name" hint="例如 东校区" value={site().name} set={name => editSite({ name })} />
                 </View>
-                <Small>{'报名 ' + assigned().length + ' / ' + siteCapacity(site()) + ' 队'}</Small>
-                <Btn id="section-add" label="新增分区" primary disabled={busy()} press={() => addSection()} />
+                <View style={{ gap: 4, width: 180 }}>
+                  <Small>考点参赛方式</Small>
+                  <LabSelect id="site-entry" label="考点参赛方式" placeholder="需要统一参赛方式" items={choices()}
+                    value={entry()} disabled={busy() || !choices().length || (!!entry() && choices().length === 1)}
+                    select={selectEntry} />
+                </View>
+              </View>
+              <If when={!entry()}>
+                <Note warn text={'旧配置中各分区的参赛方式不同。' + site().sections.map(s => s.code + ' 区 ' + entryTitle(s)).join('，') +
+                  (choices().length ? '。请明确选择统一方式，或拆为不同考点。' : '。已有队伍的入口冲突，请先在「报名分配」调整队伍。')} />
+              </If>
+              <Small>{entered() ? '已有队伍入场，已锁定其参赛方式和生效的 CC 设置。' :
+                '本考点所有分区使用同一参赛方式。其他考点可单独设置。'}</Small>
+              <View style={wrap}>
+                <Small>{'报名 ' + assigned().length + ' / ' + siteCapacity(site()) + ' 队' +
+                  (assigned().length >= siteCapacity(site()) ? ' · 名额已满，停止报名' : ' · 满额即停止报名')}</Small>
+                <View style={fill} />
+                <Btn id="section-add" label="新增分区" primary disabled={busy() || !entry()} press={() => addSection()} />
               </View>
             </View>
             <Each of={site().sections} key={(_, i) => i}>
@@ -322,6 +384,32 @@ export function Sites(p: Props) {
               )}
             </Each>
           </Panel>
+          <If when={onsite()}>
+            <Panel>
+              <Line title={site().printEnabled === false ? '本考点打印已关闭' : '本考点允许打印'}
+                hint={data().services?.print === false ? '全场文档打印未开启，可先设置本考点。' : '关闭后停止接收本考点的新打印请求，仍可管理打印设置。'}>
+                <Btn id="site-print" label={site().printEnabled === false ? '开启本考点打印' : '关闭本考点打印'}
+                  disabled={busy()} press={() => editSite({ printEnabled: site().printEnabled === false })} />
+              </Line>
+            </Panel>
+            <If when={data().enabled && data().services?.print === false}>
+              <EnableService d={d} feature="print" />
+            </If>
+          </If>
+          <If when={usesCC()}>
+            <Panel>
+              <View style={card}>
+                <If when={full()}>
+                  <H2>全场 CC 默认设置</H2>
+                  <Small>自测题须公开，且不能出现在正赛题单中。录像保留期限供选手查看。</Small>
+                  <CCFields id="contest-cc" value={current().ccDefaults} change={ccDefaults => change({ ccDefaults })} />
+                </If>
+                <H2>{site().name + ' · CC 设置'}</H2>
+                <Small>留空的项目继承全场设置。全场也未填写时，该项不启用。</Small>
+                <CCFields id="site-cc" value={site().cc} defaults={current().ccDefaults} change={cc => editSite({ cc })} />
+              </View>
+            </Panel>
+          </If>
           <Panel>
             <View style={card}>
               <H2>报名资格</H2>
@@ -366,9 +454,6 @@ export function Sites(p: Props) {
             <Note text="需要监考画面时，请开启画面采集并核对采集范围。" />
             <EnableService d={d} feature="capture" />
           </If>
-          <If when={data().enabled && data().services?.print === false}>
-            <EnableService d={d} feature="print" />
-          </If>
           <If when={agent() && data().services?.submit === false}>
             <EnableService d={d} feature="submit" />
           </If>
@@ -402,7 +487,7 @@ export function Sites(p: Props) {
           </Panel>
         </If>
         <If when={!legacyLocked() && tab() === 'templates' && full()}>
-          <Note text="模板复用考点、分区、机位编号及备用和停用设置。账号、管理权限、用户组和报名名单不会复制。" />
+          <Note text="模板复用考点、分区、机位编号及备用和停用设置。名额最多按普通机位数载入。账号、管理权限、用户组和报名名单不会复制。" />
           <Panel>
             <View style={card}>
               <View style={wrap}>

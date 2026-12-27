@@ -41,6 +41,16 @@ describe('Hydro IOI score reports', () => {
         ].join('\r\n'));
         expect(csv).not.toMatch(/private|first-rid|<span/i);
     });
+    it('cleans weighted score noise without changing Hydro rankings, pending counts or precise scores', () => {
+        const raw = String(33 * (110 / 100));
+        const { standings } = pointsTable([
+            [{ type: 'problem', value: 'A' }, { type: 'problem', value: 'B' }, { type: 'problem', value: 'C' }],
+            [{ type: 'record', value: raw + '<span>+2</span>' }, { type: 'records', value: '', raw: [{ value: raw }] },
+                { type: 'record', value: '35.12345678901234' }, { type: 'user', value: 'x', raw: 1 },
+                { type: 'rank', value: '3' }, { type: 'total_score', value: raw }],
+        ], {});
+        expect(standings[0]).toMatchObject({ rank: '3', total: '36.3', scores: ['36.3 +2', '36.3', '35.12345678901234'] });
+    });
     it('retains the column headings before anyone has submitted', () => {
         const report = pointsReport(pointsTable([[{ type: 'problem', value: 'A' }]], {}));
         expect(report.rows).toEqual([]);

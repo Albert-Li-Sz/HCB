@@ -2,7 +2,7 @@ import { expect, open, test } from 'nsh/test'
 import { permittedPage } from './navigation'
 import {
   applyTemplate, assignmentPlan, changeEntry, matchesTransfer, nextSection, parseOnlineUids,
-  saveSites, siteChanges, siteDraft, transferTargets, validTransferReason, type SiteData,
+  saveSites, siteCapacity, siteChanges, siteDraft, transferTargets, validTransferReason, type SiteData,
 } from './sites-model'
 import { scopedBody, scopedPath } from './site-scope'
 import { deliveryTitle, webPending } from './operations'
@@ -231,9 +231,9 @@ test('manual assignment, switching physical sites and reusing a shared template'
   await click('sites-roster')
   await click('roster-choose--21')
   await click('assignment-section')
-  await app.press('text:B 区 · 东楼 301 · 线下 · CC · 0/4')
+  await app.press('text:B 区 · 东楼 301 · 线下 · Web + Agent · 0/4')
   await click('assignment-apply')
-  await app.waitUntil(() => app.texts().some(text => text.includes('东校区 · B 区 · 东楼 301 · 线下 · CC')))
+  await app.waitUntil(() => app.texts().some(text => text.includes('东校区 · B 区 · 东楼 301 · 线下 · Web + Agent')))
   await click('do-action')
   await app.waitFor('id:roster-choose--23')
   await click('sites-settings')
@@ -382,4 +382,115 @@ test('revoking the final grant clears the contest and confirms the successful sa
   expect(app.shows('id:contest-admins')).toBe(false)
   expect(app.shows('id:page-configuration')).toBe(false)
   expect(app.texts().some(text => text.includes('校园邀请赛'))).toBe(false)
+})
+
+
+test('physical templates deduct unavailable desks without changing source data or increasing a lower quota', () => {
+  const site = scoped.sites[0]
+  const desks = { start: 1, count: 10, disabled: [3, 5], reserved: [9] }
+  const section = { ...changeEntry(site.sections[0], 'agent'), desks }
+  const source = { ...site, sections: [section, { ...section, code: 'B', capacity: 2 }] }
+  const [copy] = applyTemplate([], { id: 'layout', name: '机房', sites: [source] })
+  expect(copy.sections[0].capacity).toBe(7)
+  expect(copy.sections[1].capacity).toBe(2)
+  expect(siteCapacity(source)).toBe(9)
+  expect(section.capacity).toBe(40)
+  const empty = { ...site, sections: [{ ...section, capacity: 0 }] }
+  expect(saveSites({ ...siteDraft(scoped), sites: [empty] }, { ...scoped, roster: [] }).sites[0].sections[0].capacity).toBe(0)
+  expect(siteCapacity(empty)).toBe(0)
+  expect(nextSection(copy.sections).policy).toBe('agent')
+  expect(nextSection([changeEntry(section, 'online')]).kind).toBe('online')
+  let error = ''
+  try { saveSites({ ...siteDraft(scoped), sites: [source] }, scoped) } catch (e) { error = (e as Error).message }
+  expect(error.includes('7 个普通机位')).toBe(true)
+})
+
+test('CC defaults, site overrides and locks respect scope, field inheritance and explicit clearing', () => {
+  const base = scoped.sites[0]
+  const site = { ...base, cc: { warmup: 88 }, sections: [changeEntry(base.sections[0], 'cc')] }
+  const data = { ...scoped, sites: [site], ccDefaults: { retention: '七天', warmup: 11 },
+    roster: [{ ...scoped.roster[0], section: 'A', entered: true }] }
+  const draft = siteDraft(data)
+  expect(saveSites({ ...draft, ccDefaults: {} }, data).ccDefaults).toBe(undefined)
+  const full = { ...data, scope: { ...data.scope, contest: true } }
+  expect(saveSites({ ...draft, ccDefaults: { retention: '七天', warmup: 123 } }, full).ccDefaults?.warmup).toBe(123)
+  const cleared = saveSites({ ...draft, ccDefaults: {}, sites: [{ ...site, cc: {}, printEnabled: false }] },
+    { ...full, roster: [] })
+  expect(cleared.ccDefaults?.warmup).toBe(undefined)
+  expect(cleared.sites[0].cc?.warmup).toBe(undefined)
+  expect(cleared.sites[0].printEnabled).toBe(false)
+  for (const change of [
+    { ccDefaults: {} }, { ccDefaults: { warmup: 0 } }, { ccDefaults: { retention: '一'.repeat(161) } },
+    { sites: [{ ...site, cc: {} }] }, { sites: [base] },
+    { sites: [{ ...site, sections: [...site.sections, { ...base.sections[0], code: 'B' }] }] },
+  ]) {
+    let blocked = false
+    try { saveSites({ ...draft, ...change }, full) } catch { blocked = true }
+    expect(blocked).toBe(true)
+  }
+})
+
+test('mixed legacy rooms require a deliberate choice preserving the entered team', async () => {
+  const app = await open(fixture, { width: 820, height: 720, storage: { 'site-test-scenario': 'mixed' } })
+  await app.waitFor('id:site-entry')
+  expect(app.texts().some(t => t.includes('旧配置中各分区') && t.includes('B 区 线下 · CC'))).toBe(true)
+  await app.press('id:site-entry')
+  await app.press('text:线下 · Web + Agent')
+  await app.waitFor('id:sites-save')
+  expect(app.enabled('id:site-entry')).toBe(false)
+  await app.press('id:sites-save')
+  await app.waitFor('id:do-action')
+  expect(app.texts().some(t => t.includes('B 区 · 线下 · CC → 线下 · Web + Agent'))).toBe(true)
+  await app.press('id:do-action')
+  await app.waitFor('id:sites-save', { state: 'gone' })
+  expect(app.texts().some(t => t.includes('旧配置中各分区'))).toBe(false)
+})
+
+test('new site selects its own CC entry, adds a matching room and keeps printing configurable', async () => {
+  const app = await open(fixture, { width: 820, height: 720 })
+  const click = async (id: string) => { await app.waitFor('id:' + id); await app.press('id:' + id) }
+  await click('site-add')
+  await click('site-entry')
+  await app.press('text:线下 · CC')
+  await click('section-add')
+  await app.waitFor('id:section-rear-1')
+  await click('site-print')
+  await app.waitFor('本考点打印已关闭')
+  expect(app.enabled('id:site-print')).toBe(true)
+  await app.type('id:contest-cc-warmup', '32')
+  await app.type('id:site-cc-retention', '七天')
+  await click('sites-save')
+  await app.waitFor('id:do-action')
+  expect(app.texts().some(t => t.includes('关闭打印') && t.includes('全场 CC 默认设置'))).toBe(true)
+  await click('do-action')
+  await app.waitFor('id:sites-save', { state: 'gone' })
+  await app.waitFor('本考点打印已关闭')
+  await click('site-pick-main')
+  expect(app.shows('id:site-cc-warmup')).toBe(false)
+  await click('site-pick-remote')
+  expect(app.shows('id:site-print')).toBe(false)
+})
+
+test('profile access is opt-in and scoped to one roster row until closed, filtered or denied', async () => {
+  const app = await open(fixture, { width: 820, height: 720, storage: { 'site-test-scenario': 'profiles' } })
+  const click = async (id: string) => { await app.waitFor('id:' + id); await app.press('id:' + id) }
+  const has = (text: string) => app.texts().some(line => line.includes(text))
+  await click('sites-roster')
+  await click('roster-all')
+  await click('roster-profile--21')
+  await app.waitUntil(() => has('学号样例-21'))
+  expect(has('性别 男')).toBe(true)
+  expect(has('学校 未填写')).toBe(true)
+  await click('roster-profile--23')
+  await app.waitUntil(() => has('学号样例-23'))
+  expect(has('学号样例-21')).toBe(false)
+  await click('roster-entered')
+  expect(has('学号样例')).toBe(false)
+  await click('roster-profile--27')
+  await app.waitUntil(() => has('学号样例-27'))
+  await click('roster-profile--27')
+  expect(has('学号样例')).toBe(false)
+  await click('roster-profile--29')
+  await app.waitFor('id:roster-profile--27', { state: 'gone' })
+  expect(has('学号样例')).toBe(false)
 })

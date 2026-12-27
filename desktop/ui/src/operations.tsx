@@ -1,3 +1,5 @@
+import { CoveragePanel } from './coverage'
+import { streamStatus, type CoverageTeam } from '../../../resolver/public/js/capture-coverage'
 import { BalloonControls } from './service-access'
 import { computed, signal, Text, View } from 'nsh'
 import { displays } from 'nsh/desktop'
@@ -86,6 +88,8 @@ function Presence(props: Props) {
     only = signal(false)
   const current = signal(''), message = signal('')
   const reports = computed(() => rows(v().reports))
+  const streams = computed(() => new Map<number, CoverageTeam>((v().coverage?.teams || [])
+    .map((team: CoverageTeam) => [team.uid, team])))
   const checked = computed(() => reports().filter(r => r.check?.replies === 3).length)
   const send = async (r:RecordData, done:boolean) => {
     if (!message().trim() || message().length>240) return
@@ -104,7 +108,7 @@ function Presence(props: Props) {
   const seats = computed(() =>
     rows(v().zones)
       .flatMap((z) => rows(z.teams))
-      .filter((t) => !only() || t.state !== 'online' || t.alerts?.length),
+      .filter((t) => !only() || t.state !== 'online' || t.alerts?.length || streams().get(t.uid)?.missing.length),
   )
   return (
     <View style={{ gap: 14 }}>
@@ -119,6 +123,7 @@ function Presence(props: Props) {
           ['异常', v().alerts?.length],
         ]}
       />
+      <CoveragePanel s={s} />
       <If when={Array.isArray(v().reports)}>
         <Head title="HCB CC · 自测与现场处理" hint="按异常优先显示。网络通过表示三次检测均成功，缺少本机编译器仍可交题。"/>
         <Stats items={[
@@ -156,6 +161,7 @@ function Presence(props: Props) {
             title={(x().seat || '未分配') + '   ' + x().name}
             hint={[
               x().zone,
+              streamStatus(streams().get(x().uid)),
               x().host,
               x().agentOnline ? 'Agent 在线' : '',
               x().ip,

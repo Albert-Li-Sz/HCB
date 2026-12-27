@@ -210,11 +210,12 @@ export function Rolling(props: Props) {
         if (ok) renaming.set(null)
       })
   }
-  const rehearsal = signal(true),
+  const practice = signal(false),
     minutes = signal('60'),
     style = signal('ccpcoj2')
   const pb = () => v().playback || {}
   const config = () => v().config || {}
+  const rehearsal = () => !config().ended || !!config().juryBlock || practice()
   const move = (step: number) => {
     const current = pb(),
       index = v().actions?.[current.currentAction - 1 + step]
@@ -239,9 +240,7 @@ export function Rolling(props: Props) {
       freezeMode: freeze ? 'custom' : 'contest',
       freezeAtSeconds: freeze ? config().durationSeconds - Number(minutes()) * 60 : null,
     })
-    const launch = () => void d.perform(() => d.launch(text), rehearsal() ? '彩排已就绪' : '滚榜会话已创建')
-    if (rehearsal()) launch()
-    else d.question('创建正式滚榜', '按所选成绩版本、分榜和封榜点生成固定会话。观众屏需要单独绑定。', launch)
+    void d.perform(() => d.launch(text), rehearsal() ? '彩排已就绪' : '滚榜已就绪，请绑定观众屏')
   }
   return (
     <View style={{ gap: 15 }}>
@@ -250,7 +249,7 @@ export function Rolling(props: Props) {
         hint={
           d.session()
             ? '与 Hydro 中的会话同步。发生进度冲突时请核对后再继续。'
-            : '载入已有会话，或先在滚榜控制中创建彩排。'
+            : '在滚榜控制中开始滚榜，或载入已有会话继续播放。'
         }
       >
         <If when={d.session()}>
@@ -289,18 +288,19 @@ export function Rolling(props: Props) {
               <Field width={75} id="freeze" value={minutes()} hint="分钟" set={(v) => minutes.set(v)} />
             </If>
             <View style={fill} />
-            <Btn label="彩排" primary={rehearsal()} press={() => rehearsal.set(true)} />
+            <Btn label="彩排" primary={rehearsal()} press={() => practice.set(true)} />
             <Btn
               label="正式"
               primary={!rehearsal()}
-              disabled={!config().ended}
-              press={() => rehearsal.set(false)}
+              disabled={!config().ended || !!config().juryBlock}
+              press={() => practice.set(false)}
             />
-            <Btn label="创建会话" disabled={d.busy()} press={create} />
+            <Btn primary label={rehearsal() ? '开始彩排' : '开始正式滚榜'} disabled={d.busy()} press={create} />
           </View>
+          <If when={!!config().juryBlock}><Small>{config().juryBlock}</Small></If>
           <Small>
             {d.source() === 'current'
-              ? '使用当前成绩。可在成绩导出页切换快照。'
+              ? '开始时读取最新成绩，之后重测不影响本次播放。观众屏需单独绑定。'
               : '已选用成绩快照 ' + d.source()}
           </Small>
         </If>

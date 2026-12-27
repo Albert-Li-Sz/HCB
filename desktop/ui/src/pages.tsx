@@ -360,6 +360,7 @@ export function checks(d: Desk) {
   const sites = h.roster?.sites
   if (sites) add('考点与分区', sites.pending === 0,
     sites.count + ' 个考点 · 线下 ' + sites.onsite + ' 队 · 线上 ' + sites.online + ' 队 · 待分区 ' + sites.pending + ' 队')
+  if (h.roster?.missingWarmup?.length) add('CC 自测题', false, h.roster.missingWarmup.slice(0, 3).join('、') + ' 未设置自测题')
   if (d.feature('presence') && (!sites || sites.physical))
     add('机位分配', h.roster ? h.roster.missing === 0 : undefined, (h.roster?.missing ?? 0) + ' 队未分配座位')
   for (const [key, label, name] of [
@@ -375,8 +376,16 @@ export function checks(d: Desk) {
       (x?.online ?? 0) + ' / ' + (x?.total ?? 0) + ' 在线',
     )
   }
-  if (d.feature('print'))
-    add('打印机', h.printers == null ? undefined : h.printers > 0, (h.printers ?? 0) + ' 台可用')
+  if (d.feature('capture') && h.captureCoverage?.total) {
+    const c = h.captureCoverage
+    add('监考画面', c.online === c.total, c.online + ' / ' + c.total + ' 队画面齐全' +
+      (c.online < c.total ? '，请核查并报告主裁，选手可继续答题' : ''))
+  } else if (d.feature('capture') && h.captureCoverage === null) add('监考画面', undefined, '')
+  if (d.feature('print') && (!sites || sites.physical)) {
+    const check = h.printCheck
+    if (check) add('打印机', check.state === 'ok' || check.state === 'off', check.detail)
+    else add('打印机', h.printers == null || sites ? undefined : h.printers > 0, (h.printers ?? 0) + ' 台可用')
+  }
   if (d.points()) add('待评测', h.review ? !h.review.pending : undefined, (h.review?.pending ?? 0) + ' 次待评测')
   else add(
     '评测与暂缓',
@@ -424,6 +433,8 @@ const targets: Record<string, Page> = {
   评测机: 'monitor',
   大屏: 'screens',
   采集设备: 'watch',
+  监考画面: 'watch',
+  'CC 自测题': 'sites',
   主备中转: 'recording',
   打印机: 'devices',
   评测与暂缓: 'jury',
@@ -461,7 +472,7 @@ function Summary(props: Props) {
         <If when={s.area() === 'equipment' && d.allowed('devices') && s.view().connected}>
           <Toggle s={s} />
         </If>
-        <If when={d.visible('preflight')}><Btn id="run-checks" label="一键检查" press={() => s.go('preflight')} /></If>
+        <If when={d.visible('preflight')}><Btn id="run-checks" label="一键检查" press={() => s.go('preflight', 'all', 'run')} /></If>
         <If when={d.visible('alerts') && s.area() !== 'alerts'}>
           <Btn id="alerts" icon={Bell} label={'需关注  ' + alerts().length} press={() => s.go('alerts')} />
         </If>

@@ -50,7 +50,19 @@ export function roomGuard(os: string, reported: unknown) {
     if ((os === 'linux' || os === 'windows') && reported === 'adapter') return 'adapter' as const;
     return '' as const;
 }
+// A fault handover keeps only the admission decision for this exact assignment.
+// Never carry a ticket, an active browser session or a device credential across.
+export interface LabReplacement {
+    id: string;
+    seat: string;
+    uid: number;
+    team: number;
+    siteVersion?: number;
+    override: LabDevice['override'];
+    manual: boolean;
+}
 export interface LabState {
+    replacements?: LabReplacement[];
     settings: LabSettings;
     draft: LabDraft;
     undo?: LabDraft;
@@ -108,7 +120,7 @@ export function mayChangeLab(access: LabAccess, action: unknown, op: unknown, ac
     if (action === 'devices' && typeof op === 'string') {
         return active && ((labPairOps.includes(op) && access.pair) || (labReleaseOps.includes(op) && access.release));
     }
-    if (action === 'replace' || action === 'pairing') return active && access.pair;
+    if (action === 'replace' || action === 'repair' || action === 'pairing') return active && access.pair;
     if (action === 'logo') return access.manage || access.pair || access.release;
     if (action === 'publish') return active && access.manage;
     return access.manage;
@@ -161,24 +173,37 @@ export function canCorrectSeat(lab: LabState, device: LabDevice, clock: LabClock
         && !device.manual && deviceState(device, lab.settings, clock) === 'waiting';
 }
 
+export function canRecover(lab: LabState, device: LabDevice) {
+    return device.status === 'approved' && !device.seat
+        && !!lab.replacements?.some(row => !device.pairArea || row.seat.startsWith(device.pairArea + '-'));
+}
+
 export function bindSeat(lab: LabState, device: LabDevice, label: unknown, now: number): LabDevice {
-    if (!lab.published || lab.pairingUntil <= now || device.status !== 'approved' || device.seat)
+    if (!lab.published || device.status !== 'approved' || device.seat)
         throw new LabSeatingError('请先由技术组开启配机并批准本机。已配机需先在 Desktop 解绑', 403);
     const current = lab.devices.find(item => item.id === device.id);
     if (!current || current.status !== 'approved' || current.seat) throw stale();
+    // On a bind request Hydro projects only a matching replacement. Validate
+    // the label before checking that exact handover, so "01" still gets the
+    // full-seat hint after ordinary pairing has closed.
     const seat = labSeat(label);
     if (current.pairArea && !seat.startsWith(current.pairArea + '-'))
         throw new LabSeatingError('本机仅获准在 ' + current.pairArea + ' 区配机，请核对完整桌签', 403);
+    const recovery = lab.replacements?.find(row => row.seat === seat);
+    if (!recovery && lab.pairingUntil <= now) throw new LabSeatingError('仅限已办理故障解绑的座位，请核对完整桌签', 403);
     const team = lab.published.teams.find(row => row.seat === seat);
     if (!team?.uid || !team.team) throw new LabSeatingError('该座位尚未发布或未安排队伍，请核对桌签');
     if (lab.devices.some(row => row.seat === seat || row.team === team.team || row.uid === team.uid))
         throw new LabSeatingError('该座位或队伍已有绑定，请联系技术组', 409);
-    return { ...current, seat, uid: team.uid, team: team.team, binding: desktopSecret() };
+    if (recovery && (team.uid !== recovery.uid || team.team !== recovery.team || team.siteVersion !== recovery.siteVersion)) throw stale();
+    return { ...current, seat, uid: team.uid, team: team.team, binding: desktopSecret(),
+        ...(recovery ? { override: recovery.override, manual: recovery.manual && lab.settings.policy === 'mixed' } : {}) };
 }
 
 export function correctSeat(lab: LabState, device: LabDevice, label: unknown, clock: LabClock): LabDevice {
     const current = lab.devices.find(row => row.id === device.id);
     if (!current?.binding || current.binding !== device.binding || !canCorrectSeat(lab, current, clock) || current.seat === labSeat(label)) throw stale();
+    if (lab.replacements?.some(row => row.seat === labSeat(label))) throw new LabSeatingError('故障换机请使用未绑定的备用机', 403);
     // Reassign in a single compare-and-swap. A failed correction must leave the
     // original desk, team and authorization intact.
     const free = resetDevice(current, 'approved');
@@ -219,6 +244,10 @@ function editDevices(lab: LabState, input: Record<string, unknown>, clock: LabCl
     return devices;
 }
 
+function admission(lab: LabState, old: LabDevice) {
+    return { override: old.opened ? 'release' as const : old.override, manual: old.manual && lab.settings.policy === 'mixed' };
+}
+
 function transfer(lab: LabState, input: Record<string, unknown>, clock: LabClock) {
     const old = lab.devices.find(d => d.id === input.fromId);
     const spare = lab.devices.find(d => d.id === input.toId);
@@ -229,7 +258,7 @@ function transfer(lab: LabState, input: Record<string, unknown>, clock: LabClock
         if (d !== spare) return d;
         return { ...d, seat: old.seat, team: old.team, uid: old.uid, binding: desktopSecret(),
             ...(old.siteVersion === undefined ? {} : { siteVersion: old.siteVersion }),
-            override: old.opened ? 'release' : old.override, manual: false, opened: false };
+            ...admission(lab, old), opened: false };
     });
 }
 
@@ -278,12 +307,25 @@ export function editLab(lab: LabState, input: Record<string, unknown>, clock: La
                 delete next.session;
                 return next;
             });
-            return { ...lab, settings, devices };
+            return { ...lab, settings, devices, ...(lab.replacements && settings.policy === 'auto'
+                ? { replacements: lab.replacements.map(row => ({ ...row, manual: false })) } : {}) };
         }
         case 'assets':
             return { ...lab, assets: labAssets(input.assets) };
         case 'devices':
             return { ...lab, devices: editDevices(lab, input, clock) };
+        case 'repair': {
+            const old = lab.devices.find(d => d.id === input.fromId);
+            if (!old?.seat || !old.uid || !old.team || old.status !== 'approved' || clock.now >= clock.endAt) throw stale();
+            const team = lab.published?.teams.find(row => row.seat === old.seat);
+            if (!team || team.uid !== old.uid || team.team !== old.team || team.siteVersion !== old.siteVersion) throw stale();
+            const recovery: LabReplacement = {
+                id: desktopSecret(), seat: old.seat, team: old.team, uid: old.uid,
+                ...(old.siteVersion === undefined ? {} : { siteVersion: old.siteVersion }), ...admission(lab, old),
+            };
+            return { ...lab, devices: lab.devices.map(d => d === old ? resetDevice(d, 'revoked') : d),
+                replacements: [...(lab.replacements || []), recovery] };
+        }
         case 'replace':
             return { ...lab, devices: transfer(lab, input, clock) };
         case 'areas':

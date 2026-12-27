@@ -55,13 +55,18 @@ module.exports = async function ccSiteTrial({ ctx, request, host }) {
         const key = domain + '/' + tid;
         await ContestModel.attend(domain, tid, team, { members: [921, 922], displayName: 'Campus A' });
         for (const uid of [923, 924, 925]) await ContestModel.attend(domain, tid, uid);
+        // Retain a legacy mixed-policy site on stored strict IOI contests.
+        // Ordinary IOI uses distinct sites even on the same campus.
+        const webRoom = { code: 'B', name: 'B 机房', kind: 'onsite', policy: 'web', capacity: 10 };
+        const webSite = strict ? 'east' : 'annex';
         await plan.insertOne({
             _id: key, domain, tid: String(tid), revision: 7, onlineGroups: [], admins: [],
             sites: [
                 { id: 'east', name: '东校区', groups: [], admins: [], sections: [
                     { code: 'A', name: 'A 机房', kind: 'onsite', policy: 'cc', capacity: 10 },
-                    { code: 'B', name: 'B 机房', kind: 'onsite', policy: 'web', capacity: 10 },
+                    ...(strict ? [webRoom] : [{ ...webRoom, policy: 'cc' }]),
                 ] },
+                ...(strict ? [] : [{ id: webSite, name: '东校区附楼', groups: [], admins: [], sections: [webRoom] }]),
                 { id: 'network', name: '网络考点', groups: [], admins: [], sections: [
                     { code: 'A', name: '线上', kind: 'online', policy: 'cc', capacity: 10, rear: true },
                 ] },
@@ -70,11 +75,11 @@ module.exports = async function ccSiteTrial({ ctx, request, host }) {
                 { uid: team, members: [921, 922], siteId: 'east', section: 'A', kind: 'onsite', version: 3 },
                 { uid: 923, siteId: 'network', section: 'A', kind: 'online', version: 4 },
                 { uid: 924, siteId: 'east', section: '', kind: 'onsite', version: 5 },
-                { uid: 925, siteId: 'east', section: 'B', kind: 'onsite', version: 6 },
+                { uid: 925, siteId: webSite, section: 'B', kind: 'onsite', version: 6 },
             ],
         });
-        // The Web room in east campus uses IP login, but manual CC approval
-        // for its other room must not inherit that policy.
+        // Manual CC approval must work even with IP login on the venue.
+        // In stored mixed sites this is also the Web room's login policy.
         await ctx.db.collection('hcb.venues').insertOne({
             _id: key + '/site/east', domain, tid: String(tid), revision: 2, policy: 'ip', staff: [],
             seats: [{ uid: 921, team, siteVersion: 3, room: 'A', zone: 'A', seat: 'A-01', ip: '', host: '', login: 'manual' }],
@@ -95,10 +100,10 @@ module.exports = async function ccSiteTrial({ ctx, request, host }) {
         await request('/p/' + pid + '/submit?tid=' + tid, member, { lang: 'cc', code: 'int main(){}' }, 403);
         const pair = async who => {
             const { code, proof } = await request(path + '/cc/connect', {}, {
-                client: '0.9.0', protocol: 2, build: '5.000000000abc', siteId: 'east', section: 'B',
+                client: '0.9.0', protocol: 2, build: '5.000000000abc', siteId: webSite, section: 'B',
             });
             const { nonce } = await request(path + '/cc', who);
-            await request(path + '/cc', who, { code, nonce, siteId: 'east', section: 'B' });
+            await request(path + '/cc', who, { code, nonce, siteId: webSite, section: 'B' });
             const action = (op, data = {}, expected = 200) =>
                 request(path + '/cc/' + op, { 'X-HCB-CC': proof }, data, expected);
             const before = await action('status');
@@ -133,6 +138,20 @@ module.exports = async function ccSiteTrial({ ctx, request, host }) {
         assert.match(teammatePage.html, /队伍得分 <strong>12\.5<\/strong>/);
         assert.ok(!JSON.stringify(teammatePage).includes(String(teammate)));
         assert.deepEqual((await action('history')).records, []);
+        if (!strict) {
+            const rejudge = async (weight, score) => {
+                await ContestModel.edit(domain, tid, { score: { [pid]: weight } });
+                await RecordModel.coll.updateOne({ _id: teammate }, { $set: { score } });
+                await ContestModel.updateStatus(domain, tid, team, teammate, pid, {
+                    status: 2, score, subtasks: { 1: { score, status: 2 } },
+                });
+            };
+            await rejudge(110, 33);
+            const weighted = await action('page', { view: 'problems' });
+            assert.match(weighted.html, /队伍得分 <strong>36\.3<\/strong>/);
+            assert.ok(!JSON.stringify(weighted).includes(String(teammate)));
+            await rejudge(125, 10);
+        }
         for (const score of [30, 70]) {
             const submission = await action('submit', {
                 origin: 'internal', nonce: randomBytes(16).toString('hex'), problem: 'A', lang: 'cc', code: 'int main(){}',

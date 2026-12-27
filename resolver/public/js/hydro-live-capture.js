@@ -1,3 +1,4 @@
+import { coveragePanel } from './hydro-capture-coverage.js';
 import { detailTable, fieldCells } from './hydro-workspace-table.js';
 // Contest configuration and device health. Live pictures require an authorized Desktop.
 import {
@@ -17,6 +18,7 @@ $('back-link').href = runtime.contestUrl;
 const status = el('p', { class: 'resolver-muted', role: 'status', hidden: true });
 const switchBox = el('div', { class: 'capture-switch', role: 'status' });
 const settingsBox = el('div');
+const coverage = coveragePanel(el);
 const quickBox = el('div', { class: 'capture-presets' });
 const table = el('table', { class: 'data-table', 'aria-label': '采集设备列表' });
 // The status counts are the filter: each says how many devices it shows.
@@ -31,6 +33,8 @@ $('manage-root').replaceChildren(
     ...window.isSecureContext ? [] : [el('p', { class: 'manage-alert manage-alert--error', role: 'alert',
         text: '当前地址不是 HTTPS，选手机无法采集。请用 HTTPS 打开比赛后再分发链接。' })],
     mediaSection('采集开关', [switchBox, quickBox]),
+    mediaSection('实时监考', [coverage.root,
+        el('p', { text: '请在已授权的 HCB Desktop 中使用摄像头、屏幕监看和自动轮巡。' })]),
     mediaSection('设备列表', [
         el('div', { class: 'manage-toolbar' },
             el('button', { class: 'button primary', type: 'button', text: '按座位添加', onclick: () => createFromSeats() }),
@@ -38,8 +42,6 @@ $('manage-root').replaceChildren(
             el('span', { class: 'manage-spacer' }), exportButton, deleteButton),
         el('div', { class: 'manage-toolbar' }, filters, seat, zones), status,
         el('div', { class: 'manage-scroll' }, table),
-    ]),
-    mediaSection('实时监考', [el('p', { text: '请在已授权的 HCB Desktop 中使用摄像头、屏幕监看和自动轮巡。' }),
     ]),
     mediaSection('画质与网络', [el('details', { id: 'capture-network' }, el('summary', { text: '采集设置' }), settingsBox)]),
 );
@@ -362,7 +364,7 @@ function renderTable() {
                 el('td', {}, device.team ? device.team.name : el('span', { class: 'manage-dim', text: '—' }),
                     device.teamUid !== null ? tag('手动') : null),
                 el('td', {}, ...device.online
-                    ? (device.streams.length ? device.streams.map((stream) => tag(streamName[stream], 'manage-tag--ok')) : [tag('在线', 'manage-tag--ok')])
+                    ? (device.streams.length ? device.streams.map((stream) => tag(device.rear ? '后置' : stream === 'webcam' ? '前摄' : streamName[stream], 'manage-tag--ok')) : [tag('在线', 'manage-tag--ok')])
                     : [tag(device.lastSeen ? '离线' : '未打开', device.lastSeen ? 'manage-tag--bad' : '')],
                     device.online && device.recordingStatus?.backlogBytes > 0 ? tag(`待传 ${(device.recordingStatus.backlogBytes / 1048576).toFixed(1)} MB · ${device.recordingStatus.backlogSeconds || 0} 秒`) : null,
                     device.online && device.recordingStatus?.failures > 0 ? tag(`上传失败 ${device.recordingStatus.failures} 次`, 'manage-tag--bad') : null,
@@ -387,6 +389,7 @@ async function load() {
     try {
         const data = await get();
         if (current !== requestNumber) return;
+        coverage.update(data.coverage);
         const wasArchive = state.allowArchive, wasRear = state.rear, wasLive = state.allowLive;
         state.allowLive = data.allowLive !== false;
         state.allowRecordings = data.allowRecordings !== false;
@@ -413,6 +416,7 @@ async function load() {
         renderTable();
     } catch (error) {
         if (current !== requestNumber) return;
+        coverage.update();
         notify(status, error.message, true);
         status.dispatchEvent(new Event('hcb:expand', { bubbles: true }));
         state.loadFailed = true;

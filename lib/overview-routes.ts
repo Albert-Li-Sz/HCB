@@ -56,6 +56,31 @@ export function applyOverview(ctx: Context, dependencies: {
         return { host, judges: judgePressure(reports, Date.now(), localJudge() ? host : null), queue };
     }
 
+    // Share only concurrent reads of the same projection. Each request still
+    // checks its own permissions and obtains its own native Hydro scoreboard.
+    async function readRuns(tdoc: Tdoc, visible: boolean) {
+        const strict = tdoc.rule === 'strictioi';
+        const [entries, records] = await Promise.all([
+            ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, attend: 1 })
+                .project<PointsOverviewEntry>({
+                    uid: 1, unrank: 1, 'journal.pid': 1, 'journal.rid': 1, ...(visible && !strict ? { 'journal.status': 1 } : {}),
+                }).toArray(),
+            visible && strict ? RecordModel.getMulti(tdoc.domainId, { contest: tdoc.docId },
+                { projection: { _id: 1, status: 1 } }).toArray() : undefined,
+        ]);
+        return { entries, recordStatuses: records && new Map(records.map(record => [String(record._id), record.status])) };
+    }
+    const inFlight = new Map<string, ReturnType<typeof readRuns>>();
+    function pointsRuns(tdoc: Tdoc, uid: number, visible: boolean) {
+        const key = JSON.stringify([tdoc.domainId, String(tdoc.docId), uid, tdoc.rule, visible,
+            +tdoc.beginAt, +tdoc.endAt, tdoc.lockAt, tdoc.unlocked, ContestModel.isLocked(tdoc)]);
+        const active = inFlight.get(key);
+        if (active) return active;
+        const request = readRuns(tdoc, visible).finally(() => inFlight.delete(key));
+        inFlight.set(key, request);
+        return request;
+    }
+
     class OverviewHandler extends Handler {
         tdoc!: Tdoc;
 
@@ -100,29 +125,24 @@ export function applyOverview(ctx: Context, dependencies: {
                     throw error;
                 }) : null;
                 const visibleRecords = !!scores && ContestModel.canShowRecord.call(this, tdoc, true);
-                const strict = tdoc.rule === 'strictioi';
-                const [entries, sites, machines, records] = await Promise.all([
-                    ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, attend: 1 })
-                        .project<PointsOverviewEntry>({
-                            uid: 1, unrank: 1, 'journal.pid': 1, 'journal.rid': 1, ...(visibleRecords && !strict ? { 'journal.status': 1 } : {}),
-                        }).toArray(),
-                    readSitePlan(ctx, tdoc), system(),
-                    visibleRecords && strict ? RecordModel.getMulti(tdoc.domainId, { contest: tdoc.docId },
-                        { projection: { _id: 1, status: 1 } }).toArray() : undefined,
+                const [runs, sites, machines] = await Promise.all([
+                    pointsRuns(tdoc, this.user._id, visibleRecords), readSitePlan(ctx, tdoc), system(),
                 ]);
+                const grant = deskGrant(this);
+                if (grant && !await grant.valid('overview')) throw new ForbiddenError('赛况总览权限已变化');
                 const summary = pointsOverview({
                     rule: tdoc.rule, title: tdoc.title, beginAt: +tdoc.beginAt, endAt: +tdoc.endAt, now: Date.now(),
                     lockAt: !tdoc.unlocked && tdoc.lockAt ? +tdoc.lockAt : null, pids: tdoc.pids,
-                    entries, sites, standings: scores?.points || null, visibleRecords,
-                    recordStatuses: records && new Map(records.map(record => [String(record._id), record.status])),
+                    ...runs, sites, standings: scores?.points || null, visibleRecords,
                 });
                 this.response.body = JSON.stringify({ ...summary, system: machines });
                 return;
             }
             const settings = await dependencies.loadSettings(tdoc);
             const identity = settings.showIdentity || this.user.own(tdoc) || this.user.hasPerm(PERM.PERM_VIEW_USER_PRIVATE_INFO);
-            const key = `${tdoc.domainId}/${tdoc.docId}/${identity ? 1 : 0}`;
             const now = Date.now();
+            const key = JSON.stringify([tdoc.domainId, String(tdoc.docId), identity, tdoc.beginAt, tdoc.endAt, tdoc.lockAt,
+                tdoc.unlocked, now >= +tdoc.beginAt, now >= +tdoc.endAt, ContestModel.isLocked(tdoc)]);
             for (const [name, entry] of cache) if (entry.expires <= now) cache.delete(name);
             let entry = cache.get(key);
             if (!entry) {
