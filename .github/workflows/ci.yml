@@ -138,6 +138,19 @@ jobs:
               cmp "$file" "$pkg/public/hydro-$client/${file##*/}"
             done
           done
+          # Check the published file list and actual Hydro registration, not only the tar entries.
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          export HOME="$(mktemp -d "$RUNNER_TEMP/hcb-install.XXXXXX")"
+          export HYDRO_PROFILE="$HOME/profile"
+          mkdir "$HYDRO_PROFILE"
+          echo '[]' > "$HYDRO_PROFILE/addon.json"
+          bash "$pkg/install.sh" install --no-restart
+          installed="$HYDRO_PROFILE/addons/hydro-scoreboard-xcpcio-plus"
+          node -e 'require("node:assert/strict").deepEqual(require(process.env.HYDRO_PROFILE + "/addon.json"), [process.argv[1]])' "$installed"
+          for file in submit-client/*.go; do cmp "$file" "$installed/$file"; done
+          bash "$pkg/install.sh" uninstall --no-restart
+          test ! -e "$installed"
+          node -e 'require("node:assert/strict").deepEqual(require(process.env.HYDRO_PROFILE + "/addon.json"), [])'
       - if: matrix.check != 'package'
         run: pnpm build:submit-client && pnpm build
       - if: matrix.check == 'submit-client-e2e'

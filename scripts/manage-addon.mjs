@@ -181,15 +181,34 @@ export function checkPackage(directory) {
     return pkg;
 }
 
+function installEntries(pkg, source) {
+    const entries = new Set(['package.json']);
+    for (const entry of pkg.files) {
+        // Earlier Agent packages retained this literal pnpm pattern in package.json.
+        // Accept only their direct Go files, never arbitrary patterns or a full checkout.
+        if (entry === 'submit-client/*.go') {
+            const root = path.join(source, 'submit-client');
+            if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw Error('安装包缺少 submit-client 目录');
+            for (const file of fs.readdirSync(root, { withFileTypes: true })) {
+                if (file.isFile() && /^[\w-]+\.go$/.test(file.name)) entries.add('submit-client/' + file.name);
+            }
+            if (!entries.has('submit-client/main.go')) throw Error('安装包缺少 submit-client/main.go');
+            continue;
+        }
+        if (path.isAbsolute(entry) || entry.split(/[\\/]/).includes('..') || /[!*?]/.test(entry)) {
+            throw new Error(`安装包文件列表包含不支持的路径 ${entry}`);
+        }
+        entries.add(entry);
+    }
+    return entries;
+}
+
 function stagePackage(target, pkg, source) {
     const directory = fs.mkdtempSync(path.join(path.dirname(target), '.xcpcio-stage-'));
     try {
         // Copy the published files only, so running from a development checkout does not copy
         // node_modules, Git metadata, local credentials or preview data into the deployment.
-        for (const entry of new Set(['package.json', ...pkg.files])) {
-            if (path.isAbsolute(entry) || entry.split(/[\\/]/).includes('..') || /[!*?]/.test(entry)) {
-                throw new Error(`安装包文件列表包含不支持的路径 ${entry}`);
-            }
+        for (const entry of installEntries(pkg, source)) {
             fs.cpSync(path.join(source, entry), path.join(directory, entry), { recursive: true });
         }
         checkPackage(directory);

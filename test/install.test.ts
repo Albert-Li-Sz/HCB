@@ -139,6 +139,15 @@ describe('安装脚本', () => {
             encoding: 'utf8', timeout: 45_000,
         });
         expect(untar.status, untar.stderr || untar.error?.message).toBe(0);
+        // An old installer reads package.json directly, without npm's glob expansion.
+        const packed = JSON.parse(fs.readFileSync(path.join(directory, 'package/package.json'), 'utf8'));
+        for (const entry of packed.files) {
+            expect(entry).not.toMatch(/[!*?]/);
+            expect(fs.existsSync(path.join(directory, 'package', entry)), entry).toBe(true);
+        }
+        const agent = fs.readdirSync(path.resolve(__dirname, '../submit-client'))
+            .filter(name => /^[\w-]+\.go$/.test(name)).map(name => 'submit-client/' + name);
+        expect(packed.files).toEqual(expect.arrayContaining(agent));
         const boardManifest = JSON.parse(fs.readFileSync(path.join(directory, 'package/public/hydro-xcpcio/manifest.json'), 'utf8'));
         expect(boardManifest.base).toBe(boardBase);
         expect(names.filter(name => /(?:Helvetica[^/]*\.(?:ttf|otf)|tools-logo\.png|icpc-balloon[^/]*\.gif|world-map\.jpg)$/i.test(name))).toEqual([]);
@@ -147,6 +156,30 @@ describe('安装脚本', () => {
         const supplied = fs.readFileSync(path.resolve(__dirname, '../resolver/public/assets/img/id.png'));
         for (const name of ['id.png', 'icpc-logo.png']) expect(fs.readFileSync(path.join(assets, name)).equals(supplied)).toBe(true);
     }, 140_000);
+
+    it('兼容旧版 Agent 源码清单，只安装该目录内的 Go 文件', () => {
+        const file = path.join(source, 'package.json');
+        const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+        manifest.files.push('submit-client/*.go');
+        write(file, JSON.stringify(manifest));
+        const client = path.join(source, 'submit-client');
+        for (const name of ['main.go', 'kiosk_linux.go', 'dist/temp.go', 'config.json', '.hidden.go']) {
+            write(path.join(client, name), name);
+        }
+        const result = invoke('install');
+        expect(result.status, result.stderr).toBe(0);
+        expect(fs.readdirSync(path.join(target, 'submit-client')).sort()).toEqual(['kiosk_linux.go', 'main.go']);
+    });
+
+    it('不展开其他文件匹配规则，失败时保留原有注册', () => {
+        const file = path.join(source, 'package.json');
+        const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+        manifest.files.push('submit-client/*');
+        write(file, JSON.stringify(manifest));
+        expect(invoke('install').stderr).toContain('不支持的路径');
+        expect(registry()).toEqual(['other-plugin']);
+        expect(fs.existsSync(target)).toBe(false);
+    });
 
     it('兼容仅滚榜带修订号的历史包，同版本升级时替换两个静态目录', () => {
         const first = path.join(directory, 'first');
