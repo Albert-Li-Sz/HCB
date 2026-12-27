@@ -4,8 +4,11 @@
 
 ## 2026-12-27 V0.9.0-rc.5 机房与比赛场景
 
-[RC5 试办步骤](site/pages/rc5.md) · [逐平台验收表](site/pages/agent-lab-platforms.md#逐平台验收记录) · [变更及升级说明](releases/v0.9.0-rc.5.md)
+[下载 RC5](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.5) · [RC5 试办步骤](site/pages/rc5.md) · [逐平台验收表](site/pages/agent-lab-platforms.md#逐平台验收记录) · [变更及升级说明](releases/v0.9.0-rc.5.md)
 
+- **发布校验**　[客户端构建](https://github.com/Albert-Li-Sz/HCB/actions/runs/52047396962)中 Desktop 4 组、CC 6 组均通过，Intel Mac 构建机断连后已重跑成功。该轮页面回归发现成绩导出来源偶尔为空，修复后[发布提交的检查](https://github.com/Albert-Li-Sz/HCB/actions/runs/52057393039)通过。客户端源码和构建输入未变。已核对 GitHub 的 54 个附件及两个预览通道的签名。
+- **本地回归**　独立 MongoDB 环境通过 881 项测试，未开启可选的监看性能采样。浏览器通过 219 个页面视图及主要交互。关闭 JavaScript 后，当前成绩与历史快照的 7 个导出链接仍分别指向同一份成绩，并显示对应的分榜和来源。
+- **中转服务**　分别加载 Linux AMD64 和 ARM64 的 Relay 离线镜像，启动临时容器并访问 `/healthz`。两种架构的健康检查均通过。
 - **场景与参赛入口**　在独立 Hydro 数据库创建四种场景，检查网页和 Desktop 更新、过期预览、已锁定入口、配机后切换限制与旧 CC 命令拒绝。Web 机房的 Agent 保留交题、打印和回执。
 - **候赛与换机**　验证关窗恢复、断网、定时和手动放行、切换桌面期间撤回授权、放行后重配。普通模式尚未使用的票据不能在要求强制候赛后进场，已经进入比赛的队伍可继续操作。
 - **系统验证**　Windows 的 x64 和 ARM64 Agent 已交叉编译。Ubuntu 24.04 ARM64 容器验证了 GDM 登录项安装、更新和移除。用两块虚拟屏幕验证 Cage 退出、重开和交接至 GNOME Shell。登录管理服务由测试程序模拟，Wayland 测试窗口代替候赛浏览器。
