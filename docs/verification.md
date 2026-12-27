@@ -2,6 +2,32 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-28 V0.9.0-rc.7 注册资料与多考点办赛
+
+[下载 RC7](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.7) · [安装与迁移](registration.md#从独立插件迁移) · [从报名到开赛](https://albert-li-sz.github.io/HCB/rc7/) · [发行说明](releases/v0.9.0-rc.7.md)
+
+使用 Hydro 5.1.5、独立 MongoDB 测试库和解包后的 Plugin 2.8.0-rc.7 进行演练。主测试覆盖 114 个文件，其中 1,140 项通过。注册资料模块另有 141 项通过。开启了常规监看采样，跳过大规模监看性能测试。Desktop 构建 28 通过 133 项常规测试和 104 项 macOS 原生界面测试。CC 构建 21 通过 47 项常规测试和 33 项 macOS 原生界面测试，发布后另跑的官方更新检查也通过。浏览器回归检查了 219 个视图、同步和报表，确认 18 项服务关闭后管理员仍能在当前页重新启用。ICPC Live 管理页和叠加层与固定版本的重建结果一致。
+
+- **发行文件**　[提交 790b337 的 20 项检查](https://github.com/Albert-Li-Sz/HCB/actions/runs/52168790736)全部通过。网页回归首次达到 40 分钟上限，单独重跑后通过，本机复测也通过。核对 Desktop 4 组、CC 6 组构建及其校验表。发布后从公开地址重新下载 54 个附件，逐一比对大小和 SHA-256。[总校验表](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/SHA256SUMS)包含其余 53 个文件。
+- **公开安装**　在独立 Hydro 配置中用发行页上的 `install.sh` 下载、安装并卸载 Plugin 2.8.0-rc.7，核对插件登记和 29 个 Agent 源文件。测试覆盖了装有和未装 Yarn 的环境。未重启线上服务。
+- **客户端更新**　[预览通道](https://github.com/Albert-Li-Sz/HCB/commit/bff0400ca6d0bc45907bbacfdac6e43a3c803685)的签名、下载地址、大小和摘要均通过核验，覆盖 Desktop 10 个、CC 12 个更新目标。用 V0.8.1 和 RC1 至 RC6 的两个客户端配置分别验签，检查平台覆盖。CC 从官方地址确认当前版本为 0.9.0-rc.7。两个稳定通道仍为 V0.8.1。
+- **安装包**　比对 18 个包内的版本和更新配置，逐架构比对 Linux DEB、RPM 和便携归档内的主程序及界面资源。macOS 的 3 份磁盘映像和应用归档均通过校验。应用使用临时签名，未经 Apple 公证。
+- **Linux 窗口**　X11 测试改为等窗口管理器就绪后再启动客户端。两种架构均通过 GitHub 的 Ubuntu、Fedora 43 和 Debian 13 工作站检查。在独立的 Ubuntu 24.04 ARM64 容器中将 Desktop 从 RC6 升到 RC7，重复 3 次 X11 测试，再检查 Wayland 虚拟显示器切换和应用卸载。该容器不支持 CC 所需的用户命名空间，CC 安装版和便携版的开关窗口测试在 GitHub 的两种 Linux 虚拟机上通过。
+- **办赛手册**　[在线文档](https://albert-li-sz.github.io/HCB/rc7/)的 91 个文件与构建结果一致。在 360 和 1366 像素宽度下检查在线版和[离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Handbook-0.9.0-rc.7.zip)的 32 页、图片与导航，核对 6 张新图均可放大。发布后复核 80 个 GitHub 链接。
+- **Relay**　Linux amd64、arm64 的独立程序和离线镜像均通过启动、健康检查和正常关闭测试。[镜像发布](https://github.com/Albert-Li-Sz/HCB/actions/runs/52175455205)后，从 `ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.7` 的多架构索引拉取两种镜像，核对提交号，并在隔离网络中重复健康检查与停止测试。索引摘要为 `sha256:90ac95512eb6023538a8c1cf6d7b2256546dc82f07207947ede58e1f55b48527`。稳定版 `latest` 摘要未变。
+
+| 演练 | 核对结果 |
+| --- | --- |
+| [安装与回退](../test/install.test.ts) | 用新安装器从 GitHub 下载 RC6，升级到 RC7、回退、再升级并卸载。使用真实 Hydro 命令行，模拟 PM2 重启。逐次核对注册目录和版本，回读三份数据库备份。新包逐项列出 Agent 源码，新安装器也能处理旧包中的 `submit-client/*.go`。 |
+| [新旧资料系统共存](../test/registration-mongo.test.ts) | 覆盖默认启用、主动关闭、单独启用 CP OAuth 和独立插件先后加载的情况。核对旧插件停用后的数据与入口。检查登录跳转和模拟绑定记录，未用外部账号实际登录。 |
+| [组队报名与权限](../test/sites-hydro.cjs) | 普通队员资料不全时不占名额，本场比赛账号可免填。检查退赛、调区和授权变化后的资料访问范围，以及两队并发申请最后一个名额的结果。 |
+| [机房](../test/lab-hydro.cjs)和[打印](../test/site-delivery-hydro.cjs) | 核对机位容量、备用机换机和旧授权失效。专用打印机离线时，任务保留在原队列，共用打印机继续处理其余机房。 |
+| [旧赛升级](../test/upgrade-hydro.cjs) | 分别从 V0.8.1 和 V0.9.0-rc.1 至 rc.6 升级、回退、再升级，核对已入场队伍、录像索引、提交记录和打印任务。 |
+
+复测时将 `CCS_TEST_MONGO_URI` 指向独立测试库，`HCB_TEST_ADDON_DIR` 指向解包目录，`HCB_TEST_REGISTRATION_DIR` 指向原独立插件。分别设置 `HCB_TEST_STABLE_DIR` 和 `HCB_TEST_RC1_DIR` 至 `HCB_TEST_RC6_DIR`，开启 `HCB_ROOM_E2E=1` 和 `HCB_PROFILE_SAMPLE=1` 后运行 `pnpm test`。
+
+本次没有在 Windows 和 Ubuntu 实体机房连接摄像头、打印机或进行百人规模实赛。上线前请按考点演练登录、监看、打印和临时换机。
+
 ## 2026-12-28 V0.9.0-rc.6 多考点、分区报名和 IOI
 
 [下载 RC6](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.6) · [配置指南](contest-sites.md) · [应急调区演练](../test/sites-hydro.cjs) · [得分制演练](../test/points-hydro.cjs)
