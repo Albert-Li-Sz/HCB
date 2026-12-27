@@ -12,13 +12,13 @@ const dest = resolve(root, offline ? 'dist/pages-offline' : 'dist/pages');
 const indexFile = offline ? 'index.html' : '';
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
 const version = '0.8.1';
-const previewVersion = '0.9.0-rc.4';
+const previewVersion = '0.9.0-rc.5';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
 const groups = [
-    ['开始使用', ['intro', 'first-contest', 'rc1', 'rc2', 'rc3', 'rc4']],
-    ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'relay', 'maintenance']],
+    ['开始使用', ['intro', 'first-contest', 'rc1', 'rc2', 'rc3', 'rc4', 'rc5']],
+    ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'agent-lab-platforms', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
     ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
     ['现场服务', ['printing', 'screens', 'broadcast', 'recording']],
@@ -62,13 +62,14 @@ const keywords = {
     'cc-incident': '现场处置 换机 缺片 异常 设备 断线',
     install: '安装插件 插件安装 怎么安装 如何安装 安装教程 一键部署 安装包',
     desktop: '桌面端 客户端 工作站 下载 安装桌面端',
-    agent: '选手端 命令行 安装submit 采集程序',
+    agent: '机房 选手端 命令行 安装 submit print 采集程序 候赛 配机',
     relay: '视频服务器 中转服务器 视频中转 部署中转',
     maintenance: '更新插件 插件升级 降级 删除插件',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
-    rc1: '0.9.0-rc.4 插件安装 首次小赛 机房 校赛 线上监考 小票 后摄 问裁判 交代码 命令行 补打 复办',
-    rc2: '0.9.0-rc.4 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
-    rc4: '0.9.0-rc.4 2.8.0-rc.4 RC4 功能关闭 入口消失 先配置 未启用 暂停 开放打印申请 设置 开启 权限 气球配送 机位 监考 命令行 录制',
+    rc1: '0.9.0-rc.5 插件安装 首次小赛 四种场景 XCPC 线下赛 网络赛 日常线下赛 娱乐赛 小票 后摄 问裁判 交代码 补打 复办',
+    rc2: '0.9.0-rc.5 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
+    rc5: '0.9.0-rc.5 2.8.0-rc.5 RC5 升级 四种比赛场景 Agent 配机 强制全屏 双语候赛 放行 区域 座位号 A-01 终端 SSH SFTP',
+    rc4: '0.9.0-rc.4 2.8.0-rc.4 RC4 功能关闭 入口消失 先配置 未启用 暂停 开放打印申请 设置 开启 权限 气球配送 机位 监考 录制',
     rc3: 'RC3 预览版 升级 切题 草稿 断线 换机 后置 录像回放 交接 查收回执',
     ranking: '排行榜 排名 奖牌 打星', judging: '取消比赛资格 取消参赛资格 恢复参赛资格 判罚',
     screens: '分屏 分区 单屏 双屏 三屏 四屏 竖屏 超宽屏 投影 ICPC Tools',
@@ -158,7 +159,7 @@ for (const [index,page] of pages.entries()) {
         const other = pages[index+step];
         return other ? `<a href="${link(other.id)}"><span>${step<0?icon('back')+'上一篇':'下一篇'+icon('next')}</span>${escape(other.title)}</a>` : '<span></span>';
     }).join('');
-    const edition = /^rc[0-9]+$/.test(page.id) ? `预览版 V${previewVersion}` : `稳定版 V${version}`;
+    const edition = 'V' + previewVersion + ' 预览版指南';
     const vars = { base,indexFile,version,previewVersion,edition,repo,nav,sections,pager,html,id:page.id,group:page.group,title:escape(page.title),lead:escape(page.lead),
         searchScript: offline ? `<script defer src="${base}search.js"></script>` : '',
         aliases: index ? '' : `<script>const legacy=${JSON.stringify(aliases)}[location.hash.slice(1).replace(/-heading$/,'')];if(typeof legacy==="string"&&legacy!=="intro")location.replace("./"+legacy+"/${indexFile}")</script>` };

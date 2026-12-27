@@ -2,18 +2,18 @@
 
 一队刚点完交题就掉线了。网络恢复后，选手能继续写题，可裁判怎么知道这份代码有没有收到？用两支测试队、两道题和一台备用机，把交题、监考和换机各查一遍。
 
-第一次办赛可先看[两队试办图解](rc1.md)。本页沿用 RC3 的演练步骤，安装命令已更新到 RC4。要调整服务开关，见[在当前页面开启和配置功能](rc4.md)。普通机房赛用浏览器、本地 IDE、Agent 和 Desktop，跳过下文的 CC 步骤。需要监考的校赛或线上赛再按要求打开共享。请在独立测试赛中演练断网和换机。
+第一次办赛可先看[两队试办指南](rc1.md)。以下操作按 RC5 说明。要调整服务开关，见[在当前页面开启和配置功能](rc4.md)。XCPC 线下赛用浏览器、本地 IDE、Agent 和 Desktop，日常线下赛和普通测试赛使用浏览器。XCPC 网络赛使用 CC 页面并按要求打开共享。请在独立测试赛中演练断网和换机。
 
 ## 先在测试站配好版本
 
-1. 备份数据库和原配置，按[预览版安装步骤](rc1.md#在测试站安装预览版)安装 **HCB Plugin 2.8.0-rc.4**。从 [V0.9.0-rc.4 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4)下载同版 Desktop 和本场需要的 CC。预览版机位请在入场前升级，稳定版仍为 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)。
-2. 需要录像时，保存原节点配置和录像卷。按 [Relay 部署说明](relay.md#固定镜像版本)准备安装脚本，指定本轮镜像。确认采集范围和录像授权后，先[试录并回放](recording.md#试录与回放)。
+1. 备份数据库和原配置，在测试站安装同一构建的插件与所需客户端。参阅 [V0.9.0-rc.5 安装步骤](rc1.md#在测试站安装预览版)。
+2. 需要录像时，保存原节点配置和录像卷。按 [Relay 部署说明](relay.md#固定镜像版本)准备安装脚本，指定配套镜像。确认采集范围和录像授权后，先[试录并回放](recording.md#试录与回放)。以下是 RC5 的镜像示例。
 
 ```bash
-bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.4
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.5
 ```
 
-机房不方便联网时，提前下载[离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.4/HCB-Handbook-0.9.0-rc.4.zip)，对照 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.4/SHA256SUMS) 核对文件。解压后打开 `index.html` 查阅，或直接打开 `rc3/index.html` 看本页。CC 入场仍需通过官方更新源或比赛服务器核验版本。
+机房不方便联网时，可提前保存本构建的离线手册，打开 `index.html` 或直接打开 `rc3/index.html` 看本页。请另行保存 [RC5 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.5/HCB-Handbook-0.9.0-rc.5.zip)及其 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.5/SHA256SUMS)。CC 入场仍需通过官方更新源或比赛服务器核验版本。
 
 ## 网络恢复后，还要再交一次吗
 
@@ -22,10 +22,11 @@ bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.4
 | 选手做过什么 | 回到哪里查 | 工作人员核对什么 |
 | --- | --- | --- |
 | 在 CC 交题 | 点「核对回执」 | 在 Hydro 按队伍、题号和时间核对原提交。显示评测中就等结果 |
-| 在终端交题 | 输入 `submit status 回执号` | 先让选手用 `submit info` 确认队名，再对照 Hydro 的原提交 |
-| 申请打印 | 点「查收打印申请」，终端用 `hcb-print --status 打印回执号` | 按任务号查队列和实际出纸，避免多打一份 |
+| 用网页或 Agent 交题 | 在 Hydro 查本队的提交记录。使用独立 Agent 时也可用 `submit status` 查近期记录 | 按队伍、题号与时间核对 Hydro 的原提交 |
+| 在 CC 申请打印 | 点「查收打印申请」 | 按任务号查队列和实际出纸，避免多打一份 |
+| 在网页场次用 Agent 申请打印 | 用 `print status <回执号>` 查原申请。遇同名命令可用 `hcb-print status <回执号>` | 按任务号查队列和实际出纸 |
 
-RC3 遇到短时网络错误时，对允许重复读取的请求最多自动再查一次。提交和打印不会自动重发。查不到时保留原页面，请裁判[核对原提交](cc-incident.md#提交和题面)，或请打印员[核对原申请](rc2.md#打印没回应-如何查收打印申请)。
+CC 遇到短时网络错误时，对允许重复读取的请求最多自动再查一次。查不到提交或打印申请时，保留原页面，请裁判[核对原提交](cc-incident.md#提交和题面)，或请打印员[核对原申请](rc2.md#打印没回应-如何查收打印申请)。
 
 ![RC2 打印演示图。左侧蓝色按钮只查原申请。先核对这次申请，再决定是否重发。](../../images/manual/rc2-print.png)
 

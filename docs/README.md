@@ -6,7 +6,7 @@
 
 **[V0.8.1 办赛工作台](operations.md)**　[复制比赛](operations.md#复制比赛) · [分配岗位](operations.md#分工和权限) · [布置机房](operations.md#机房图) · [一键检查](operations.md#一键检查) · [主备中转](operations.md#主备中转) · [操作审计和归档](operations.md#审计与归档)
 
-第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[配置比赛](contest.md)和[连接桌面端](../desktop/README.md#第一次连接比赛)。选手和志愿者可以直接使用 Hydro 网页。看榜、打印、现场颁奖和只看实时视频的比赛都可以省去 Relay。需要保存新录像时先[接入 Relay](relay.md)。
+第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[选择办赛场景](site/pages/first-contest.md#选择办赛场景)和[两队试办](site/pages/rc1.md)。选手按场景使用网页或 HCB CC。需要工作站的场次再[连接 Desktop](../desktop/README.md#第一次连接比赛)。看榜、打印和现场颁奖无需 Relay。只看实时视频可按网络条件直连，需要保存新录像时先[接入 Relay](relay.md)。
 
 [取消和恢复参赛资格](contest.md#取消和恢复参赛资格) · [Linux 工作站安装与更新](../desktop/README.md#linux-图形版开发测试)
 
@@ -15,11 +15,11 @@
 | 工作 | 操作说明 |
 | --- | --- |
 | 站点管理员 | [安装与升级](usage.md#安装) · [升级备份](usage.md#升级前备份证书数据) · [卸载与恢复](usage.md#卸载与恢复) |
-| HCB CC 选手端 | [CC 入场和答题](../cc/README.md) · [赛前联调](../cc/README.md#赛前联调) · [机房安装与回退](../cc/README.md#机房安装更新和退回旧版) |
-| 赛务 | [类型与预设](contest.md#办一场比赛) · [导入名单](usage.md#onsite-名单管理) · [学校标志](usage.md#学校-logo) · [座位与 IP](usage.md#座位与-ip) |
+| HCB CC 选手端 | [页面入场和答题](site/pages/cc.md) · [部署与演练](site/pages/cc-setup.md) · [现场处置](site/pages/cc-incident.md) |
+| 赛务 | [场景预设](contest.md#办一场比赛) · [参赛通知模板](site/pages/first-contest.md#发参赛通知) · [机房管理与名单导入](site/pages/seats.md#机房管理) · [Agent 候赛](site/pages/agent.md#技术组按座位号配机) · [学校标志](usage.md#学校-logo) · [座位与 IP](usage.md#座位与-ip) |
 | 榜单 | [手动分榜与奖项](contest.md#设置分榜和奖项) · [计分规则](usage.md#规则) · [核对观众视角](usage.md#管理员检查观众视角) |
 | 现场服务 | [桌面端打印管理](../desktop/README.md#连接打印工作站) · [服务器队列](usage.md#打印服务器管理) · [气球配送](usage.md#气球配送) · [机位监控](usage.md#机位监控) |
-| 裁判 | [答疑](usage.md#答疑台) · [评测监控](usage.md#评测监控) · [裁判操作](usage.md#裁判操作) · [选手命令行](usage.md#选手命令行-submit) |
+| 裁判 | [答疑](usage.md#答疑台) · [评测监控](usage.md#评测监控) · [裁判操作](usage.md#裁判操作) · [网页场次的 Agent 命令](usage.md#选手命令行-submit) |
 | 现场画面 | [配对大屏](usage.md#连接并远程管理大屏) · [导播与 OBS](usage.md#直播) · [监考与录像](relay.md) · [反应视频](../media-worker/README.md) |
 | 赛后 | [成绩与 CDP](usage.md#成绩与导出) · [滚榜与颁奖](usage.md#resolver-滚榜) · [代码归档](contest.md#下载按队伍整理的代码) |
 
@@ -41,4 +41,4 @@
 | 中转与录像 | `pnpm test:relay` · `python3 -B scripts/check-relay-install.py`（先构建 `hcb-relay:ci` 测试镜像） · [验证记录与容量边界](verification.md) |
 | API | [CCS Contest API](usage.md#ccs-api2026-01) · [HCB 设计文档](next-generation/HCB-下一代办赛系统设计.md) · [早期接口规划图](next-generation/HCB-下一代办赛系统设计.xmind) |
 
-需要图文版时，下载 [HCB 源码](https://github.com/Albert-Li-Sz/HCB/archive/refs/tags/v0.6.0.zip)，解压后打开 `docs/index.html` 或 `docs/media-worker.html`。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。
+需要图文版时，可打开本仓库的 [HCB 图文手册](index.html)，或按[本地离线手册说明](site/README.md#带进不通外网的机房)生成与源码配套的手册。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。

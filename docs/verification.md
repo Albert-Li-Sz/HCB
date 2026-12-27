@@ -2,6 +2,15 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-27 V0.9.0-rc.5 机房与比赛场景
+
+[RC5 试办步骤](site/pages/rc5.md) · [逐平台验收表](site/pages/agent-lab-platforms.md#逐平台验收记录) · [变更及升级说明](releases/v0.9.0-rc.5.md)
+
+- **场景与参赛入口**　在独立 Hydro 数据库创建四种场景，检查网页和 Desktop 更新、过期预览、已锁定入口、配机后切换限制与旧 CC 命令拒绝。Web 机房的 Agent 保留交题、打印和回执。
+- **候赛与换机**　验证关窗恢复、断网、定时和手动放行、切换桌面期间撤回授权、放行后重配。普通模式尚未使用的票据不能在要求强制候赛后进场，已经进入比赛的队伍可继续操作。
+- **系统验证**　Windows 的 x64 和 ARM64 Agent 已交叉编译。Ubuntu 24.04 ARM64 容器验证了 GDM 登录项安装、更新和移除。用两块虚拟屏幕验证 Cage 退出、重开和交接至 GNOME Shell。登录管理服务由测试程序模拟，Wayland 测试窗口代替候赛浏览器。
+- **现场仍需验证**　容器无法为 Chrome 提供可用的沙箱。请在学校镜像上逐项检查 Windows 的 Edge 桌面切换、Ubuntu 的 GDM 和浏览器登录、物理双屏、显卡、键盘、管理员恢复、打印与摄像头。未做百人现场演练。
+
 ## 2026-12-26 V0.9.0-rc.4 预览版
 
 [下载 RC4](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.4) · [跨平台构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/51824693994) · [单项配置图解](site/pages/rc4.md) · [问题复现与验收方法](next-generation/v0.9/rc3-usability.md)

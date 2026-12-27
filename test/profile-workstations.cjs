@@ -6,6 +6,8 @@ const { performance } = require('node:perf_hooks');
 module.exports = async function profile({ ctx, tid, request, app, browser, watch, path, watchOnly = false }) {
     assert.match(ctx.db.db.databaseName, /^hcb_review_[a-f0-9]{32}$/);
     assert.equal(ctx.db.db.databaseName, process.env.TRIAL_DB);
+    const { ContestModel } = require('hydrooj');
+    let originalEnd;
     const key = 'trial/' + tid;
     const statuses = ctx.db.collection('document.status');
     const devices = ctx.db.collection('xcpcio.live.capture');
@@ -151,6 +153,13 @@ module.exports = async function profile({ ctx, tid, request, app, browser, watch
             _id: key + '/' + row.team, key, revision: 1, team: row.team, uid: row.uid, device: row.device, ip: row.ip,
         })));
         await agents.insertMany(grants.map(x => x.row));
+        // Replay uses an ended contest. A heartbeat is only valid during a
+        // live contest, even when the machine's own grant has not expired.
+        originalEnd = (await ContestModel.get('trial', tid)).endAt;
+        if (+originalEnd <= Date.now()) {
+            await request('/hcb-agent', { 'X-HCB-Agent': grants[0].proof }, { action: 'heartbeat', tid: String(tid) }, 403);
+            await ContestModel.edit('trial', tid, { endAt: new Date(Date.now() + 120000) });
+        } else originalEnd = undefined;
         const heartbeats = [];
         const beat = async ({ proof, row }) => {
             const start = performance.now();
@@ -182,6 +191,7 @@ module.exports = async function profile({ ctx, tid, request, app, browser, watch
         await beat(grants[1]);
         console.log('OK heartbeat limit enforced independently per verified Agent');
     } finally {
+        if (originalEnd) await ContestModel.edit('trial', tid, { endAt: originalEnd });
         await segments.deleteMany({ contestKey: key, _id: /^sample-/ });
         await agents.deleteMany({ _id: { $in: grants.map(x => x.row._id) } });
         await machines.deleteMany({ _id: { $in: grants.map(x => key + '/' + x.row.team) } });

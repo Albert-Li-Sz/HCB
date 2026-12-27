@@ -4,6 +4,8 @@
 
 请先看[按岗位办赛](operations.md)。岗位工作台可以按本机任务收起其他入口，访问范围仍由本场账号授权决定。
 
+RC5 使用完整座位号配机时，先按[Desktop 机房管理](site/pages/seats.md#机房管理)准备区域和名单、发布座位表，再按[Agent 候赛与放行](site/pages/agent.md#技术组按座位号配机)逐机操作。严格候赛需另做[Windows 与 Ubuntu 机房验收](site/pages/agent-lab-platforms.md)。下文的旧机位和授权码流程适用于未启用受管座位表的比赛。
+
 ## 从旧版升级
 
 升级至 V0.8.1 前，先在发行页核对插件、所需的安装包和校验文件是否齐全。先更新 Hydro 插件到 2.7.1，再将各台 Desktop 和 CC 更新到 V0.8.1。已有比赛、权限分配和设备绑定可以保留。仅使用小票机的工作站请核对本机没有配置文档打印机。
@@ -44,7 +46,9 @@ Linux 工作站请先在演练环境按[系统和架构选包](../desktop/README
 
 ## 选手电脑和换机
 
-**开发版的几种号码**用途不同。Desktop 登录时点「复制授权码」，回到 Hydro 核对账号后粘贴并确认。选手登录 Agent 时粘贴本机终端显示的授权码。替换电脑时，管理员在机位页核对 UID，生成并复制一次性机位码，交给对应选手。大屏配对码在大屏待连接画面上复制。浏览器未开放剪贴板权限时可手动输入，粘贴本身不会提交授权。
+启用座位号配机的比赛由技术组输入桌签全号，例如 `A-01`。选手发现队名不符时，按候赛页显示的本机编号请技术组核对。比赛中换机在 Desktop「机房管理 → 配机和放行」选择备用机并确认。下面的 IP、机位码和旧授权流程适用于尚未发布受管座位表的场次。
+
+**RC5 的几种号码**用途不同。Desktop 登录时点「复制授权码」，回到 Hydro 核对账号后粘贴并确认。选手登录 Agent 时粘贴本机终端显示的授权码。替换电脑时，管理员在机位页核对 UID，生成并复制一次性机位码，交给对应选手。大屏配对码在大屏待连接画面上复制。浏览器未开放剪贴板权限时可手动输入，粘贴本身不会提交授权。
 
 域 root 和本场比赛管理员可以在 Hydro **工作站与机位 → 选手机位** 或 Desktop **现场服务 → 机位分配** 逐台新增、改派和移除机位。机位监控岗位只提供查看权限。先设置全场默认登录方式，再设置需要例外处理的机位。恢复「跟随全场」后，该机位随全场设置变化。
 
@@ -73,14 +77,16 @@ UID,机房,座区,座位,IP,计算机名,登录方式
 
 ## 安装 HCB Agent
 
-在本场题目页获取 HCB Agent，选择 Windows、macOS 或 Linux 的 x64 或 ARM64 包。解压后保留程序旁的 `submit-server.json`。在终端执行 `./hcb-agent install`，Windows 用 `.\hcb-agent.exe install`。安装器同时安装两个命令。
+在 Desktop「配机和放行」下载本场的 Windows 或 Ubuntu 包，也可以从本场网页下载 Windows、macOS 或 Linux 的 x64 或 ARM64 包。解压后保留程序旁的 `submit-server.json`。在终端执行 `./hcb-agent install`，Windows 用 `.\hcb-agent.exe install`。安装器提供 `hcb-agent`、`submit`、`print` 和 `hcb-print`。遇到同名系统命令时请用 `hcb-print`。
 
 | 命令 | 适用情况 |
 | --- | --- |
+| `hcb-agent room` | 技术组在已安装本场配置的电脑上进入配机和双语候赛流程 |
 | `hcb-agent start` | 在系统浏览器确认账号，持续报告本机在线状态。本场允许采集时会提示共享 |
 | `submit login` | 仅授权命令行，适合不采集的比赛。已运行 Agent 时可复用本机授权 |
 | `submit info` | 核对比赛、题目及能否打印。已在本机进入比赛且 IP 唯一匹配时，可按比赛策略自动识别 |
-| `submit A.cpp`、`submit status`、`submit print A.cpp` | 交题、查询和申请打印 |
+| `submit A.cpp`、`submit status` | 交题和查询提交 |
+| `print A.cpp`、`print status <回执号>` | 申请打印和查询打印回执，兼容 `submit print A.cpp` |
 | `submit logout` | 结束本机 Agent 授权并清除本机凭据 |
 
 独立采集窗口复用本机 Chrome、Edge 或 Chromium 的媒体能力。没有可用运行环境时，打开比赛的浏览器采集页。屏幕、摄像头和声音仍需选手明确授权。关闭采集窗口即可停止共享。停止 Agent 心跳用 Ctrl+C。
