@@ -87,7 +87,7 @@
     <footer class="section__footer results-actions">
       {% if exportable %}
       {% if unsetAwards.length %}<p class="results-unset" role="status">尚未设置奖项，以下分榜不发奖　{{ unsetAwards | join('、') }}</p>{% endif %}
-      <span id="results-export-source" role="status"></span>
+      <span id="results-export-source" role="status">导出 {{ exportScope }} 的完整成绩、获奖名单或滚榜包。</span>
       <a class="button" data-results-export href="{{ base }}/export/standings?{{ exportQuery }}">下载成绩 CSV</a>
       <a class="button" data-results-export href="{{ base }}/export/awards?{{ exportQuery }}">下载获奖名单 CSV</a>
       <a class="button" data-results-export href="{{ base }}/export/cdp?{{ exportQuery }}">下载 CDP 滚榜包（ZIP）</a>

@@ -148,6 +148,20 @@ describe('contest results and exports', () => {
         expect(awards).toContain('"周老师"');
     });
 
+    it('labels the applied board and snapshot before the results script starts', () => {
+        const params = {
+            tdoc: { title: '测试比赛' }, codeBase: '', contestUrl: '/contest/demo', submissionsUrl: '/record/',
+            after: fixture(), beforeId: '', selectedBoard: 'all', allRows: false, saved: false,
+            options: [{ id: 'current', name: '当前成绩' }, { id: 'stored', name: '示例快照' }],
+        };
+        const saved = resultsPage({ ...params, afterId: 'stored' });
+        expect(saved.exportScope).toBe('所有队伍 · 示例快照');
+        expect(saved.exportQuery).toBe('board=all&source=stored');
+        const pinned = resultsPage({ ...params, afterId: 'current', selectedBoard: 'removed', exportSource: 'contest/view-42' });
+        expect(pinned.exportScope).toBe('所有队伍 · 当前成绩');
+        expect(new URLSearchParams(pinned.exportQuery).get('source')).toBe('contest/view-42');
+    });
+
     it('keeps removed sub-boards available for compare', () => {
         const before = fixture();
         const after = fixture();

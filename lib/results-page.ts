@@ -54,10 +54,15 @@ export function resultsPage(params: {
     const comparison = before && compareResults(resultBoard(before, selectedBoard), result);
     const changes = comparison && (allRows ? comparison.rows : comparison.rows.filter((row) => row.changed));
     const exportQuery = resultsExportQuery(selectedBoard, params.exportSource || afterId);
+    // The links are usable before the browser starts the filter script. A pinned
+    // view still uses the user-facing source name, never its temporary export ID.
+    const sourceName = params.options.find(option => option.id === afterId)?.name
+        || (afterId === 'current' ? '当前成绩' : '历史快照');
+    const exportScope = `${boardMap.get(selectedBoard)!.name} · ${sourceName}`;
     return {
         ...params,
         winners, unsetAwards: unsetAwards(after, selectedBoard), selectedBoard, boards: [...boardMap.values()], result, comparison, changes,
-        isFinal: settled(after, params.currentJury), exportQuery, exportable: afterBoards.some((board) => board.id === selectedBoard),
+        isFinal: settled(after, params.currentJury), exportQuery, exportScope, exportable: afterBoards.some((board) => board.id === selectedBoard),
         base: `${contestUrl}/results`, nativeCode: `${contestUrl}/code?all=true`,
     };
 }
