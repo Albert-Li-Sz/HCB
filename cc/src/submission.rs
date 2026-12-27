@@ -130,11 +130,10 @@ mod tests {
         assert!(save(&home, &arg, &reply).is_err());
         assert!(!home.join("HCB CC").exists());
         reply["problem"] = json!("AB");
+        let submissions = home.join("HCB CC").join("Submissions");
         for suffix in ["", "-1"] {
             let result = save(&home, &arg, &reply).unwrap();
-            let path = home
-                .join("HCB CC/Submissions")
-                .join(format!("AB-{rid}{suffix}.cpp"));
+            let path = submissions.join(format!("AB-{rid}{suffix}.cpp"));
             assert_eq!(result, json!({"path":path}));
             assert_eq!(fs::read_to_string(&path).unwrap(), code);
             #[cfg(unix)]
@@ -145,8 +144,8 @@ mod tests {
         }
         #[cfg(unix)]
         {
-            fs::remove_dir_all(home.join("HCB CC/Submissions")).unwrap();
-            std::os::unix::fs::symlink(&home, home.join("HCB CC/Submissions")).unwrap();
+            fs::remove_dir_all(&submissions).unwrap();
+            std::os::unix::fs::symlink(&home, &submissions).unwrap();
             assert!(save(&home, &arg, &reply).is_err());
         }
         fs::remove_dir_all(home).unwrap();
