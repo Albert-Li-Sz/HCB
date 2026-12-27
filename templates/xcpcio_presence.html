@@ -7,7 +7,18 @@
   <div class="medium-9 columns" id="hydro-presence">
     <section class="section visible">
       <div class="section__header"><h1 class="section__title">机位监控</h1></div>
-      <div class="section__body"><p><span id="contest-title"></span> <span class="supplementary" id="updated" role="status">加载中…</span></p><div class="section__table-container"><table class="data-table" aria-label="机位状态"><thead><tr><th scope="col">状态</th><th scope="col">队伍数</th></tr></thead><tbody id="counts"></tbody></table></div></div>
+      <div class="section__body">
+        <p><span id="contest-title"></span> <span class="supplementary" id="updated" role="status">加载中…</span></p>
+        {% if viewerSites and viewerSites.length > 1 %}
+        <label>查看考点
+          <select class="select" id="presence-site">
+            <option value="">全部可管理考点</option>
+            {% for site in viewerSites %}<option value="{{ site.id }}"{% if selectedSite == site.id %} selected{% endif %}>{{ site.name }}</option>{% endfor %}
+          </select>
+        </label>
+        {% elif viewerSites and viewerSites.length == 1 %}<p>{{ viewerSites[0].name }}</p>{% endif %}
+        <div class="section__table-container"><table class="data-table" aria-label="机位状态"><thead><tr><th scope="col">状态</th><th scope="col">队伍数</th></tr></thead><tbody id="counts"></tbody></table></div>
+      </div>
     </section>
     <div id="seats" data-section-view="seats"><div id="map"></div></div>
     <section class="section visible" data-section-view="seats">
@@ -15,6 +26,7 @@
       <div class="section__table-container"><table class="data-table" aria-label="机位告警"><thead><tr><th scope="col">座位与队伍</th><th scope="col">告警</th><th scope="col">操作</th></tr></thead><tbody id="alerts"></tbody></table></div>
       <div class="section__body"><button class="button" type="button" id="sound" aria-pressed="false">声音</button></div>
     </section>
+    {% if not siteView %}
     <section class="section visible" id="collection" data-section-view="collection">
       <div class="section__header"><h2 class="section__title">IP 收集设置</h2></div>
       <form class="section__body" id="collect-config">
@@ -26,14 +38,16 @@
         <div class="resolver-actions"><button class="button primary" type="submit">保存收集设置</button><a class="button" id="collect-link" target="_blank" rel="noreferrer" hidden>打开登记页</a></div>
       </form>
     </section>
+    {% endif %}
   </div>
   <aside class="medium-3 columns">
     <nav class="section side visible" aria-label="机位监控分类" data-section-nav>
       <ul class="menu">
         <li class="menu__item"><a class="menu__link" href="#seats">机位与告警</a></li>
-        <li class="menu__item"><a class="menu__link" href="#collection">收集机位 IP</a></li>
+        {% if not siteView %}<li class="menu__item"><a class="menu__link" href="#collection">收集机位 IP</a></li>{% endif %}
         <li class="menu__seperator"></li>
-        <li class="menu__item"><a class="menu__link" href="control#venue">返回工作台</a></li>
+        {% if siteView %}<li class="menu__item"><a class="menu__link" href="sites">返回考点管理</a></li>
+        {% else %}<li class="menu__item"><a class="menu__link" href="control#venue">返回工作台</a></li>{% endif %}
         <li class="menu__item"><a class="menu__link" id="back-link">返回比赛</a></li>
       </ul>
     </nav>

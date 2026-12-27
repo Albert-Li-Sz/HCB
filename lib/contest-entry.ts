@@ -38,7 +38,7 @@ export function nextEntry(doc: unknown, input: Record<string, unknown>): Partici
 
 export function entryMatch(doc: unknown) {
     const { revision } = entryOf(doc);
-    return { 'hcbEntry.revision': revision || { $exists: false }, 'hcbEntry.locked': { $ne: true } };
+    return { 'hcbEntry.revision': revision || { $exists: false }, 'hcbEntry.locked': { $ne: true }, hcbSitesRequired: { $ne: true } };
 }
 
 // Only a whole-contest handover invalidates web seat bindings. Preserve bindings

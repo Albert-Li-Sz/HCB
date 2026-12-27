@@ -8,7 +8,7 @@ import { emptyVenue, seatChanges, type Venue } from '../lib/workstations';
 import { layoutOf, editLayout, floorPlan } from '../lib/venue-layout';
 import { auditDetail, auditFilter } from '../lib/operation-audit';
 import { evaluateRoute, nextRelay, type RelayAssignment } from '../lib/live/relay-plan';
-import { builtIn } from '../lib/contest-features';
+import { acmOnly, builtIn } from '../lib/contest-features';
 import { defaultBalloonSettings } from '../lib/balloons';
 
 const ids = new Set(['4', '5']);
@@ -106,6 +106,43 @@ describe('RC1 机房与配置复用', () => {
         expect(result.layout).toEqual([{ room: '南楼', zone: 'A', seat: 'A02', row: 1, column: 1 }]);
         expect(JSON.stringify(result)).not.toMatch(/NEVER|192\.0\.2\.1|pc04|staff|controlToken/);
         expect(() => newSchedule({ title: 'test', beginAt: '2001-01-01', endAt: '2002-01-01' }, Date.now())).toThrow();
+    });
+    it('来源或目标启用分区时只允许走考点模板，保留现有权限与入口', () => {
+        const source = { rule: 'acm' } as Tdoc;
+        const target = { beginAt: new Date(1), endAt: new Date(28e6), pids: [], rule: 'acm' };
+        const copy = (from = {}, to = {}, room = venue) =>
+            copyTemplate({ ...source, ...from }, initial, room, {}, { ...target, ...to });
+        for (const marker of [{ hcbSitesRequired: true }, { xcpcioProfile: { ...builtIn('mixed'), revision: 1 } }]) {
+            expect(() => copy(marker)).toThrow('考点模板');
+            expect(() => copy({}, marker)).toThrow('考点模板');
+        }
+        expect(() => copy({}, {}, { ...venue, siteId: 'other' })).toThrow('考点模板');
+        expect(() => copy({}, { rule: 'ioi' })).toThrow('相同赛制');
+        expect(copy({ allowTeam: false }, { allowTeam: true }).config.allowTeam).toBe(true);
+        expect(copy({ allowTeam: true }).summary.allowTeam).toBe(true);
+    });
+    it.each(['ioi', 'strictioi'])('%s 仅复制同赛制的入口和功能，过滤遗留的 ACM 配置', (rule) => {
+        const source = {
+            rule,
+            allowTeam: true,
+            assign: ['NEVER'],
+            maintainer: [3322],
+            xcpcioProfile: { ...builtIn('xcpc-onsite'), revision: 5 },
+            hcbEntry: { mode: 'cc', contact: 'NEVER' },
+        } as unknown as Tdoc;
+        const settings = normalizeSettings({ ...initial, manualBoards: [{ id: 'a', name: 'NEVER', teamIds: ['4'] }] });
+        const copy = (to: string) => copyTemplate(source, settings, venue, { enabled: true }, {
+            beginAt: new Date(1), endAt: new Date(28e6), pids: [1], rule: to,
+        });
+        const result = copy(rule);
+        expect(result.summary).toMatchObject({ rule, seats: 0, boards: 0, awards: 0, mode: 'cc' });
+        expect(result.config.allowTeam).toBe(true);
+        expect(result.config.xcpcioProfile.features.results).toBe(true);
+        for (const key of acmOnly) expect(result.config.xcpcioProfile.features[key]).toBe(false);
+        expect(result.balloon.enabled).toBe(false);
+        expect(JSON.stringify(result)).not.toMatch(/NEVER|3322|192\.0\.2\.1|pc04|staff|controlToken/);
+        expect(() => copy(rule === 'ioi' ? 'strictioi' : 'ioi')).toThrow('相同赛制');
+        expect(() => copy('acm')).toThrow('相同赛制');
     });
 });
 describe('RC1 岗位范围与审计', () => {

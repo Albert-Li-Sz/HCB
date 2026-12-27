@@ -1,0 +1,100 @@
+{% set page_name = 'hcb_points_results' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<style>
+  #hcb-points { overflow-wrap: anywhere; }
+  #hcb-points .points-head, #hcb-points .points-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  #hcb-points .points-head > :first-child { margin-right: auto; }
+  #hcb-points .points-actions .button, #hcb-points .points-head input { margin: 0; }
+  #hcb-points .points-actions .primary { color: #fff; background: #1769a6; }
+  #hcb-points .points-actions .primary:hover { background: #125684; }
+  #hcb-points .points-head input { width: min(260px, 100%); min-width: 0; }
+  #hcb-points .section__body > p { line-height: 1.6; margin: 0 0 .7em; }
+  #hcb-points .points-table { overflow: auto; max-height: 66vh; }
+  #hcb-points table { table-layout: auto; font-variant-numeric: tabular-nums; width: max-content; min-width: 100%; max-width: none; border-spacing: 0; }
+  #hcb-points table :is(th,td) { padding: 10px 11px; white-space: nowrap; text-align: right; }
+  #hcb-points table :is(th,td):nth-child(2) { text-align: left; }
+  #hcb-points tbody th { font-weight: 400; max-width: min(38vw, 260px); min-width: 8em; white-space: normal; }
+  #hcb-points thead th, #hcb-points tbody th { position: sticky; background: #fff; }
+  #hcb-points thead th { top: 0; z-index: 2; }
+  #hcb-points tr > th:nth-child(2) { left: 0; }
+  #hcb-points thead th:nth-child(2) { z-index: 3; }
+  #hcb-points tbody td:nth-child(3) { font-weight: 700; }
+  #hcb-points tbody tr:nth-child(even) > th { background: #f4f4f4; }
+  #hcb-points .points-note { border-left: 3px solid #d97706; padding-left: 10px; }
+  #hcb-points [hidden] { display: none; }
+  .theme--dark #hcb-points :is(thead,tbody) th { background: #323334; }
+  .theme--dark #hcb-points tbody tr:nth-child(even) > th { background: #1c1c1c; }
+  .theme--dark #hcb-points .points-actions .button:not(.primary) { color: #fff; background: #494b4c; }
+  @media (max-width: 520px) {
+    #hcb-points table :is(th,td) { padding: 8px; }
+    #hcb-points .points-head input { width: 100%; }
+  }
+</style>
+<div class="row" id="hcb-points"><div class="columns">
+  <section class="section visible">
+    <div class="section__header points-head">
+      <h1 class="section__title">{% if rule == 'strictioi' %}严格 {% endif %}IOI 成绩与导出</h1>
+      <a href="{{ links.contest }}">返回比赛</a>
+    </div>
+    <div class="section__body">
+      <p><strong>{{ title }}</strong></p>
+      {% if not publicVisible %}<p class="points-note" role="status">得分榜尚未向选手开放。请妥善保管导出的成绩。</p>{% endif %}
+      {% if locked %}<p class="points-note">当前已封榜，导出内容遵循 Hydro 封榜规则。</p>{% endif %}
+      <p>{% if rule == 'strictioi' %}每题合并各子任务的历次最高分。{% else %}每题采用历次提交的最高分。{% endif %}题目权重、总分和并列名次由 Hydro 计算。重判后可刷新查看最新成绩。</p>
+      <div class="points-actions">
+        {% if links.standings %}<a class="button primary" href="{{ links.standings }}" data-no-instant>导出全部成绩 CSV</a>{% endif %}
+        <a class="button" href="{{ links.results }}" data-no-instant>刷新成绩</a>
+        <a href="{{ links.scoreboard }}">查看 Hydro 得分榜</a>
+      </div>
+    </div>
+  </section>
+  <section class="section visible">
+    <div class="section__header points-head">
+      <h2 class="section__title">全场成绩 <span id="hcb-points-count" aria-live="polite">共 {{ points.rows.length }} 条</span></h2>
+      <input type="search" class="textbox" aria-label="搜索队伍或选手" placeholder="搜索队伍或选手" id="hcb-points-search" hidden>
+    </div>
+    {% if points.rows.length %}
+    <div class="points-table" tabindex="0" role="region" aria-label="全场得分明细">
+      <table class="data-table">
+        <thead><tr>
+          <th scope="col">名次</th><th scope="col">队伍 / 选手</th><th scope="col">总分</th>
+          {% for label in points.labels %}<th scope="col">{{ label }}</th>{% endfor %}
+        </tr></thead>
+        <tbody>
+          {% for row in points.rows %}
+          <tr>
+            <td>{{ row.rank }}</td><th scope="row">{{ row.name }}</th><td>{{ row.score }}</td>
+            {% for value in row.points %}<td>{{ value }}</td>{% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div id="hcb-points-empty" class="section__body" hidden>没有找到匹配的队伍或选手。清空搜索可查看全部成绩。</div>
+    {% else %}
+    <div class="section__body">暂无参赛记录。队伍报名后可在这里查看成绩。</div>
+    {% endif %}
+  </section>
+</div></div>
+<script>
+(() => {
+    const rows = Array.from(document.querySelectorAll('#hcb-points tbody tr'), row => ({
+        row, name: row.querySelector('th').textContent.toLowerCase(),
+    }));
+    if (!rows.length) return;
+    const input = document.getElementById('hcb-points-search');
+    input.hidden = false;
+    input.addEventListener('input', () => {
+        const query = input.value.trim().toLowerCase();
+        let count = 0;
+        for (const { row, name } of rows) {
+            row.hidden = !name.includes(query);
+            if (!row.hidden) count++;
+        }
+        document.getElementById('hcb-points-count').textContent = query ? count + ' / ' + rows.length : '共 ' + rows.length + ' 条';
+        document.getElementById('hcb-points-empty').hidden = count > 0;
+    });
+})();
+</script>
+{% endblock %}

@@ -21,6 +21,7 @@ addPage(new AutoloadPage('hcbQualification', () => {
 
 addPage(new NamedPage('contest_user', () => {
     const url = window.UiContext?.hcbQualification;
+    const points = window.UiContext?.hcbQualificationPoints === true;
     if (!url) return;
 
     function edit(uid, name, previous, revision) {
@@ -35,9 +36,11 @@ addPage(new NamedPage('contest_user', () => {
         form.style.cssText = 'margin:0;padding:24px;overflow-wrap:anywhere;opacity:1;transform:none;line-height:1.65;display:flex;flex-direction:column;gap:12px';
         const heading = element('h2', verb, 'section__title');
         heading.id = 'hcb-dq-heading';
-        form.append(heading, element('strong', `${name} · UID ${uid}`), element('p', restore
-            ? '恢复后按全部历史提交重新计算名次、奖牌、一血和题目统计。'
-            : '本操作对整支队伍生效。选手仍可提交，所有记录保留。内外榜显示 DQ，滚榜和颁奖将排除该队。'));
+        const description = points
+            ? (restore ? '恢复后按 Hydro 记录的得分重新排名。' : '选手仍可提交。得分榜和成绩导出显示 DQ，保留提交记录。')
+            : (restore ? '恢复后按全部历史提交重新计算名次、奖牌、一血和题目统计。'
+                : '本操作对整支队伍生效。选手仍可提交，所有记录保留。内外榜显示 DQ，滚榜和颁奖将排除该队。');
+        form.append(heading, element('strong', `${name} · UID ${uid}`), element('p', description));
         const reason = element('textarea', '', 'textbox');
         reason.maxLength = 500;
         reason.rows = 4;
@@ -62,7 +65,9 @@ addPage(new NamedPage('contest_user', () => {
         actions.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap';
         actions.append(back, submit);
         error.style.cssText = 'color:#c0392b;margin:0';
-        form.append(label, element('p', '变更后须重新创建滚榜会话，已连接的事件流需从头同步。'), error, actions);
+        form.append(label);
+        if (!points) form.append(element('p', '变更后须重新创建滚榜会话，已连接的事件流需从头同步。'));
+        form.append(error, actions);
         submit.onclick = async event => {
             event.preventDefault();
             if (submit.disabled) return;

@@ -1,4 +1,6 @@
-import { deskGrant, markDesk, permissions, requiredJobs, venueKey, type Venue } from './workstations';
+import { deskGrant, jobKeys, markDesk, permissions, requiredJobs, venueKey, type Venue, type Job } from './workstations';
+import { readSitePlan } from './site-store';
+import { deskSiteAccess } from './contest-sites';
 import { ObjectId } from 'hydrooj';
 import { ContestModel, type Context, ForbiddenError, Handler, PERM, PRIV, UserModel, ValidationError } from 'hydrooj';
 import {
@@ -8,6 +10,7 @@ import {
     desktopId,
     desktopRoute,
     desktopMutation,
+    siteResource,
     desktopSecret,
     type DeskGrant,
     isSecret,
@@ -20,6 +23,9 @@ import { toScriptJson } from './settings';
 import { formatDateTime, zoneLabel } from './time-zone';
 import { contestScenarios } from './contest-scenarios';
 import pkg from '../package.json';
+
+const localJobs: Job[] = ['documents', 'receipts', 'balloons', 'presence', 'watch', 'replay',
+    'labPair', 'labRelease', 'labTerminal', 'labCommand', 'labDistribute', 'labCollect'];
 
 interface Lens {
     contest: string;
@@ -84,7 +90,7 @@ export function applyDesktop(ctx: Context) {
         if (path === auth + '/device') return;
         if (!isSecret(key) || !desktopRoute(path, method, read)) throw deny();
         if (method === 'POST' && (!desktopMutation(path, h.request.body)
-            || ['operation', 'action', 'payload'].some(key => Object.hasOwn(h.request.query || {}, key)))) throw deny();
+            || ['operation', 'action', 'payload', 'siteId'].some(key => Object.hasOwn(h.request.query || {}, key)))) throw deny();
         const domain = h.domain._id;
         let id = desktopId(key);
         const lensId = read ? id : undefined;
@@ -98,20 +104,39 @@ export function applyDesktop(ctx: Context) {
         const actor = await UserModel.getById(domain, grant.uid!, grant.scope);
         if (!actor?.hasPriv(PRIV.PRIV_USER_PROFILE)) throw deny();
         const route = /^\/contest\/([0-9a-f]{24})\/(.+)$/.exec(path);
-        const permitted = async (user: typeof actor) => {
+        let selectedSites: string[] | undefined;
+        let contestGrant = false;
+        const permitted = async (user: typeof actor, first = false): Promise<Job[]> => {
             if (!route || !user) return [];
+            const plan = await readSitePlan(ctx, { domainId: domain, docId: route[1] }, 0);
             const doc =
                 user.role === 'root' ? null : await venues.findOne({ _id: venueKey(domain, route[1]) }, { projection: { staff: 1 } });
-            const canManage = user.role === 'root' || user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            const canManage = user.role === 'root' || user.hasPerm(PERM.PERM_EDIT_CONTEST) || user.hasPriv(PRIV.PRIV_EDIT_SYSTEM);
             const config = desktopConfiguration(route[2], method, h.request.body || {}, h.request.query?.view);
             const bundle = ['results/bundle','results/export/bundle'].includes(route[2]);
             // A disk probe can run during preflight without granting access to recordings.
             // A designated storage operator can also run it from the storage page.
             const probe = route[2] === 'live/capture/tests' && method === 'POST' && h.request.body?.operation === 'storage';
-            const checkOwner = config || bundle || probe || route[2] === 'control/checks'
+            const checkOwner = !!plan || config || bundle || probe || route[2] === 'control/checks'
                 || /^(?:control\/data|station|presence|workstations|balloons\/dispatch)(?:\/|$)/.test(route[2]);
             const contest = !canManage && checkOwner && await ContestModel.get(domain, new ObjectId(route[1]));
             const manager = canManage || !!(contest && user.own(contest));
+            // A long-lived socket must re-open under its new scope, even if the former
+            // administrator still has the same operation through a narrower job.
+            if (first) contestGrant = manager;
+            else if (contestGrant !== manager) return [];
+            if (plan) {
+                if (manager) return jobKeys;
+                const sites = plan.sites.filter(s => s.admins.includes(user._id)).map(s => s.id);
+                if (sites.length || selectedSites) {
+                    if (!sites.length || !siteResource(route[2], method, h.request.query?.view)) return [];
+                    const choice = method === 'GET' ? h.request.query?.siteId : h.request.body?.siteId;
+                    if (choice !== undefined && !sites.includes(choice)) return [];
+                    if (!first && (!selectedSites || selectedSites.some(id => !sites.includes(id)))) return [];
+                    if (first) selectedSites = sites;
+                    return localJobs;
+                }
+            } else if (selectedSites) return [];
             const roles = permissions(doc, user._id, user.role, manager);
             if (config) return manager ? roles : [];
             if ((bundle || probe || route[2] === 'control/checks' || route[2] === 'workstations/lab') && manager) return roles;
@@ -124,7 +149,7 @@ export function applyDesktop(ctx: Context) {
             return roles.some((role) => needed.includes(role)) ? roles : [];
         };
         if (route) {
-            const roles = await permitted(actor);
+            const roles = await permitted(actor, true);
             if (!roles.length) {
                 // The normal handler hooks run after authentication. Only a verified
                 // grant may attribute an early rejection to its actual operator.
@@ -142,7 +167,7 @@ export function applyDesktop(ctx: Context) {
                 if (!current?.hasPriv(PRIV.PRIV_USER_PROFILE)) return false;
                 const jobs = await permitted(current);
                 return required ? jobs.includes(required) : !!jobs.length;
-            });
+            }, selectedSites);
         }
         h.user = await actor.private();
         if (transport === 'ws' && 'close' in h) {
@@ -337,17 +362,22 @@ export function applyDesktop(ctx: Context) {
                 ? []
                 : await venues.find({ domain, 'staff.uid': uid }, { projection: { tid: 1, staff: 1 } }).toArray();
             const byId = new Map(assigned.map((v) => [v.tid, v]));
-            const manager = root || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            const manager = root || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) || this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM);
             const id = this.request.query?.tid;
             if (id != null && (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id))) throw deny();
-            const access = manager ? {} : { $or: [{ owner: uid }, { maintainer: uid }, { docId: { $in: assigned.map((v) => new ObjectId(v.tid)) } }] };
-            const list = await ContestModel.getMulti(this.domain._id, { rule: 'acm', ...access, ...(id ? {docId:new ObjectId(id)} : {}) })
+            const local = manager ? [] : await ctx.db.collection('hcb.sites').find({ domain, 'sites.admins': uid })
+                .project<{ tid: string }>({ tid: 1 }).toArray();
+            const access = manager ? {} : { $or: [{ owner: uid }, { maintainer: uid }, { docId: { $in: [...assigned, ...local].map((v) => new ObjectId(v.tid)) } }] };
+            const list = await ContestModel.getMulti(this.domain._id, { rule: { $in: ['acm', 'ioi', 'strictioi'] }, ...access, ...(id ? {docId:new ObjectId(id)} : {}) })
                 .sort({ beginAt: -1, docId: -1 })
                 .skip(50 * (page - 1))
                 .limit(51)
                 .toArray();
             this.response.addHeader('Cache-Control', 'no-store');
             const canCreate = this.user.hasPerm(PERM.PERM_CREATE_CONTEST);
+            const plans = await ctx.db.collection('hcb.sites').find({ domain, tid: { $in: list.slice(0, 50).map(t => String(t.docId)) } },
+                { projection: { assignments: 0, onlineGroups: 0, onlineUids: 0 } }).toArray();
+            const perContest = new Map(plans.map(plan => [plan.tid, plan]));
             this.response.body = {
                 page,
                 more: list.length > 50,
@@ -355,15 +385,21 @@ export function applyDesktop(ctx: Context) {
                 scenarios: canCreate ? contestScenarios : [],
                 contests: list
                     .slice(0, 50)
-                    .map((t) => ({
+                    .map(t => {
+                        const plan = perContest.get(String(t.docId));
+                        const admin = manager || this.user.own(t);
+                        const info = deskSiteAccess(plan || null, uid, admin);
+                        return {
                         id: String(t.docId),
-                        manager: manager || this.user.own(t),
-                        jobs: permissions(byId.get(String(t.docId)) ?? null, uid, this.user.role, manager || this.user.own(t)),
+                        manager: admin, rule: t.rule, ...info,
+                        jobs: plan && admin ? jobKeys : info.siteManager ? localJobs
+                            : permissions(byId.get(String(t.docId)) ?? null, uid, this.user.role, admin),
                         title: t.title,
                         beginAt: t.beginAt,
                         endAt: t.endAt,
                         count: t.attend,
-                    })),
+                        };
+                    }),
             };
         }
     }

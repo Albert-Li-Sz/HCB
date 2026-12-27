@@ -144,6 +144,9 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         ['0.8.1', '2.7.1', process.env.HCB_TEST_STABLE_DIR],
         ['0.9.0-rc.1', '2.8.0-rc.1', process.env.HCB_TEST_RC1_DIR],
         ['0.9.0-rc.2', '2.8.0-rc.2', process.env.HCB_TEST_RC2_DIR],
+        ['0.9.0-rc.3', '2.8.0-rc.3', process.env.HCB_TEST_RC3_DIR],
+        ['0.9.0-rc.4', '2.8.0-rc.4', process.env.HCB_TEST_RC4_DIR],
+        ['0.9.0-rc.5', '2.8.0-rc.5', process.env.HCB_TEST_RC5_DIR],
     ] as const) {
         it.runIf(!!path)(`keeps a running ${release} contest through upgrade, rollback and re-upgrade`, async () => {
             for (const phase of ['prepare', 'upgrade', 'rollback', 'resume'] as const) {
@@ -170,9 +173,33 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     it('runs managed lab enrollment, concurrent seat claim, browser entry and handover on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'lab-hydro.cjs'));`, undefined, 55000);
     }, 60000);
-    it('creates and switches the four competition scenarios on real Hydro', async () => {
+    it('creates and switches five competition scenarios on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'scenario-hydro.cjs'));`);
     }, 40000);
+    it('isolates sites, native registration, Web and CC entry on real Hydro', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs'));`, undefined, 55000);
+    }, 60000);
+    it('previews an emergency section move, protects receipts and retires only the previous team credentials', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').transfer);`, undefined, 55000);
+    }, 60000);
+    it('uses native team registration across mixed IOI sites, recovers first saves and keeps ordinary weekly contests simple', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').points);`, undefined, 55000);
+    }, 60000);
+    it.runIf(process.env.HCB_ROOM_E2E === '1')('saves a mixed contest through the points control panel in Chrome', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'site-pages-hydro.cjs'));`, undefined, 55000);
+    }, 60000);
+    it('keeps CC grants section-bound and uses native IOI scores and visibility', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'site-cc-hydro.cjs'));`, undefined, 55000);
+    }, 60000);
+    it('keeps IOI staff reports and CSV aligned with Hydro after rejudging', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'points-hydro.cjs'));`, undefined, 55000);
+    }, 60000);
+    it('tracks mixed Web and CC announcements by Hydro team and current revision', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'site-notices-hydro.cjs'));`, undefined, 55000);
+    }, 60000);
+    it('isolates physical printers, balloon tickets and volunteer links on real Hydro', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'site-delivery-hydro.cjs'));`, undefined, 55000);
+    }, 60000);
     it('runs the RC1 management workspace through real Hydro handlers and a private desktop grant', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'management-hydro.cjs'));`);
     }, 40000);

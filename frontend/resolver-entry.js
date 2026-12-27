@@ -5,10 +5,13 @@ const sections = {
     live: 'media', capture: 'media', recording: 'recording', reactions: 'media',
 };
 
-function entries(url, { live = true, capture = false, features = {}, mode, openPanel }, updateFeatures) {
-    const base = url.replace(/\/resolver$/, '');
+function entries(url, { live = true, capture = false, features = {}, mode, openPanel, rule, sites }, updateFeatures) {
+    const base = url.replace(/\/(?:resolver|sites)$/, '');
+    const points = rule === 'ioi' || rule === 'strictioi';
     const refresh = [];
     function item(id, path, iconName, label) {
+        // The host already supplies its own permission-aware scoreboard link.
+        if (points && ['awards', 'archive', 'resolver', 'balloons', 'screens', 'live', 'jury', 'reactions'].includes(id)) return null;
         const service = { 'clarification-desk': 'desk', awards: 'board' }[id] || id;
         const li = document.createElement('li');
         li.className = 'menu__item';
@@ -50,7 +53,13 @@ function entries(url, { live = true, capture = false, features = {}, mode, openP
             };
             render(features, mode);
             refresh.push(render);
-        } else link.href = base + '/' + path;
+        } else {
+            link.href = base + '/' + path;
+            if (id === 'sites' && openPanel) {
+                link.setAttribute('aria-haspopup', 'dialog');
+                link.onclick = event => openPanel(event, { onFeatures: updateFeatures });
+            }
+        }
         return li;
     }
     function group(title, ...items) {
@@ -71,8 +80,12 @@ function entries(url, { live = true, capture = false, features = {}, mode, openP
         li.append(details);
         return li;
     }
+    const siteOnly = url.endsWith('/sites');
+    const site = (sites || siteOnly) && item('sites', 'sites', 'user--multiple', '考点与分区');
+    if (siteOnly) return { items: [site], render() {} };
     const items = [
         item('control', 'control', 'settings', '比赛配置与工作台'),
+        site,
         item('clarification-desk', 'clarification-desk', 'comment--text', '答疑与公告'),
         group('赛场运行',
             item('overview', 'overview', 'pie-chart', '赛况总览'),
@@ -84,25 +97,30 @@ function entries(url, { live = true, capture = false, features = {}, mode, openP
             item('print', null, 'print', '文档打印'),
             item('balloons', 'balloons', 'balloon', '气球配送与小票'),
             item('submit', null, 'code', 'Agent 命令行提交')),
-        group('成绩与颁奖',
+        group(points ? '比赛成绩' : '成绩与颁奖',
             item('awards', 'xcpcio-settings', 'award', '榜单规则与奖项'),
-            item('results', 'results', 'download', '成绩快照与导出'),
+            item('results', 'results', 'download', points ? '成绩与导出' : '成绩快照与导出'),
             item('archive', null, 'download', '比赛代码归档'),
             item('resolver', 'resolver', 'statistics', '滚榜预演与播放')),
-        group('直播与大屏',
+        group(points ? '监考与录像' : '直播与大屏',
             item('screens', 'screens', 'preview', '大屏画面与链接'),
             item('live', 'live', 'play', '直播导播与 OBS'),
             item('capture', 'live/capture', 'security', '采集设备与录像'),
             item('recording', null, 'play', '全程录制'),
             item('reactions', 'reactions/manage', 'play', '反应视频与渲染')),
     ].filter(Boolean);
-    return { items, render: (flags, entryMode) => refresh.forEach(update => update(flags, entryMode)) };
+    // The sites editor only reports the services relevant to a room. Preserve
+    // the rest of the management menu when receiving this partial update.
+    return { items, render(flags, entryMode) {
+        features = { ...features, ...flags };
+        refresh.forEach(update => update(features, entryMode));
+    } };
 }
 
 /** Add the entries after CCS, including when CCS finishes loading later. */
 export function installResolverEntry(url, options = {}) {
     const { items, render } = entries(url, options, (flags, mode) => { if (!stopped && flags) render(flags, mode); });
-    const control = url.replace(/\/resolver$/, '/control');
+    const control = url.replace(/\/(?:resolver|sites)$/, '/control');
     const sync = ({ detail }) => {
         if (detail?.features && new URL(detail.base, location.href).pathname === control) render(detail.features, detail.mode);
     };
@@ -114,7 +132,7 @@ export function installResolverEntry(url, options = {}) {
         scheduled = false;
         if (stopped) return;
         const currentContest = /\/contest\/([a-f\d]{24})(?:\/|$)/i.exec(location.pathname)?.[1];
-        const targetContest = /\/contest\/([a-f\d]{24})\/resolver$/i.exec(url)?.[1];
+        const targetContest = /\/contest\/([a-f\d]{24})\/(?:resolver|sites)$/i.exec(url)?.[1];
         const currentDomain = /^\/d\/([^/]+)\//.exec(location.pathname)?.[1];
         const targetDomain = /^\/d\/([^/]+)\//.exec(url)?.[1];
         if (!currentContest || currentContest !== targetContest || (currentDomain && currentDomain !== targetDomain)) {
@@ -123,8 +141,12 @@ export function installResolverEntry(url, options = {}) {
         }
         const ccs = document.querySelector('#contest-reset');
         const management = document.querySelector(`a[href$="/contest/${currentContest}/management"]`);
-        const anchor = (ccs || management)?.closest('li');
-        if (!anchor) return;
+        // Site administrators have no native contest-management link. Attach
+        // their scoped shortcut to Hydro's participant sidebar on the detail page.
+        const fallback = /\/contest\/[a-f\d]{24}\/?$/i.test(location.pathname)
+            && document.querySelector('.section.side ol.menu > li.menu__item');
+        const anchor = (ccs || management)?.closest('li') || fallback;
+        if (!anchor || items.includes(anchor)) return;
         let previous = anchor;
         for (const entry of items) {
             if (previous.nextElementSibling !== entry) previous.after(entry);

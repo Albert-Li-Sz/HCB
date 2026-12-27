@@ -6,6 +6,8 @@ import type { ContestLinks } from './links';
 import { ManageError } from './manage/users';
 import { IP_LOGIN, normalizeIp } from './onsite';
 import { formatClock, zoneLabel } from './time-zone';
+import { supportedRule } from './contest-sites';
+import { readSitePlan, siteEntry, siteScope } from './site-store';
 
 declare module 'hydrooj' {
     interface Collections {
@@ -74,7 +76,7 @@ export function applyIpCollection(ctx: Context, links: ContestLinks<Tdoc>, codeB
             this.response.addHeader('Referrer-Policy', 'no-referrer');
             this.response.addHeader('X-Frame-Options', 'DENY');
             const tdoc = await ContestModel.get(domainId, tid);
-            if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('比赛不存在');
+            if (!tdoc || !supportedRule(tdoc.rule)) throw new NotFoundError('比赛不存在');
             this.tdoc = tdoc;
             this.ip = collectionAddress(await get(tdoc), tdoc.beginAt, this.request.ip);
         }
@@ -103,6 +105,13 @@ export function applyIpCollection(ctx: Context, links: ContestLinks<Tdoc>, codeB
                 || user.hasPerm(PERM.PERM_EDIT_CONTEST) || user.own(this.tdoc)) throw new ManageError('该账号不是本场可登记的参赛账号');
             const entry = await ContestModel.getMultiStatus(domainId, { docId: this.tdoc.docId, attend: { $gte: 1 }, $or: [{ uid: user._id }, { members: user._id }] }).next();
             if (!entry) throw new ManageError('该账号不是本场可登记的参赛账号');
+            const plan = await readSitePlan(ctx, this.tdoc, entry.uid);
+            if (plan) {
+                const scope = await siteScope(ctx, this.tdoc, user, plan);
+                if (scope.contest || scope.siteIds.length) throw new ManageError('管理账号不能登记选手机位');
+                const site = await siteEntry(ctx, this.tdoc, entry.uid, plan);
+                if (site?.kind !== 'onsite') throw new ManageError('仅已安排现场分区的选手可以登记机位 IP', 403);
+            }
             const name = entry.displayName || (entry.uid < 0 ? (await UserModel.getById(domainId, entry.uid))?.displayName : user.displayName) || user.uname;
             // The allowed range or schedule may change while resolving an account.
             collectionAddress(await get(this.tdoc), this.tdoc.beginAt, this.request.ip);

@@ -13,9 +13,10 @@ const team = (id: string, area: string, name: string, english: string) =>
 const fixture: LabDeviceData = {
   revision: 5, enabled: true, permissions: { manage: true, pair: true, release: true }, beginAt: now + 60_000, now, pairingUntil: 0,
   settings: { title: '样例比赛', english: 'Testing Contest', policy: 'mixed', gate: 'manual', minutes: 0 },
+  agentAreas: ['A', 'AA', 'B'],
   published: {
-    areas: ['A', 'AA', 'B'].map(code => ({ code, name: code + ' 机房', start: 1, count: 2, reserved: [], disabled: [] })),
-    teams: [team('one', 'A', '甲队', 'Alpha'),
+    areas: ['W', 'C', 'A', 'AA', 'B'].map(code => ({ code, name: code + ' 机房', start: 1, count: 2, reserved: [], disabled: [] })),
+    teams: [team('web', 'W', '网页队', 'Web'), team('cc', 'C', '客户端队', 'CC'), team('one', 'A', '甲队', 'Alpha'),
       { ...team('two', 'AA', '乙队', 'Beta'), school: '乙校' },
       team('three', 'B', '丙队', 'Gamma')],
   },

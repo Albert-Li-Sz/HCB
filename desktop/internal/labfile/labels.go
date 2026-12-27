@@ -10,10 +10,12 @@ import (
 )
 
 type DeskLabels struct {
-	Title   string    `json:"title"`
-	English string    `json:"english"`
-	Version int       `json:"version"`
-	Rows    []SeatRow `json:"rows"`
+	SiteName     string    `json:"-"`
+	SiteRevision int64     `json:"siteRevision"`
+	Title        string    `json:"title"`
+	English      string    `json:"english"`
+	Version      int       `json:"version"`
+	Rows         []SeatRow `json:"rows"`
 }
 
 // Leave space for CJK fallback fonts. Each field has an independent budget,
@@ -68,7 +70,7 @@ small {font-size:9pt;flex:none}
 <main><b style="font-size:{{pt .Seat 86 106}}pt">{{.Seat}}</b>
 {{if .Name}}<strong style="font-size:{{pt .Name 34 56}}pt">{{.Name}}</strong>{{end}}
 {{if .English}}<div lang="en" style="font-size:{{pt .English 21 42}}pt">{{.English}}</div>{{end}}</main>
-<footer><span style="font-size:{{pt .School 16 28}}pt">{{.School}}</span><small>座位表 · 第 {{$.Version}} 版</small></footer>
+<footer><span style="font-size:{{pt .School 16 28}}pt">{{.School}}</span>{{if $.SiteName}}<strong style="font-size:{{pt $.SiteName 14 20}}pt">{{$.SiteName}}</strong>{{end}}<small>座位表 · 第 {{$.Version}} 版</small></footer>
 </article>{{end}}
 </body></html>`))
 
@@ -82,7 +84,7 @@ func ExportLabels(labels DeskLabels) ([]byte, error) {
 			return nil, fmt.Errorf("座位号无效或重复，请核对已发布的座位表")
 		}
 		seen[strings.ToUpper(row.Seat)] = true
-		for _, v := range []string{row.Name, row.English, row.School, labels.Title, labels.English} {
+		for _, v := range []string{row.Name, row.English, row.School, labels.Title, labels.English, labels.SiteName} {
 			if !utf8.ValidString(v) || utf8.RuneCountInString(v) > 256 || strings.IndexFunc(v, unicode.IsControl) >= 0 {
 				return nil, fmt.Errorf("请检查比赛名称、队名和学校长度及控制字符")
 			}

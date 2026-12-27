@@ -16,6 +16,10 @@
 .ov-summary { grid-column: 1 / -1; }
 .ov-rank, .ov-problems, .ov-side { grid-column: span 4; }
 .ov-trend, .ov-hist, .ov-verdicts, .ov-system { grid-column: span 3; }
+.ov-points:fullscreen :is(.ov-rank, .ov-problems) { grid-column: span 6; }
+.ov-points:fullscreen :is(.ov-trend, .ov-verdicts, .ov-system) { grid-column: span 4; }
+.ov #site-summary { margin-top: .45rem; padding-block: .25rem; cursor: pointer; line-height: 1.5; }
+@media (max-width: 767px) { .ov-points:fullscreen > .section { grid-column: 1 / -1; } }
 
 .ov-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; }
 .ov-heading > h1, .ov-heading > h2 { min-width: 0; overflow-wrap: anywhere; }

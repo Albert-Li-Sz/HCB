@@ -5,7 +5,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { labSeat, LabSeatingError } from './lab-seating';
-import type { SeatLookup } from './teams';
+import type { DeliverySite, SeatLookup } from './teams';
 
 export class PrintError extends Error {
     constructor(message: string, public status = 400) { super(message); }
@@ -256,6 +256,12 @@ export function publishedSeatZone(seat: string) {
     }
 }
 
+/** A manually assigned A-01 in a planned venue uses the same exact area code as
+ * a published seating plan. Otherwise A would silently match AA-01 as well. */
+export function useSeatZone(location?: DeliverySite, published = false) {
+    return location ? !!location.published || !!publishedSeatZone(location.seat || '') : published;
+}
+
 export function matchesSeatPrefix(seat: string, prefixes: string[], labPublished = false) {
     const value = seat.trim().toLowerCase();
     const zone = labPublished ? publishedSeatZone(value).toLowerCase() : '';
@@ -273,11 +279,11 @@ export function matchesSeatPrefix(seat: string, prefixes: string[], labPublished
 // Offline stations still reserve their area. Only an operator can re-route a waiting job.
 export function serverTakes(
     server: Pick<PrintServerInput, 'contests' | 'seatPrefixes'> & { id: string },
-    request: { contest: string; seat: string; labPublished?: boolean },
+    request: { contest: string; seat: string; labPublished?: boolean; scoped?: boolean },
     others: (Pick<PrintServerInput, 'contests' | 'seatPrefixes'> & { id: string })[],
 ) {
     type Candidate = Pick<PrintServerInput, 'contests' | 'seatPrefixes'>;
-    const serves = (candidate: Candidate) => !candidate.contests.length || candidate.contests.includes(request.contest);
+    const serves = (candidate: Candidate) => (!request.scoped && !candidate.contests.length) || candidate.contests.includes(request.contest);
     if (!serves(server)) return false;
     const claims = (candidate: Candidate) => serves(candidate) && matchesSeatPrefix(request.seat, candidate.seatPrefixes, request.labPublished);
     if (!server.seatPrefixes.length) return !others.some((other) => other.id !== server.id && claims(other));

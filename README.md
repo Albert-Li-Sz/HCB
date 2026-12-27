@@ -29,24 +29,31 @@
 
 CC 可找回已入库提交的回执。中控、滚榜和直播统一奖牌名额。重要公告可按队核对，封榜时可暂停积压气球和小票。[办赛工作台](docs/operations.md) · [设置分屏](docs/site/pages/screens.md#给一台大屏分区)
 
-每场比赛使用一种参赛入口。网页场次可按需部署独立 HCB Agent，提供本地终端交题和打印。CC 选手在客户端页面内读题、编写或粘贴代码、自测、交题、查榜、答疑和申请打印，文档打印仍可选择本地文本文件。
+RC6 可以把同一场比赛分到多个考点。网页分区可按需部署独立 HCB Agent，提供本地终端交题和打印。CC 选手在客户端页面内读题、编写或粘贴代码、自测、交题、查榜、答疑和申请打印，文档打印仍可选择本地文本文件。
 
 [选手速查](docs/site/pages/cc.md) · [下载与机房部署](docs/site/pages/cc-setup.md) · [现场处置](docs/site/pages/cc-incident.md) · [独立媒体工作站方案](docs/next-generation/HCB-独立媒体工作站.md) · [V0.6.0-rc.1 验收记录](docs/next-generation/HCB-CC-V0.6.0-rc.1-验收.md)
 
-**[V0.9.0-rc.5 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.5)**　先在测试站安装 HCB Plugin 2.8.0-rc.5，配套使用同版 Desktop、CC 和 Relay。[发行说明](docs/releases/v0.9.0-rc.5.md) · [RC5 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.5/HCB-Handbook-0.9.0-rc.5.zip)
+**[V0.9.0-rc.6 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.6)**　先在测试站安装 HCB Plugin 2.8.0-rc.6，配套使用同版 Desktop、CC 和 Relay。[发行说明](docs/releases/v0.9.0-rc.6.md) · [RC6 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.6/HCB-Handbook-0.9.0-rc.6.zip)
+
+## RC6 · 多考点和得分制比赛
+
+在 Hydro 或 Desktop 打开 **考点与分区**，可在一页开启团队报名、指定管理员、设置线上资格和安排机房。同一场比赛可以同时用现场 Web、Web 加 Agent、现场 CC 和网络 CC。选手只选有资格的考点，参赛方式由分区决定。日常训练和普通周赛可以直接用网页。
+
+创建比赛时可选 ACM、IOI 或严格 IOI。得分榜和成绩导出沿用 Hydro 计分。[配置一场混合赛](docs/contest-sites.md) · [排区和开赛前检查](docs/contest-sites.md#赛前检查)
 
 ## 我需要装什么
 
-[RC5 从排座到放行](docs/site/pages/rc5.md) · [Windows 与 Ubuntu 候赛部署及恢复](docs/site/pages/agent-lab-platforms.md)
+[RC6 多考点图文指南](https://albert-li-sz.github.io/HCB/rc6/) · [从排座到放行](docs/site/pages/seats.md) · [Windows 与 Ubuntu 候赛部署及恢复](docs/site/pages/agent-lab-platforms.md)
 
-**从 Hydro 插件开始。** RC5 的网页工作台与 Desktop 提供同一组场景预设。[赛前试办与参赛通知](docs/site/pages/first-contest.md)
+**从 Hydro 插件开始。** RC6 的网页工作台与 Desktop 提供同一组场景预设。[赛前试办与参赛通知](docs/site/pages/first-contest.md)
 
 | 场景 | 选手用什么 | 工作人员用什么 |
 | --- | --- | --- |
-| XCPC 线下赛 | 浏览器、本地 IDE、[HCB Agent](docs/site/pages/agent.md) | Desktop 机房管理和赛务 |
-| XCPC 网络赛 | [HCB CC](docs/site/pages/cc.md) | Desktop 赛务和授权监考 |
-| 日常线下赛 | 浏览器 | Desktop 赛务 |
-| 普通测试赛、娱乐赛 | 浏览器 | Hydro 网页工作台 |
+| XCPC 现场赛 | 浏览器、本地 IDE、[HCB Agent](docs/site/pages/agent.md) | Desktop 机房管理和赛务 |
+| 网络赛 | [HCB CC](docs/site/pages/cc.md) | Desktop 赛务和授权监考 |
+| 线上线下并行赛 | 现场用网页、网页加 Agent 或现场 CC，线上用 CC | 统一管理赛程，按考点授权 |
+| 日常训练赛 | 浏览器 | 网页或 Desktop |
+| 普通周赛 | 浏览器 | Hydro 网页工作台 |
 
 | 现场需求 | HCB Plugin | HCB Desktop | HCB Agent | HCB Relay |
 | --- | :---: | :---: | :---: | :---: |
@@ -78,7 +85,7 @@ bash hcb.sh
 
 ### 2. 打开第一场比赛
 
-在 Hydro 创建 ACM 比赛，在「这场比赛怎么办？」选择场景。RC5 的小规模试办可用默认的「普通测试赛、娱乐赛」。已创建的比赛可在 **比赛配置与工作台 → 比赛场景与功能** 预览并套用场景。最后核对题单和各榜奖项。未设奖项的分榜可以导出，默认不发奖。已安装的发行版请按对应版本手册操作。
+在 Hydro 创建 ACM、IOI 或严格 IOI 比赛，选择办赛场景。小规模试办可选「普通周赛」。已创建的比赛可在 **比赛配置与工作台 → 比赛场景与功能** 预览并套用场景。最后核对题单。ACM 比赛还可核对各榜奖项。未设奖项的分榜可以导出，默认不发奖。已安装的发行版请按对应版本手册操作。
 
 | 按比赛阶段查找 | 建议先完成 |
 | --- | --- |
@@ -94,7 +101,7 @@ bash hcb.sh
 
 Linux 图形版正在测试。x86_64 和 ARM64 均提供 DEB、RPM、AppImage 和 tar.gz。Ubuntu / Debian 推荐 DEB，Fedora 推荐 RPM，临时工作站可使用便携版。实体屏幕、打印机和视频设备仍需在 Linux 工作站上验收。详见 [Linux 安装和验证](desktop/README.md#linux-图形版开发测试)。
 
-**[HCB Agent](docs/site/pages/agent.md)**　XCPC 线下赛可由技术组向选手机部署。网页场次允许终端交题或打印时，可按本场配置使用 `submit` 和 `print`。日常线下赛和普通测试赛默认直接使用网页。
+**[HCB Agent](docs/site/pages/agent.md)**　XCPC 现场赛可由技术组向选手机部署。网页场次允许终端交题或打印时，可按本场配置使用 `submit` 和 `print`。日常线下赛和普通测试赛默认直接使用网页。
 
 **[HCB Relay](docs/relay.md)**　在已有 Docker 和 Compose 的服务器执行下面的命令。同一站点可接入多台中转。每台安装完成后，系统管理员把一次性 Token 粘贴到 Hydro 的 **系统管理 → HCB 视频中转**，比赛管理员再为本场选择一台。使用发行版时请查阅对应版本的安装说明。
 
@@ -112,7 +119,7 @@ bash install-relay.sh
 
 ## 开发与贡献
 
-[RC5 验收记录](docs/verification.md) · [RC3 验收记录](docs/next-generation/v0.9/rc3.md) · [版本路线图](docs/next-generation/HCB-版本路线图.md)
+[RC6 验收记录](docs/verification.md) · [RC3 验收记录](docs/next-generation/v0.9/rc3.md) · [版本路线图](docs/next-generation/HCB-版本路线图.md)
 
 ```bash
 git clone https://github.com/Albert-Li-Sz/HCB.git

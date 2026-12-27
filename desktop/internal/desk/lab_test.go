@@ -21,6 +21,76 @@ import (
 
 const labContest = "0123456789abcdef01234567"
 
+func TestLabScopeSeparatesSitesInOneContest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		site := r.URL.Query().Get("siteId")
+		if r.URL.Query().Get("view") != "authorization" || site == "" || r.Header.Get("X-HCB-Desktop") != "proof" {
+			t.Error("missing site or credential")
+		}
+		if site == "stale" {
+			site = "east"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"siteId": site, "siteName": "考点 " + site, "operator": 17, "publishedVersion": 1, "siteRevision": 3,
+			"permissions": map[string]bool{"manage": true},
+		})
+	}))
+	defer server.Close()
+	c := &client{http: server.Client(), base: server.URL + "/d/trial", secret: "proof"}
+	t.Cleanup(c.lab.clear)
+	run := func(site, action, body string) response {
+		return c.run(context.Background(), action, input{Path: labContest, SiteID: site, Body: json.RawMessage(body)})
+	}
+	if got := run("east&siteId=west", "labScope", ""); got.Code != 400 {
+		t.Fatal("invalid site accepted", got)
+	}
+	if got := run("east", "labScope", ""); got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	east := c.lab.scope
+	if got := run("west", "labScope", ""); got.Error != "" || east.ctx.Err() == nil {
+		t.Fatal("switch did not clear the previous site", got)
+	}
+	if got := run("east", "labPickTicket", `{"purpose":"labImport"}`); got.Code != 409 {
+		t.Fatal("late action crossed sites", got)
+	}
+	for _, action := range []string{"labExportCsv", "labExportLabels"} {
+		out := run("west", "labPickTicket", `{"purpose":"`+action+`"}`)
+		var reply struct{ Ticket string }
+		if out.Error != "" || json.Unmarshal(out.Data, &reply) != nil || reply.Ticket == "" {
+			t.Fatal("could not get a site-scoped export ticket", out)
+		}
+		body := json.RawMessage(`{"siteRevision":2,"rows":[{"area":"A","seat":"A-01"}]}`)
+		if action == "labExportLabels" {
+			body = json.RawMessage(`{"version":1,"siteRevision":2,"rows":[{"area":"A","seat":"A-01"}]}`)
+		}
+		got := c.run(context.Background(), action, input{
+			Path: labContest, SiteID: "west", NativePick: reply.Ticket, NativePath: filepath.Join(t.TempDir(), "old"),
+			Body: body,
+		})
+		if got.Code != 409 {
+			t.Fatal("stale roster exported", action, got)
+		}
+	}
+	out := run("west", "labPickTicket", `{"purpose":"labExportLabels"}`)
+	var reply struct{ Ticket string }
+	if out.Error != "" || json.Unmarshal(out.Data, &reply) != nil || reply.Ticket == "" {
+		t.Fatal("could not get a site-scoped export ticket", out)
+	}
+	path := filepath.Join(t.TempDir(), "west.html")
+	got := c.run(context.Background(), "labExportLabels", input{
+		Path: labContest, SiteID: "west", NativePick: reply.Ticket, NativePath: path,
+		Body: json.RawMessage(`{"title":"校赛","version":1,"siteRevision":3,"rows":[{"area":"A","seat":"A-01"}]}`),
+	})
+	raw, err := os.ReadFile(path)
+	if got.Error != "" || err != nil || !bytes.Contains(raw, []byte("考点 west")) {
+		t.Fatal("site name missing from table label", got, err)
+	}
+	if got := run("stale", "labScope", ""); got.Code != 409 || c.lab.scope != nil {
+		t.Fatal("server reply for another site was accepted", got)
+	}
+}
+
 func simulatedLab(t *testing.T) (*client, *atomic.Pointer[labAuthorization]) {
 	t.Helper()
 	grant := &atomic.Pointer[labAuthorization]{}

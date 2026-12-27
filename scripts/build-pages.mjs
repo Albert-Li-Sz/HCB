@@ -12,12 +12,12 @@ const dest = resolve(root, offline ? 'dist/pages-offline' : 'dist/pages');
 const indexFile = offline ? 'index.html' : '';
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
 const version = '0.8.1';
-const previewVersion = '0.9.0-rc.5';
+const previewVersion = '0.9.0-rc.6';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
 const groups = [
-    ['开始使用', ['intro', 'first-contest', 'rc1', 'rc2', 'rc3', 'rc4', 'rc5']],
+    ['开始使用', ['intro', 'first-contest', 'rc6', 'rc1', 'rc2', 'rc3', 'rc4', 'rc5']],
     ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'agent-lab-platforms', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
     ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
@@ -66,8 +66,9 @@ const keywords = {
     relay: '视频服务器 中转服务器 视频中转 部署中转',
     maintenance: '更新插件 插件升级 降级 删除插件',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
-    rc1: '0.9.0-rc.5 插件安装 首次小赛 四种场景 XCPC 线下赛 网络赛 日常线下赛 娱乐赛 小票 后摄 问裁判 交代码 补打 复办',
-    rc2: '0.9.0-rc.5 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
+    rc1: '0.9.0-rc.6 插件安装 首次小赛 五种场景 XCPC 现场赛 网络赛 日常训练赛 普通周赛 小票 后摄 问裁判 交代码 补打 复办',
+    rc2: '0.9.0-rc.6 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
+    rc6: '0.9.0-rc.6 2.8.0-rc.6 组队报名 多考点 管理员 分区参赛 线上线下并行赛 混合赛 线上名单 现场 CC 机房模板 应急调区 交题回执 严格 IOI 子任务 得分制 并列 成绩 CSV',
     rc5: '0.9.0-rc.5 2.8.0-rc.5 RC5 升级 四种比赛场景 Agent 配机 强制全屏 双语候赛 放行 区域 座位号 A-01 终端 SSH SFTP',
     rc4: '0.9.0-rc.4 2.8.0-rc.4 RC4 功能关闭 入口消失 先配置 未启用 暂停 开放打印申请 设置 开启 权限 气球配送 机位 监考 录制',
     rc3: 'RC3 预览版 升级 切题 草稿 断线 换机 后置 录像回放 交接 查收回执',

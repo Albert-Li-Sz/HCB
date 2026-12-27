@@ -8,12 +8,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Albert-Li-Sz/HCB/desktop/internal/labremote"
 )
+
+var labSiteID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 const (
 	labRefresh        = 5 * time.Second
@@ -59,6 +62,9 @@ func (p labPermissions) allows(permission string) bool {
 }
 
 type labAuthorization struct {
+	SiteID           string
+	SiteName         string
+	SiteRevision     int64
 	Permissions      labPermissions
 	Assets           []labremote.Asset
 	Operator         int
@@ -100,10 +106,14 @@ func labTrustedTransport(base string) bool {
 }
 
 // Uses the pairing's exact origin, Hydro domain and proof without browser cookies.
-func loadLabAuthorization(ctx context.Context, hc *http.Client, base, secret, contest string) (labAuthorization, response) {
+func loadLabAuthorization(ctx context.Context, hc *http.Client, base, secret, contest, siteID string) (labAuthorization, response) {
 	ctx, cancel := context.WithTimeout(ctx, labAuthTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/contest/"+contest+"/workstations/lab?view=authorization", nil)
+	target := base + "/contest/" + contest + "/workstations/lab?view=authorization"
+	if siteID != "" {
+		target += "&siteId=" + url.QueryEscape(siteID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return labAuthorization{}, fail("无法核对机房授权", 400)
 	}
@@ -125,6 +135,11 @@ func loadLabAuthorization(ctx context.Context, hc *http.Client, base, secret, co
 	if err != nil || len(raw) > max || json.Unmarshal(raw, &a) != nil {
 		return labAuthorization{}, fail("无法读取本场机房授权", 0)
 	}
+	// Fail closed if an older server ignores the site selection or another
+	// workstation changes the venue while this device still has a task open.
+	if a.SiteID != siteID {
+		return labAuthorization{}, fail("机房所属考点已变化，请刷新后重新选择", 409)
+	}
 	return a, response{}
 }
 
@@ -132,6 +147,7 @@ type labScope struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	contest     string
+	siteID      string
 	profile     string
 	trusted     bool
 	fetch       func(context.Context) (labAuthorization, response)
@@ -165,24 +181,24 @@ func (b *labBridge) shutdown() {
 	}
 }
 
-func (c *client) labScope(ctx context.Context, contest string) response {
+func (c *client) labScope(ctx context.Context, contest, siteID string) response {
 	if contest == "" {
 		c.lab.clear()
 		return data(map[string]bool{"ok": true})
 	}
-	if !stationID.MatchString(contest) {
-		return fail("无效的比赛编号", 400)
+	if !stationID.MatchString(contest) || (siteID != "" && !labSiteID.MatchString(siteID)) {
+		return fail("无效的比赛或考点编号", 400)
 	}
 	if c.secret == "" {
 		return fail("请重新授权桌面端", 401)
 	}
-	if s := c.lab.scope; s != nil && s.contest == contest {
+	if s := c.lab.scope; s != nil && s.contest == contest && s.siteID == siteID {
 		return data(map[string]bool{"ok": true})
 	}
 	c.lab.clear()
 	base, secret, hc := c.base, c.secret, c.http
 	fetch := func(ctx context.Context) (labAuthorization, response) {
-		return loadLabAuthorization(ctx, hc, base, secret, contest)
+		return loadLabAuthorization(ctx, hc, base, secret, contest, siteID)
 	}
 	if _, err := fetch(ctx); err.Error != "" {
 		return err
@@ -197,7 +213,7 @@ func (c *client) labScope(ctx context.Context, contest string) response {
 		c.lab.termSlots = make(chan struct{}, 4)
 	}
 	s := &labScope{
-		ctx: scopeCtx, cancel: cancel, contest: contest, profile: c.lab.profile,
+		ctx: scopeCtx, cancel: cancel, contest: contest, siteID: siteID, profile: c.lab.profile,
 		fetch: fetch, trusted: labTrustedTransport(base),
 		tasks: make(map[string]*labTask), pickTickets: make(map[string]labPick), paths: make(map[string]labPick),
 	}
@@ -225,13 +241,13 @@ func labData(value any) response {
 
 func (c *client) runLab(ctx context.Context, action string, in input) response {
 	if action == "labScope" {
-		return c.labScope(ctx, in.Path)
+		return c.labScope(ctx, in.Path, in.SiteID)
 	}
 	s := c.lab.scope
 	if c.secret == "" {
 		return fail("请重新授权桌面端", 401)
 	}
-	if s == nil || s.contest != in.Path || s.ctx.Err() != nil {
+	if s == nil || s.contest != in.Path || s.siteID != in.SiteID || s.ctx.Err() != nil {
 		return fail("机房操作已失效，请切回本场后重试", 409)
 	}
 	if strings.HasPrefix(action, "labRemote") && !s.trusted {

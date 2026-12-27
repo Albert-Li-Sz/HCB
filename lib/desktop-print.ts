@@ -1,4 +1,4 @@
-import { dispatchStopped } from './balloons';
+import { dispatchStopped, ticketsForSite } from './balloons';
 import { ContestModel, ObjectId } from 'hydrooj';
 import { CLAIM_TIMEOUT_MS, PrintError, REVIEW_AFTER_MS, TICKET_CLAIM_MS, TYPE_CONTEST_PRINT } from './print';
 export const notStarted = { xcpcioGuard: { $exists: false } };
@@ -22,7 +22,7 @@ export function desktopClaims(collection: (name: string) => any) {
         };
     }
 
-    async function start(id: string, server: string, printer: string) {
+    async function start(id: string, server: string, printer: string, scope: Record<string, unknown> = {}, siteId?: string) {
         const { db, ticket, selector } = locate(id);
         const now = new Date();
         const guard = { id, server, printer, at: now };
@@ -33,9 +33,10 @@ export function desktopClaims(collection: (name: string) => any) {
             xcpcioServer: server, xcpcioClaimedAt: { $gt: new Date(+now - CLAIM_TIMEOUT_MS) },
         };
         if (ticket) {
-            const item = await db.findOne({ ...selector, ...filter }, { projection: { contest: 1 } });
+            const item = await db.findOne({ ...scope, ...selector, ...filter }, { projection: { contest: 1 } });
             const config = item && await settings.findOne({ _id: item.contest, 'settings.enabled': true, 'settings.tickets.enabled': true });
-            if (!config) throw new PrintError('小票已暂缓、取消或送达', 409);
+            if (!config || !ticketsForSite(config.settings.tickets, config.siteTickets, siteId).enabled)
+                throw new PrintError('小票已暂缓、取消或送达', 409);
             // A ticket claimed before the freeze may not have reached the spooler yet.
             if (config.settings.afterFreeze === 'stop') {
                 const [domain, tid] = item.contest.split('/');
@@ -43,7 +44,7 @@ export function desktopClaims(collection: (name: string) => any) {
                 if (!contest || dispatchStopped('stop', contest)) throw new PrintError('已封榜，暂停打印气球小票', 409);
             }
         }
-        const result = await db.updateOne({ ...selector, ...filter, ...notStarted }, { $set: { xcpcioGuard: guard } });
+        const result = await db.updateOne({ ...scope, ...selector, ...filter, ...notStarted }, { $set: { xcpcioGuard: guard } });
         // Only the first caller can dispatch. A lost success must never prompt a second submission.
         if (!result.modifiedCount) throw new PrintError('任务已开始或领取失效，请核对原单', 409);
         return { ok: true };

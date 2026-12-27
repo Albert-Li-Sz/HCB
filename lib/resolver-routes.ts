@@ -2,6 +2,8 @@ import { displaySync, playbackTopic } from './display-sync';
 import { isDesk } from './workstations';
 import { enabled, profileOf } from './contest-features';
 import { entryOf } from './contest-entry';
+import { supportedRule } from './contest-sites';
+import { managesContest } from './contest-manager';
 import { ResolverOpenings } from './resolver-opening';
 import { schoolLogos } from './school-logos';
 import { imageBytes } from './screens-data';
@@ -373,15 +375,33 @@ export function applyResolver(ctx: Context, dependencies: {
     ctx.Route('contest_resolver_rename', '/contest/:tid/resolver/sessions/:sid/rename', ResolverRenameHandler);
     ctx.Route('contest_resolver_delete', '/contest/:tid/resolver/sessions/:sid/delete', ResolverDeleteHandler);
     ctx.Route('contest_resolver_script', '/contest/:tid/resolver/sessions/:sid/script', ResolverScriptHandler);
-    ctx.on('handler/after', (handler) => {
+    ctx.on('handler/after', async (handler) => {
         const tdoc = handler.response.body?.tdoc;
-        if (tdoc?.rule !== 'acm' || !handler.user._id) return;
-        if (!handler.user.own(tdoc) && !handler.user.hasPerm(PERM.PERM_EDIT_CONTEST)) return;
-        const features = profileOf(tdoc)?.features;
-        const entry = entryOf(tdoc);
-        handler.UiContext.xcpcioEntryMode = entry.mode;
-        handler.UiContext.xcpcioFeatures = entry.mode === 'cc' ? { ...features, submit: false } : features;
-        handler.UiContext.xcpcioResolverUrl = `/d/${encodeURIComponent(handler.domain._id)}/contest/${tdoc.docId}/resolver`;
+        if (!tdoc?.docId || !supportedRule(tdoc.rule) || !handler.UiContext || !handler.user._id || handler.user._id <= 1) return;
+        const domainId = handler.domain?._id ?? tdoc.domainId;
+        if (!domainId || tdoc.domainId !== domainId) return;
+        const base = `/d/${encodeURIComponent(domainId)}/contest/${tdoc.docId}`;
+        if (!managesContest(handler.user, tdoc)) {
+            // A local operator gets only the scoped editor. Never publish the
+            // full management-menu flag, which also activates the Live controls.
+            if (handler.response.template !== 'contest_detail.html') return;
+            // This hook also runs for every contestant. Only check whether a
+            // shortcut is needed; /sites enforces the scope on every request.
+            const assigned = await ctx.db.collection('hcb.sites').findOne(
+                { _id: key(tdoc), 'sites.admins': handler.user._id }, { projection: { _id: 1 } });
+            if (assigned) {
+                handler.response.addHeader('Cache-Control', 'private, no-store');
+                handler.UiContext.hcbSitesUrl = base + '/sites';
+            }
+            return;
+        }
+        const profile = profileOf(tdoc);
+        const mode = tdoc.hcbSitesRequired || profile?.kind === 'mixed' ? 'sites' : entryOf(tdoc).mode;
+        handler.UiContext.hcbSitesUrl = base + '/sites';
+        handler.UiContext.hcbContestRule = tdoc.rule;
+        handler.UiContext.xcpcioEntryMode = mode;
+        handler.UiContext.xcpcioFeatures = mode === 'cc' ? { ...profile?.features, submit: false } : profile?.features;
+        handler.UiContext.xcpcioResolverUrl = base + '/resolver';
     });
     ctx.i18n.load('zh', { contest_resolver: '滚榜预演与播放', contest_resolver_play: '滚榜播放' });
 }

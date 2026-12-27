@@ -210,7 +210,7 @@ export function StationPanel(props: Props) {
                 if (s.view().connected)
                   d.question(
                     '切换打印工作站',
-                    '将停止原工作站，再接入本场比赛。请先核对未完成任务。' + coverage(),
+                    '将停止原工作站，再接入' + (d.data().siteName || '本场比赛') + '。请先核对未完成任务。' + coverage(),
                     () => void connect(),
                   )
                 else void connect()
@@ -355,7 +355,7 @@ export function StationPanel(props: Props) {
           empty="当前没有等待接管的任务"
         >
           {(x) => (
-            <Line title={(x().kind === 'documents' ? '文档' : '小票') + '  ·  UID ' + x().uid} hint={x().id}>
+            <Line title={[x().kind === 'documents' ? '文档' : '小票', x().seat, 'UID ' + x().uid].filter(Boolean).join('  ·  ')} hint={x().id}>
               <If when={!!reasonFor(x()) && x().target !== status()?.id}>
                 <Small>{reasonFor(x())}</Small>
               </If>
@@ -695,7 +695,7 @@ function Fleet(props: Props) {
   return (
     <View style={{ gap: 10 }}>
       <Head
-        title={d.data().manager ? '全场打印主机' : '我的打印主机'}
+        title={d.data().manager ? d.data().siteName ? '本考点打印主机' : '全场打印主机' : '我的打印主机'}
         hint={
           hosts().filter((h) => h.online).length +
           ' / ' +

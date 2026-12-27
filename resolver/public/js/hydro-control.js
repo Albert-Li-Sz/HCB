@@ -43,10 +43,11 @@ root.addEventListener('focusout', ({ relatedTarget }) => {
     }
 });
 $('control-back').href = runtime.base.split('?')[0].replace(/\/control$/, '');
-const venueLink = $('control-workstations');
-if (venueLink) venueLink.onclick = event => openManagementPanel(event, { onClose: () => {
-    if (!saving && !failed) void load();
-} });
+for (const link of [$('control-sites'), $('control-workstations')]) {
+    if (link) link.onclick = event => openManagementPanel(event, { onClose: () => {
+        if (!saving && !failed) void load();
+    } });
+}
 
 async function load(message = '') {
     const request = ++loading;
@@ -55,7 +56,7 @@ async function load(message = '') {
         if (request !== loading) return;
         data = constrain(state);
         const { features } = state.services.current;
-        const mode = state.participation?.mode;
+        const mode = state.participation?.bySite ? 'sites' : state.participation?.mode;
         const detail = { base: runtime.base, mode, features: mode === 'cc' ? { ...features, submit: false } : features };
         window.dispatchEvent(new CustomEvent('hcb:features', { detail }));
         if (focusedSetup) window.parent.postMessage({ type: 'hcb:features', ...detail }, location.origin);
@@ -63,7 +64,7 @@ async function load(message = '') {
             featureDraft = null;
             message = '本场功能已由其他工作站更新，请重新核对设置。';
         }
-        if (entryDraft && (state.participation?.locked || entryDraft.revision !== state.participation?.revision)) {
+        if (entryDraft && (state.participation?.bySite || state.participation?.locked || entryDraft.revision !== state.participation?.revision)) {
             entryDraft = null;
             message = '参赛方式已更新或锁定，请核对当前入口。';
         }
@@ -225,6 +226,8 @@ const serviceHints = {
     perspective: '检查指定队伍实际看到的比赛内容。',
 };
 const featureName = key => data.services.names[key];
+const pointsRule = () => ['ioi', 'strictioi'].includes(data?.rule || data?.contest?.rule);
+const excluded = key => data?.services?.excluded?.includes(key);
 const pendingSetup = new URLSearchParams(location.search).get('setup');
 const focusedSetup = window.parent === window ? null : pendingSetup;
 function focusService(key) {
@@ -328,6 +331,7 @@ function tagged(keys, node) {
     return node;
 }
 function inactive(key) {
+    if (excluded(key)) return null;
     const reason = data.services.unavailable?.[key];
     if (!data.manager || (!reason && data.services.current.features[key])) return null;
     if (!reason && focusedSetup === key) return inlineEnable(key);
@@ -431,6 +435,11 @@ function entryEmergency(entry) {
 
 function entryPanel(entry) {
     if (!entry) return null;
+    if (entry.bySite) {
+        const sites = data.siteAccess || [];
+        return group('按分区参赛', note('已启用 ' + sites.length + ' 个考点。报名时选择考点，工作人员统一安排分区和答题方式。'),
+            related(settingsLink('管理考点与分区', data.links.sites)));
+    }
     const locked = entry.locked || ['ended', 'sealed'].includes(data.contest.phase);
     if (locked || entryDraft?.revision !== entry.revision) entryDraft = null;
     const editing = entryDraft || entry;
@@ -605,7 +614,7 @@ function featurePanel({ services, participation }) {
                 refresh();
             }, { 'data-feature': key });
             label.classList.add('checkbox');
-            if (key === 'submit' && participation?.mode === 'cc') label.hidden = true;
+            if (excluded(key) || (key === 'submit' && !participation?.bySite && participation?.mode === 'cc')) label.hidden = true;
             boxes[key] = label.querySelector('input');
             return label;
         }))));
@@ -665,7 +674,7 @@ function featurePanel({ services, participation }) {
     refresh();
     const entry = entryPanel(participation);
     if (entry) entry.id = 'control-entry';
-    return [scenarioPanel(services.scenarios), entry, group('单项功能设置', row(picker, description),
+    return [!participation?.bySite && scenarioPanel(services.scenarios), entry, group('单项功能设置', row(picker, description),
         note('标记的功能在确认后变更。录像、采集和公开直播须单独授权。'),
         ...options, el('footer', { class: 'section__footer control-links control-apply' }, apply, restore)),
         canManage ? group('当前域的自定义预设', row(title, action('保存为新预设', () => manage('create', '保存预设')), overwrite, remove), nameError,
@@ -877,8 +886,9 @@ function access({ board, capture, links, reactions, fields }) {
 }
 
 function venue({ balloons, contest, links, participation }) {
-    const cc = participation?.mode === 'cc';
+    const cc = !participation?.bySite && participation?.mode === 'cc';
     return [
+        participation?.bySite && group('考点与机房', related(settingsLink('分配队伍和设置参赛方式', links.sites))),
         service('print', group('文档打印',
             row(check('允许选手打印', contest.allowPrint, allowPrint => save('print', { allowPrint })),
                 !contest.allowPrint && note('选手暂时不能申请打印，可以先检查设备。')),
@@ -898,7 +908,7 @@ function venue({ balloons, contest, links, participation }) {
         service('presence', links.presence && group('机位与登录', links.seats ? null : note('机位表和岗位权限由域比赛管理员维护。'),
             related(settingsLink('工作站与机位', links.seats), link('机位监控', links.presence)))),
         !cc && service('submit', group('Agent 命令行提交',
-                note('本场允许使用 Agent 交题，选手也可以直接在网页交题。'),
+                note(participation?.bySite ? '仅 Web + Agent 分区可以使用命令行交题。' : '本场允许使用 Agent 交题，选手也可以直接在网页交题。'),
                 related(settingsLink('下载 Agent 与查看常用命令', links.submit)))),
     ];
 }
@@ -957,12 +967,12 @@ function work(state) {
     const { links, contest } = state;
     const stage = stageOf(contest.phase);
     const actions = [
-        () => [link('编辑比赛', links.edit), link('赛制与计分', '#rules'), taskLink('presence', 'venue', '机位监控', links.presence), link('观众视角', links.audience)],
+        () => [link('编辑比赛', links.edit), settingsLink('考点与分区', links.sites), link('赛制与计分', '#rules'), taskLink('presence', 'venue', '机位监控', links.presence), link('观众视角', links.audience)],
         () => [taskLink('monitor', 'jury', '评测监控', links.monitor), taskLink('desk', 'jury', '答疑与公告', links.desk),
             taskLink('balloons', 'venue', '气球配送', links.balloons && links.balloons + '#deliver'),
             taskLink('screens', 'screens', '大屏管理', links.screens && '#screens')],
-        () => [taskLink('jury', 'jury', '裁判操作', links.jury), taskLink('results', 'results', '成绩快照与导出', links.results),
-            link('奖项核对', '#awards'), taskLink('resolver', 'results', '滚榜预演与播放', links.resolver)],
+        () => [taskLink('jury', 'jury', '裁判操作', links.jury), taskLink('results', 'results', pointsRule() ? '成绩与导出' : '成绩快照与导出', links.results),
+            !pointsRule() && link('奖项核对', '#awards'), taskLink('resolver', 'results', '滚榜预演与播放', links.resolver)],
     ];
     return [
         group(['赛前准备', '赛中常用操作', '赛后常用操作'][stage], related(...actions[stage]())),
@@ -993,6 +1003,9 @@ function screens({ links }) {
     ];
 }
 function results({ links }) {
+    if (pointsRule()) return [service('results', links.results && group('成绩与导出',
+        note('按 Hydro 当前判定统计，重判后重新导出即可。'),
+        related(settingsLink('查看成绩与导出', links.results), link('查看得分榜', links.board))))];
     return [
         service('results', links.results && group('成绩快照与导出', note('按当前全部队伍直接下载，或在成绩页选择分榜和历史快照。CDP 包含封榜后的真实判定，请勿公开。'),
             related(settingsLink('保存快照', links.results + '#snapshot'), settingsLink('成绩比较与 CSV', links.results + '#standings'),
@@ -1004,6 +1017,17 @@ function results({ links }) {
         tagged('resolver', group('颁奖与滚榜', related(focusedSetup ? settingsLink('核对奖项', setupUrl('board', 'awards')) : link('核对奖项', '#awards'),
             settingsLink('特别奖', links.settings + '#special-awards'),
             settingsLink('滚榜预演与播放', links.resolver), settingsLink('滚榜画面', links.resolver && links.screens && links.screens + '#screen-resolver')))),
+    ];
+}
+function pointRules({ contest, links }) {
+    const strict = contest.rule === 'strictioi';
+    return [
+        group(strict ? '严格 IOI 计分' : 'IOI 计分', note(strict
+            ? '每题合并各子任务历次最高分，再按题目权重计算总分。'
+            : '每题取历次提交的最高分，再按题目权重计算总分。'),
+        note('所有考点共用赛制、题目和评测。反馈和榜单可见时间沿用 Hydro。'),
+        related(link('编辑比赛规则', links.edit))),
+        service('board', links.board && group('Hydro 得分榜', related(link('查看得分榜', links.board), settingsLink('成绩与导出', links.results)))),
     ];
 }
 const sections = [
@@ -1019,7 +1043,12 @@ function render() {
     const show = { features: data.manager, copy: data.manager, recording: !!data.links.capture && (flags.recording || flags.reactions), media: !!(data.links.live || data.reactions || data.links.capture),
         venue: flags.print || flags.balloons || flags.presence || (data.participation?.mode !== 'cc' && flags.submit), jury: flags.jury || flags.desk || flags.monitor,
         screens: flags.screens, results: flags.results || flags.resolver };
-    const available = sections.filter(([key]) => data.manager || show[key] !== false);
+    const available = sections.filter(([key]) => (data.manager || show[key] !== false)
+        && !(pointsRule() && ['awards', 'access', 'screens'].includes(key))).map(([id, label, renderSection]) => {
+        if (!pointsRule()) return [id, label, renderSection];
+        if (id === 'rules') return [id, '赛制与计分', pointRules];
+        return [id, ({ results: '成绩与导出', media: '监考与录制', jury: '答疑与评测' })[id] || label, renderSection];
+    });
     const [key, , content] = available.find(([id]) => '#' + id === location.hash) || available[0];
     const previous = nav.querySelector('[aria-current]');
     if (nav.dataset.items !== available.map(s => s[0]).join(',')) {

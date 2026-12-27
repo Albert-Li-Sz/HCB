@@ -1,5 +1,5 @@
 import { EnableService } from './service-access'
-import { computed, signal, Text, View } from 'nsh'
+import { computed, openUrl, signal, Text, View } from 'nsh'
 import { Reconciliation } from './reconciliation'
 import { guard, screenNumber } from './display'
 import { displays } from 'nsh/desktop'
@@ -7,8 +7,53 @@ import { Btn, body, Chip, cut, fill, H2, Panel, row, Small } from './kit'
 import { Field, Head, Line, Note, Pick, Stats, Table, type Props } from './parts'
 import { clock, rows, type RecordData } from './workspace'
 
+function PointsRanking(props: Props) {
+  const s = props.s, d = s.d
+  const v = d.data
+  const strict = () => d.rule() === 'strictioi'
+  const exporting = () => s.area() === 'exports'
+  const labels = () => (v().points?.labels ?? []) as string[]
+  const standings = computed(() => rows(v().points?.rows).map((team, index) => ({
+    ...team, id: index, search: team.name,
+    detail: (team.points as string[]).map((value, i) => (labels()[i] || i + 1) + ' ' + value).join('    '),
+  })))
+  function openBoard() {
+    if (!d.base() || !d.owner()) return
+    void openUrl(d.base() + '/contest/' + d.owner() + '/scoreboard')
+      .catch(() => d.error.set('无法打开 Hydro 榜单，请检查系统默认浏览器。'))
+  }
+  return (
+    <View style={{ gap: 12 }}>
+      <Head title={exporting() ? '成绩导出' : '得分榜'} hint={strict()
+        ? '严格 IOI · 合并各子任务历次最高分，排名以 Hydro 为准。'
+        : 'IOI · 每题取历次提交的最高分，排名以 Hydro 为准。'} />
+      <If when={v().locked || v().publicVisible === false}>
+        <Note warn text="当前显示的是本账号可见的成绩。请先核对公开范围，再分享榜单或文件。" />
+      </If>
+      <View style={{ ...row, flexWrap: 'wrap' }}>
+        <Btn id="points-board" label="打开 Hydro 榜单" press={openBoard} />
+        <If when={d.allowed('exports') && d.feature('results') && !!v().points}>
+          <Btn id="points-csv" primary label="导出成绩 CSV" disabled={d.busy()}
+            press={() => void d.exportFile('standings', 'all')} />
+        </If>
+        <Small>{standings().length + ' 条成绩'}</Small>
+      </View>
+      <If when={d.manager() && !d.feature('results')}><EnableService d={d} feature="results" /></If>
+      <If when={!!d.file()}><Note text={'已保存到 ' + d.file()} /></If>
+      <Table items={standings()} hint="搜索队伍或选手" empty="暂无可见成绩">
+        {(team) => (
+          <Line title={[team().rank, team().name].filter(Boolean).join('  ·  ')} hint={team().detail}>
+            <H2>{team().score + ' 分'}</H2>
+          </Line>
+        )}
+      </Table>
+    </View>
+  )
+}
+
 export function Ranking(props: Props) {
   const s = props.s
+  if (s.d.points()) return <PointsRanking s={s} />
   const d = s.d,
     v = d.data,
     mode = signal('all')

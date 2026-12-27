@@ -7,7 +7,12 @@
     <section class="section visible">
       <div class="section__header hv-row">
         <h1 class="section__title">工作站与机位</h1>
-        <a href="{{ base }}/control">返回比赛工作台</a>
+        <a id="hv-back" href="{{ base }}/control">返回比赛工作台</a>
+      </div>
+      <div class="hv-row hv-site" id="hv-switch" hidden>
+        <label for="hv-site">当前考点</label>
+        <select id="hv-site" class="textbox"></select>
+        <span class="supplementary" id="hv-site-note" aria-live="polite">机位和登录设置仅影响所选考点。</span>
       </div>
       <nav aria-label="工作站与机位">
         <button type="button" aria-pressed="true" aria-controls="hv-staff" data-panel="staff">工作人员权限</button>
@@ -49,8 +54,11 @@
       </form>
     </div>
     <div id="hv-seats" class="hv-layout" hidden>
+      <section class="section visible hv-wide" id="hv-remote" hidden>
+        <div class="section__body"><strong>本考点仅有线上分区</strong><p>选手通过 CC 参赛，无需分配实体机位或设置机房登录。</p></div>
+      </section>
       <section id="hv-managed" class="section visible hv-wide" hidden>
-        <div class="section__header"><h2 class="section__title">本场已发布座位表</h2></div>
+        <div class="section__header"><h2 class="section__title">已发布座位表</h2></div>
         <div class="section__body">
           <p>在下方查看座位号、机房和座区。调整座位、队伍、登录或配机，请前往 <strong>Desktop「现场服务 → 机房管理」</strong>。</p>
         </div>
@@ -65,7 +73,7 @@
               <label><input type="radio" name="policy" value="mixed">混合登录</label>
             </div>
             <p id="hv-mode" class="supplementary" aria-live="polite"></p>
-            <p>全场默认生效。单个机位可以临时指定其他登录方式。</p>
+            <p><span data-hv-scope>全场</span>默认生效。单个机位可以临时指定其他登录方式。</p>
             <button type="button" class="button rounded" id="hv-policy">保存登录方式</button>
           </div>
         </section>
@@ -89,12 +97,12 @@
             <label>账号 UID<input id="hv-one-uid" class="textbox" inputmode="numeric" pattern="[1-9][0-9]*" required placeholder="参赛账号编号"></label>
             <label>IP 地址<input id="hv-one-ip" class="textbox" maxlength="96" spellcheck="false" placeholder="10.0.1.23"></label>
             <label>机房<input id="hv-one-room" class="textbox" maxlength="96" required placeholder="一号机房"></label>
-            <label>座位号<input id="hv-one-seat" class="textbox" maxlength="96" required placeholder="A023"></label>
+            <label>座位号<input id="hv-one-seat" class="textbox" maxlength="96" required placeholder="A-01"></label>
             <label>座区（选填）<input id="hv-one-zone" class="textbox" maxlength="96" placeholder="A 区"></label>
             <label>计算机名（选填）<input id="hv-one-host" class="textbox" maxlength="96" placeholder="PC023"></label>
           </div>
           <label>本机登录方式<select id="hv-one-login" class="textbox">
-            <option value="">跟随全场</option><option value="manual">手动登录</option>
+            <option value="">跟随默认设置</option><option value="manual">手动登录</option>
             <option value="ip">仅 IP 自动登录</option><option value="mixed">混合登录</option>
           </select></label>
           <p class="supplementary">改账号、IP 或实际登录方式需重新确认机位。修改机房、座位和名称会保留 Submit 与 Agent 授权。</p>
@@ -104,7 +112,7 @@
           <button class="button rounded" type="button" id="hv-cancel">清空</button>
         </footer>
       </form>
-      <section class="section visible hv-wide">
+      <section class="section visible hv-wide" id="hv-assigned">
         <div class="section__header hv-row"><h2 class="section__title" id="hv-seat-list-heading">已分配机位</h2><span class="supplementary" id="hv-matches" aria-live="polite"></span></div>
         <div class="section__body">
           <input class="textbox" type="search" id="hv-find" aria-label="查找机位" placeholder="按 UID、机房、座位、IP 或计算机名查找">
@@ -122,9 +130,9 @@
           <a download="hcb-seats.csv" href="data:text/csv;charset=utf-8,%EF%BB%BFUID%2Croom%2Czone%2Cseat%2CIP%2Chost%2Clogin%0D%0A">下载 CSV 模板</a>
         </div>
         <div class="section__body">
-          <p>从表格粘贴或选择 UTF-8 CSV。保存将替换本场全部机位，其他比赛保持不变。</p>
-          <p class="supplementary">第七列选填。留空跟随全场，manual 为手动登录，ip 为仅 IP 自动登录，mixed 为混合登录。</p>
-          <label>UID，机房，座区，座位，IP，计算机名，登录方式<textarea class="textbox" spellcheck="false" rows="11" id="hv-rows" placeholder="1023,一号机房,A,A023,10.0.1.23,PC023"></textarea></label>
+          <p>从表格粘贴或选择 UTF-8 CSV。保存将替换<span data-hv-scope>全场</span>已有机位。</p>
+          <p class="supplementary">第七列选填。留空跟随默认设置，manual 为手动登录，ip 为仅 IP 自动登录，mixed 为混合登录。</p>
+          <label>UID，机房，座区，座位，IP，计算机名，登录方式<textarea class="textbox" spellcheck="false" rows="11" id="hv-rows" placeholder="1023,一号机房,A,A-01,10.0.1.23,PC01"></textarea></label>
           <input type="file" accept=".csv,.tsv,.txt" aria-label="选择机位表" id="hv-file">
         </div>
         <footer class="section__footer"><button class="button primary rounded hv-primary">保存机位与登录策略</button><button id="hv-restore" type="button" class="button rounded">还原表格</button><span id="hv-total" class="supplementary"></span></footer>

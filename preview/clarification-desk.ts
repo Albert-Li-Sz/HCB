@@ -42,6 +42,7 @@ export function createClarificationPreview(env: Environment, version: string, pu
     const claims = new Map<string, DeskClaim>();
     const links = new Map<string, { label: string; pid: number; token: string }>();
     const important = new Set<string>();
+    const revisions = new Map<string, string>();
     let settings = deskSettings();
     const freezeAt = started + 90 * 60_000;
     const endAt = started + 120 * 60_000;
@@ -79,7 +80,7 @@ export function createClarificationPreview(env: Environment, version: string, pu
                 response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
                     .end(env.render('xcpcio_clarification_desk.html', {
                         codeBase, tdoc: { title }, manager, runtimeJson: toScriptJson({
-                            title, manager, dataUrl: `${url.pathname}/data`, nativeUrl: `${base}/problems`, markdownUrl: '/markdown',
+                            title, manager, manageNotices: manager, dataUrl: `${url.pathname}/data`, nativeUrl: `${base}/problems`, markdownUrl: '/markdown',
                             contestUrl: `${base}/xcpcio-public`, live: manager, announcementTemplates: clarificationAnnouncements,
                         }),
                     }));
@@ -87,10 +88,12 @@ export function createClarificationPreview(env: Environment, version: string, pu
             }
             if (route[2] && request.method === 'GET') {
                 const snapshot = deskView(entries, subjects, identity, claims, actor, now);
-                const announcements = snapshot.announcements.map(row => manager && important.has(row.id) ? {
-                    ...row, delivery: { version: row.id, total: identity.size, confirmed: 0,
-                        missing: [...identity].map(([uid, team]) => ({ uid, ...team })) },
-                } : row);
+                const announcements = snapshot.announcements.map(row => {
+                    if (!manager) return row;
+                    const version = revisions.get(row.id) ?? row.id;
+                    return { ...row, version, delivery: important.has(row.id) ? { version, total: identity.size, confirmed: 0,
+                        missing: [...identity].map(([uid, team]) => ({ uid, ...team })) } : undefined };
+                });
                 json({ ...snapshot, announcements, now, viewer: actor.label, ...manager ? { settings, freeze: { at: freezeAt, sent: false }, endAt,
                     links: [...links].map(([id, link]) => ({ id, label: link.label, pid: link.pid, url: `${desk}/jury/${link.token}` })) } : { replies: settings.replies } });
                 return true;
@@ -123,8 +126,23 @@ export function createClarificationPreview(env: Environment, version: string, pu
                 }
             } else if (!manager) throw new ClarificationDeskError('答疑员链接仅能处理所分配题目的提问', 403);
             else if (payload.action === 'announce') publish(readDeskText(payload.text, '公告'), readDeskSubject(payload.subject, pids, true), payload.live === true, payload.important !== false);
+            else if (payload.action === 'announcement-edit' || payload.action === 'announcement-remove') {
+                const item = entries.find(row => !row.owner && String(row.docId) === payload.id);
+                if (!item || item.content !== payload.previous || (revisions.get(payload.id) ?? payload.id) !== payload.version)
+                    throw new ClarificationDeskError('公告已更新，请刷新后核对', 409);
+                if (payload.action === 'announcement-remove') {
+                    entries.splice(entries.indexOf(item), 1);
+                    important.delete(payload.id);
+                    revisions.delete(payload.id);
+                } else {
+                    item.content = readDeskText(payload.text, '公告');
+                    item.hcbEditedAt = now;
+                    revisions.set(payload.id, randomBytes(12).toString('hex'));
+                    important.add(payload.id);
+                }
+            }
             else if (payload.action === 'announcement-remind') {
-                if (payload.id !== payload.version || !important.has(payload.id)) throw new ClarificationDeskError('公告已更新', 409);
+                if ((revisions.get(payload.id) ?? payload.id) !== payload.version || !important.has(payload.id)) throw new ClarificationDeskError('公告已更新', 409);
                 json({ ok: true, warning: '预览模式，已模拟提醒未确认队伍。' });
                 return true;
             }

@@ -166,6 +166,18 @@ func TestPrintableDeskLabels(t *testing.T) {
 	}
 }
 
+func TestExportSiteCSV(t *testing.T) {
+	output, err := ExportSiteCSV([]SeatRow{{Seat: "A-01", Area: "A"}}, "=东校区")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(bytes.NewReader(output)).ReadAll()
+	if err != nil || len(rows) != 2 || len(rows[0]) != 6 || rows[0][5] != "考点" ||
+		rows[1][1] != "A-01" || rows[1][5] != "'=东校区" {
+		t.Fatalf("incorrect site seat export %#v %v", rows, err)
+	}
+}
+
 func TestExportCSV(t *testing.T) {
 	output, err := ExportCSV([]SeatRow{
 		{Area: "01", Seat: "01-02", Name: "普通队,\"三\"", English: " \t=1+1", School: "\uFEFF＋1"},

@@ -27,6 +27,7 @@ export interface LabAsset {
 // login ticket, browser cookie or CLI proof here, nor accept a host as an SSH asset.
 export interface LabDevice {
     id: string;
+    siteVersion?: number;
     host: string;
     os: string;
     status: 'pending' | 'approved' | 'revoked';
@@ -227,6 +228,7 @@ function transfer(lab: LabState, input: Record<string, unknown>, clock: LabClock
         if (d === old) return resetDevice(d, 'revoked');
         if (d !== spare) return d;
         return { ...d, seat: old.seat, team: old.team, uid: old.uid, binding: desktopSecret(),
+            ...(old.siteVersion === undefined ? {} : { siteVersion: old.siteVersion }),
             override: old.opened ? 'release' : old.override, manual: false, opened: false };
     });
 }

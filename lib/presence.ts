@@ -32,6 +32,8 @@ export interface PresenceDoc {
     ip: string;
     ips: { ip: string; first: Date; last: Date }[];
     ua: string;
+    siteId?: string;
+    siteVersion?: number;
 }
 
 export interface Beat {
@@ -40,12 +42,16 @@ export interface Beat {
     member: number;
     ip: string;
     ua: string;
+    siteId?: string;
+    siteVersion?: number;
 }
 
 const time = (value: Date | string | number) => new Date(value).getTime();
 
 /** The record after a report, or null when it would change nothing worth a write. */
 export function applyBeat(prev: PresenceDoc | null, beat: Beat, now: Date): PresenceDoc | null {
+    // A reassignment must not expose an old site's IP history to the new site.
+    if (prev && (prev.siteId !== beat.siteId || prev.siteVersion !== beat.siteVersion)) prev = null;
     // Dual-stack Node servers report IPv4-mapped IPv6 addresses; store them as plain IPv4.
     const ip = normalizeIp(beat.ip || '');
     if (prev && prev.ip === ip && prev.member === beat.member && now.getTime() - time(prev.lastSeen) < REWRITE_MS) return null;
@@ -57,6 +63,7 @@ export function applyBeat(prev: PresenceDoc | null, beat: Beat, now: Date): Pres
         firstSeen: prev?.firstSeen || now, lastSeen: now, ip,
         ips: ips.sort((a, b) => time(a.last) - time(b.last)).slice(-IPS_KEPT),
         ua: beat.ua.slice(0, 400),
+        ...(beat.siteId ? { siteId: beat.siteId, siteVersion: beat.siteVersion } : {}),
     };
 }
 
@@ -90,6 +97,11 @@ export function stateOf(doc: Pick<PresenceDoc, 'lastSeen'> | null, now: number):
 
 export interface PresenceTeam {
     uid: number;
+    siteId?: string;
+    siteName?: string;
+    section?: string;
+    sectionName?: string;
+    kind?: 'onsite' | 'online';
     seatUid?: number;
     name: string;
     seat: string;
@@ -129,7 +141,8 @@ export function presenceSnapshot(teams: PresenceTeam[], docs: PresenceDoc[], tim
         const state = team.pendingConfirmation ? 'offline' : team.agentOnline || team.capture === 'recording' || team.capture === 'connected' ? 'online' : stateOf(doc, now);
         const recent = (doc?.ips || []).filter((entry) => now - time(entry.last) < IP_WINDOW_MS).map((entry) => normalizeIp(entry.ip));
         return {
-            ...team, mapped: [...new Set(team.mapped.map(normalizeIp))], zone: [team.room,team.zone].filter(Boolean).join(' · ') || zoneOf(team.seat), state, doc,
+            ...team, mapped: [...new Set(team.mapped.map(normalizeIp))],
+            zone: [team.siteName, team.room, team.zone || team.sectionName || team.section].filter(Boolean).join(' · ') || zoneOf(team.seat), state, doc,
             lastSeen: doc ? time(doc.lastSeen) : null, firstSeen: doc ? time(doc.firstSeen) : null,
             ip: normalizeIp(doc?.ip || ''), recent,
             browser: doc ? browserOf(doc.ua) : null,
@@ -141,15 +154,16 @@ export function presenceSnapshot(teams: PresenceTeam[], docs: PresenceDoc[], tim
     const active = rows.filter((row) => row.state === 'online' || row.state === 'weak');
     const activeSet = new Set(active);
     const byIp = new Map<string, typeof rows>();
+    const network = (row: typeof rows[number]) => JSON.stringify([row.siteId, row.ip]);
     for (const row of active) {
         if (!row.ip) continue;
-        let list = byIp.get(row.ip);
-        if (!list) { list = []; byIp.set(row.ip, list); }
+        let list = byIp.get(network(row));
+        if (!list) { list = []; byIp.set(network(row), list); }
         list.push(row);
     }
     for (const row of rows) {
         const live = activeSet.has(row);
-        const group = live && row.ip ? byIp.get(row.ip) : undefined;
+        const group = live && row.ip ? byIp.get(network(row)) : undefined;
         if (group && group.length > 1) {
             // Large NAT groups used to repeat the whole roster in every row.
             // The details pane derives peers on demand from the same snapshot.
@@ -174,7 +188,7 @@ export function presenceSnapshot(teams: PresenceTeam[], docs: PresenceDoc[], tim
     }
     const zones = new Map<string, typeof rows>();
     for (const row of rows) {
-        const zoneKey = row.seat ? row.zone : "\ufffd";
+        const zoneKey = row.seat || row.siteId ? row.zone : "\ufffd";
         let list = zones.get(zoneKey);
         if (!list) { list = []; zones.set(zoneKey, list); }
         list.push(row);

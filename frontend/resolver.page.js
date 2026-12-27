@@ -6,7 +6,11 @@ let cleanup;
 addPage(new AutoloadPage('xcpcioResolver', () => {
     cleanup?.();
     cleanup = undefined;
-    const url = window.UiContext?.xcpcioResolverUrl;
-    if (typeof url === 'string') cleanup = installResolverEntry(url, { openPanel: openManagementPanel, features: window.UiContext?.xcpcioFeatures,
-        mode: window.UiContext?.xcpcioEntryMode, live: window.UiContext?.xcpcioLiveEnabled === true, capture: window.UiContext?.xcpcioCaptureEnabled === true });
+    const ui = window.UiContext;
+    const url = ui?.xcpcioResolverUrl || ui?.hcbSitesUrl;
+    if (typeof url === 'string') cleanup = installResolverEntry(url, {
+        openPanel: openManagementPanel, features: ui.xcpcioFeatures, mode: ui.xcpcioEntryMode,
+        sites: !!ui.hcbSitesUrl, rule: ui.hcbContestRule,
+        live: ui.xcpcioLiveEnabled === true, capture: ui.xcpcioCaptureEnabled === true,
+    });
 }));

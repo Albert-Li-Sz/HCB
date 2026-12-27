@@ -9,7 +9,7 @@ addPage(new NamedPage('contest_detail', () => {
     const link = document.createElement('a');
     link.href = url;
     link.textContent = '查看比赛地址和授权方法';
-    entry.append('本场使用 HCB CC 选手端，请在客户端读题和提交。', link);
+    entry.append('请使用 HCB CC 选手端读题和提交。', link);
     body.prepend(entry);
 }));
 

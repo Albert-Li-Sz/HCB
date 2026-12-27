@@ -34,6 +34,7 @@ type client struct {
 type input struct {
 	Control    string
 	Site       string
+	SiteID     string
 	Domain     string
 	Path       string
 	Body       json.RawMessage

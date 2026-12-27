@@ -39,7 +39,7 @@ function resultDetail(result: LabResult) {
 
 export function LabRemote(p: Props) {
   const d = p.s.d
-  const context = () => JSON.stringify([d.base(), d.user(), d.owner()])
+  const context = () => JSON.stringify([d.base(), d.user(), d.owner(), d.data().siteId])
   const call = (contest: string, name: string, body: RecordData) => d.rpc(name, { path: contest, body })
   const inventory = computed<LabAsset[]>(() => {
     const { assets } = d.data()

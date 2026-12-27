@@ -1,9 +1,13 @@
+import { managesContest } from './contest-manager';
 import { deskGrant, isDesk } from './workstations';
 import { bundleItems, chooseAccess, contestBundle, sensitiveNames, type BundleAccess } from './contest-bundle';
 import { auditBundleScope } from './audit-routes';
 import { contestReconciliation, ReportError } from './reconciliation-routes';
 import { bundleMedia } from './bundle-media';
 import { enabled } from './contest-features';
+import { isPointsRule, supportedRule } from './contest-sites';
+import { readPoints } from './points-routes';
+import { pointsCsv } from './points-report';
 import { randomUUID } from 'node:crypto';
 import {
     ContestModel, type Context, DocumentModel, Handler, NotFoundError, ObjectId, param, PERM, PRIV,
@@ -75,6 +79,11 @@ const baseFor = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest
 const endKey = (tdoc: ContestEnd) => resultKey(scopeFor(tdoc), `end-${tdoc.endAt.getTime()}`);
 const unlockKey = (tdoc: Tdoc) => resultKey(scopeFor(tdoc), `unlock-${tdoc.lockAt?.getTime() ?? 0}`);
 const warning = (error: unknown) => console.warn('[xcpcio] 成绩快照保存失败', error);
+
+function checkPointsQuery(board: string, source: string, before = '') {
+    if (board !== 'all' || source !== 'current' || before)
+        throw new ValidationError('source', null, 'IOI 使用 Hydro 当前全场成绩，请刷新后重试');
+}
 
 // Both Desktop endpoints render the same table. Keep the display-only rows
 // outside resultBoard so they cannot enter awards, statistics or exports.
@@ -207,6 +216,7 @@ export function applyResults(ctx: Context, dependencies: {
 
     class ResultsHandler extends Handler {
         tdoc!: Tdoc;
+        protected acceptsPoints = true;
         private current?: Promise<ResultsData>;
         private ruling?: Promise<Qualification>;
 
@@ -215,20 +225,22 @@ export function applyResults(ctx: Context, dependencies: {
             this.response.addHeader('Cache-Control', 'no-store');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tdoc = await ContestModel.get(this.domain._id, tid);
-            if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('成绩与导出仅支持 ACM 比赛');
-            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!tdoc || !supportedRule(tdoc.rule) || (isPointsRule(tdoc.rule)
+                && (!this.acceptsPoints || this.request.method.toUpperCase() !== 'GET' || !enabled(tdoc, 'results'))))
+                throw new NotFoundError('本场比赛不提供这项成绩服务');
+            if (!isDesk(this, tdoc) && !managesContest(this.user, tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             this.tdoc = tdoc;
         }
 
         protected canArchive(t = this.tdoc, user = this.user) {
-            return (user.own(t) || user.hasPerm(PERM.PERM_EDIT_CONTEST)) && enabled(t, 'archive') && user.hasPerm(PERM.PERM_VIEW_CONTEST)
+            return managesContest(user, t) && enabled(t, 'archive') && user.hasPerm(PERM.PERM_VIEW_CONTEST)
                 && (user.own(t) || (ContestModel.isDone(t)
                     && (user.hasPriv(PRIV.PRIV_READ_RECORD_CODE) || user.hasPerm(PERM.PERM_READ_RECORD_CODE))))
                 && ContestModel.canShowRecord.call({ user }, t, true);
         }
 
         protected rights(t = this.tdoc, user = this.user): BundleAccess {
-            const manager = user.role === 'root' || user.own(t) || user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            const manager = managesContest(user, t);
             return {
                 code: this.canArchive(t, user),
                 dq: manager,
@@ -291,6 +303,12 @@ export function applyResults(ctx: Context, dependencies: {
         @param('saved', Types.String, true)
         async get(_domainId: string, board = 'all', before = '', after = 'current', filter = '', saved = '') {
             const tdoc = this.tdoc;
+            if (isPointsRule(tdoc.rule)) {
+                checkPointsQuery(board, after, before);
+                this.response.body = await readPoints(this, tdoc, 'results');
+                if (this.args?.desktop !== '1' && !this.request.json) this.response.template = 'hcb_points_results.html';
+                return;
+            }
             if (this.args?.desktop === '1') {
                 const [options, original, state] = await Promise.all([
                     sources(tdoc), this.readSource(after, true), this.qualification(),
@@ -304,7 +322,7 @@ export function applyResults(ctx: Context, dependencies: {
             this.response.template = 'xcpcio_results.html';
             this.response.body = resultsPage({
                 canSeeDecisions: this.rights().dq,
-                canManageFeatures: this.user.role === 'root' || this.user.own(tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
+                canManageFeatures: managesContest(this.user, tdoc),
                 archiveEnabled: enabled(tdoc, 'archive'),
                 tdoc, canArchive: this.canArchive(), resolverEnabled: enabled(tdoc, 'resolver'), codeBase: resolverCodeBase(pkg.version), contestUrl: baseFor(tdoc), submissionsUrl: `/d/${encodeURIComponent(tdoc.domainId)}/record/`,
                 exportSource: after === 'current' ? await store.pin(scopeFor(tdoc), await this.readCurrent()) : after,
@@ -325,6 +343,7 @@ export function applyResults(ctx: Context, dependencies: {
     }
 
     class ReconciliationHandler extends ResultsHandler {
+        protected override acceptsPoints = false;
         override async get() {
             this.response.body = await reconcile.read(this.tdoc, this.reconciliationAccess());
         }
@@ -342,6 +361,7 @@ export function applyResults(ctx: Context, dependencies: {
 
     // The board and the export module can be switched on independently.
     class BundleHandler extends ResultsHandler {
+        protected override acceptsPoints = false;
         async get() {
             this.response.body = { rights: this.rights(), labels: sensitiveNames, options: await sources(this.tdoc) };
         }
@@ -385,10 +405,15 @@ export function applyResults(ctx: Context, dependencies: {
         async get(_domainId: string, tid: ObjectId, board = 'all') {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tdoc = await ContestModel.get(this.domain._id, tid);
-            if (!tdoc || tdoc.rule !== 'acm' || !enabled(tdoc, 'board')) throw new NotFoundError('榜单未启用');
-            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
-            const [original, state] = await Promise.all([load(tdoc), dependencies.qualification(tdoc)]);
+            if (!tdoc || !supportedRule(tdoc.rule) || !enabled(tdoc, 'board')) throw new NotFoundError('榜单未启用');
+            if (!isDesk(this, tdoc) && !managesContest(this.user, tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             this.response.addHeader('Cache-Control', 'no-store');
+            if (isPointsRule(tdoc.rule)) {
+                checkPointsQuery(board, 'current');
+                this.response.body = await readPoints(this, tdoc, 'board');
+                return;
+            }
+            const [original, state] = await Promise.all([load(tdoc), dependencies.qualification(tdoc)]);
             this.response.body = { options: [{ id: 'current', name: '当前成绩' }], ...desktopStandings(original, state, board, await publication(tdoc)) };
         }
     }
@@ -445,6 +470,18 @@ export function applyResults(ctx: Context, dependencies: {
         @param('source', Types.String, true)
         @param('mode', Types.String, true)
         async get(_domainId: string, format = '', board = 'all', source = 'current', mode = 'all') {
+            if (isPointsRule(this.tdoc.rule)) {
+                if (format !== 'standings' || mode !== 'all') throw new NotFoundError('IOI 支持导出当前得分榜');
+                checkPointsQuery(board, source);
+                await this.limitRate('xcpcio_results_export', 60, 20);
+                const report = await readPoints(this, this.tdoc, 'results');
+                const label = [...report.title.replace(/[\\/:*?"<>|\x00-\x1f]/gu, '-')].slice(0, 140).join('');
+                const name = label + (report.rule === 'strictioi' ? '-严格IOI' : '-IOI') + (report.locked ? '-封榜' : '') + '-成绩.csv';
+                this.binary(Buffer.from(pointsCsv(report.points)));
+                this.response.type = 'text/csv; charset=utf-8';
+                this.response.disposition = `attachment; filename="standings.csv"; filename*=UTF-8''${StorageService.encodeRFC5987ValueChars(name)}`;
+                return;
+            }
             if (format === 'bundle') return this.bundle(source);
             if (format === 'reconcile') {
                 this.response.body = await reconcile.read(this.tdoc, this.reconciliationAccess());
@@ -493,7 +530,7 @@ export function applyResults(ctx: Context, dependencies: {
     ctx.Route('hcb_reconcile', '/contest/:tid/results/reconcile', ReconciliationHandler);
     ctx.Route('hcb_bundle', '/contest/:tid/results/bundle', BundleHandler);
     ctx.Route('contest_xcpcio_results_export', '/contest/:tid/results/export/:format', ResultsExportHandler);
-    ctx.i18n.load('zh', { contest_xcpcio_results: '成绩快照与导出' });
+    ctx.i18n.load('zh', { contest_xcpcio_results: '成绩快照与导出', hcb_points_results: 'IOI 成绩与导出' });
     /** Capture the current results before a jury decision. */
     async function snapshotNow(tdoc: Tdoc, label: string, operator: number) {
         const id = resultKey(scopeFor(tdoc), `manual-${randomUUID()}`);

@@ -8,6 +8,12 @@ import {
 } from 'hydrooj';
 import type { ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
 import { contestClock, entryOf, entryStage, objectIdPattern, submissionKey } from './contest-entry';
+import { isPointsRule, siteVenueKey, SiteError, supportedRule, type SiteEntry } from './contest-sites';
+import { readSitePlan, siteEntry, siteScope } from './site-store';
+import { mayForwardSiteSubmission } from './site-transfer';
+import { awaitingSection, ccBinding, ccLocation, hasCC, sameCCBinding, type CCBinding } from './cc-site';
+import { ccVerdict } from './cc-points';
+import { pointsTable } from './points';
 import { ccPath, ccStatus, guardContestEntries, limitCCConnection, lockEntry } from './cc-guard';
 import { desktopCode, desktopSecret, desktopId, requestTime, isSecret } from './desktop-access';
 import { type JuryState, heldProblems } from './jury';
@@ -15,7 +21,7 @@ import { normalizeIp } from './onsite';
 import { resolverCodeBase } from './resolver-data';
 import { alphabeticId, describeLanguage, labelOf, parseSubmit, problemByLabel, statusOf, SubmitError } from './submit';
 import { currentMachine, type applyVenue } from './venue-routes';
-import { autoAccount, emptyVenue, loginPolicy, venueKey } from './workstations';
+import { autoAccount, loginPolicy } from './workstations';
 import { loginVenue } from './agent-session';
 import { canPretest, ccPages, textLanguages } from './cc-pages';
 import { makeCCVersionSource } from './cc-version';
@@ -25,7 +31,7 @@ import pkg from '../package.json';
 
 export interface CheckResult { at: number; latency: number; replies: number; tools: string[]; missing: string[] }
 export interface Review { at: number; by: number; text: string; done: boolean }
-interface Grant {
+interface Grant extends CCBinding {
     client?: string; build?: string; help?: number; gaps?: { from: number; to?: number; issue: string }[];
     ref?: string; check?: CheckResult; trial?: string; trialResult?: string; testPrint?: number; replacement?: number;
     pretest?: { rid: string; pid: number };
@@ -51,10 +57,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
     const services = ccServices(ctx);
     const page = ccPages(ctx, loadJury);
     guardContestEntries(ctx);
-    ctx.on('handler/after/ContestDetail', (h: Handler) => {
+    ctx.on('handler/after/ContestDetail', async (h: Handler) => {
         const t: Tdoc | undefined = h.response.body?.tdoc;
-        if (t && t.rule === 'acm' && entryOf(t).mode === 'cc' && !ContestModel.isDone(t))
-            h.UiContext.hcbContestCenter = ccPath(t);
+        if (!t || !supportedRule(t.rule) || ContestModel.isDone(t) || !h.UiContext) return;
+        const team = (h as Handler & { team?: number }).team ?? h.user._id;
+        const site = await siteEntry(ctx, t, team);
+        if (site !== null && (site?.entry ?? entryOf(t)).mode === 'cc') h.UiContext.hcbContestCenter = ccPath(t);
     });
     const grants = ctx.db.collection('hcb.cc.grants');
     const note = ccActivity(ctx);
@@ -93,17 +101,32 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         }
         const team = (t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) || uid;
         const ip = normalizeIp(h.request.ip);
-        const key = venueKey(t.domainId, String(t.docId));
-        const [status, venue] = await Promise.all([
-            ccStatus(t, team), loginVenue(ctx, key, ip, uid, withSeat),
-        ]);
-        if (!status?.attend) return reject('请先在 Hydro 报名参加这场比赛');
+        const [status, plan] = await Promise.all([ccStatus(t, team), readSitePlan(ctx, t, team)]);
+        if (!status?.attend || (team !== uid && !status.members?.includes(uid)))
+            return reject('请先在 Hydro 报名参加这场比赛');
+        const site = await siteEntry(ctx, t, team, plan);
+        if (site === null) return reject(awaitingSection(t));
+        const entry = site?.entry ?? entryOf(t);
+        if (entry.mode !== 'cc') return reject('请使用浏览器打开比赛，你所在的分区使用网页参赛');
+        const key = siteVenueKey(t.domainId, String(t.docId), site?.siteId);
+        if (site) {
+            // A managed CC room uses the verified team, even if its Web
+            // neighbours use IP login or a teammate registered the desk.
+            if (automatic) return reject('本场已启用分区，请用自己的 Hydro 账号重新授权');
+            const scope = await siteScope(ctx, t, actor, plan);
+            if (scope.contest || scope.siteIds.length) return reject('管理账号不能代为答题，请使用本场选手账号');
+            const venue = site.kind === 'online' ? null : await ctx.db.collection('hcb.venues').findOne({ _id: key }, {
+                projection: { revision: 1, ...(withSeat ? { seats: { $elemMatch: { team, siteVersion: site.entry.revision } } } : {}) },
+            });
+            const seat = withSeat ? ccLocation(site, venue?.seats?.[0]) : undefined;
+            return { status, team, venue: venue?.revision ?? 0, seat, site, entry };
+        }
+        const venue = await loginVenue(ctx, key, ip, uid, withSeat);
         if (automatic || (venue && loginPolicy(venue, ip, uid) === 'ip')) {
             if (!venue || autoAccount(venue, ip, 0) !== uid) return reject('当前 IP 与机位不匹配，请联系管理员核对');
         }
-        const own = withSeat && venue?.seats.find(row => row.uid === uid);
-        const seat = own ? [own.room, own.zone, own.seat].filter(Boolean).join(' · ') : undefined;
-        return { status, team, venue: venue?.revision ?? 0, seat };
+        const seat = withSeat ? ccLocation(undefined, venue?.seats.find(row => row.uid === uid)) : undefined;
+        return { status, team, venue: venue?.revision ?? 0, seat, site, entry };
     }
 
     const latest = makeCCVersionSource();
@@ -127,8 +150,9 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
     class Approval extends Handler {
         notUsage = true;
         contest!: Tdoc;
+        site?: SiteEntry;
         async onerror(error: Parameters<Handler['onerror']>[0] | SubmitError) {
-            if (error instanceof SubmitError) return super.onerror(new Hydro.ForbiddenError(error.message));
+            if (error instanceof SubmitError || error instanceof SiteError) return super.onerror(new Hydro.ForbiddenError(error.message));
             return super.onerror(error);
         }
         async prepare() {
@@ -137,9 +161,15 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             const tid = String(this.request.params.tid);
             if (!objectIdPattern.test(tid)) return reject('比赛地址无效');
             this.contest = await ContestModel.get(this.domain._id, new ObjectId(tid));
-            if (!this.contest || this.contest.rule !== 'acm' || entryOf(this.contest).mode !== 'cc') return reject('本场使用网页参赛');
+            if (!this.contest || !supportedRule(this.contest.rule)) return reject('比赛地址无效');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             if (this.session.ipLoggedIn || this.session.sudoUid) return reject('请使用自己的 Hydro 账号登录');
+            const t = this.contest, uid = this.user._id;
+            const team = (t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) || uid;
+            const site = await siteEntry(ctx, t, team);
+            if (site === null) return reject((await ccStatus(t, team))?.attend ? awaitingSection(t) : '请先在 Hydro 报名参加这场比赛');
+            if ((site?.entry ?? entryOf(t)).mode !== 'cc') return reject('请使用浏览器打开比赛，你所在的分区使用网页参赛');
+            this.site = site;
         }
         page(done = false) {
             this.response.template = 'hcb_cc.html';
@@ -148,7 +178,8 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             const contest = ccPath(this.contest).slice(0, -3);
             const origin = new URL(this.context.protocol + '://' + this.request.host).origin;
             this.response.body = { title: this.contest.title, account: this.user.uname, done, nonce, embedded: this.request.query.embedded === '1',
-                contact: entryOf(this.contest).contact, codeBase: resolverCodeBase(pkg.version), contest, address: origin + contest };
+                location: ccLocation(this.site), contact: (this.site?.entry ?? entryOf(this.contest)).contact,
+                codeBase: resolverCodeBase(pkg.version), contest, address: origin + contest };
         }
         async get() { this.page(); }
         async post() {
@@ -158,10 +189,10 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             delete this.session.hcbCCNonce;
             await this.limitRate('hcb_cc_authorize', 60, 8, '{{user}}');
             const t = this.contest, uid = this.user._id;
-            const { team, venue } = await contestant(this, t, uid, false);
+            const { team, venue, site } = await contestant(this, t, uid, false);
             const result = await grants.updateOne({ domain: t.domainId, tid: String(t.docId), version: entryOf(t).revision,
                 code, ip: normalizeIp(this.request.ip), expires: { $gt: new Date() }, uid: { $exists: false } },
-            { $unset: { code: '' }, $set: { uid, team, venue, expires: new Date(Date.now() + requestTime) } });
+            { $unset: { code: '' }, $set: { uid, team, venue, ...ccBinding(site), expires: new Date(Date.now() + requestTime) } });
             if (!result.matchedCount) return reject('授权码无效、已过期或不在同一网络');
             this.page(true);
         }
@@ -190,13 +221,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             }
             if (!objectIdPattern.test(tid)) return reject('比赛地址无效');
             const t = await ContestModel.get(domain, new ObjectId(tid));
-            if (!t || t.rule !== 'acm') return reject('找不到本场 ACM 比赛，请核对地址');
-            const entry = entryOf(t);
-            if (entry.mode !== 'cc') return reject('本场使用 Web + Agent，请打开比赛网页');
-            const key = venueKey(domain, tid);
-            const scope = { domain, tid, ip, version: entry.revision };
+            if (!t || !supportedRule(t.rule)) return reject('找不到本场比赛，请核对地址');
+            const scope = { domain, tid, ip, version: entryOf(t).revision };
             if (action === 'connect') {
                 if (ContestModel.isDone(t)) return reject('比赛已结束');
+                const plan = await readSitePlan(ctx, t, 0);
+                if (!hasCC(t, plan)) return reject('本场使用网页参赛，请打开比赛网页');
                 const { client, build, protocol } = body;
                 // Compatibility follows the wire protocol. Release policy belongs to the client.
                 if (protocol !== 2 || typeof client !== 'string' || client.length > 64
@@ -205,12 +235,14 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     return reject('客户端协议或构建信息不兼容，请联系比赛工作人员');
                 await limitCCConnection(this, 'hcb_cc_connect');
                 const proof = desktopSecret();
-                const venue = await loginVenue(ctx, key, ip) || emptyVenue(domain, tid);
-                const uid = !body.manual && autoAccount(venue, ip, 0);
+                // The same private address can occur at several sites. Before
+                // approval a CC installation has no trusted site identity.
+                const venue = !plan && !body.manual && await loginVenue(ctx, siteVenueKey(domain, tid), ip);
+                const uid = venue && autoAccount(venue, ip, 0);
                 const initial: Grant = { client, build, _id: desktopId(proof), ref: desktopSecret().slice(0, 24), ...scope, expires: new Date(Date.now() + requestTime) };
                 if (uid) {
                     const identity = await contestant(this, t, uid, true);
-                    Object.assign(initial, { uid, team: identity.team, venue: identity.venue, automatic: true });
+                    Object.assign(initial, { uid, team: identity.team, venue: identity.venue, ...ccBinding(identity.site), automatic: true });
                 } else initial.code = desktopCode();
                 await grants.insertOne(initial);
                 this.response.body = { protocol: 2, plugin: pkg.version, proof, code: initial.code, expires: +initial.expires };
@@ -229,6 +261,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 const exited = await grants.deleteOne({ _id });
                 if (exited.deletedCount && grant.machine && grant.team) await note(t, grant.team, 'exit');
                 await camera?.close(_id);
+                const key = siteVenueKey(domain, tid, grant.siteId);
                 await ctx.db.collection('hcb.machines').updateOne({ key, device: _id }, { $inc: { revision: 1 }, $set: { device: '', updatedAt: new Date() } });
                 this.response.body = { exited: true };
                 return;
@@ -238,11 +271,11 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 this.response.body = { stage: 'pending', expires: +grant.expires };
                 return;
             }
-            const [{ status, team, venue, seat }, current] = await Promise.all([
+            const [{ status, team, venue, seat, site, entry }, current] = await Promise.all([
                 contestant(this, t, grant.uid, !!grant.automatic, action === 'status' || action === 'enter'),
                 currentMachine(ctx, t, grant.team),
             ]);
-            if (grant.team !== team) return reject();
+            if (grant.team !== team || !sameCCBinding(site, grant)) return reject('分区或队伍已调整，请重新连接并核对入场信息');
             const clock = entryStage(t.beginAt, t.endAt, status, t.duration);
             if (grant.machine && (current?.device !== _id || current.revision !== grant.machine || current.uid !== grant.uid)) return reject();
             if (!grant.machine && venue !== grant.venue) return reject('机位表已调整，请重新核对身份');
@@ -273,7 +306,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                     this.response.body = { check };
                 }
                 if (action === 'trialPrint') {
-                    if (!enabled(t, 'print') || !t.allowPrint) return reject('本场未启用打印');
+                    if (!services.printEnabled(t, site)) return reject('本分区未启用打印');
                     // A staff acknowledgement of a test ticket never reaches a physical queue.
                     await save({ testPrint: at });
                     this.response.body = { queued: true, at };
@@ -319,7 +352,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             if (action === 'capture' || action === 'closeCapture') {
                 if (!camera || clock.stage === 'ended' || (body.slot !== 'main' && body.slot !== 'rear')) return reject('此时无法共享画面');
                 await grants.updateOne({ _id }, { $set: { lastSeen: new Date() } });
-                if (action === 'capture') this.response.body = await camera.issue(t, _id, team, body.slot, !!grant.machine, body.policyId);
+                if (action === 'capture') this.response.body = await camera.issue(t, _id, team, body.slot, !!grant.machine, body.policyId, site);
                 else {
                     await camera.close(_id, body.slot);
                     this.response.body = { stopped: true };
@@ -329,12 +362,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             let joining = false;
             if ((action === 'status' || action === 'enter') && clock.stage === 'ended') await camera?.close(_id, undefined, clock.end);
             const detail = { helpEnabled: enabled(t, 'presence'), help: grant.help, plugin: pkg.version, contact: entry.contact, retention: entry.retention, warmup: clock.stage === 'waiting' ? entry.warmup : undefined,
-                trial: grant.trial, testPrint: grant.testPrint, review: grant.review, testPrintEnabled: enabled(t, 'print') && !!t.allowPrint };
+                trial: grant.trial, testPrint: grant.testPrint, review: grant.review, testPrintEnabled: services.printEnabled(t, site) };
             if (!grant.machine) {
                 if (clock.stage === 'ended') return reject('比赛已结束，无法重新入场');
                 if (action === 'status') {
                     const [sharing] = await Promise.all([
-                        camera?.inspect(t, _id, false),
+                        camera?.inspect(t, _id, false, site),
                         grants.updateOne({ _id }, { $set: { lastSeen: new Date() } }),
                     ]);
                     this.response.body = { ...clock, ...detail, stage: 'confirm', sharing, returning: !!current?.revision, title: t.title, account: this.user.uname,
@@ -346,12 +379,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 if (action !== 'enter' || clock.stage === 'ended') return reject('请先确认队伍，比赛结束后不能重新入场');
                 try {
                     if (body.revision !== (current?.revision ?? 0) || (current?.device && body.takeover !== true)) throw stale();
-                    const sharing = await camera?.inspect(t, _id, false);
+                    const sharing = await camera?.inspect(t, _id, false, site);
                     if (!current?.revision && sharing && (!sharing.ready || sharing.blocked))
                         throw new SubmitError('请先完成本场要求的共享预览', 409);
                     joining = !!sharing?.ready;
-                    await lockEntry(ctx, t);
-                    const active = await bind(this, t, team, body.revision, _id);
+                    await lockEntry(ctx, t, site ? team : undefined, site);
+                    const active = await bind(this, t, team, body.revision, _id, site);
                     if (current?.device && current.device !== _id) await camera?.close(current.device);
                     const result = await grants.updateOne({ _id, machine: { $exists: false } }, {
                         $set: { lastSeen: new Date(), machine: active.revision, ...(current?.device ? { replacement: Date.now() } : {}), expires: new Date(+t.endAt + 3600000) },
@@ -367,11 +400,11 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             }
             const running = clock.stage === 'running' && ContestModel.isOngoing(t, status);
             if (action === 'status' || action === 'enter') {
-                const can = services.availability(this, t, running);
+                const can = services.availability(this, t, running, site);
                 const [inbox, summary, sharing] = await Promise.all([can.desk && clock.stage !== 'ended'
                     ? services.inbox(this, t, status, running, true) : undefined,
                 clock.stage === 'ended' ? this.finish(t) : undefined,
-                clock.stage !== 'ended' ? camera?.inspect(t, _id, true) : null]);
+                clock.stage !== 'ended' ? camera?.inspect(t, _id, true, site) : null]);
                 const health = sharing?.health;
                 const signal = !sharing ? '' : sharing.blocked ? '中转不可用' : joining ? '' : [
                     !sharing.screenOn ? '屏幕中断' : health?.screen === 'stalled' && '屏幕传输停滞',
@@ -427,7 +460,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 return;
             }
             if (action === 'board') {
-                if (!services.availability(this, t, running).board) return reject('本场榜单暂未开放');
+                if (!services.availability(this, t, running, site).board) return reject('本场榜单暂未开放');
                 const ticket = desktopSecret();
                 const issued = await grants.updateOne({ _id, machine: grant.machine },
                     { $set: { boardTicket: desktopId(ticket), boardUntil: new Date(Date.now() + 30000) } });
@@ -440,7 +473,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 if (history && !running && clock.stage !== 'ended') return reject('请等待比赛开赛');
                 if (!history && clock.stage === 'ended') return reject('比赛已结束');
                 if (body.view === 'messages' || body.view === 'print') {
-                    const can = services.availability(this, t, running);
+                    const can = services.availability(this, t, running, site);
                     if (!running || !(body.view === 'print' ? can.print : can.desk)) return reject('本场暂未开放这项服务');
                 }
                 this.response.body = await page(this, t, running);
@@ -448,7 +481,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             }
             if (['ask', 'messages', 'read', 'print', 'printStatus'].includes(action)) {
                 if (clock.stage === 'ended') return reject('比赛已结束');
-                this.response.body = await services.service(this, t, status, action, running);
+                this.response.body = await services.service(this, t, status, action, running, site);
                 return;
             }
             if (action === 'help') return reject('请从答疑与求助中选择技术问题');
@@ -541,12 +574,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             const filter = { domainId: t.domainId, contest: t.docId, uid: this.user._id, pid: { $in: t.pids } };
             const [count, last, jury] = await Promise.all([
                 RecordModel.coll.countDocuments(filter),
-                RecordModel.coll.findOne(filter, { sort: { _id: -1 }, projection: { pid: 1, status: 1 } }),
+                RecordModel.coll.findOne(filter, { sort: { _id: -1 }, projection: { pid: 1, status: 1, score: 1 } }),
                 loadJury(t),
             ]);
             if (!last) return { count };
             const time = +last._id.getTimestamp();
-            const result = statusOf(last.status, time < (heldProblems(jury, +t.beginAt).get(last.pid) ?? Infinity));
+            const result = ccVerdict(t.rule, last, time < (heldProblems(jury, +t.beginAt).get(last.pid) ?? Infinity));
             return { count, rid: String(last._id), problem: labelOf(t.pids, last.pid), time,
                 verdict: result.code === 'HIDDEN' ? '待公布' : result.text };
         }
@@ -573,12 +606,12 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 loadJury(t).then(j => heldProblems(j, +t.beginAt)),
                 RecordModel.getMulti(t.domainId, { ...query, ...(problem ? { pid: problem.pid } : {}),
                     ...(body.before ? { _id: { $lt: new ObjectId(body.before) } } : {}) },
-                { projection: { pid: 1, lang: 1, status: 1 } }).sort({ _id: -1 }).limit(31).toArray(),
+                { projection: { pid: 1, lang: 1, status: 1, score: 1 } }).sort({ _id: -1 }).limit(31).toArray(),
             ]);
             const records = rows.slice(0, 30).map(r => {
                 const time = +r._id.getTimestamp();
                 return { rid: String(r._id), problem: labelOf(t.pids, r.pid), time, lang: r.lang, language: describeLanguage(r.lang, SettingModel.langs[r.lang]).display,
-                    ...statusOf(r.status, !!visible && time < (holds.get(r.pid) ?? Infinity)) };
+                    ...ccVerdict(t.rule, r, !!visible && time < (holds.get(r.pid) ?? Infinity)) };
             });
             this.response.body = { records, more: rows.length > 30 };
         }
@@ -641,6 +674,22 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 this.response.body = await receiptStore.lookup(old, ContestModel.canShowSelfRecord.call(this, t));
                 return;
             }
+            let reason = '';
+            if (current.siteVersion != null) {
+                try {
+                    if (!await mayForwardSiteSubmission(ctx, t, team, current.siteVersion))
+                        reason = '分区正在调整或已变更，本次未交题。请核对入场信息后重新提交';
+                } catch (error) {
+                    ctx.logger('hcb').warn('交题前核对分区失败', error);
+                    reason = '暂时无法核对分区，本次未交题。请稍后重新提交';
+                }
+            }
+            if (reason) {
+                await receipts.updateOne({ _id, digest, state: 'pending', link: { $exists: false } },
+                    { $set: { state: 'rejected', reason } });
+                this.response.body = { state: 'rejected', reason };
+                return;
+            }
             try {
                 await receiptStore.submit({ _id, domain, tid, digest, uid: this.user._id, pid },
                     () => submit.post.call(h, domain, input.lang, input.code, false, [], t.docId));
@@ -679,11 +728,11 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 this.response.body = { error: '操作太频繁，请稍后再试。机房多人同时遇到时，请联系工作人员检查 Hydro 的限流设置。' };
                 return;
             }
-            const code = error instanceof SubmitError ? error.status : Number(error?.code);
+            const code = error instanceof SubmitError || error instanceof SiteError ? error.status : Number(error?.code);
             this.response.status = code >= 400 && code < 600 ? code : 500;
             this.response.type = 'application/json';
             this.response.body = { error: this.response.status >= 500 ? '服务器暂时无法确认，请核对提交记录'
-                : error instanceof SubmitError ? error.message : error.msg?.() || '请核对参赛权限和输入' };
+                : error instanceof SubmitError || error instanceof SiteError ? error.message : error.msg?.() || '请核对参赛权限和输入' };
         }
     }
     // The isolated scoreboard carries no general Hydro login or CC proof. Its cookie only
@@ -712,14 +761,14 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
             const deny = () => { throw new Hydro.ForbiddenError('请在 HCB CC 中重新打开本场榜单'); };
             if (!g.uid || !g.team || !g.machine || !g.lastSeen || +g.lastSeen < Date.now() - 75000 || +g.expires <= Date.now()) return deny();
             const t = await ContestModel.get(g.domain, new ObjectId(g.tid));
-            if (!t || t.rule !== 'acm' || entryOf(t).mode !== 'cc' || entryOf(t).revision !== g.version) return deny();
-            const [machine, { status, team }] = await Promise.all([
+            if (!t || !supportedRule(t.rule) || entryOf(t).revision !== g.version) return deny();
+            const [machine, { status, team, site }] = await Promise.all([
                 currentMachine(ctx, t, g.team),
                 contestant(this, t, g.uid, !!g.automatic).catch(deny),
             ]);
             if (machine?.device !== g._id || machine.revision !== g.machine || machine.uid !== g.uid) return deny();
             const active = ContestModel.isOngoing(t, status) && entryStage(t.beginAt, t.endAt, status, t.duration).stage === 'running';
-            if (team !== g.team || !services.availability(this, t, active).board) return deny();
+            if (team !== g.team || !sameCCBinding(site, g) || !services.availability(this, t, active, site).board) return deny();
             return t;
         }
         async get() {
@@ -735,6 +784,18 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                 ip: normalizeIp(this.request.ip), expires: { $gt: new Date() } });
             if (!g) return deny();
             const t = await this.checkSeat(g);
+            if (isPointsRule(t.rule)) {
+                const [current, rows, users] = await ContestModel.getScoreboard.call(this, t.domainId, t.docId, {
+                    isExport: false, showDisplayName: false, lockAt: t.unlocked ? undefined : t.lockAt,
+                });
+                if (current.rule !== t.rule || !ContestModel.canShowScoreboard.call(this, current, false)) return deny();
+                this.response.body = {
+                    title: current.title, rule: current.rule, locked: ContestModel.isLocked(current),
+                    ...pointsTable(rows, users, g.team!),
+                };
+                if (this.request.query.json !== 'true' && !this.request.json) this.response.template = 'hcb_cc_points.html';
+                return;
+            }
             await scoreboard(this, t, this.request.query.json === 'true');
         }
     }

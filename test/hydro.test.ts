@@ -81,13 +81,22 @@ function setup(saved = new Map<string, any>(), config: Record<string, unknown> =
     let middleware: any;
     const collection = {
         distinct: async () => [],
-        findOne: async ({ _id }: { _id: string }) => saved.get(_id),
+        findOne: async ({ _id, 'sites.admins': uid }: { _id: string; 'sites.admins'?: number }) => {
+            const row = saved.get(_id);
+            if (uid !== undefined && !row?.sites?.some((s: { admins: number[] }) => s.admins.includes(uid))) return null;
+            return row;
+        },
         updateOne: async ({ _id }: { _id: string }, { $set }: any) => { saved.set(_id, { ...saved.get(_id), ...structuredClone($set) }); return { matchedCount: 1 }; },
         find: () => { const cursor: any = { project: () => cursor, sort: () => cursor, limit: () => cursor, toArray: async () => [] }; return cursor; },
         deleteOne: async () => {},
     };
+    const siteCollection = { ...collection, async findOne(query: Parameters<typeof collection.findOne>[0]) {
+        const row = await collection.findOne(query);
+        return row?.sites ? row : null;
+    } };
     const ctx: any = {
         db: { collection: (name: string) => (name === 'status' ? { find: () => ({ toArray: async () => state.judges }) }
+            : name === 'hcb.sites' ? siteCollection
             : name === 'xcpcio.admission' || name === 'hcb.qualification' || name === 'hcb.relay.sessions' || name.startsWith('xcpcio.desktop.') || name.startsWith('xcpcio.resolver.') || name.startsWith('xcpcio.ccs.') || name.startsWith('xcpcio.screens') || name.startsWith('xcpcio.live')
             || name.startsWith('xcpcio.reactions.') || name.startsWith('xcpcio.results.') || name.startsWith('xcpcio.balloon.')
             || name === 'xcpcio.control.history' || name === 'xcpcio.presence' || name === 'iplogin' || name === 'user' || name === 'vuser' ? resolverDb.db.collection(name as any) : collection) },
@@ -541,6 +550,12 @@ describe('Hydro 数据与权限', () => {
         const guest = app.overview('_data'); guest.user._id = 0;
         await expect(guest.prepare('system', state.contest.docId)).rejects.toThrow('PrivilegeError');
         await expect(app.overview('_data').prepare('system', state.contest.docId)).rejects.toThrow('Forbidden');
+        const scoped = app.overview('_data');
+        markDesk(scoped, String(state.contest.docId), ['overview'], 'fixture', async () => true, ['main']);
+        await expect(scoped.prepare('system', state.contest.docId)).rejects.toThrow('本考点');
+        const other = app.overview('_data');
+        markDesk(other, String(state.contest.docId), ['monitor'], 'fixture', async () => true);
+        await expect(other.prepare('system', state.contest.docId)).rejects.toThrow('赛况总览权限');
         const page = app.overview(); page.user.own = () => true;
         await page.prepare('system', state.contest.docId); await page.get();
         expect(page.response.template).toBe('xcpcio_overview.html');
@@ -554,9 +569,18 @@ describe('Hydro 数据与权限', () => {
         expect(body.system.host.cores).toBeGreaterThan(0);
         expect(body.system.queue).toBe(2);
         expect(body.system.judges.map((judge: { name: string }) => judge.name)).toEqual(['judge-1']);
+        for (const rule of ['ioi', 'strictioi']) {
+            state.contest.rule = rule;
+            const points = app.overview('_data'); points.user.own = () => true;
+            await points.prepare('system', state.contest.docId); await points.get();
+            expect(JSON.parse(points.response.body)).toMatchObject({
+                rule, teams: 2, submissions: 2, scoreVisible: false, visibleRecords: false,
+                accepted: null, pending: null, topTeams: [], verdicts: [],
+            });
+        }
         state.contest.rule = 'oi';
         const oi = app.overview(); oi.user.own = () => true;
-        await expect(oi.prepare('system', state.contest.docId)).rejects.toThrow('ACM');
+        await expect(oi.prepare('system', state.contest.docId)).rejects.toThrow('该赛制暂不支持赛况总览');
     });
 
     it('赛况总览：评测结果按详细状态分组（ignored / hack / ETC 不再混进未通过或系统错误）', async () => {
@@ -1490,6 +1514,35 @@ describe('Hydro Resolver routes', () => {
         expect(handler.UiContext.xcpcioResolverUrl).toContain(`/contest/${tid()}/resolver`);
         // 直播 and 画面采集 appear beside 大屏 for the same managers.
         expect(handler.UiContext).toMatchObject({ xcpcioLiveEnabled: true, xcpcioCaptureEnabled: true });
+    });
+    it('limits the Hydro detail shortcut to administrators of this site and keeps full IOI tools for contest staff', async () => {
+        const app = setup(); await app.init();
+        const base = `/d/system/contest/${tid()}`;
+        app.saved.set(`system/${tid()}`, { sites: [{ admins: [33] }] });
+        const visit = async (uid: number, template = 'contest_detail.html', domain = 'system') => {
+            const handler = app.resolver();
+            handler.UiContext = {};
+            handler.user._id = uid;
+            handler.user.own = () => uid === 10;
+            handler.response.template = template;
+            handler.response.body = { tdoc: { ...state.contest, rule: 'ioi', domainId: domain } };
+            for (const [name, hook] of app.hooks.mock.calls) if (name === 'handler/after') await hook(handler);
+            return handler.UiContext;
+        };
+        expect((await visit(32)).hcbSitesUrl).toBeUndefined();
+        expect((await visit(33, 'contest_manage.html')).hcbSitesUrl).toBeUndefined();
+        expect((await visit(33, 'contest_detail.html', 'other')).hcbSitesUrl).toBeUndefined();
+        const local = await visit(33);
+        expect(local.hcbSitesUrl).toBe(base + '/sites');
+        expect(local.xcpcioResolverUrl).toBeUndefined();
+        expect(local.xcpcioLiveEnabled).toBeUndefined();
+        expect(await visit(10)).toMatchObject({
+            hcbSitesUrl: base + '/sites', hcbContestRule: 'ioi', xcpcioResolverUrl: base + '/resolver',
+        });
+        state.contest.hcbEntry = { mode: 'cc', revision: 2 };
+        expect((await visit(10)).xcpcioEntryMode).toBe('cc');
+        state.contest.hcbSitesRequired = true;
+        expect((await visit(10)).xcpcioEntryMode).toBe('sites');
     });
     it('inherits selected-board tiers and caps awards at the number of eligible solvers', async () => {
         const app = setup(); await app.init(); const settings = app.settings(); settings.user.own = () => true;

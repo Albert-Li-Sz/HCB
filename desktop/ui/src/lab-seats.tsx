@@ -128,6 +128,10 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
       d.error.set(`座位 ${seat} ${target?.unavailable ? '标记为' + target.unavailable : '不在本场座位表中'}。`)
       return
     }
+    if (data().managedAreas && target.area !== team.area) {
+      d.error.set('请在队伍所属的 ' + team.area + ' 区内排座。若需调区，请先在考点与分区中调整。')
+      return
+    }
     if (seat !== team.seat && (target.locked || locked().has(team.seat))) {
       d.error.set('涉及已配机的座位，请先在配机和放行页处理。')
       return
@@ -217,8 +221,10 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
             <View style={{ ...row, flexWrap: 'wrap' }}>
               <Btn id="lab-random-area" label="区内随机" disabled={d.busy() || !teams().length}
                 press={() => leaveManual(() => random.set('random-area'))} />
-              <Btn id="lab-random-all" label="全场随机" disabled={d.busy() || !teams().length}
-                press={() => leaveManual(() => random.set('random-all'))} />
+              <If when={!data().managedAreas}>
+                <Btn id="lab-random-all" label="全场随机" disabled={d.busy() || !teams().length}
+                  press={() => leaveManual(() => random.set('random-all'))} />
+              </If>
             </View>
             <If when={random() === 'random-area'}>
               <LabRandom s={p.s} scope="random-area" locked={locked()} close={() => random.set(null)} onGenerated={preview} />
@@ -258,10 +264,14 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
           <Panel>
             <View style={{ padding: 14, gap: 8 }}>
               <Small>{`已选 ${chosen().length} 支队伍`}</Small>
-              <Pick id="lab-join-target" title="加入区域" value={joinArea()} items={areaChoices()} set={joinArea.set} />
+              <If when={!data().managedAreas}>
+                <Pick id="lab-join-target" title="加入区域" value={joinArea()} items={areaChoices()} set={joinArea.set} />
+              </If>
               <View style={{ ...row, flexWrap: 'wrap' }}>
-                <Btn id="lab-seat-join" label="加入所选区域" primary
-                  disabled={d.busy() || dirty() || !areas().some(region => region.code === joinArea())} press={join} />
+                <If when={!data().managedAreas}>
+                  <Btn id="lab-seat-join" label="加入所选区域" primary
+                    disabled={d.busy() || dirty() || !areas().some(region => region.code === joinArea())} press={join} />
+                </If>
                 <Btn id="lab-seat-fix" label="固定已排座" disabled={d.busy() || dirty() || !chosen().some(team => !!team.seat && !team.fixed)}
                   press={() => setFixed(true)} />
                 <Btn id="lab-seat-unfix" label="解除固定" disabled={d.busy() || dirty() || !chosen().some(team => team.fixed)}
@@ -302,7 +312,8 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
             {(item) => (
               <View class="bg-card border border-border" style={{ width: 155, borderRadius: 8, padding: 9, gap: 5 }}>
                 <Btn id={'lab-map-' + item().id} label={item().id} primary={manualTarget()?.id === item().id}
-                  disabled={!manage() || d.busy() || !!item().unavailable || (!manual() && !item().team)}
+                  disabled={!manage() || d.busy() || !!item().unavailable || (!manual() && !item().team) ||
+                    (!!data().managedAreas && !!manualTeam() && manualTeam()?.area !== item().area)}
                   press={() => {
                     if (manual()) edit({ seat: item().id })
                     else if (item().team) open(item().team!)

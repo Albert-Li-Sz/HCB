@@ -19,13 +19,15 @@ const boards = [
   { id: 'junior', name: '新生组' },
 ]
 const scenarios: Scenario[] = [
-  { id: 'xcpc-onsite', name: 'XCPC 线下赛', entry: 'web', participants: 'Web + Agent，支持本地 IDE',
+  { id: 'xcpc-onsite', name: 'XCPC 现场赛', entry: 'web', participants: 'Web + Agent，支持本地 IDE',
     staff: 'Desktop', media: '座位匹配、候赛、监看。Relay 可选' },
-  { id: 'xcpc-online', name: 'XCPC 网络赛', entry: 'cc', participants: 'CC 页面提交和打印',
+  { id: 'xcpc-online', name: '网络赛', entry: 'cc', participants: 'CC 页面提交和打印',
     staff: 'Desktop', media: '授权采集。录像需要 Relay' },
-  { id: 'daily-onsite', name: '日常线下赛', entry: 'web', participants: 'Web',
+  { id: 'mixed', name: '线上线下并行赛', entry: 'web', participants: '线上用 CC，现场按分区用网页或 CC',
+    staff: '下一步设置线上资格和现场机房', media: '分区管理' },
+  { id: 'daily-onsite', name: '日常训练赛', entry: 'web', participants: 'Web',
     staff: 'Desktop', media: '默认无需额外设备' },
-  { id: 'casual', name: '普通测试赛、娱乐赛', entry: 'web', participants: 'Web',
+  { id: 'casual', name: '普通周赛', entry: 'web', participants: 'Web',
     staff: 'Web', media: '只部署 Hydro 和 HCB 插件' },
 ]
 const control = {

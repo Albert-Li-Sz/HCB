@@ -1,0 +1,97 @@
+{% set page_name = 'contest_hcb_sites' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hcb-sites.css">
+<div class="row"><div class="columns">
+  <div id="hcb-sites" data-base="{{ base }}" aria-busy="true">
+    <section class="section visible">
+      <div class="section__header hs-row hs-between">
+        <h1 class="section__title">考点与分区</h1>
+        <a id="hs-return" href="{{ base }}">返回比赛</a>
+      </div>
+      <div class="section__body">
+        <div class="hs-row hs-between">
+          <strong>{{ tdoc.title }}</strong>
+          <span id="hs-role" class="hs-label"></span>
+        </div>
+        <p>选手报名时选考点，工作人员安排分区。同一分区的队伍使用相同的参赛方式。</p>
+        <div class="hs-row hs-between">
+          <span id="hs-summary"></span>
+          <button type="button" class="hs-link" id="hs-jump" hidden>查看报名名单</button>
+        </div>
+        <div id="hs-team-registration" class="hs-row" hidden>
+          <strong id="hs-team-state"></strong>
+          <button id="hs-enable-team" type="button" hidden>开启团队报名</button>
+          <span id="hs-team-note" class="hs-sub"></span>
+        </div>
+        <div id="hs-services" class="hs-row"></div>
+      </div>
+    </section>
+    <section class="section visible hs-status">
+      <div class="section__body hs-row">
+        <span id="hs-status" role="status" aria-live="polite">正在读取考点…</span>
+        <div class="hs-row">
+          <button id="hs-undo" type="button" hidden>撤销修改</button>
+          <button id="hs-review" type="button" hidden>核对最新名单</button>
+          <button id="hs-reload" type="button" hidden>重新读取</button>
+          <button id="hs-save" type="button" class="hs-primary" hidden>保存设置</button>
+        </div>
+      </div>
+    </section>
+    <noscript>请启用 JavaScript 后配置考点及分区。</noscript>
+    <div id="hs-editor" hidden>
+      <section id="hs-general" class="section visible" hidden>
+        <div class="section__header hs-row hs-between">
+          <h2 class="section__title">全场设置</h2>
+          <div id="hs-presets" class="hs-row"></div>
+        </div>
+        <div class="section__body" id="hs-access"></div>
+      </section>
+      <section class="section visible">
+        <div class="section__header hs-row hs-between">
+          <h2 class="section__title">考点设置</h2>
+          <div class="hs-row">
+            <button type="button" id="hs-add-site" hidden>添加考点</button>
+            <button type="button" id="hs-add-section">添加分区</button>
+          </div>
+        </div>
+        <div class="section__body">
+          <nav id="hs-sites" aria-label="切换考点"></nav>
+          <div id="hs-site"></div>
+          <div id="hs-sections"></div>
+          <div class="hs-row hs-between" id="hs-site-actions"></div>
+        </div>
+      </section>
+    </div>
+    <section id="hs-registry" class="section visible" hidden>
+      <div class="section__header hs-row hs-between">
+        <h2 class="section__title" tabindex="-1" id="hs-teams-heading">报名与分区</h2>
+        <div class="hs-row" id="hs-team-actions"></div>
+      </div>
+      <div class="section__body">
+        <div id="hs-filters"></div>
+        <div id="hs-batch"></div>
+        <div id="hs-roster"></div>
+        <div id="hs-pages" class="hs-row"></div>
+      </div>
+    </section>
+    <template id="hs-transfer-template">
+      <dialog id="hs-transfer" aria-labelledby="hs-transfer-heading">
+        <h2 id="hs-transfer-heading" class="section__title">应急调区</h2>
+        <strong id="hs-transfer-team"></strong>
+        <p class="hs-sub" id="hs-transfer-from"></p>
+        <label>目标分区<select id="hs-transfer-zone" required autofocus></select></label>
+        <label>调区原因<input id="hs-transfer-reason" type="text" required maxlength="160" placeholder="填写原因，最多 160 字，记入操作记录"></label>
+        <div id="hs-transfer-impact" class="hs-preview" tabindex="-1" hidden></div>
+        <p id="hs-transfer-note" role="status" aria-live="polite"></p>
+        <div class="hs-row hs-between">
+          <button type="button" id="hs-transfer-cancel">取消</button>
+          <button type="button" id="hs-transfer-preview" class="hs-primary" disabled>预览影响</button>
+          <button type="button" id="hs-transfer-confirm" hidden>确认调区并撤销原授权</button>
+        </div>
+      </dialog>
+    </template>
+  </div>
+</div></div>
+<script type="module" src="{{ codeBase }}/js/hcb-sites.js"></script>
+{% endblock %}

@@ -20,6 +20,12 @@ type SeatRow struct {
 
 // ExportCSV produces a UTF-8 BOM CSV for Excel or other spreadsheet apps.
 func ExportCSV(rows []SeatRow) ([]byte, error) {
+	return ExportSiteCSV(rows, "")
+}
+
+// ExportSiteCSV keeps the existing columns and appends the site only for
+// contests that use site-scoped seating. Seat codes stay reusable across sites.
+func ExportSiteCSV(rows []SeatRow, siteName string) ([]byte, error) {
 	if len(rows) > maxRows {
 		return nil, fmt.Errorf("座位表不能超过 %d 行", maxRows)
 	}
@@ -27,11 +33,18 @@ func ExportCSV(rows []SeatRow) ([]byte, error) {
 	output.WriteString("\xef\xbb\xbf")
 	writer := csv.NewWriter(&output)
 	writer.UseCRLF = true
-	if err := writer.Write([]string{"区域编号", "完整座位号", "中文队名", "英文队名", "学校"}); err != nil {
+	headers := []string{"区域编号", "完整座位号", "中文队名", "英文队名", "学校"}
+	if siteName != "" {
+		headers = append(headers, "考点")
+	}
+	if err := writer.Write(headers); err != nil {
 		return nil, err
 	}
 	for index, row := range rows {
 		values := []string{row.Area, row.Seat, row.Name, row.English, row.School}
+		if siteName != "" {
+			values = append(values, siteName)
+		}
 		for i, value := range values {
 			if !utf8.ValidString(value) || strings.ContainsRune(value, 0) || len(value) > 16384 {
 				return nil, fmt.Errorf("座位表第 %d 条数据含有无效字段", index+1)

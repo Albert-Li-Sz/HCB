@@ -808,7 +808,7 @@ function Surface(p: Props & { content: string; replay: boolean }) {
       const value = JSON.parse(data)
       if (value.loaded) {
         const { ticket } = await d.lens()
-        if (!closed) frame?.postMessage(JSON.stringify({ ticket }))
+        if (!closed) frame?.postMessage(JSON.stringify({ ticket, siteId: d.siteId() || undefined }))
       }
       if (value.ready) ready.set(true)
       if (value.failure) error.set('画面暂时不可用，请检查播放授权或视频格式。')

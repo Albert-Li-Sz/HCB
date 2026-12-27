@@ -31,6 +31,7 @@ export const groups = [
       ['preflight', '赛前检查'],
       ['control', '现场控制'],
       ['configuration', '比赛配置'],
+      ['sites', '考点与分区'],
       ['staff', '岗位授权'],
       ['copy', '复制比赛'],
     ],
@@ -243,26 +244,34 @@ const entitlement: Partial<Record<Page, string[]>> = {
   diagnosis: ['control'],
 }
 export const configurationPage = (p: Page) => ['configuration', 'recording', 'publication'].includes(p)
-export function permittedPage(p: Page, jobs?: string[], manager = false) {
+const localPages: Page[] = ['lab', 'floor', 'presence', 'seats', 'devices', 'documents', 'receipts', 'jobs', 'balloons', 'watch', 'patrol', 'replay']
+export const sitePage = (p: Page) => localPages.includes(p)
+export const pointsRule = (rule?: string) => rule === 'ioi' || rule === 'strictioi'
+const acmOnlyPages: Page[] = ['resolver', 'ceremony', 'divisions', 'balloons', 'receipts', 'archive', 'jury',
+  'screens', 'displays', 'switcher', 'broadcast', 'director', 'obs', 'reactions', 'publication']
+export function permittedPage(p: Page, jobs?: string[], manager = false, siteManager = false, rule?: string) {
+  if (pointsRule(rule) && acmOnlyPages.includes(p)) return false
+  if (p === 'sites') return manager || siteManager
+  if (siteManager && sitePage(p)) return true
   if (configurationPage(p) || ['staff', 'copy', 'divisions', 'seats', 'audit', 'qualification'].includes(p)) return manager
   if (manager && ['preflight', 'floor', 'archive', 'lab'].includes(p)) return true
   const allowed = entitlement[p]
-  return !jobs || !allowed || allowed.some((k) => jobs.includes(k))
+  return (!jobs && !siteManager) || !allowed || allowed.some((k) => jobs?.includes(k))
 }
-export function landing(jobs?: string[]): Page {
-  return destinations.find((item) => entitlement[item.id] && permittedPage(item.id, jobs))?.id || 'events'
+export function landing(jobs?: string[], rule?: string): Page {
+  return destinations.find((item) => entitlement[item.id] && permittedPage(item.id, jobs, false, false, rule))?.id || 'events'
 }
 
 // A focused view is only a navigation filter. Print intake and active outputs
 // still depend on the actual contest grants, never on the selected view.
 export const stations: {id: string; name: string; pages: Page[]}[] = [
-  { id: 'admin', name: '赛事管理', pages: ['preflight', 'configuration', 'staff', 'copy', 'lab', 'seats', 'floor', 'divisions', 'publication', 'recording', 'qualification', 'audit', 'archive'] },
+  { id: 'admin', name: '赛事管理', pages: ['preflight', 'configuration', 'sites', 'staff', 'copy', 'lab', 'seats', 'floor', 'divisions', 'publication', 'recording', 'qualification', 'audit', 'archive'] },
   { id: 'control', name: '现场指挥', pages: ['home', 'equipment', 'alerts', 'preflight', 'control', 'diagnosis'] },
   { id: 'rank', name: '榜单与颁奖', pages: ['ranking', 'resolver', 'ceremony', 'exports', 'archive'] },
   { id: 'show', name: '大屏与导播', pages: ['screens', 'displays', 'switcher', 'broadcast', 'director', 'obs', 'reactions'] },
   { id: 'watch', name: '监考与回放', pages: ['watch', 'patrol', 'replay', 'relay', 'storage'] },
   { id: 'print', name: '打印与气球', pages: ['devices', 'documents', 'receipts', 'jobs', 'balloons'] },
-  { id: 'venue', name: '机房值守', pages: ['lab', 'floor', 'presence', 'seats'] },
+  { id: 'venue', name: '机房值守', pages: ['sites', 'lab', 'floor', 'presence', 'seats'] },
   { id: 'jury', name: '裁判与答疑', pages: ['monitor', 'desk', 'jury', 'qualification'] },
 ]
 export const pageNames = Object.fromEntries(destinations.map((t) => [t.id, t.name.split(' / ').pop()!])) as Record<Page, string>
@@ -270,6 +279,7 @@ export const pageNames = Object.fromEntries(destinations.map((t) => [t.id, t.nam
 // Match the words staff use on site. Results always open an existing page,
 // leaving the actual action and its confirmations with that page.
 export const taskTerms: Partial<Record<Page, string>> = {
+  sites: '考点 分区 组队 报名 资格 授权 管理员 线上 线下 混合赛 并行赛 Web Agent CC',
   staff: '工作人员 角色 权限 分工',
   devices: '设备配对 打印机设置 添加打印机',
   documents: '打印队列 选手打印 试打 卡纸 接单 停止打印',
@@ -289,7 +299,7 @@ export const taskTerms: Partial<Record<Page, string>> = {
   audit: '操作记录 日志',
 }
 export const taskSections: [Page, string, string, string][] = [
-  ['configuration', 'features', '比赛场景与功能', '场景 预设 XCPC 线下 网络 日常 测试'],
+  ['configuration', 'features', '比赛场景与功能', '场景 预设 XCPC 线下 网络 并行 训练 周赛'],
   ['configuration', 'schedule', '赛程与题单', '延时 补时 顺延 延长比赛 比赛时间 开赛 封榜 调整时间'],
   ['configuration', 'board', '赛制与榜单', '解封 解冻 计分 同分 公开榜单'],
   ['configuration', 'participation', '参赛方式', '参赛入口 浏览器参赛 CC客户端 Agent 命令行交题 应急交接'],

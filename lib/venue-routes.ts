@@ -1,6 +1,6 @@
 import { applyLab } from './lab-routes';
 import { roomDevice } from './lab-room';
-import { agentById, agentContestLoader, agentSession, loginVenue } from './agent-session';
+import { agentById, agentContestLoader, agentSession, currentLoginVenues, ipLoginVenues, loginVenue } from './agent-session';
 import {
     type Context,
     ContestModel,
@@ -17,16 +17,20 @@ import {
     type ConnectionHandler,
 } from 'hydrooj';
 import { desktopCode, desktopId, desktopSecret, isSecret } from './desktop-access';
-import { autoAccount, emptyVenue, editSeats, seatChanges, loginPolicy, jobs, roleList, venueKey, type Venue, isDesk } from './workstations';
+import { autoAccount, emptyVenue, editSeats, seatChanges, loginPolicy, jobs, roleList, venueKey, type Venue, isDesk, deskGrant } from './workstations';
 import { editLayout, floorPlan, layoutAfterEdit } from './venue-layout';
 import { resolverCodeBase } from './resolver-data';
 import { normalizeIp, validIp } from './onsite';
 import { enabled } from './contest-features';
 import { currentEpoch, entryEpoch, entryOf, sameEntry } from './contest-entry';
+import { SiteError, siteVenueKey, supportedRule, type SiteEntry } from './contest-sites';
+import { readSitePlan, selectSite, siteEntry, siteScope } from './site-store';
+import { venueAccounts, visibleSeats, assignedSeats, type VenueAccounts } from './venue-sites';
 import pkg from '../package.json';
 
 interface Machine {
     epoch?: number;
+    siteVersion?: number;
     _id: string;
     key: string;
     device: string;
@@ -41,6 +45,9 @@ interface Machine {
 }
 export interface AgentSession {
     labDevice?: string;
+    siteId?: string;
+    area?: string;
+    siteVersion?: number;
     epoch?: number;
     _id: string;
     domain: string;
@@ -62,13 +69,17 @@ declare module 'hydrooj' {
     interface Collections {
         'hcb.machines': Machine;
         'hcb.agents': AgentSession;
-        'hcb.seat.codes': { epoch?: number; _id: string; key: string; uid: number; expires: Date };
+        'hcb.seat.codes': { epoch?: number; siteVersion?: number; _id: string; key: string; uid: number; expires: Date };
     }
 }
 const idFormat = /^[0-9a-f]{24}$/;
 const session = (h: Handler | ConnectionHandler) =>
     h.session as { hcbDevice?: string; hcbApproval?: string; ipLoggedIn?: string; sudoUid?: number };
 const machineKey = (key: string, team: number) => key + '/' + team;
+const versionOf = (site?: SiteEntry) => site ? { siteVersion: site.entry.revision } : {};
+const versionMatch = (site?: SiteEntry) => ({ siteVersion: site?.entry.revision ?? { $exists: false } });
+const locationKey = (t: Tdoc, site?: SiteEntry) => siteVenueKey(t.domainId, String(t.docId), site?.siteId);
+const keyPrefix = (value: string) => '^' + value.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&') + '/';
 const conflict = () => new ForbiddenError('本队已有参赛电脑，请在比赛页确认接替后重试');
 const windows = new WeakMap<object, { auth: AgentSession; window: string }>();
 export function isAgentWindow(h: object) {
@@ -90,8 +101,14 @@ async function teamOf(t: Tdoc, uid: number) {
     return ((t.allowTeam && rows.find((r) => r.attend && r.members?.includes(uid))) || rows.find((r) => r.attend && r.uid === uid))
         ?.uid;
 }
+function findMachine(ctx: Context, t: Tdoc, team: number, site?: SiteEntry) {
+    return ctx.db.collection('hcb.machines').findOne({
+        _id: machineKey(locationKey(t, site), team), ...currentEpoch(t), ...versionMatch(site),
+    });
+}
 export async function currentMachine(ctx: Context, t: Tdoc, team: number) {
-    return ctx.db.collection('hcb.machines').findOne({ _id: machineKey(venueKey(t.domainId, String(t.docId)), team), ...currentEpoch(t) });
+    const site = await siteEntry(ctx, t, team);
+    return site === null ? null : findMachine(ctx, t, team, site);
 }
 export async function ownsMachine(ctx: Context, h: Handler | ConnectionHandler, t: Tdoc, team: number) {
     const window = windows.get(h);
@@ -100,7 +117,9 @@ export async function ownsMachine(ctx: Context, h: Handler | ConnectionHandler, 
         const auth = (await agentById(ctx, window.auth._id, t.domainId, normalizeIp(h.request.ip), t))?.auth;
         return !!auth && auth.capture === window.window && !!auth.windowSeen && +auth.windowSeen >= Date.now() - 60000;
     }
-    const current = await currentMachine(ctx, t, team);
+    const site = await siteEntry(ctx, t, team);
+    if (site === null || site?.policy === 'cc') return false;
+    const current = await findMachine(ctx, t, team, site);
     return current ? current.device === userDevice(h) : !t.allowTeam;
 }
 export function applyVenue(ctx: Context) {
@@ -113,17 +132,19 @@ export function applyVenue(ctx: Context) {
     ctx.on('app/started', async () => {
         await Promise.all([
             machines.createIndex({ key: 1, uid: 1, ip: 1 }),
+            venues.createIndex({ domain: 1, tid: 1, 'seats.ip': 1 }),
             agents.createIndex({ ticket: 1 }, { sparse: true, unique: true }),
             agents.createIndex({ capture: 1 }, { sparse: true, unique: true }),
             agents.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
             agents.createIndex({ domain: 1, tid: 1, expires: 1 }),
+            agents.createIndex({ domain: 1, tid: 1, siteId: 1, uid: 1, team: 1 }),
             codes.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
             agents.createIndex({ domain: 1, code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } }),
         ]);
     });
     ctx.on('domain/delete', async (domain) => {
-        const docs = await venues.find({ domain }, { projection: { _id: 1 } }).toArray();
-        const scoped = { key: { $in: docs.map((doc) => doc._id) } };
+        // A browser or CC can bind a machine before an administrator has created a seat table.
+        const scoped = { key: new RegExp(keyPrefix(domain) + '[a-f0-9]{24}(?:/site/[^/]+)?$') };
         await Promise.all([
             venues.deleteMany({ domain }),
             agents.deleteMany({ domain }),
@@ -132,9 +153,9 @@ export function applyVenue(ctx: Context) {
         ]);
     });
     ctx.on('contest/del', async (domain, tid) => {
-        const key = venueKey(domain, String(tid));
+        const key = new RegExp(keyPrefix(domain) + String(tid) + '(?:/site/[^/]+)?$');
         await Promise.all([
-            venues.deleteOne({ _id: key }),
+            venues.deleteMany({ domain, tid: String(tid) }),
             machines.deleteMany({ key }),
             agents.deleteMany({ domain, tid: String(tid) }),
             codes.deleteMany({ key }),
@@ -142,7 +163,8 @@ export function applyVenue(ctx: Context) {
     });
     ctx.on('contest/edit', async (t) => {
         const now = new Date();
-        if (t.rule !== 'acm' || entryOf(t).mode !== 'web' || +t.endAt <= +now) return;
+        if (!supportedRule(t.rule) || +t.endAt <= +now) return;
+        if (entryOf(t).mode !== 'web' && !await readSitePlan(ctx, t, 0)) return;
         // Approval codes and already expired grants keep their original lifetime.
         await agents.updateMany({
             domain: t.domainId, tid: String(t.docId), ...currentEpoch(t),
@@ -161,18 +183,24 @@ export function applyVenue(ctx: Context) {
             path: base(h.domain._id, tid) + '/live-capture/me',
         });
     }
-    const read = async (domain: string, tid: string) =>
-        (await venues.findOne({ _id: venueKey(domain, tid) })) || emptyVenue(domain, tid);
-    async function bind(h: Handler | ConnectionHandler, t: Tdoc, team: number, expected?: number, ccDevice?: string) {
-        const key = venueKey(t.domainId, String(t.docId)),
+    const read = async (domain: string, tid: string, siteId?: string) =>
+        (await venues.findOne({ _id: siteVenueKey(domain, tid, siteId) })) || emptyVenue(domain, tid, siteId);
+    async function bind(h: Handler | ConnectionHandler, t: Tdoc, team: number, expected?: number, ccDevice?: string, selected?: SiteEntry) {
+        const site = await siteEntry(ctx, t, team);
+        if (site === null || site?.siteId !== selected?.siteId || site?.entry.revision !== selected?.entry.revision
+            || (site && (site.policy === 'cc') !== (ccDevice !== undefined)))
+            throw new ForbiddenError('参赛分区已变化，请重新进入比赛');
+        const key = locationKey(t, site),
             _id = machineKey(key, team);
         const device = ccDevice ?? userDevice(h),
             uid = h.user._id,
             ip = normalizeIp(h.request.ip);
         const old = await machines.findOne({ _id });
         if (old && (old.epoch || 0) > (entryOf(t).epoch || 0)) throw conflict();
-        if (old?.device === device && old.uid === uid && sameEntry(t, old)) return old;
-        const row = { _id, key, device, team, uid, ip, ...entryEpoch(t), updatedAt: new Date(), revision: 1 };
+        if (old?.siteVersion != null && old.siteVersion > (site?.entry.revision ?? 0)) throw conflict();
+        const current = old && sameEntry(t, old) && old.siteVersion === site?.entry.revision;
+        if (current && old.device === device && old.uid === uid) return old;
+        const row = { _id, key, device, team, uid, ip, ...entryEpoch(t), ...versionOf(site), updatedAt: new Date(), revision: 1 };
         if (!old) {
             try {
                 await machines.insertOne(row);
@@ -180,15 +208,16 @@ export function applyVenue(ctx: Context) {
             } catch (e) {
                 if ((e as { code?: number }).code !== 11000) throw e;
             }
-            const other = await machines.findOne({ _id, device, uid, ...currentEpoch(t) });
+            const other = await machines.findOne({ _id, device, uid, ...currentEpoch(t), ...versionMatch(site) });
             if (!other) throw conflict();
             return other;
         }
-        if (sameEntry(t, old) && old.device !== device && expected !== old.revision) throw conflict();
+        if (current && old.device !== device && expected !== old.revision) throw conflict();
+        // A transfer may delete and recreate this machine with revision 1.
         const next = await machines.findOneAndUpdate(
-            { _id, revision: old.revision },
+            { _id, revision: old.revision, siteVersion: old.siteVersion ?? { $exists: false }, epoch: old.epoch ?? { $exists: false } },
             {
-                $set: { device, uid, ip, ...entryEpoch(t), updatedAt: new Date(), previousIp: old.ip },
+                $set: { device, uid, ip, ...entryEpoch(t), ...versionOf(site), updatedAt: new Date(), previousIp: old.ip },
                 $inc: { revision: 1 },
                 $unset: { host: '', agentSeen: '' },
             },
@@ -199,7 +228,10 @@ export function applyVenue(ctx: Context) {
     }
     // Restrict IP identity to participation pages. Never set a general Hydro login,
     // never map a contest-management account, and never select a team by an ambiguous IP.
-    const participant = new WeakMap<object, { t: Tdoc; team: number; old?: Machine; needsCode?: boolean }>();
+    const participant = new WeakMap<object, { t: Tdoc; team: number; site?: SiteEntry; old?: Machine; needsCode?: boolean }>();
+    const approval = (nonce: string, action: 'machine' | 'agent', state: { t: Tdoc; team: number; site?: SiteEntry }) =>
+        desktopId(JSON.stringify([nonce, action, locationKey(state.t, state.site), state.team, state.site?.entry.revision]));
+    const siteLabel = (site?: SiteEntry) => site ? [site.siteName, site.section + ' 区'].join(' · ') : '';
     ctx.on('handler/create', async (h) => {
         if (h.request.headers['x-hcb-desktop']) return;
         let path = (h.context.originalPath || h.request.path).replace(/^\/d\/[^/]+/, '');
@@ -227,7 +259,10 @@ export function applyVenue(ctx: Context) {
         )) return;
         const domain = h.domain._id;
         const t = await ContestModel.get(domain, new ObjectId(tid));
-        if (!t || t.rule !== 'acm' || Date.now() >= +t.endAt || entryOf(t).mode === 'cc') return;
+        if (!t || !supportedRule(t.rule) || Date.now() >= +t.endAt) return;
+        // A read-only staff preview must never take over the team's workstation.
+        const view = (h as { xcpcioPerspective?: { uid: number; tid: string } }).xcpcioPerspective;
+        if (view?.tid === tid && view.uid === h.user._id) return;
         const rawWindow = /^live-capture\/me(?:\/|$)/.test(section) && h.context.cookies.get('hcb_agent_window', { signed: false });
         if (isSecret(rawWindow)) {
             const window = desktopId(rawWindow);
@@ -248,17 +283,42 @@ export function applyVenue(ctx: Context) {
             return;
         }
         if (roomOnly) return;
-        const venue = await loginVenue(ctx, venueKey(domain, tid), h.request.ip, h.user._id)
-            ?? emptyVenue(domain, tid);
-        if (venue.labPublished && venue.lab?.epoch === (entryOf(t).epoch || 0)) {
-            if (h.user._id && await teamOf(t, h.user._id))
+        // Derive the site from an attending team, never from a participant's request.
+        // Anonymous IP login is possible only when there is one unambiguous venue.
+        let team = h.user._id ? await teamOf(t, h.user._id) : undefined;
+        const plan = await readSitePlan(ctx, t, team ?? 0);
+        if (plan && h.user._id) {
+            const scope = await siteScope(ctx, t, h.user, plan);
+            if (scope.contest || scope.siteIds.length) return;
+        }
+        let site = await siteEntry(ctx, t, team ?? 0, plan);
+        if (site?.policy === 'cc' || (site === undefined && entryOf(t).mode === 'cc')) return;
+        let venue: Venue;
+        if (site === null) {
+            const ip = normalizeIp(h.request.ip);
+            if (!plan || h.user._id || !validIp(ip)) return;
+            const matching = await ipLoginVenues(ctx, plan, ip);
+            if (matching.length !== 1) return;
+            venue = matching[0];
+        } else {
+            const stored = await loginVenue(ctx, locationKey(t, site), h.request.ip, h.user._id)
+                ?? emptyVenue(domain, tid, site?.siteId);
+            if (plan) {
+                const [current] = await currentLoginVenues(ctx, plan, [stored]);
+                if (!current) throw new ForbiddenError('考点已变化，请刷新后重试');
+                venue = current;
+            } else venue = stored;
+        }
+        const key = venue._id;
+        if (venue.labPublished && venue.lab?.epoch === (entryOf(t).epoch || 0) && site?.policy !== 'web') {
+            if (team)
                 throw new ForbiddenError('本场使用机房配机，请从获准的候赛电脑入场');
             return;
         }
         const auto = autoAccount(venue, h.request.ip, h.user._id);
         let needsCode = false;
-        let autoTeam: number | undefined;
         if (auto) {
+            if (site && auto !== h.user._id) throw new ForbiddenError('当前机位与报名账号不符，请联系考点管理员');
             const user = await UserModel.getById(domain, auto);
             if (
                 !user ||
@@ -269,8 +329,17 @@ export function applyVenue(ctx: Context) {
                 !user.hasPriv(PRIV.PRIV_USER_PROFILE)
             )
                 throw new ForbiddenError('机位未绑定有效参赛账号');
-            autoTeam = await teamOf(t, auto);
-            if (!autoTeam) throw new ForbiddenError('机位未绑定有效参赛账号');
+            team = await teamOf(t, auto);
+            if (!team) throw new ForbiddenError('机位未绑定有效参赛账号');
+            if (site !== undefined) {
+                site = await siteEntry(ctx, t, team);
+                if (!site || site.policy === 'cc' || locationKey(t, site) !== key) throw new ForbiddenError('机位与参赛分区不符，请联系考点管理员');
+                const version = venue.seats.find(seat => seat.uid === auto)?.siteVersion;
+                if (version != null && version !== site.entry.revision)
+                    throw new ForbiddenError('机位分区已变化，请联系考点管理员重新确认');
+                const scope = await siteScope(ctx, t, user, plan);
+                if (scope.contest || scope.siteIds.length) throw new ForbiddenError('管理账号不能使用机位自动登录');
+            }
             h.user = await user.private();
         } else if (loginPolicy(venue, h.request.ip, h.user._id) === 'ip') {
             // An unassigned spare PC can only change its IP after an authenticated
@@ -287,21 +356,22 @@ export function applyVenue(ctx: Context) {
             needsCode = true;
         }
         if (!h.user._id || (!t.allowTeam && !venue.revision && !/^(?:machine|agent|live-capture)/.test(section))) return;
-        const team = autoTeam ?? await teamOf(t, h.user._id);
-        if (!team) return;
-        const old = await currentMachine(ctx, t, team);
+        if (!team || site === null) return;
+        if (site && site.policy !== 'agent' && /^agent(?:\/|$)/.test(section))
+            throw new ForbiddenError('本分区使用网页参赛，无需授权 Agent');
+        const old = await findMachine(ctx, t, team, site);
         if (needsCode) {
-            participant.set(h, { t, team, old: old ?? undefined, needsCode });
+            participant.set(h, { t, team, site, old: old ?? undefined, needsCode });
             return;
         }
         if (old && old.device !== userDevice(h)) {
-            participant.set(h, { t, team, old });
+            participant.set(h, { t, team, site, old });
             if (section === 'machine') return;
             if (problem || /^live-capture|^presence|^api\/|^print/.test(section) || h.request.method.toLowerCase() !== 'get')
                 throw conflict();
         } else {
-            if (!old || old.uid !== h.user._id) await bind(h, t, team);
-            participant.set(h, { t, team });
+            if (!old || old.uid !== h.user._id) await bind(h, t, team, undefined, undefined, site);
+            participant.set(h, { t, team, site });
         }
     });
     ctx.on('handler/before-prepare', async (h: Handler) => {
@@ -317,10 +387,13 @@ export function applyVenue(ctx: Context) {
             if (!state) throw new ForbiddenError('请先登录本场参赛账号');
             const { t, old, team } = state;
             const nonce = desktopSecret();
-            session(this).hcbApproval = desktopId(nonce);
+            session(this).hcbApproval = approval(nonce, 'machine', state);
             this.response.addHeader('Cache-Control', 'no-store');
             this.response.template = 'hcb_machine.html';
-            const seat = (await read(t.domainId, String(t.docId))).seats.find((s) => s.uid === this.user._id);
+            const assigned = await venues.findOne({ _id: locationKey(t, state.site) },
+                { projection: { seats: { $elemMatch: { uid: this.user._id } } } });
+            const seat = assigned?.seats?.find(s => s.uid === this.user._id
+                && (s.siteVersion == null || s.siteVersion === state.site?.entry.revision));
             this.response.body = {
                 tdoc: t,
                 old: old && { ip: old.ip, revision: old.revision, revoked: !old.device },
@@ -328,6 +401,7 @@ export function applyVenue(ctx: Context) {
                 nonce,
                 codeBase: resolverCodeBase(pkg.version),
                 account: this.user.uname,
+                siteLabel: siteLabel(state.site),
                 needsCode: state.needsCode,
                 seat,
                 ip: this.request.ip,
@@ -337,7 +411,7 @@ export function applyVenue(ctx: Context) {
         async post() {
             const state = participant.get(this);
             const { nonce, revision, code } = this.request.body;
-            if (!state || !isSecret(nonce) || session(this).hcbApproval !== desktopId(nonce)) throw conflict();
+            if (!state || !isSecret(nonce) || session(this).hcbApproval !== approval(nonce, 'machine', state)) throw conflict();
             delete session(this).hcbApproval;
             const { t, team } = state;
             if (Number(revision) !== (state.old?.revision || 0)) throw conflict();
@@ -347,14 +421,15 @@ export function applyVenue(ctx: Context) {
                 const result = await codes.findOneAndDelete({
                     _id: desktopId(String(code).trim()),
                     ...currentEpoch(t),
-                    key: venueKey(t.domainId, String(t.docId)),
+                    key: locationKey(t, state.site),
+                    ...versionMatch(state.site),
                     uid: this.user._id,
                     expires: { $gt: new Date() },
                 });
                 if (!result) throw new ForbiddenError('机位码错误、已使用或已过期');
             }
             if (state.needsCode) {
-                const fresh = await read(t.domainId, String(t.docId));
+                const fresh = await read(t.domainId, String(t.docId), state.site?.siteId);
                 const ip = normalizeIp(this.request.ip);
                 if ((fresh.seats.find((s) => s.uid === this.user._id)?.login || fresh.policy) !== 'ip' || fresh.seats.some((s) => s.ip === ip)) throw conflict();
                 const updated = await venues.updateOne(
@@ -367,7 +442,7 @@ export function applyVenue(ctx: Context) {
                 );
                 if (!updated.matchedCount) throw conflict();
             }
-            const active = await bind(this, t, team, Number(revision));
+            const active = await bind(this, t, team, Number(revision), undefined, state.site);
             if (code)
                 await machines.updateOne(
                     { _id: active._id, revision: active.revision },
@@ -385,14 +460,25 @@ export function applyVenue(ctx: Context) {
             for (const m of active) if (!known.has(m.uid)) affected.push(m.uid);
         }
         if (!affected.length) return;
-        const teams = new Map(affected.map((uid) => [uid, uid]));
-        if (t.allowTeam) {
+        const siteId = doc.siteId || 'main';
+        const plan = await readSitePlan(ctx, t);
+        const site = plan?.sites.find(s => s.id === siteId);
+        if (plan && !site) return;
+        const accounts = venueAccounts(plan, site ?? null);
+        // A web-login policy change must not eject CC teams in the same building.
+        const users = accounts ? affected.filter(uid => accounts.has(uid) && accounts.get(uid)?.section.policy !== 'cc') : affected;
+        if (!users.length) return;
+        const teams = new Map(users.map(uid => [uid, accounts?.get(uid)?.team ?? uid]));
+        if (t.allowTeam && !accounts) {
             const members = await ContestModel.getMultiStatus(doc.domain, { docId: t.docId, attend: { $gt: 0 }, members: { $in: affected } })
                 .project({ uid: 1, members: 1 }).toArray();
             for (const m of members) for (const uid of m.members || []) if (teams.has(uid)) teams.set(uid, m.uid);
         }
         const key = doc._id, updatedAt = new Date();
-        const filter = { $or: [{ uid: { $in: affected } }, { team: { $in: [...new Set(teams.values())] } }] };
+        const filter = { $or: [{ uid: { $in: users } }, { team: { $in: [...new Set(teams.values())] } }] };
+        const siteFilter = siteId === 'main' ? { $or: [{ siteId: { $exists: false } }, { siteId }] } : { siteId };
+        const siteRevision = plan ? { $or: [{ siteVersion: { $exists: false } }, { siteVersion: { $lte: plan.revision } }] }
+            : { siteVersion: { $exists: false } };
         // A missing row would permit automatic first login. Keep a revoked revision
         // so both browsers and Agent must go through a fresh machine confirmation.
         // Revoke an older row in the current epoch too. Otherwise a later
@@ -400,20 +486,22 @@ export function applyVenue(ctx: Context) {
         // overwrite a machine or a grant created by a more recent handover.
         const epoch = entryOf(t).epoch;
         const prior = epoch ? { $or: [{ epoch: { $exists: false } }, { epoch: { $lte: epoch } }] } : currentEpoch(t);
-        await machines.updateMany({ key, $and: [filter, prior] }, {
+        await machines.updateMany({ key, $and: [filter, prior, siteRevision] }, {
             $inc: { revision: 1 }, $set: { device: '', updatedAt, ...entryEpoch(t) }, $unset: { host: '', agentSeen: '' },
         });
-        if (reassigned.length) await machines.bulkWrite(reassigned.map(({ uid, ip }) => {
+        const replacement = reassigned.filter(({ uid }) => teams.has(uid));
+        if (replacement.length) await machines.bulkWrite(replacement.map(({ uid, ip }) => {
             const team = teams.get(uid)!;
             return { updateOne: {
                 filter: { _id: machineKey(key, team) },
-                update: { $setOnInsert: { key, uid, ip, team, ...entryEpoch(t), revision: 1, device: '', updatedAt } },
+                update: { $setOnInsert: { key, uid, ip, team, ...entryEpoch(t), revision: 1, device: '', updatedAt,
+                    ...(accounts ? { siteVersion: accounts.get(uid)!.version } : {}) } },
                 upsert: true,
             } };
         }));
         await Promise.all([
-            agents.deleteMany({ domain: doc.domain, tid: doc.tid, $and: [filter, prior] }),
-            codes.deleteMany({ key, uid: { $in: affected }, ...prior }),
+            agents.deleteMany({ domain: doc.domain, tid: doc.tid, $and: [filter, prior, siteRevision, siteFilter] }),
+            codes.deleteMany({ key, uid: { $in: users }, $and: [prior, siteRevision] }),
         ]);
     }
     class VenueHandler extends Handler {
@@ -423,6 +511,22 @@ export function applyVenue(ctx: Context) {
         staffOnly = false;
         mapOnly = false;
         seatsOnly = false;
+        dataOnly = false;
+        selected!: Awaited<ReturnType<typeof selectSite>>;
+        accounts?: VenueAccounts;
+        get siteId() {
+            // Legacy job grants belong to the contest, never to a site token.
+            return this.staffOnly ? 'main' : this.selected.siteId;
+        }
+        get siteFields() {
+            const { site, scope, plan } = this.selected;
+            const granted = deskGrant(this)?.siteIds;
+            return site && !this.staffOnly ? { siteId: site.id, siteName: site.name,
+                ...(this.dataOnly ? { siteOnly: !scope.contest || !!granted,
+                    sites: plan?.sites.filter(s => (scope.contest || scope.siteIds.includes(s.id)) && (!granted || granted.includes(s.id)))
+                        .map(({ id, name }) => ({ id, name })) } : {}),
+                sections: site.sections.filter(s => s.kind === 'onsite').map(({ code, name, policy }) => ({ code, name, policy })) } : {};
+        }
         async onerror(error: Parameters<Handler['onerror']>[0]) {
             // Hydro formats field placeholders in its HTML error page. These two
             // JSON clients need the actual explanation supplied by the editor.
@@ -438,22 +542,44 @@ export function applyVenue(ctx: Context) {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tid = String(this.request.params.tid);
             const contest = idFormat.test(tid) && await ContestModel.get(this.domain._id, new ObjectId(tid));
-            if (!contest || contest.rule !== 'acm') throw new ForbiddenError('比赛不存在');
+            if (!contest || !supportedRule(contest.rule)) throw new ForbiddenError('比赛不存在');
             this.contest = contest;
-            this.canGrant = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
-            this.manager = this.canGrant || this.user.own(contest);
-            this.staffOnly = this.request.path.endsWith('/staff');
-            this.mapOnly = this.request.path.endsWith('/map');
-            if (this.staffOnly && !this.canGrant) throw new ForbiddenError('仅域 root 和域比赛管理员可以分配岗位');
-            if (!this.manager && !(this.mapOnly && this.request.method.toUpperCase() === 'GET' && isDesk(this, contest, 'presence')))
-                throw new ForbiddenError('仅比赛管理员可以分配机位');
-            this.seatsOnly = this.request.path.endsWith('/seats');
+            const path = this.request.path.replace(/\/+$/, '');
+            this.staffOnly = path.endsWith('/staff');
+            this.mapOnly = path.endsWith('/map');
+            this.seatsOnly = path.endsWith('/seats');
+            this.dataOnly = path.endsWith('/data');
+            const get = this.request.method.toUpperCase() === 'GET';
+            const requested = get ? this.request.query?.siteId : this.request.body?.siteId;
+            if (!get && this.request.query?.siteId !== undefined && this.request.query.siteId !== requested)
+                throw new ForbiddenError('请核对当前考点后重试');
+            try {
+                this.selected = await selectSite(ctx, contest, this.user, requested);
+            } catch (err) {
+                if (err instanceof SiteError) throw new ForbiddenError(err.message);
+                throw err;
+            }
+            const { scope, site, plan } = this.selected;
+            const granted = deskGrant(this)?.siteIds;
+            if ((this.request.headers['x-hcb-desktop'] && !isDesk(this, contest)) || (granted && !granted.includes(this.siteId)))
+                throw new ForbiddenError('没有此考点的桌面授权');
+            this.manager = scope.contest || (!!site && scope.siteIds.includes(site.id));
+            this.canGrant = !granted && this.siteId === 'main' && (plan ? scope.contest
+                : this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST));
+            if (this.staffOnly && (!this.canGrant || requested && requested !== 'main'))
+                throw new ForbiddenError('仅比赛管理员可以分配全场岗位');
+            if (!this.manager && !(this.mapOnly && get && this.siteId === 'main' && isDesk(this, contest, 'presence')))
+                throw new ForbiddenError('请使用本场比赛或本考点的管理员账号');
+            if (!get && !this.staffOnly && plan && plan.sites.length > 1 && !requested)
+                throw new ValidationError('siteId', '请先选择要修改的考点');
+            if (!this.staffOnly) this.accounts = venueAccounts(plan, site);
             this.response.addHeader('Cache-Control', 'private, no-store');
         }
         async get() {
             const tid = String(this.request.params.tid),
                 domain = this.domain._id;
-            if (!this.seatsOnly && !this.staffOnly && !this.mapOnly && !this.request.path.endsWith('/data')) {
+            const { plan } = this.selected;
+            if (!this.seatsOnly && !this.staffOnly && !this.mapOnly && !this.dataOnly) {
                 this.response.template = 'hcb_venue.html';
                 this.response.body = { codeBase: resolverCodeBase(pkg.version), base: base(domain, tid) };
                 return;
@@ -461,45 +587,58 @@ export function applyVenue(ctx: Context) {
             if (this.mapOnly) {
                 // An unchanged seat plan is often thousands of rows. Scope this
                 // shortcut to the *current* permission level as well as the revision.
-                const version = (revision: number) => (this.manager ? 'm-' : 'p-') + revision;
+                const prefix = (this.manager ? 'm-' : 'p-') + (plan ? this.siteId + '-' + plan.revision + '-' : '');
+                const version = (revision: number) => prefix + revision;
                 const known = this.request.query?.layout;
-                if (typeof known === 'string' && /^[mp]-\d{1,15}$/.test(known)) {
-                    const current = await venues.findOne({ _id: venueKey(domain,tid) }, { projection: {revision:1} });
+                if (typeof known === 'string' && known.startsWith(prefix) && /^\d{1,15}$/.test(known.slice(prefix.length))) {
+                    const current = await venues.findOne({ _id: siteVenueKey(domain, tid, this.siteId) }, { projection: {revision:1} });
                     if (known === version(current?.revision ?? 0)) {
                         this.response.body = {unchanged:true, layout:known};
                         return;
                     }
                 }
-                const venue = await read(domain,tid);
-                this.response.body = { ...floorPlan(venue, this.manager), layout:version(venue.revision), labPublished: !!venue.labPublished };
+                const venue = visibleSeats(await read(domain, tid, this.siteId), this.accounts);
+                this.response.body = { ...this.siteFields, ...floorPlan(venue, this.manager), layout:version(venue.revision), labPublished: !!venue.labPublished };
                 return;
             }
-            const doc = await read(domain, tid);
-            if (this.seatsOnly || !this.canGrant) {
-                this.response.body = { policy: doc.policy, revision: doc.revision, seats: doc.seats, labPublished: !!doc.labPublished, canGrant: false };
+            const doc = visibleSeats(await read(domain, tid, this.siteId), this.accounts);
+            // The original venue holds contest-wide jobs even if "main" was
+            // removed from the list of physical sites. Never copy them into a
+            // campus record, and never expose them to a site-only operator.
+            const separateStaff = this.dataOnly && this.siteId !== 'main'
+                && this.selected.scope.contest && !deskGrant(this)?.siteIds;
+            if (this.seatsOnly || !this.canGrant && !separateStaff) {
+                this.response.body = { ...this.siteFields, policy: doc.policy, revision: doc.revision, seats: doc.seats, labPublished: !!doc.labPublished, canGrant: false };
                 return;
             }
+            const staff = separateStaff ? await venues.findOne({ _id: venueKey(domain, tid) },
+                { projection: { staff: 1, revision: 1 } }) ?? emptyVenue(domain, tid) : doc;
             const users = await UserModel.getList(
                 domain,
-                doc.staff.map((r) => r.uid),
+                staff.staff.map((r) => r.uid),
             );
             this.response.body = {
+                ...this.siteFields,
+                ...(separateStaff ? { staffRevision: staff.revision } : {}),
                 ...(this.staffOnly ? { revision: doc.revision } : {
                     revision: doc.revision, policy: doc.policy, seats: doc.seats, layout: doc.layout, labPublished: !!doc.labPublished,
                 }),
                 jobs,
-                staff: doc.staff.map((s) => ({ ...s, name: users[s.uid]?.uname || String(s.uid) })),
+                staff: staff.staff.map((s) => ({ ...s, name: users[s.uid]?.uname || String(s.uid) })),
             };
         }
         async post() {
             const domain = this.domain._id,
                 tid = String(this.request.params.tid);
             const preview = this.seatsOnly && this.request.body.action === 'preview_seats';
-            const doc = await read(domain, tid),
-                input = preview ? { ...this.request.body, action: 'venue' } : this.request.body;
+            const input = preview ? { ...this.request.body, action: 'venue' } : this.request.body;
+            const stored = await read(domain, tid, this.siteId);
+            const doc = input.action === 'grant' || input.action === 'layout' ? stored : visibleSeats(stored, this.accounts);
             if ((this.staffOnly && input.action !== 'grant') || (this.mapOnly && input.action !== 'layout'))
                 throw new ValidationError('action', '请核对操作范围');
             if (input.revision !== doc.revision) throw new ValidationError('revision', '设置已变更，请刷新后重试');
+            if (input.action !== 'grant' && this.selected.site && !this.selected.site.sections.some(row => row.kind === 'onsite'))
+                throw new ValidationError('siteId', '线上分区无需分配机位，请选择线下考点');
             if (doc.labPublished && input.action !== 'grant' && !(input.action === 'layout' &&
                 (input.mode === 'arrange' || (input.mode === 'move' && (input.name == null || input.name === input.seat)))))
                 throw new ValidationError('action', '本场座位已由机房管理发布，请在 Desktop 的机房管理中修改并重新发布');
@@ -523,11 +662,14 @@ export function applyVenue(ctx: Context) {
                     next.staff.push({ uid, jobs: roles });
                 }
             } else if (input.action === 'layout' && this.mapOnly) {
-                try { next.layout = editLayout(doc, input); }
+                try { next.layout = editLayout(visibleSeats(doc, this.accounts), input); }
                 catch (e) { throw new ValidationError('layout', (e as Error).message); }
             } else if (['policy', 'assign', 'unassign', 'venue'].includes(input.action)) {
                 try {
-                    Object.assign(next, editSeats(doc, input));
+                    const onlyCC = this.selected.site?.sections.every(section => section.policy === 'cc');
+                    const current = onlyCC ? { ...doc, policy: 'manual' as const } : doc;
+                    const edit = onlyCC ? { ...input, policy: 'manual' } : input;
+                    Object.assign(next, editSeats(current, edit, seats => assignedSeats({ seats }, this.accounts)));
                     const layout = layoutAfterEdit(doc, next, input);
                     if (layout) next.layout = layout;
                     next.hasLoginOverrides = next.seats.some((s) => !!s.login && s.login !== next.policy);
@@ -558,8 +700,12 @@ export function applyVenue(ctx: Context) {
                     return;
                 }
             } else if (input.action === 'code' && doc.seats.some((s) => s.uid === uid)) {
+                const assigned = this.accounts?.get(uid);
+                if (this.accounts && (!assigned || assigned.section.policy === 'cc'))
+                    throw new ValidationError('uid', '仅本考点网页参赛的选手可以使用机位码');
                 const code = desktopCode();
-                await codes.insertOne({ _id: desktopId(code), ...entryEpoch(this.contest), uid, key: doc._id, expires: new Date(Date.now() + 600000) });
+                await codes.insertOne({ _id: desktopId(code), ...entryEpoch(this.contest), uid, key: doc._id,
+                    ...(assigned ? { siteVersion: assigned.version } : {}), expires: new Date(Date.now() + 600000) });
                 this.response.body = { code };
                 return;
             } else throw new ValidationError('action');
@@ -572,7 +718,7 @@ export function applyVenue(ctx: Context) {
                     throw e;
                 });
             if (!result.matchedCount && !result.upsertedCount) throw new ValidationError('revision', '设置已变更，请刷新后重试');
-            if (next.seats !== doc.seats) ctx.broadcast('hcb/seats-changed', doc._id);
+            if (next.seats !== doc.seats) ctx.broadcast('hcb/seats-changed', venueKey(domain, tid));
             if (next.seats !== doc.seats || next.policy !== doc.policy) await invalidateSeats(this.contest, doc, next);
             this.response.body = { ok: true };
         }
@@ -599,10 +745,13 @@ export function applyVenue(ctx: Context) {
             this.response.addHeader('Cache-Control', 'no-store');
             if (action === 'start') {
                 await this.limitRate('hcb_agent', 60, 600);
-                if (!idFormat.test(tid)) throw new ValidationError('tid', '请用 --tid 指定比赛编号');
+                if (typeof tid !== 'string' || !idFormat.test(tid)) throw new ValidationError('tid', '请用 --tid 指定比赛编号');
                 const t = await ContestModel.get(domain, new ObjectId(tid));
-                if (!t || t.rule !== 'acm' || entryOf(t).mode === 'cc')
-                    throw new ForbiddenError('本场请使用 HCB CC 参赛');
+                if (!t || !supportedRule(t.rule)) throw new ForbiddenError('比赛不存在');
+                const plan = await readSitePlan(ctx, t, 0);
+                if (plan ? !plan.sites.some(s => s.sections.some(r => r.kind === 'onsite' && r.policy === 'agent'))
+                    : entryOf(t).mode === 'cc')
+                    throw new ForbiddenError(plan ? '本场没有使用 Agent 的现场分区' : '本场请使用 HCB CC 参赛');
                 const code = desktopCode();
                 await agents.insertOne({
                     ...entryEpoch(t),
@@ -630,6 +779,7 @@ export function applyVenue(ctx: Context) {
                 const { auth: grant, contest: t } = authorization;
                 if (!['heartbeat', 'poll', 'window', 'close'].includes(action) || (tid && tid !== grant.tid)) throw conflict();
                 const key = venueKey(domain, grant.tid);
+                const siteKey = siteVenueKey(domain, grant.tid, grant.siteId);
                 const print = enabled(t, 'print') && !!t.allowPrint;
                 if (!grant.uid || !grant.team || (!enabled(t, 'submit') && !print && !enabled(t, 'capture') && !enabled(t, 'presence')))
                     throw conflict();
@@ -645,14 +795,15 @@ export function applyVenue(ctx: Context) {
                 const now = new Date();
                 const [live, assigned, heartbeat, machine] = await Promise.all([
                     config,
-                    ctx.db.collection('hcb.venues').findOne({ _id: key },
+                    ctx.db.collection('hcb.venues').findOne({ _id: siteKey },
                         { projection: { seats: { $elemMatch: { uid: grant.uid } } } }),
                     action === 'heartbeat' && agents.updateOne(
                         { _id, domain, revision: grant.revision, device: grant.device, expires: { $gt: now } },
                         { $set: { windowSeen: now } },
                     ),
                     action === 'heartbeat' && machines.updateOne(
-                        { _id: machineKey(key, grant.team), revision: grant.revision, device: grant.device, uid: grant.uid },
+                        { _id: machineKey(siteKey, grant.team), revision: grant.revision, device: grant.device, uid: grant.uid,
+                            siteVersion: grant.siteVersion ?? { $exists: false } },
                         { $set: { agentSeen: now, host: grant.host, ip } },
                     ),
                 ]);
@@ -683,6 +834,7 @@ export function applyVenue(ctx: Context) {
                 this.response.body = {
                     active: true,
                     tid: grant.tid,
+                    ...(grant.siteId ? { siteId: grant.siteId, area: grant.area } : {}),
                     seat: seat ? [seat.room, seat.zone, seat.seat].filter(Boolean).join(' · ') : '',
                     submit: !!enabled(t, 'submit'),
                     print,
@@ -730,12 +882,13 @@ export function applyVenue(ctx: Context) {
             const state = participant.get(this);
             if (!state) throw new ForbiddenError('请登录参赛账号并进入已报名的比赛');
             const nonce = desktopSecret();
-            session(this).hcbApproval = desktopId(nonce);
+            session(this).hcbApproval = approval(nonce, 'agent', state);
             this.response.addHeader('Cache-Control', 'no-store');
             this.response.template = 'hcb_machine.html';
             this.response.body = {
                 tdoc: state.t,
                 agent: true,
+                siteLabel: siteLabel(state.site),
                 nonce,
                 codeBase: resolverCodeBase(pkg.version),
                 account: this.user.uname,
@@ -748,11 +901,12 @@ export function applyVenue(ctx: Context) {
             const state = participant.get(this);
             const { nonce, code } = this.request.body;
             await this.limitRate('hcb_agent_approve', 60, 8, '{{user}}');
-            if (!state || state.old || !isSecret(nonce) || session(this).hcbApproval !== desktopId(nonce) || session(this).sudoUid)
+            if (!state || state.old || (state.site && state.site.policy !== 'agent')
+                || !isSecret(nonce) || session(this).hcbApproval !== approval(nonce, 'agent', state) || session(this).sudoUid)
                 throw conflict();
             delete session(this).hcbApproval;
             const { t, team } = state;
-            const current = await bind(this, t, team);
+            const current = await bind(this, t, team, undefined, undefined, state.site);
             const result = await agents.updateOne(
                 {
                     domain: t.domainId,
@@ -766,6 +920,7 @@ export function applyVenue(ctx: Context) {
                     $set: {
                         uid: this.user._id,
                         team,
+                        ...(state.site ? { siteId: state.site.siteId, area: state.site.section, ...versionOf(state.site) } : {}),
                         device: current.device,
                         revision: current.revision,
                         expires: new Date(+t.endAt),

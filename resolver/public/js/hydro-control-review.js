@@ -14,7 +14,7 @@ const setups = {
 function checklist({ links, services, canGrant }, { report }) {
     const flags = services.current.features;
     const destinations = {
-        configuration: '#features', presence: links.presence || links.seats, floor: links.seats,
+        configuration: '#features', sites: links.sites, presence: links.presence || links.seats, floor: links.seats,
         staff: canGrant && links.staff, ranking: links.board || '#awards', divisions: links.settings && links.settings + '#manual-boards',
         devices: links.printers || '#venue', receipts: links.balloons || '#venue', screens: links.screens, jury: flags.jury && links.jury,
         monitor: links.judges || (flags.monitor && links.monitor), recording: links.capture, archive: links.results,
@@ -40,6 +40,8 @@ function report({ contest, board, capture, reactions, balloons, links, services 
     const flags = services.current.features;
     const rows = [];
     const { roster, judges, printers, screens, storage, recording, review, snapshots } = health;
+    const sites = roster?.sites;
+    const points = ['ioi', 'strictioi'].includes(health.rule || contest.rule);
     const item = (name, detail, state, href, label = '查看', setup) => rows.push({
         name, detail: detail ?? '无法确认，请刷新检查', state: detail == null ? 'warn' : state, href, label, setup,
     });
@@ -48,17 +50,25 @@ function report({ contest, board, capture, reactions, balloons, links, services 
     });
     const devices = (name, stats, href) => item(name, stats && (stats.total ? stats.online + ' / ' + stats.total + ' 在线' : '尚未连接设备'),
         stats?.online && stats.online === stats.total ? 'ok' : 'warn', href);
+    if (stage !== 2 && sites) {
+        item('考点与分区', sites.count + ' 个考点 · 现场 ' + sites.onsite + ' 队 · 线上 ' + sites.online + ' 队 · '
+            + (sites.pending ? sites.pending + ' 队待分配，暂不能入场' : sites.entered + ' 队已入场'),
+            sites.pending ? 'warn' : 'ok', links.sites, sites.pending ? '安排分区' : '查看');
+    }
     if (stage === 0) {
         const start = Date.parse(contest.beginAt), end = Date.parse(contest.endAt), lock = Date.parse(contest.lockAt);
         item('比赛时间', formatTime(start) + ' 至 ' + formatTime(end), end > start ? 'ok' : 'warn', links.edit, '编辑');
         item('封榜时间', contest.lockAt ? formatTime(lock) : '未启用', !contest.lockAt ? 'off' : lock > start && lock < end ? 'ok' : 'warn', links.edit, '编辑');
-        item('参赛队伍', roster && roster.count + ' 支', roster?.count ? 'ok' : 'warn', links.presence || links.seats);
-        if (flags.presence) item('座位分配', roster && (roster.count ? roster.missing + ' 支队伍未分配' : '暂无队伍'), !roster?.count ? 'off' : roster.missing ? 'warn' : 'ok', links.seats || links.presence);
-        else {
+        item('参赛队伍', roster && roster.count + ' 支', roster?.count ? 'ok' : 'warn', sites ? links.sites : links.presence || links.seats);
+        if (sites?.physical || (!sites && flags.presence))
+            item('座位分配', roster && (roster.count ? (sites ? '现场 ' + sites.onsite + ' 队 · ' : '') + roster.missing + ' 支队伍未分配' : '暂无队伍'),
+                !roster?.count ? 'off' : roster.missing ? 'warn' : 'ok', links.seats || links.presence);
+        else if (!sites) {
             if (links.seats) item('机位分配', '可提前安排座位或更换机位', 'off', links.seats, '设置');
             off('机位监控', 'presence', false);
         }
-        if (flags.board) item('观众榜单', board.publicAccess ? '公开访问已开启' : '公开访问未启用', board.publicAccess ? 'ok' : 'off', links.publicBoard || links.audience || '#access', '查看');
+        if (points) item('计分规则', health.rule === 'strictioi' ? '严格 IOI · 各子任务取最高分' : 'IOI · 每题取最高分', 'ok', links.board);
+        else if (flags.board) item('观众榜单', board.publicAccess ? '公开访问已开启' : '公开访问未启用', board.publicAccess ? 'ok' : 'off', links.publicBoard || links.audience || '#access', '查看');
         else off('观众榜单', 'ranking', false);
     }
     if (stage !== 2) {
@@ -69,17 +79,21 @@ function report({ contest, board, capture, reactions, balloons, links, services 
         item('评测机', !judges ? '暂时无法核实，请刷新或联系技术组' :
             online + ' / ' + judges.total + ' 在线' + (!online ? ' · ' + remedy : ''),
             online && online === judges.total ? 'ok' : 'warn', target, target ? '检查' : '设置', !target && setups.monitor);
-        if (flags.print && contest.allowPrint) item('文档打印', printers == null ? null : printers + ' 台打印服务在线且可用', printers ? 'ok' : 'warn', links.printers || '#venue');
-        else off('文档打印', 'devices', flags.print);
-        if (flags.balloons && balloons.enabled) {
+        if (!sites || sites.physical) {
+            if (flags.print && contest.allowPrint) item('文档打印', printers == null ? null : printers + ' 台打印服务在线且可用', printers ? 'ok' : 'warn', links.printers || '#venue');
+            else off('文档打印', 'devices', flags.print);
+        }
+        if (!points && flags.balloons && balloons.enabled && (!sites || sites.physical)) {
             const policy = balloonFreezePolicies.find(([key]) => key === balloons.afterFreeze);
             item('气球配送', '已启用 · ' + (policy?.[1] || '请核对封榜后的发放规则'), policy ? 'ok' : 'warn', policy ? links.balloons : '#venue');
-        } else off('气球配送', 'receipts', flags.balloons);
+        } else if (!points && (!sites || sites.physical)) off('气球配送', 'receipts', flags.balloons);
         if (capture?.enabled) devices('采集设备', health.capture, links.capture);
         else off('采集设备', 'recording', !!capture);
-        if (!flags.screens) off('大屏设备', 'screens', false);
-        else if (screens?.total === 0) item('大屏设备', '尚未配对设备', 'off', '#screens', '配对');
-        else devices('大屏设备', screens, links.screens);
+        if (!points && (!sites || sites.physical)) {
+            if (!flags.screens) off('大屏设备', 'screens', false);
+            else if (screens?.total === 0) item('大屏设备', '尚未配对设备', 'off', '#screens', '配对');
+            else devices('大屏设备', screens, links.screens);
+        }
     }
     if (capture?.enabled && (capture.archive || capture.clips)) {
         if (stage !== 2) item('录制存储', ({ passed: '当前中转已通过存储读写测试', failed: '当前中转存储读写失败', untested: '当前中转尚未验证读写' })[storage],
@@ -100,17 +114,20 @@ function report({ contest, board, capture, reactions, balloons, links, services 
     if (stage !== 0) {
         item('未完成评测', review && review.pending + ' 条提交', review?.pending ? 'warn' : 'ok', links.monitor, '队列');
         if (stage === 1 && review?.pending && judges && !judges.online) item('评测积压', '有待评测提交，当前没有在线评测机', 'warn', links.monitor);
-        if (links.jury) item('暂缓公布', review && review.holds + ' 道题', review?.holds ? 'warn' : 'ok', links.jury + '#holds');
-        else off('裁判操作', 'jury', false);
+        if (!points && links.jury) item('暂缓公布', review && review.holds + ' 道题', review?.holds ? 'warn' : 'ok', links.jury + '#holds');
+        else if (!points) off('裁判操作', 'jury', false);
         if (reactions) item('反应视频', reactions.waiting + ' 个等待 · ' + reactions.failed + ' 个失败', reactions.failed ? 'warn' : 'ok', links.reactions);
     }
-    if (stage !== 1) {
+    if (!points && stage !== 1) {
         const { gold, silver, bronze } = board.medalCounts;
         const total = gold + silver + bronze;
         item('奖项设置', '金 ' + gold + ' · 银 ' + silver + ' · 铜 ' + bronze + ' · 特别奖 ' + board.specialAwards,
             roster && total > roster.count ? 'warn' : total || board.podiumEnabled || board.specialAwards || board.firstSolve ? 'ok' : 'off', '#awards', '核对');
     }
-    if (stage === 2) {
+    if (stage === 2 && points) {
+        if (flags.results && links.results) item('成绩与导出', '沿用 Hydro 得分榜，重判完成后核对总分', 'ok', links.results, '核对');
+        else off('成绩与导出', 'results', false);
+    } else if (stage === 2) {
         const ended = stageOf(contest.phase) === 2;
         if (links.results) item('成绩快照', snapshots && ('共 ' + snapshots.total + ' 份 · 赛后 ' + snapshots.afterEnd + ' 份'),
             snapshots?.afterEnd ? 'ok' : ended ? 'warn' : 'off', links.results + '#snapshot', '快照');
@@ -181,11 +198,11 @@ export function checks(data, reload, setupLink) {
         filter.textContent = pendingOnly ? '显示全部' : '只看待核对';
         filter.setAttribute('aria-pressed', String(pendingOnly));
         const visible = pendingOnly ? rows.filter(r => r.state === 'warn') : rows;
-        const { seats, staff, printers, judges } = data.links;
+        const { seats, staff, printers, judges, sites } = data.links;
         content.replaceChildren(...visible.map(({ name, detail, state, href, label, tag, blocked, setup }) => el('div', { class: 'control-probe' },
             el('span', { class: 'manage-tag manage-tag--' + (blocked ? 'bad' : state), text: tag || { ok: '正常', warn: '核对', off: '提示' }[state] }),
             el('div', {}, el('strong', { text: name }), muted(detail)),
-            data.manager && (setup || (href && [seats, staff, printers, judges].includes(href)))
+            data.manager && (setup || (href && [seats, staff, printers, judges, sites].includes(href)))
                 ? setupLink(label, name, setup, href, () => { resumeChecks = { stage, pendingOnly, name }; })
                 : href ? el('a', { href, text: label, 'aria-label': label + name }) : null)));
         if (returnTo && content.isConnected && document.activeElement === document.body) {

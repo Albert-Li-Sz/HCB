@@ -3,9 +3,12 @@ import {
     type Context, type Tdoc,
 } from 'hydrooj';
 import { clarificationId, markNoticeRead } from './cc-services';
-import { isDeskWrite, ClarificationDeskError } from './clarification-desk';
+import { isDeskWrite, ClarificationDeskError, noticeChannels } from './clarification-desk';
 import { enabled } from './contest-features';
 import { entryOf } from './contest-entry';
+import { managesContest } from './contest-manager';
+import { supportedRule } from './contest-sites';
+import { readSitePlan, siteEntry } from './site-store';
 import { isTeamEntry, loadSeats, type TeamEntry } from './teams';
 import { seatOf } from './print';
 
@@ -45,34 +48,54 @@ export function noticeDelivery(ctx: Context) {
     async function coverage(t: Tdoc, docs: Notice[]) {
         const important = docs.filter(d => !d.owner && d.hcbRevision);
         if (!important.length || Date.now() >= +t.endAt + 86400000) return new Map();
-        const teams = await roster(t);
+        const [teams, plan] = await Promise.all([roster(t), readSitePlan(ctx, t)]);
         const key = (uid: number) => `${t.domainId}/${t.docId}/${uid}`;
         const [seats, states] = await Promise.all([
-            loadSeats(ctx.db, teams.flatMap(team => [team.uid, ...recipients(team)]), t),
+            loadSeats(ctx.db, teams.flatMap(team => [team.uid, ...recipients(team)]), t, undefined, plan),
             reads.find({ _id: { $in: teams.map(team => key(team.uid)) } }).toArray(),
         ]);
-        const cc = entryOf(t).mode === 'cc';
-        const seen = new Map(states.map(row => [row._id, new Set([...(row.seen || []), ...(cc ? row.delivered || [] : [])])]));
-        const acknowledged = new Map(states.map(row => [row._id, new Set(row.seen)]));
+        const mode = entryOf(t).mode;
+        const channelOf = noticeChannels(plan, mode);
+        const receipts = new Map(states.map(row => [row._id, { seen: new Set(row.seen), delivered: new Set(row.delivered) }]));
+        const counts = { web: 0, cc: 0, waiting: 0 };
+        const audience = teams.map(team => {
+            const channel = channelOf(team.uid);
+            counts[channel]++;
+            const item = { uid: team.uid, name: team.displayName || '#' + team.uid, channel,
+                seat: seatOf(seats, team.uid, isTeamEntry(team) ? team.members : []) };
+            return { team, item, receipt: receipts.get(key(team.uid)) };
+        });
+        const mixed = counts.waiting > 0 || (counts.web > 0 && counts.cc > 0);
+        const cc = counts.cc > 0 || (!teams.length && !plan && mode === 'cc');
         return new Map(important.map(doc => {
             const version = clarificationId(doc);
-            const pending = teams.filter(team => !seen.get(key(team.uid))?.has(version));
-            const missing = pending.map(team => ({
-                uid: team.uid, name: team.displayName || '#' + team.uid,
-                seat: seatOf(seats, team.uid, isTeamEntry(team) ? team.members : []),
-            }));
-            const confirmed = teams.filter(team => acknowledged.get(key(team.uid))?.has(version)).length;
+            const pending: TeamEntry[] = [];
+            const missing = [];
+            const channels = { ...counts, webConfirmed: 0, ccDelivered: 0 };
+            let confirmed = 0;
+            for (const { team, item, receipt } of audience) {
+                const { channel } = item;
+                const seen = receipt?.seen.has(version);
+                if (seen && channel !== 'waiting') confirmed++;
+                if (channel === 'web' && seen) { channels.webConfirmed++; continue; }
+                if (channel === 'cc' && (seen || receipt?.delivered.has(version))) { channels.ccDelivered++; continue; }
+                // A CC delivery never counts as a Web acknowledgement after a reassignment.
+                if (channel === 'web') pending.push(team);
+                missing.push(item);
+            }
             return [String(doc.docId), { pending, status: { version, total: teams.length, confirmed, missing,
-                ...(cc ? { delivered: teams.length - missing.length } : {}) } }];
+                ...(mixed ? { channels } : cc ? { delivered: channels.ccDelivered } : {}) } }];
         }));
     }
 
     async function remind(t: Tdoc, id: ObjectId, version: unknown) {
-        if (entryOf(t).mode === 'cc') throw new ClarificationDeskError('CC 自动显示新公告，请先核对未送达队伍的连接');
         const filter = { ...selector(t), docId: id };
         const doc = await documents.findOne(filter) as unknown as Notice | null;
         if (!doc || Date.now() >= +t.endAt + 86400000 || clarificationId(doc) !== version) throw new ClarificationDeskError('公告已更新，请刷新后重试', 409);
-        const pending = (await coverage(t, [doc])).get(String(id))!.pending;
+        const progress = (await coverage(t, [doc])).get(String(id));
+        if (!progress) throw new ClarificationDeskError('公告已过期，请刷新后重试', 409);
+        if (progress.status.delivered != null) throw new ClarificationDeskError('CC 自动显示新公告，请先核对未送达队伍的连接');
+        const pending = progress.pending;
         if (!pending.length) return { count: 0 };
         const claimed = await documents.updateOne({ ...filter, hcbRevision: doc.hcbRevision,
             $or: [{ hcbReminded: { $exists: false } }, { hcbReminded: { $lt: Date.now() - 60000 } }] },
@@ -81,11 +104,18 @@ export function noticeDelivery(ctx: Context) {
         return { count: pending.length, ...await notifyTeams(t, '【请确认】' + doc.content, true, pending) };
     }
 
-    ctx.on('handler/after', (h: Handler) => {
+    async function webTeam(t: Tdoc, uid: number) {
+        const team = (t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) || uid;
+        const site = await siteEntry(ctx, t, team);
+        return site !== null && (site?.entry || entryOf(t)).mode === 'web' ? team : null;
+    }
+
+    ctx.on('handler/after', async (h: Handler) => {
         const t: Tdoc | undefined = h.response.body?.tdoc;
-        if (!t?.docId || !h.UiContext || !h.user?._id || !h.response.template || t.rule !== 'acm' ||
-            !enabled(t, 'desk') || entryOf(t).mode === 'cc' || !h.response.body.tsdoc?.attend ||
-            (h as { xcpcioPerspective?: unknown }).xcpcioPerspective || h.user.own(t) || h.user.hasPerm(PERM.PERM_EDIT_CONTEST)) return;
+        if (!t?.docId || !h.UiContext || !h.user?._id || !h.response.template || !supportedRule(t.rule) ||
+            !enabled(t, 'desk') || !h.response.body.tsdoc?.attend ||
+            (h as { xcpcioPerspective?: unknown }).xcpcioPerspective || managesContest(h.user, t)) return;
+        if (await webTeam(t, h.user._id) === null) return;
         h.UiContext.hcbNotices = base(t) + '/team-notices';
     });
 
@@ -96,11 +126,11 @@ export function noticeDelivery(ctx: Context) {
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             this.response.addHeader('Cache-Control', 'private, no-store');
             const t = await ContestModel.get(domainId, tid);
-            if (!t || t.rule !== 'acm' || !enabled(t, 'desk') || entryOf(t).mode === 'cc' ||
-                !isDeskWrite(this.request.host, this.request.headers) || this.user.own(t) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) ||
+            if (!t || !supportedRule(t.rule) || !enabled(t, 'desk') ||
+                !isDeskWrite(this.request.host, this.request.headers) || managesContest(this.user, t) ||
                 (this as { xcpcioPerspective?: unknown }).xcpcioPerspective) return this.deny();
-            const uid = this.user._id;
-            const team = (t.allowTeam && await ContestModel.getTeamVid(domainId, tid, uid)) || uid;
+            const team = await webTeam(t, this.user._id);
+            if (team === null) return this.deny();
             const ts = await ContestModel.getStatus(domainId, tid, team);
             if (!ts?.attend || !ContestModel.isOngoing(t, ts)) return this.deny();
             await this.limitRate('hcb_team_notices', 60, 40, '{{user}}');

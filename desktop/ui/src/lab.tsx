@@ -30,14 +30,15 @@ export function Lab(p: Props) {
   const issues = () => data().devices?.filter(device => device.state !== 'revoked' && device.state !== 'ended'
     && (device.online === false || !device.seat)).length ?? 0
   const cc = () => data().mode === 'cc'
+  const agent = () => !data().managedAreas || !!data().agentAreas?.length
   const enabled = () => data().mode === 'web' && data().enabled === true
   const canRemote = () => {
     const access = permissions()
     return !!access && (access.manage || access.terminal || access.command || access.distribute || access.collect)
   }
   const canDevices = () => !!(permissions()?.manage || permissions()?.pair || permissions()?.release)
-  const visible = (target: LabTab) => target === 'remote' ? canRemote()
-    : target === 'devices' ? canDevices() : !!permissions()?.manage
+  const visible = (target: LabTab) => target === 'remote' ? agent() && canRemote()
+    : target === 'devices' ? agent() && canDevices() : !!permissions()?.manage
   const allowsTab = (target: LabTab) => !cc() && visible(target)
     && (enabled() || (target !== 'devices' && target !== 'remote'))
   const tab = () => allowsTab(preferred()) ? preferred() : tabs.find(item => allowsTab(item[0]))?.[0]
@@ -54,16 +55,30 @@ export function Lab(p: Props) {
     <View style={{ gap: 12, paddingBottom: 20 }}>
       <Head title="机房管理" hint={d.contest()?.title} />
       <If when={cc()}>
-        <Note text="本场采用 CC 参赛入口。CC 比赛使用 CC 选手端，没有 Agent 配机、远程终端或 SSH 工具。请返回比赛列表，选择采用 Web 参赛入口的线下比赛。" />
-        <View style={row}><Btn id="lab-choose-web" label="返回比赛列表" press={() => s.go('events')} /></View>
+        <Note text={data().siteId ? '此考点只有线上分区，不需要分配机位。可切换到线下考点。'
+          : '本场使用 CC 网络参赛，没有机房座位。若在机房使用 CC，可在考点与分区中选择「线下 · CC」。'} />
+        <View style={row}>
+          <If when={d.allowed('sites')}><Btn primary label="考点与分区" press={() => s.go('sites')} /></If>
+          <Btn id="lab-choose-web" label="返回比赛列表" press={() => s.go('events')} />
+        </View>
       </If>
       <If when={!cc() && !draft()}>
         <Note text={d.loading() ? '正在读取本场机房设置…' : '暂无机房数据，请刷新并核对当前岗位。'} />
       </If>
       <If when={!cc() && !!draft()}>
-        <If when={!enabled()}>
+        <If when={!!data().needsRepublish}>
+          <Note warn text="考点分区或报名有变，请同步名单、核对排座，再发布座位表。原有设备仍可放行、解绑或停用。" />
+          <If when={permissions()?.manage && tab() !== 'roster'}>
+            <View style={row}><Btn id="lab-review-roster" label="核对队伍" press={() => select('roster')} /></View>
+          </If>
+        </If>
+        <If when={!agent()}>
+          <Note text="本考点使用网页或现场 CC。可排座、发布、导出桌签，无需安装 Agent。" />
+        </If>
+        <If when={agent() && !enabled()}>
           <Note text={permissions()?.manage
-            ? '机位服务当前关闭。可以先维护区域、队伍和排座草稿。开启后可发布座位表、配机和放行，并使用当前岗位获准的远程工具。'
+            ? data().managedAreas ? '可以同步本考点报名、排座并发布。配机、放行和远程工具需要开启机位服务。'
+              : '机位服务当前关闭。可以先维护区域、队伍和排座草稿。开启后可发布座位表、配机和放行，并使用当前岗位获准的远程工具。'
             : '机位服务当前关闭。请联系本场管理员在机房管理页开启。'} />
           <If when={d.manager() && !d.feature('presence')}>
             <View style={row}>

@@ -8,7 +8,7 @@
   <form method="post">
   <div class="section__body">
     <p><strong>{{ tdoc.title }}</strong></p>
-    <p>{{ account }} · 队伍 {{ team }} {% if seat %} · {{ seat.room }} {{ seat.zone }} {{ seat.seat }}{% endif %}</p>
+    <p>{{ account }} · 队伍 {{ team }}{% if siteLabel %} · {{ siteLabel }}{% endif %}{% if seat %} · {{ seat.room }} {% if not siteLabel %}{{ seat.zone }} {% endif %}{{ seat.seat }}{% endif %}</p>
     <p>{% if old and not old.revoked %}当前电脑 {{ old.ip }} → {% endif %}本机 {{ ip }}</p>
     {% if old.revoked %}<p class="auth-notice">管理员已调整机位，原电脑和 Submit 授权已失效。请核对队伍与座位后重新确认，并重新授权 Agent。</p>{% elif old %}<p class="auth-notice">接替后，旧电脑将无法继续交题、申请打印或发送新画面。比赛计时和已有提交保留。</p>{% endif %}
 

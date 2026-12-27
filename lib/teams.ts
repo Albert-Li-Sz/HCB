@@ -1,5 +1,7 @@
 import type { Context } from 'hydrooj';
 import { profileValues } from './roster';
+import { siteVenueKey, type SitePlan } from './contest-sites';
+import { readSitePlan } from './site-store';
 import type { Seat, Venue } from './workstations';
 
 /**
@@ -34,7 +36,86 @@ export function memberIds(tdoc: object, entries: TeamEntry[]) {
 
 type ContestRef = { domainId: string; docId: unknown };
 type SeatVenue = { labPublished?: Venue['labPublished']; seats: Pick<Seat, 'uid' | 'team' | 'seat'>[] };
-export type SeatLookup = Map<number, string> & { labPublished?: true };
+export interface DeliverySite {
+    team: number;
+    version: number;
+    siteId: string;
+    siteName: string;
+    section: string;
+    seat?: string;
+    published?: boolean;
+}
+export type SeatLookup = Map<number, string> & { labPublished?: true; locations?: Map<number, DeliverySite> };
+
+/** Physical services are assigned by registration, never inferred from an IP,
+ * an old profile seat or the spelling of the room. Both CC and Web can be local. */
+export function deliverySites(plan: SitePlan | null) {
+    if (!plan) return null;
+    const sites = new Map(plan.sites.map(s => [s.id, {
+        name: s.name, sections: new Set(s.sections.filter(r => r.kind === 'onsite').map(r => r.code)),
+    }]));
+    const locations = new Map<number, DeliverySite>();
+    for (const row of plan.assignments) {
+        const site = sites.get(row.siteId);
+        if (row.lease || row.kind !== 'onsite' || !row.section || !site?.sections.has(row.section)) continue;
+        const location: DeliverySite = { team: row.uid, version: row.version, siteId: row.siteId, siteName: site.name, section: row.section };
+        locations.set(row.uid, location);
+        for (const uid of row.members || []) locations.set(uid, location);
+    }
+    return locations;
+}
+
+function deliveryPlan(db: Context['db'], t: ContestRef) {
+    return readSitePlan({ db }, t);
+}
+
+type TeamLabels = Map<number, { name: string; school: string }>;
+/** Read the relevant venues in one batch. A room can exist in several sites.
+ * Keep the raw seat separate for prefix matching on printers and receipt desks. */
+async function scopedSeats(db: Context['db'], uids: number[], t: ContestRef, plan: SitePlan, labels?: TeamLabels) {
+    const locations = deliverySites(plan)!;
+    const seats: SeatLookup = new Map();
+    seats.labPublished = true; // never fall back to a global profile
+    seats.locations = locations;
+    const sites = new Map<string, string>();
+    for (const uid of uids) {
+        const siteId = locations.get(uid)?.siteId;
+        if (siteId) sites.set(siteVenueKey(t.domainId, String(t.docId), siteId), siteId);
+    }
+    if (!sites.size) return seats;
+    const venues = await db.collection('hcb.venues').find({ _id: { $in: [...sites.keys()] } }, {
+        projection: { labPublished: 1, 'seats.uid': 1, 'seats.team': 1, 'seats.zone': 1, 'seats.seat': 1, 'seats.siteVersion': 1,
+            ...(labels ? { 'lab.published.teams.uid': 1, 'lab.published.teams.team': 1, 'lab.published.teams.seat': 1,
+                'lab.published.teams.name': 1, 'lab.published.teams.school': 1, 'lab.published.teams.siteVersion': 1 } : {}) },
+    }).toArray();
+    const byTeam = new Map<number, { name: string; school: string }>();
+    for (const venue of venues) {
+        const siteId = sites.get(venue._id);
+        for (const row of venue.seats || []) {
+            const location = locations.get(row.team || row.uid);
+            if (!location || location.siteId !== siteId || !row.seat || locations.get(row.uid) !== location
+                || (row.siteVersion != null && row.siteVersion !== location.version)) continue;
+            const section = row.zone || row.seat.match(/^([A-Za-z0-9]+)-\d+$/)?.[1];
+            if (section && section.toUpperCase() !== location.section) continue;
+            location.seat = row.seat;
+            location.published = !!venue.labPublished;
+        }
+        if (labels && venue.labPublished) for (const row of venue.lab?.published?.teams || []) {
+            const location = locations.get(row.team || row.uid);
+            if (location && location.siteId === siteId && location.seat && location.seat === row.seat
+                && locations.get(row.uid) === location && (row.siteVersion == null || row.siteVersion === location.version))
+                byTeam.set(location.team, { name: row.name, school: row.school });
+        }
+    }
+    for (const uid of uids) {
+        const location = locations.get(uid);
+        if (!location?.seat) continue;
+        seats.set(uid, location.siteName + ' · ' + location.seat);
+        const label = byTeam.get(location.team);
+        if (label) labels?.set(uid, label);
+    }
+    return seats;
+}
 
 function loadSeatVenue(db: Context['db'], contest: ContestRef) {
     return db.collection('hcb.venues').findOne({ _id: contest.domainId + '/' + contest.docId },
@@ -43,8 +124,10 @@ function loadSeatVenue(db: Context['db'], contest: ContestRef) {
 
 /** A managed publication supplies both the login account and its Hydro team alias. */
 export async function loadSeats(
-    db: Context['db'], uids: number[], contest?: ContestRef, venueRead?: Promise<SeatVenue | null>,
+    db: Context['db'], uids: number[], contest?: ContestRef, venueRead?: Promise<SeatVenue | null>, current?: SitePlan | null,
 ): Promise<SeatLookup> {
+    const plan = current === undefined && contest ? await deliveryPlan(db, contest) : current;
+    if (contest && plan) return scopedSeats(db, uids, contest, plan);
     const distinct = new Set(uids);
     const result: SeatLookup = new Map();
     const configured = venueRead ? await venueRead : contest ? await loadSeatVenue(db, contest) : null;
@@ -70,14 +153,16 @@ export async function loadSeats(
 
 /** Staff print headers and the issuing team's receipt use the same published
  * names as the waiting screen. Keep draft and private roster fields out. */
-export async function loadPrintSeats(db: Context['db'], uids: number[], contest: ContestRef) {
+export async function loadPrintSeats(db: Context['db'], uids: number[], contest: ContestRef, current?: SitePlan | null) {
+    const labels: TeamLabels = new Map();
+    const plan = current === undefined ? await deliveryPlan(db, contest) : current;
+    if (plan) return { seats: await scopedSeats(db, uids, contest, plan, labels), labels };
     const venue = await db.collection('hcb.venues').findOne({ _id: contest.domainId + '/' + contest.docId }, {
         projection: { labPublished: 1, 'seats.uid': 1, 'seats.team': 1, 'seats.seat': 1,
             'lab.published.teams.uid': 1, 'lab.published.teams.team': 1, 'lab.published.teams.seat': 1,
             'lab.published.teams.name': 1, 'lab.published.teams.school': 1 },
     });
-    const seats = await loadSeats(db, uids, contest, Promise.resolve(venue));
-    const labels = new Map<number, { name: string; school: string }>();
+    const seats = await loadSeats(db, uids, contest, Promise.resolve(venue), null);
     if (venue?.labPublished) for (const row of venue.lab?.published?.teams ?? []) {
         if (!row.seat) continue;
         for (const id of [row.uid, row.team]) {
@@ -94,11 +179,16 @@ export async function loadBoardProfiles(db: Context['db'], uids: number[], conte
     const read = (name: 'user' | 'vuser', subset: number[]) => subset.length
         ? db.collection(name).find({ _id: { $in: subset } } as never)
             .project<Profile>({ _id: 1, coach: 1, coaches: 1, girl: 1, isGirl: 1, 女队: 1, seat: 1 }).toArray() : [];
-    const venueRead = contest ? loadSeatVenue(db, contest) : Promise.resolve(null);
-    const [users, teams, venue] = await Promise.all([
-        read('user', ids.filter((id) => id > 0)), read('vuser', ids.filter((id) => id < 0)), venueRead,
+    const locations = async () => {
+        if (!contest) return null;
+        const plan = await deliveryPlan(db, contest);
+        if (plan) return scopedSeats(db, ids, contest, plan);
+        const venue = await loadSeatVenue(db, contest);
+        return venue?.labPublished === true ? loadSeats(db, ids, contest, Promise.resolve(venue), null) : null;
+    };
+    const [users, teams, published] = await Promise.all([
+        read('user', ids.filter((id) => id > 0)), read('vuser', ids.filter((id) => id < 0)), locations(),
     ]);
-    const published = venue?.labPublished === true ? await loadSeats(db, ids, contest, venueRead) : null;
     return new Map([...users, ...teams].map((account) => {
         const coaches = [...new Set([...profileValues(account.coach), ...profileValues(account.coaches)])];
         const seat = published ? published.get(account._id)

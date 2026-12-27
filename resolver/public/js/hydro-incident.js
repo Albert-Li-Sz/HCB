@@ -8,7 +8,7 @@ const link = (text, href) => href ? el('a', { class: 'button', text, href }) : n
 function clockDetails(report) {
     const entries = [];
     if (report.at >= report.end) entries.push(p('比赛已结束。请核对最后一次收件与录像补传。'));
-    else if (report.mode !== 'cc') entries.push(p('本场用浏览器参赛。请现场核对页面时间，逐队通知离线机位。'));
+    else if (!(report.hasCC ?? (report.mode === 'cc'))) entries.push(p('本场用浏览器参赛。请现场核对页面时间，逐队通知离线机位。'));
     else if (!report.stations) entries.push(p('尚无绑定的 CC 机位，请先核对队伍是否已入场。'));
     else {
         entries.push(p('开赛与截止时间 · ' + report.synced + ' / ' + report.stations + ' 台已同步 · ' +
@@ -22,7 +22,7 @@ function clockDetails(report) {
         entries.push(el('small', { class: 'resolver-muted',
             text: 'CC 下次心跳会回报时间。超过 45 秒无联系计为失联。旧版可能无回报。公告送达需另查。' }));
     }
-    if (report.mode === 'cc' || report.pending || report.received)
+    if (report.hasCC || report.mode === 'cc' || report.pending || report.received)
         entries.push(p('CC 提交 · 已收件 ' + report.received + ' 份 · 待查收 ' + report.pending + ' 份。按原回执核对，避免重复交题。'));
     return entries;
 }
@@ -33,7 +33,8 @@ export function incidentPanel(state, refreshPage, { taskLink, settingsLink }, op
     const flags = services.current.features;
     const message = el('div', { class: 'incident-status', 'aria-live': 'polite' });
     const inspect = state.canInspectIncidents;
-    const reconcile = flags.results && links.results ? links.results + '#reconcile' : null;
+    const points = ['ioi', 'strictioi'].includes(contest.rule);
+    const reconcile = !points && flags.results && links.results ? links.results + '#reconcile' : null;
     const reload = el('button', { type: 'button', class: 'button primary', text: '核对机位与回执' });
     const actions = [];
     const line = (name, help, ...choices) => {
@@ -42,10 +43,14 @@ export function incidentPanel(state, refreshPage, { taskLink, settingsLink }, op
     };
     line('机房断网', '主办方调整赛程后，请通知离线队伍，再查一次机位回报。',
         taskLink('desk', 'jury', '检查公告送达', links.desk), taskLink('presence', 'venue', '查看失联机位', links.presence));
-    line('无法入场', '单队故障先换机。全场受影响时先通知保存代码，再由主办方预览入口切换。',
+    const grouped = state.participation?.bySite;
+    line('无法入场', grouped ? '先在报名名单核对考点和分区。已入场的现场队换机后沿用原分区。'
+        : '单队故障先换机。全场受影响时先通知保存代码，再由主办方预览入口切换。',
         settingsLink('分配备用机', links.seats),
-        state.participation && el('button', { class: 'button', type: 'button', text: '核对参赛方式', onclick: openEntry }));
-    if (state.manager || flags.jury || flags.monitor) line('题目或评测异常', '请裁判核对影响范围，按题暂缓公布，修订后再决定是否重测。',
+        grouped ? settingsLink('核对考点和分区', links.sites) :
+            state.participation && el('button', { class: 'button', type: 'button', text: '核对参赛方式', onclick: openEntry }));
+    if (state.manager || flags.jury || flags.monitor) line('题目或评测异常', points ? '核对受影响的提交，修订后在 Hydro 复评。'
+        : '请裁判核对影响范围，按题暂缓公布，修订后再决定是否重测。',
         taskLink('jury', 'jury', '处理争议题', links.jury), taskLink('monitor', 'jury', '查看评测队列', links.monitor));
     if (state.manager || flags.print) line('卡纸或漏单', '请打印员在 Desktop 的「文档打印」暂停接单，按任务号核对出纸，确认缺页后再补打。',
         taskLink('print', 'venue', '核对打印回执', reconcile));

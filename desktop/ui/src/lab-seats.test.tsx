@@ -101,7 +101,7 @@ test('lab staff land directly on the one tool their role allows', async () => {
 test('lab seating keeps all management tools out of a CC contest', async () => {
   const app = await open(fixture, { ...viewport, storage: { 'lab-test-scenario': 'cc' } })
   await app.waitFor('id:lab-choose-web')
-  expect(app.texts().some(line => line.includes('请选择') || line.includes('选择采用 Web 参赛入口'))).toBe(true)
+  expect(app.texts().some(line => line.includes('本场使用 CC 网络参赛') && line.includes('线下 · CC'))).toBe(true)
   for (const tab of ['areas', 'roster', 'seats', 'devices', 'remote'])
     expect(app.shows('id:lab-tab-' + tab)).toBe(false)
   expect(app.shows('id:lab-enable')).toBe(false)

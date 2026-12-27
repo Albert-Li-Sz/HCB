@@ -89,7 +89,7 @@ func (c *roomController) offline(err error) {
 	c.state.Lock()
 	defer c.state.Unlock()
 	// Preserve the contest and support short code, while clearing stale identity.
-	c.snapshot = roomView{State: previous.State, Title: previous.Title, English: previous.English,
+	c.snapshot = roomView{State: previous.State, Title: previous.Title, English: previous.English, SiteID: previous.SiteID, SiteName: previous.SiteName,
 		ID: previous.ID, Error: err.Error()}
 }
 
@@ -415,12 +415,17 @@ func (c *roomController) logo(ctx context.Context, version string) ([]byte, stri
 }
 
 func runRoom(api *apiClient, o options, out io.Writer) error {
+	cfg := installedConfig()
 	tid := o.tid
 	if tid == "" {
-		tid = installedContest()
+		tid = cfg.Tid
 	}
 	if !contestIDPattern.MatchString(tid) {
 		return errors.New("请使用 --tid 指定 24 位比赛编号")
+	}
+	siteID, err := roomSiteID(o.siteID, tid, cfg)
+	if err != nil {
+		return err
 	}
 	handoff, err := configuredRoomHandoff(o.server, o.tid, api.base)
 	if err != nil {
@@ -451,7 +456,12 @@ func runRoom(api *apiClient, o options, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	key, err := roomIdentity(proofFile + ".room-key")
+	roomKey, owner := proofFile+".room-key", tid
+	if siteID != "" {
+		owner += "/" + siteID
+		roomKey += "." + roomDigest(owner)[:24]
+	}
+	key, err := roomIdentity(roomKey)
 	if err != nil {
 		return err
 	}
@@ -464,9 +474,9 @@ func runRoom(api *apiClient, o options, out io.Writer) error {
 	defer listener.Close()
 	host, _ := os.Hostname()
 	c := &roomController{
-		remote: roomRemote{api: api, tid: tid, key: key, host: host, guard: guard},
+		remote: roomRemote{api: api, tid: tid, siteID: siteID, key: key, host: host, guard: guard},
 		kiosk:  kiosk, lifetime: ctx,
-		proofs:  roomProofFiles{proof: proofFile, marker: proofFile + ".room-owner", tid: tid},
+		proofs:  roomProofFiles{proof: proofFile, marker: proofFile + ".room-owner", tid: owner},
 		browser: exe, out: out,
 		snapshot: roomView{State: "pending"},
 		launch: func(target string, waiting bool) (roomWindow, error) {

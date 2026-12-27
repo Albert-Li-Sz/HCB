@@ -44,7 +44,7 @@ export function openManagementPanel(event, options = {}) {
         const entry = stack.at(-1);
         if (!entry) return;
         const doc = entry.frame.contentDocument;
-        if (doc?.querySelector('#manage-root[aria-busy="true"],#hcb-venue[data-saving],dialog[open] button[type=submit]:disabled')) return;
+        if (doc?.querySelector('#manage-root[aria-busy="true"],#hcb-venue[data-saving],#hcb-sites[data-saving],dialog[open] button[type=submit]:disabled')) return;
         const dirty = doc?.querySelector('form[data-dirty],#manage-root[data-dirty],#control-draft:not([hidden]),#control-retry:not([hidden])')
             || (doc && !doc.dispatchEvent(new Event('hcb:check-clean', { cancelable: true })));
         if (dirty && !confirm('有尚未保存的修改，仍要返回吗？')) return;

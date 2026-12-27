@@ -1,6 +1,7 @@
 // Contest overview screen: polls the overview data, keeps the clock on the server's time.
 import { venueClock } from './venue-time.js';
 import { inkOn } from './ink.js';
+import { openManagementPanel } from './management-panel.js';
 
 const runtime = JSON.parse(document.getElementById('overview-runtime').textContent);
 const $ = (id) => document.getElementById(id);
@@ -31,7 +32,9 @@ function el(tag, attrs = {}, ...children) {
 const cell = (text, cls = '', title) => el('td', { class: cls, text, title });
 
 function fill(id, headers, rows, empty) {
-    const heading = el('thead', {}, el('tr', {}, ...headers.map(text => el('th', { text, scope: 'col' }))));
+    const heading = el('thead', {}, el('tr', {}, ...headers.map((text, i) => el('th', {
+        text, scope: 'col', class: rows[0]?.children[i]?.classList.contains('ov-num') ? 'ov-num' : '',
+    }))));
     const body = el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: headers.length, class: 'supplementary', text: empty }))]));
     $(id).replaceChildren(heading, body);
 }
@@ -60,6 +63,30 @@ function rankPanel(teams) {
     fill('rank', ['名次', '队伍', '学校', '过题', '罚时'], teams.map(team => el('tr', {},
         cell(team.rank, 'ov-num'), cell(team.name), cell(team.school || '—'), cell(team.solved, 'ov-num'), cell(thousands(team.penaltyMinutes), 'ov-num')
     )), '暂无正式队伍');
+}
+
+function attendancePanel(sites) {
+    $('site-attendance').hidden = !sites;
+    if (!sites) return;
+    $('site-summary').textContent = sites.count + ' 个考点 · 现场 ' + sites.onsite + ' 队 · 线上 ' + sites.online
+        + ' 队 · 已入场 ' + sites.entered + ' 队' + (sites.pending ? ' · 待分区 ' + sites.pending + ' 队' : '');
+    const rows = sites.breakdown.map(site => el('tr', {}, cell(site.name), cell(site.onsite, 'ov-num'), cell(site.online, 'ov-num'),
+        cell(site.entered, 'ov-num'), cell(site.pending, 'ov-num')));
+    if (sites.noSite) rows.push(el('tr', {}, cell('未分配考点'), cell('—', 'ov-num'), cell('—', 'ov-num'),
+        cell('—', 'ov-num'), cell(sites.noSite, 'ov-num')));
+    fill('site-rows', ['考点', '现场', '线上', '已入场', '待分区'], rows, '暂无考点');
+}
+
+function pointsPanel(data) {
+    kpi('schools', '计分规则', data.rule === 'strictioi' ? '严格 IOI' : 'IOI', { format: String });
+    kpi('problems', '比赛题目', data.problems, { unit: '题' });
+    kpi('accepted', '通过', data.accepted, { format: value => value == null ? '未公开' : thousands(value) });
+    kpi('recent', '近 10 分钟提交', data.recentSubmissions);
+    fill('rank', ['名次', '队伍 / 选手', '总分'], data.topTeams.map(row => el('tr', {},
+        cell(row.rank, 'ov-num'), cell(row.name), cell(row.score, 'ov-num'))), data.scoreVisible ? '暂无正式队伍' : '当前账号暂不可查看得分榜');
+    fill('problems', ['题目', '尝试队伍', '提交数', '得分队伍'],
+        data.problemStats.map(row => el('tr', {}, cell(row.label), cell(row.attempted, 'ov-num'), cell(row.submissions, 'ov-num'),
+            cell(row.scored ?? '未公开', 'ov-num'))), '暂无题目');
 }
 
 function problemPanel(problems) {
@@ -159,10 +186,11 @@ function chart(trend, totalMinutes) {
         const line = points.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(' L');
         return make('path', { d: `M${line}`, class: cls });
     };
-    const nodes = [area('submissions', 'ov-area--sub'), area('accepted', 'ov-area--ok')].filter(Boolean);
+    const nodes = [area('submissions', 'ov-area--sub'), data.visibleRecords !== false && area('accepted', 'ov-area--ok')].filter(Boolean);
     nodes.push(make('text', { x: padding.left - 8, y: padding.top + font * 0.8, class: 'ov-axis', 'font-size': font, 'text-anchor': 'end' }, thousands(max)));
     nodes.push(make('text', { x: padding.left - 8, y: height - padding.bottom, class: 'ov-axis', 'font-size': font, 'text-anchor': 'end' }, '0'));
-    for (const part of [0, 0.25, 0.5, 0.75, 1]) {
+    const marks = width - padding.left - padding.right < 16 * font ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
+    for (const part of marks) {
         const minute = Math.round(totalMinutes * part);
         nodes.push(make('text', { x: x(minute), y: height - font * 0.4, class: 'ov-axis', 'font-size': font, 'text-anchor': part === 0 ? 'start' : part === 1 ? 'end' : 'middle' },
             minutes(minute)));
@@ -179,20 +207,27 @@ function render() {
     status.dataset.status = data.status;
     status.textContent = statusText[data.status];
     kpi('teams', '参赛队伍', data.teams, { note: data.unofficialTeams ? `正式 ${thousands(data.officialTeams)} · 打星 ${thousands(data.unofficialTeams)}` : '全部为正式队伍' });
-    kpi('schools', '参赛学校', data.schools);
-    kpi('problems', '已解出题目', data.solvedProblems, { unit: `/ ${data.problems}` });
     kpi('submissions', '总提交', data.submissions, { note: data.pending ? `评测中 ${thousands(data.pending)}` : '' });
-    kpi('accepted', '通过', data.accepted, { note: data.submissions ? `通过率 ${data.acceptRate.toFixed(1)}%` : '暂无提交' });
-    kpi('solved', '已过题队伍', data.solvedTeams, { note: data.teams ? `占参赛队伍 ${data.solvedTeamsRate.toFixed(1)}%` : '暂无队伍' });
-    kpi('average', '队均过题', data.averageSolved, { format: (v) => v.toFixed(1), unit: '题' });
-    kpi('recent', '近 10 分钟提交', data.recentSubmissions, { note: `其中通过 ${thousands(data.recentAccepted)}` });
+    attendancePanel(data.sites);
+    if (data.rule === 'ioi' || data.rule === 'strictioi') {
+        pointsPanel(data);
+    } else {
+        kpi('schools', '参赛学校', data.schools);
+        kpi('problems', '已解出题目', data.solvedProblems, { unit: `/ ${data.problems}` });
+        kpi('accepted', '通过', data.accepted, { note: data.submissions ? `通过率 ${data.acceptRate.toFixed(1)}%` : '暂无提交' });
+        kpi('solved', '已过题队伍', data.solvedTeams, { note: data.teams ? `占参赛队伍 ${data.solvedTeamsRate.toFixed(1)}%` : '暂无队伍' });
+        kpi('average', '队均过题', data.averageSolved, { format: (v) => v.toFixed(1), unit: '题' });
+        kpi('recent', '近 10 分钟提交', data.recentSubmissions, { note: `其中通过 ${thousands(data.recentAccepted)}` });
+        rankPanel(data.topTeams);
+        problemPanel(data.problemStats);
+        schoolPanel(data.schoolStats, data.schools);
+        recentPanel(data.recentAccepts);
+        histogramPanel(data.histogram);
+    }
     const totalMinutes = Math.round((data.endAt - data.beginAt) / 60_000);
-    rankPanel(data.topTeams);
-    problemPanel(data.problemStats);
-    schoolPanel(data.schoolStats, data.schools);
-    recentPanel(data.recentAccepts);
-    histogramPanel(data.histogram);
-    verdictPanel(data.verdicts, data.submissions);
+    $('accepted-key').hidden = data.visibleRecords === false;
+    if (data.visibleRecords === false) fill('verdicts', ['评测结果'], [], '当前账号暂不可查看评测结果');
+    else verdictPanel(data.verdicts, data.submissions);
     systemPanel(data.system);
     chart(data.trend, totalMinutes);
     const lockShown = data.lockAt && data.lockAt < data.endAt;
@@ -256,6 +291,7 @@ async function poll() {
         if (!response.ok) throw new Error(response.status === 403 || response.status === 401 ? '登录已失效，请重新登录 Hydro' : `HTTP ${response.status}`);
         data = await response.json();
         offset = data.serverTime - Date.now();
+        tick();
         render();
     } catch (error) {
         $('updated').textContent = `更新失败：${error.message || error}，稍后重试`;
@@ -279,8 +315,9 @@ async function toggleFull() {
     }
 }
 full.addEventListener('click', (event) => { event.stopPropagation(); toggleFull(); });
+$('manage-sites')?.addEventListener('click', event => openManagementPanel(event));
 overview.addEventListener('click', (event) => {
-    if (!document.fullscreenElement && !event.target.closest('a, button') && !window.getSelection()?.toString()) toggleFull();
+    if (!document.fullscreenElement && !event.target.closest('a, button, details') && !window.getSelection()?.toString()) toggleFull();
 });
 window.addEventListener('keydown', (event) => { if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) toggleFull(); });
 document.addEventListener('fullscreenchange', () => {

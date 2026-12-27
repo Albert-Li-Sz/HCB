@@ -1,4 +1,6 @@
-import { entryOf } from './contest-entry';
+import { supportedRule, type SiteEntry } from './contest-sites';
+import { readSitePlan, siteEntry } from './site-store';
+import { captureLocation, hasRearCamera, readObservation, sameCaptureLocation, webSite, type ObservationScope } from './presence-scope';
 import { enabled as featureEnabled } from './contest-features';
 import { estimateVenue } from './venue-capacity';
 import { recordingIntegrity } from './recording-integrity';
@@ -14,7 +16,7 @@ import {
     clipPriority, clipWindow, encoderSettings, inScope, normalizeRecording, presets, uploadedRecordingQuality, RecordingError,
     teamStorageLimit, type Measured, type SourceName, type StreamName,
 } from './recording';
-import { RecordingStore, serveRecordingMedia, type Clip, type Segment } from './recording-store';
+import { RecordingStore, sameRecordingOrigin, serveRecordingMedia, type Clip, type Segment, type RecordingOrigin } from './recording-store';
 import { probeRecordingStorage, recordingTests, testRoute } from './recording-tests';
 
 interface Hooks extends CaptureHelpers {
@@ -76,9 +78,11 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         if (!settings.enabled || !settings.recording.clips.enabled) return;
         const tdoc = await ContestModel.get(r.domainId, r.contest);
         const submittedAt = parseInt(String(r._id).slice(0, 8), 16) * 1000;
-        if (tdoc?.rule !== 'acm' || !tdoc.pids.includes(r.pid) || submittedAt < +tdoc.beginAt || submittedAt >= +tdoc.endAt) return;
+        if (!tdoc || !supportedRule(tdoc.rule) || !tdoc.pids.includes(r.pid) || submittedAt < +tdoc.beginAt || submittedAt >= +tdoc.endAt) return;
         const uid = (tdoc as any).allowTeam ? (await ContestModel.getMultiStatus(r.domainId, { docId: tdoc.docId, members: r.uid }).project({ uid: 1 }).limit(1).toArray())[0]?.uid ?? r.uid : r.uid;
-        const first = r.status === 1 && !await RecordModel.coll.findOne({ domainId: r.domainId, contest: r.contest, pid: r.pid, status: 1, _id: { $gte: dateObjectId(tdoc.beginAt), $lt: r._id } }, { projection: { _id: 1 } });
+        const site = await siteEntry(ctx, tdoc, uid);
+        if (site === null) return;
+        const first = tdoc.rule === 'acm' && r.status === 1 && !await RecordModel.coll.findOne({ domainId: r.domainId, contest: r.contest, pid: r.pid, status: 1, _id: { $gte: dateObjectId(tdoc.beginAt), $lt: r._id } }, { projection: { _id: 1 } });
         const priority = clipPriority(r.status, first);
         if (!inScope(settings.recording.clips.scope, priority)) return;
         let device = await hooks.devices.findOne({ contestKey, teamUid: uid });
@@ -86,10 +90,11 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const seat = (await currentSeats(tdoc)).get(uid);
             if (seat) device = await hooks.devices.findOne({ contestKey, teamUid: null, seat: new RegExp('^' + seat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
         }
-        const online = device && isCaptureOnline(device, judgedAt);
+        const online = device && sameCaptureLocation(site, device) && isCaptureOnline(device, judgedAt);
         const rid = String(r._id);
         const clip: Clip = {
-            _id: `${contestKey}/${rid}`, contestKey, rid, pid: r.pid, status: r.status, firstSolve: first, priority, teamUid: uid, device: device?._id || null,
+            _id: `${contestKey}/${rid}`, contestKey, rid, pid: r.pid, status: r.status, firstSolve: first, priority, teamUid: uid,
+            ...captureLocation(site), device: device?._id || null,
             submittedAt, judgedAt, ...clipWindow(submittedAt, judgedAt, r.status === 1, settings.recording.clips), requestedAt: judgedAt,
             streams: { screen: { segments: [], missing: [] }, ...(settings.webcam && settings.recording.clips.webcam ? { webcam: { segments: [], missing: [] } } : {}) },
             state: online ? 'requested' : 'missing', ...(!online ? { reason: 'offline' } : {}),
@@ -99,10 +104,12 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         if (first) await store.clips.updateMany({ contestKey, pid: r.pid, rid: { $gt: rid }, firstSolve: true }, { $set: { firstSolve: false, priority: 1 } });
     }
     ctx.on('record/judge', (r) => judged(r).catch(warn));
-    async function resume(tdoc: Tdoc, doc: CaptureDevice, uid: number, settings: CaptureSettings) {
+    async function resume(tdoc: Tdoc, doc: CaptureDevice & RecordingOrigin, uid: number, settings: CaptureSettings, site?: SiteEntry) {
         const contestKey = hooks.key(tdoc), now = Date.now();
+        const origin = captureLocation(site);
         if (settings.recording.clips.enabled) {
-            const pending = store.clips.find({ contestKey, teamUid: uid, windowEnd: { $gt: now - 600000 }, state: { $ne: 'ready' }, reason: { $nin: ['deleted', 'evicted'] } }).sort({ priority: 1 });
+            const pending = store.clips.find({ contestKey, teamUid: uid, ...sameRecordingOrigin(origin),
+                windowEnd: { $gt: now - 600000 }, state: { $ne: 'ready' }, reason: { $nin: ['deleted', 'evicted'] } }).sort({ priority: 1 });
             for await (const clip of pending as AsyncIterable<Clip>) {
                 await store.clips.updateOne({ _id: clip._id }, { $set: { device: doc._id, state: 'requested' } });
                 request(clip, doc._id);
@@ -110,22 +117,23 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         }
         const previous = doc as CaptureDevice & { offlineAt?: number; offlineTeam?: number; offlineReason?: string };
         const offline = previous.offlineAt || (doc.lastSeen && !isCaptureOnline(doc, now) ? epoch(doc.lastSeen) : 0);
-        if (offline && (previous.offlineTeam ?? uid) === uid && settings.recording.archive.enabled) {
+        if (offline && (previous.offlineTeam ?? uid) === uid && settings.recording.archive.enabled && sameCaptureLocation(site, doc)) {
             const from = Math.max(offline, +tdoc.beginAt), to = Math.min(now, +tdoc.endAt);
             if (to > from) for (const s of ['screen', ...(settings.webcam && settings.recording.archive.webcam ? ['webcam'] : [])]) {
-                await store.gaps.updateOne({ _id: `${contestKey}/${doc._id}/${s}/${from}` }, { $set: { contestKey, teamUid: uid, stream: s, from, to, reason: previous.offlineReason || 'offline' } }, { upsert: true });
+                await store.gaps.updateOne({ _id: `${contestKey}/${doc._id}/${s}/${from}` }, { $set: { contestKey, teamUid: uid, ...origin, stream: s, from, to, reason: previous.offlineReason || 'offline' } }, { upsert: true });
             }
         }
         await hooks.devices.updateOne({ _id: doc._id, contestKey }, { $unset: { offlineAt: '', offlineReason: '', offlineTeam: '' } });
     }
-    async function disconnect(tdoc: Tdoc, device: string, teamUid: number, reason: string) {
-        await store.clips.updateMany({ contestKey: hooks.key(tdoc), device, teamUid, state: { $in: ['requested', 'uploading'] } }, { $set: { reason } });
+    async function disconnect(tdoc: Tdoc, device: string, teamUid: number, reason: string, site?: SiteEntry) {
+        await store.clips.updateMany({ contestKey: hooks.key(tdoc), device, teamUid, ...sameRecordingOrigin(captureLocation(site)),
+            state: { $in: ['requested', 'uploading'] } }, { $set: { reason } });
     }
     async function online(contestKey: string) {
         const list = await hooks.devices.find({ contestKey, connection: { $ne: null }, lastSeen: { $gt: new Date(Date.now() - 45000) } }).project({ _id: 1 }).toArray();
         return list.map((x: { _id: string }) => x._id);
     }
-    async function message(tdoc: Tdoc, doc: CaptureDevice, socketUid: number | null, msg: Record<string, any>) {
+    async function message(tdoc: Tdoc, doc: CaptureDevice, socketUid: number | null, msg: Record<string, any>, site?: SiteEntry) {
         const uid = socketUid, contestKey = hooks.key(tdoc);
         const settings = await hooks.loadSettings(contestKey);
         if (!settings.enabled) return;
@@ -138,12 +146,12 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             if (typeof msg.testId === 'string') await tests.report(contestKey, doc._id, msg);
         } else if ((msg.rid || msg.gap) && (uid === null || uid !== await teamFor(tdoc, doc))) return;
         else if (msg.rid && typeof msg.rid === 'string' && id24.test(msg.rid) && msg.done) {
-            const clip = await store.clips.findOne({ contestKey, rid: msg.rid, teamUid: uid, device: doc._id });
+            const clip = await store.clips.findOne({ contestKey, rid: msg.rid, teamUid: uid, device: doc._id, ...sameRecordingOrigin(captureLocation(site)) });
             if (clip && clip.reason !== 'deleted') await finish(clip, ['evicted', 'closed', 'failed'].includes(msg.reason) ? msg.reason : 'evicted');
         } else if (msg.gap && stream(msg.gap.stream) && settings.recording.archive.enabled) {
             const { from, to, reason } = msg.gap;
             if (bounded(from, +tdoc.beginAt - 1800000, Date.now()) && bounded(to, from + 1, Date.now() + 10000) && ['evicted', 'failed', 'closed', 'offline'].includes(reason)) {
-                await store.gaps.updateOne({ _id: `${contestKey}/${doc._id}/${msg.gap.stream}/${from}` }, { $set: { contestKey, teamUid: uid, from, to, reason, stream: msg.gap.stream } }, { upsert: true });
+                await store.gaps.updateOne({ _id: `${contestKey}/${doc._id}/${msg.gap.stream}/${from}` }, { $set: { contestKey, teamUid: uid, ...captureLocation(site), from, to, reason, stream: msg.gap.stream } }, { upsert: true });
             }
         } else {
             const { backlogBytes, backlogSeconds, failures } = msg;
@@ -166,11 +174,14 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
     class Upload extends RecordingHandler {
         noCheckPermView = true;
         notUsage = true;
-        async upload(tdoc: Tdoc, device: CaptureDevice, teamUid: number | null) {
+        async upload(tdoc: Tdoc, device: CaptureDevice & RecordingOrigin, teamUid: number | null) {
             const a = this.args, settings = await hooks.loadSettings(hooks.key(tdoc));
             // An unassigned desk may write to its own active test only. It cannot create team footage.
             const matchesTeam = teamUid === null ? a.kind === 'test' && (a.teamUid == null || a.teamUid === '') : Number(a.teamUid) === teamUid;
             if (!matchesTeam || a.deviceId !== device._id || !settings.enabled) throw new RecordingError('设备的参赛队伍或采集状态已改变', 403);
+            const site = teamUid === null ? undefined : await siteEntry(ctx, tdoc, teamUid);
+            if (site === null || !sameCaptureLocation(site, device))
+                throw new RecordingError('参赛分区已变化，请重新确认采集', 403);
             await this.limitRate('xcpcio_recording_device_upload', 60, 180, device._id);
             const s = a.stream, kind = a.kind, startAt = Number(a.startMs), endAt = Number(a.endMs), now = Date.now(), contestKey = hooks.key(tdoc);
             if (!stream(s) || !['clip', 'archive', 'test'].includes(kind) || !Number.isSafeInteger(startAt) || !Number.isSafeInteger(endAt) || startAt >= endAt || endAt > now + 60000 || endAt - startAt > 180000) throw new RecordingError('录像类型、轨道或时间无效');
@@ -178,7 +189,8 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const extra: { testId?: string; sourceKind?: string } = {};
             if (kind === 'clip') {
                 if (!settings.recording.clips.enabled || !id24.test(String(a.rid))) throw new RecordingError('片段请求无效', 403);
-                clip = await store.clips.findOne({ contestKey, rid: a.rid, device: device._id, teamUid, windowEnd: { $gt: startAt }, windowStart: { $lt: endAt }, reason: { $ne: 'deleted' } });
+                clip = await store.clips.findOne({ contestKey, rid: a.rid, device: device._id, teamUid, ...sameRecordingOrigin(captureLocation(site)),
+                    windowEnd: { $gt: startAt }, windowStart: { $lt: endAt }, reason: { $ne: 'deleted' } });
                 if (!clip?.streams[s]) throw new RecordingError('该录像段不属于本队收到的请求', 403);
             } else if (kind === 'archive') {
                 if (!settings.recording.archive.enabled || (s === 'webcam' && !(settings.webcam && settings.recording.archive.webcam))) throw new RecordingError('本场未开启该路留档', 403);
@@ -193,7 +205,8 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             if (!relayEnabled()) throw new RecordingError('请先接入 HCB Relay，Hydro 不接收录像文件', 409);
             if (!['begin', 'commit'].includes(a.relayStage)) throw new RecordingError('请刷新采集页，改由视频中转保存录像', 409);
             const transfer = recordingTransfer(
-                [contestKey, device._id, teamUid, kind, s, startAt, endAt, clip?.rid || '', extra.testId || '', extra.sourceKind || ''],
+                [contestKey, device._id, teamUid, kind, s, startAt, endAt, clip?.rid || '', extra.testId || '', extra.sourceKind || '',
+                    ...(site ? [site.siteId, site.entry.revision] : [])],
                 Number(a.bytes), String(a.mime), a.relayStage === 'commit' ? a.ticket ?? '' : undefined, settings.relayId,
             );
             if (a.relayStage === 'begin') { this.response.body = uploadGrant(transfer); return; }
@@ -201,7 +214,8 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const limit = kind === 'test' ? undefined : teamStorageLimit(settings.recording, (+tdoc.endAt - +tdoc.beginAt) / 1000, settings.webcam);
             const quality = uploadedRecordingQuality(a.quality);
             const begin = performance.now();
-            const result = await store.save({ contestKey, device: device._id, teamUid: teamUid ?? 0, kind, stream: s, startAt, endAt, bytes, mime, ...extra, ...(quality ? { quality } : {}) }, transfer, limit);
+            const result = await store.save({ contestKey, device: device._id, teamUid: teamUid ?? 0, kind, stream: s, startAt, endAt, bytes, mime,
+                ...captureLocation(site), ...extra, ...(quality ? { quality } : {}) }, transfer, limit);
             if (clip) await store.clips.updateOne({ _id: clip._id, state: { $in: ['requested', 'missing'] } }, { $set: { state: 'uploading' } });
             if (kind === 'test' && result.created) {
                 const at = Math.floor(now / 1000), testId = extra.testId!;
@@ -220,9 +234,10 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         @param('secret', Types.String)
         async post(domainId: string, tid: ObjectId, id: string, secret: string) {
             const tdoc = await ContestModel.get(domainId, tid);
-            const doc = tdoc?.rule === 'acm' && id24.test(id) ? await hooks.devices.findOne({ contestKey: hooks.key(tdoc), _id: id }) : null;
-            if (!doc || !captureSecretMatches(secret, doc.secret)) throw new RecordingError('采集链接无效', 404);
+            const doc = tdoc && supportedRule(tdoc.rule) && id24.test(id) ? await hooks.devices.findOne({ contestKey: hooks.key(tdoc), _id: id }) : null;
+            if (!doc || doc.ccRearTeam != null || !captureSecretMatches(secret, doc.secret)) throw new RecordingError('采集链接无效', 404);
             const team = await teamFor(tdoc!,doc,true);
+            if (team !== null && await webSite(ctx, tdoc!, team) === null) throw new RecordingError('此入口不能上传本队录像', 403);
             if (team !== null && await currentMachine(ctx,tdoc!,team)) throw new RecordingError('请使用当前参赛电脑上传',403);
             await this.upload(tdoc!, doc, team);
         }
@@ -252,10 +267,21 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
     }
     class Admin extends RecordingHandler {
         tdoc!: Tdoc;
+        scope!: ObservationScope;
         @param('tid', Types.ObjectId)
         async prepare(_domainId: string, tid: ObjectId) {
             this.tdoc = await hooks.checkAdmin(this, tid);
             this.response.addHeader('Cache-Control', 'private, no-store');
+            this.scope = await readObservation(ctx, this.tdoc, this);
+            if (this.scope.limited && (!isDesk(this, this.tdoc, 'replay') || !(this instanceof Media ||
+                this instanceof Data && (this.args.view === 'replay' || this.args.view === 'integrity'))))
+                throw new RecordingError('请在本考点的录像回放中查看选手录像', 403);
+        }
+        // A team's current assignment cannot establish ownership of an old
+        // recording. Only the unfiltered contest view can show untagged media.
+        recordingFilter() {
+            if (!this.scope?.uids) return {};
+            return { teamUid: { $in: this.scope.uids }, siteId: { $in: [...this.scope.sites.keys()] } };
         }
         input(): Record<string, any> {
             try {
@@ -298,9 +324,9 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             if (!measuredPeak && report.kind === 'venue' && report.summary?.peakFactor >= 1 && JSON.stringify(encoderSettings(settings)) === JSON.stringify(encoderSettings(recording))) measuredPeak = report.summary.peakFactor;
         }
         const effective = measuredPeak ? { ...recording, planning: { ...recording.planning, peakFactor: measuredPeak } } : recording;
-        const entry = entryOf(tdoc);
+        const sitePlan = await readSitePlan(ctx, tdoc, 0);
         const forecast = estimateVenue(effective, stats, {
-            webcam: capture.webcam, audio: capture.webcamAudio, rear: entry.mode === 'cc' && !!entry.rear,
+            webcam: capture.webcam, audio: capture.webcamAudio, rear: hasRearCamera(tdoc, sitePlan),
             enabled: capture.enabled && featureEnabled(tdoc, 'capture'), relay: relayEnabled(),
         }, measured);
         return { stats, measured, measuredPeak, estimate: forecast.recording, venue: forecast.venue };
@@ -347,21 +373,26 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
                 this.response.body = { ...p, freeBytes, presets };
                 return;
             }
+            const owned = this.recordingFilter();
+            const teamIdsAtSite = this.scope?.uids ? { $in: this.scope.uids } : null;
             const [used, extraTeams, gapTeams, roster, estimates, disconnectedRows, replayTeams] = await Promise.all([
                 report || replay ? [] : usage(key),
-                report ? store.segments.distinct('teamUid', { contestKey: key, kind: 'archive' }) : store.clips.distinct('teamUid', { contestKey: key }),
-                store.gaps.distinct('teamUid', { contestKey: key }),
-                archive.enabled ? ContestModel.getMultiStatus(this.tdoc.domainId, { docId: this.tdoc.docId, attend: { $gt: 0 } })
+                report ? store.segments.distinct('teamUid', { contestKey: key, kind: 'archive', ...owned }) : store.clips.distinct('teamUid', { contestKey: key, ...owned }),
+                store.gaps.distinct('teamUid', { contestKey: key, ...owned }),
+                archive.enabled ? ContestModel.getMultiStatus(this.tdoc.domainId, { docId: this.tdoc.docId, attend: { $gt: 0 },
+                    ...(teamIdsAtSite ? { uid: teamIdsAtSite } : {}) })
                     .project<{ uid: number }>({ uid: 1 }).toArray() : [],
                 planning,
-                hooks.devices.find({ contestKey: key, $or: [
-                    { offlineAt: { $type: 'number' }, offlineTeam: { $type: 'number' } },
-                    { connection: { $ne: null }, lastSeen: { $lt: new Date(Date.now() - 45000) }, recordingTeam: { $type: 'number' } },
+                hooks.devices.find({ contestKey: key, ...(owned.siteId ? { siteId: owned.siteId } : {}), $or: [
+                    { offlineAt: { $type: 'number' }, offlineTeam: teamIdsAtSite || { $type: 'number' } },
+                    { connection: { $ne: null }, lastSeen: { $lt: new Date(Date.now() - 45000) }, recordingTeam: teamIdsAtSite || { $type: 'number' } },
                 ] }).project({ offlineAt: 1, offlineTeam: 1, offlineReason: 1, lastSeen: 1, recordingTeam: 1 }).toArray(),
-                replay ? store.segments.distinct('teamUid', { contestKey: key, kind: { $ne: 'test' } }) : [],
+                replay ? store.segments.distinct('teamUid', { contestKey: key, kind: { $ne: 'test' }, ...owned }) : [],
             ]);
             const offlineDocs = disconnectedRows.map((d: any) => ({ offlineAt: d.offlineAt || +new Date(d.lastSeen), offlineTeam: d.offlineTeam ?? d.recordingTeam, offlineReason: d.offlineReason || 'offline' }));
-            const teamIds: number[] = [...new Set<number>([...used.map((v: { teamUid: number }) => v.teamUid), ...extraTeams, ...replayTeams, ...gapTeams, ...roster.map(r => r.uid), ...offlineDocs.map((v: any) => v.offlineTeam)])].sort((a,b) => a-b);
+            const teamIds = [...new Set<number>([...used.map((v: { teamUid: number }) => v.teamUid), ...extraTeams, ...replayTeams,
+                ...gapTeams, ...roster.map(r => r.uid), ...offlineDocs.map((v: any) => v.offlineTeam)])]
+                .filter(uid => !teamIdsAtSite || this.scope.teams.has(uid)).sort((a,b) => a-b);
             const teamLimit = report ? 40 : Math.min(40, Math.max(1, Math.trunc(Number(this.args.teamLimit) || 12)));
             const teamPages = Math.max(1, Math.ceil(teamIds.length / teamLimit));
             const teamPage = Math.min(teamPages, Math.max(1, Math.trunc(Number(this.args.teamPage) || 1)));
@@ -370,7 +401,8 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const remaining = report ? teamIds.filter(uid => this.args.after === undefined || uid > after) : [];
             const teamUids = report ? remaining.slice(0, teamLimit) : this.args.teamUid !== undefined && this.args.teamUid !== '' ? [Number(this.args.teamUid)] : teamIds.slice((teamPage - 1) * teamLimit, teamPage * teamLimit);
             if (teamUids.some((id) => !Number.isSafeInteger(id) || id === 0)) throw new RecordingError('队伍编号无效');
-            const filter = { contestKey: key, teamUid: { $in: teamUids } };
+            if (teamIdsAtSite && teamUids.some(uid => !this.scope.teams.has(uid))) throw new RecordingError('无权查看此队伍的录像', 403);
+            const filter = { contestKey: key, ...owned, teamUid: { $in: teamUids } };
             const [clips, segments, gaps] = await Promise.all([
                 report ? [] : store.clips.find(filter, { projection: { _id: 0, contestKey: 0 } }).sort({ submittedAt: -1 }).toArray(),
                 store.segments.find({ ...filter, kind: report ? 'archive' : { $ne: 'test' } }, { projection: {
@@ -400,7 +432,7 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         @param('id', Types.String)
         async get(_domainId: string, id: string) {
             if (!isDesk(this, this.tdoc, 'replay')) throw new RecordingError('请在获授权的 HCB Desktop 中回放', 403);
-            const item = await store.segments.findOne({ contestKey: hooks.key(this.tdoc), _id: id, kind: { $ne: 'test' } });
+            const item = await store.segments.findOne({ contestKey: hooks.key(this.tdoc), _id: id, kind: { $ne: 'test' }, ...this.recordingFilter() });
             if (!item) throw new RecordingError('找不到录像段', 404);
             await serveRecordingMedia(ctx, this, item, this.args.download === '1' ? item.path.split('/').pop() : undefined);
         }

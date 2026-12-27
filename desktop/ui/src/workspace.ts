@@ -1,11 +1,15 @@
 import { copyText, type Writer } from './clipboard'
 import { refreshFeeds } from './feeds'
 import { batch, cleanup, computed, openUrl, signal, Storage } from 'nsh'
-import { configurationPage, groupFor, inStation, landing, needs, stations, permittedPage, printPage, type Page } from './navigation'
+import { configurationPage, groupFor, inStation, landing, needs, pointsRule, stations, permittedPage, printPage, sitePage, type Page } from './navigation'
+import { scopedBody, scopedPath, type SiteAccess } from './site-scope'
 
 export type RecordData = Record<string, any>
 export interface Contest {
   manager?: boolean
+  siteManager?: boolean
+  siteAccess?: SiteAccess[]
+  rule?: string
   jobs?: string[]
   id: string
   title: string
@@ -103,12 +107,23 @@ export function workspace(
   const render = signal<RecordData>({})
   const roles = computed<string[] | undefined>(() => profile().jobs || contest()?.jobs)
   const manager = () => profile().manager ?? !!contest()?.manager
+  const siteManager = () => !!(profile().contest ? profile().siteManager : contest()?.siteManager)
+  const rule = () => profile().rule || profile().contest?.rule || contest()?.rule
+  const points = () => pointsRule(rule())
+  const access = () => profile().contest ? profile().siteAccess : contest()?.siteAccess
+  const siteAccess = computed<SiteAccess[]>(() => access() ?? [])
+  const selectedSite = signal('')
+  const activeSite = computed(() => siteAccess().find(item => item.id === selectedSite()) || siteAccess()[0])
+  const siteId = () => activeSite()?.id || ''
+  // Legacy lab staff work at the main site. An absent list means the contest
+  // still uses a single, unscoped venue and has no site field on native calls.
+  const labSiteId = () => siteId() || (Array.isArray(access()) ? 'main' : '')
   const unsaved = signal(false)
   const station = signal('')
   const seatToEdit = signal<RecordData | null>(null)
   const auditQuery = signal('')
   const allowed = (p: Page) => (p !== 'staff' || !!profile().canGrant) &&
-    (p !== 'workbench' || !!owner()) && permittedPage(p, roles(), manager())
+    (p !== 'workbench' || !!owner()) && permittedPage(p, roles(), manager(), siteManager(), rule())
   const visible = (p: Page) => allowed(p) && inStation(p, station())
   const stationsForUser = computed(() => stations
     .filter(item => item.id !== 'admin' || manager())
@@ -130,12 +145,13 @@ export function workspace(
   // Bind native jobs and local file-pickers to the page and contest. Serialize
   // scope changes so a delayed grant cannot re-open a scope after navigation.
   let labScope = '', labQueue = Promise.resolve()
-  function enterLab(id: string) {
-    if (id === labScope) return labQueue
-    labScope = id
+  function enterLab(id: string, venue = '') {
+    const key = id ? id + '/' + venue : ''
+    if (key === labScope) return labQueue
+    labScope = key
     const apply = labQueue.catch(() => {}).then(async () => {
-      if (id && labScope !== id) return
-      await rpc('labScope', { path: id })
+      if (id && labScope !== key) return
+      await rpc('labScope', { path: id, ...(venue && { siteId: venue }) })
     })
     labQueue = apply
     void apply.catch(() => { if (apply === labQueue) labScope = '' })
@@ -161,6 +177,7 @@ export function workspace(
       render.set({})
       drafts.set({})
       station.set('')
+      selectedSite.set('')
       seatToEdit.set(null)
       contest.set(null)
       profile.set({})
@@ -187,8 +204,12 @@ export function workspace(
   }
   async function rpc(action: string, input: RecordData = {}) {
     const rev = authId
+    const inLab = action.startsWith('lab') && action !== 'labScope'
+    const scope = labScope
+    if (inLab && labSiteId()) input = { ...input, siteId: labSiteId() }
     const ans = JSON.parse(await transport('desk.' + action, JSON.stringify(input)))
     if (rev !== authId) throw Error('连接已切换')
+    if (inLab && scope !== labScope) throw Error('机房已切换，请在当前考点重试')
     if (ans.error || ans.Error) {
       if (
         (ans.code === 401 || (ans.code === 403 && action === 'poll')) &&
@@ -203,8 +224,13 @@ export function workspace(
     return ans.data as RecordData
   }
   const route = (path: string) => '/contest/' + owner() + '/' + path
-  const get = (path: string) => rpc('api', { path: route(path), control: token() })
-  const post = (path: string, body: RecordData) => rpc('api', { path: route(path), body, control: token() })
+  const requestSite = (path: string) => path === 'workstations/lab' ? labSiteId() : siteId()
+  const get = (path: string) => rpc('api', { path: route(scopedPath(path, requestSite(path))), control: token() })
+  const post = (path: string, body: RecordData) => {
+    if (path === 'workstations/lab' && data().siteRevision !== undefined)
+      body = { siteRevision: data().siteRevision, ...body }
+    return rpc('api', { path: route(path), body: scopedBody(path, body, requestSite(path)), control: token() })
+  }
   const lens = () => rpc('lens', { path: owner() })
   async function login() {
     if (busy() || base()) return
@@ -296,7 +322,8 @@ export function workspace(
     if (busy()) return
     const enter = () => {
       if (configurationTab) go('configuration', configurationTab)
-      else go(landing(item.jobs))
+      else if (item.siteManager && !item.manager) go('sites')
+      else go(landing(item.jobs, item.rule))
     }
     if (item.id === owner()) {
       enter()
@@ -317,6 +344,22 @@ export function workspace(
   }
   function question(title: string, detail: string, run: () => void, markdown?: string) {
     if (!busy()) decision.set({ title, detail, run, markdown })
+  }
+  function switchSite(id: string, target: Page = page()) {
+    if (busy() || !allowed(target) || !siteAccess().some(item => item.id === id)) return
+    if (siteId() === id && target === page()) return
+    const previous = contest()
+    function apply() {
+      if (contest() !== previous || busy() || !siteAccess().some(item => item.id === id)) return
+      clear()
+      seatToEdit.set(null)
+      selectedSite.set(id)
+      go(target)
+    }
+    if (unsaved() || page() === 'lab') {
+      question('切换考点', [unsaved() && '当前未保存的改动会丢失。', page() === 'lab' &&
+        '离开当前考点会关闭本机远程连接和文件选择，停止正在执行的机房任务。'].filter(Boolean).join(''), apply)
+    } else apply()
   }
   const stage = () => (session() ? 'resolver/sessions/' + session() : '')
   async function load(p: Page, background = false): Promise<RecordData> {
@@ -350,11 +393,19 @@ export function workspace(
         return get('control/divisions')
       case 'staff':
         return get('workstations/staff')
+      case 'sites': {
+        const value = await get('sites/data')
+        if (!value.scope || !value.sites?.length || !Array.isArray(value.roster))
+          throw Error('无法获取考点设置。请确认 HCB 插件已更新并且有管理权限。')
+        return value
+      }
       case 'lab': {
-        const id = owner()
-        await enterLab(id)
-        if (owner() !== id || page() !== 'lab') return {}
-        return get('workstations/lab')
+        const id = owner(), venue = labSiteId()
+        await enterLab(id, venue)
+        if (owner() !== id || labSiteId() !== venue || page() !== 'lab') return {}
+        const result = await get('workstations/lab')
+        if ((result.siteId || '') !== venue) throw Error('机房所属考点已变化，请刷新后重新选择。')
+        return result
       }
       case 'floor': {
         const previous = data()
@@ -370,6 +421,11 @@ export function workspace(
         return get('control/history')
       case 'ranking':
       case 'exports':
+        if (points()) {
+          source.set('current')
+          board.set('all')
+          return get(p === 'exports' ? 'results?desktop=1' : 'desktop-board?board=all')
+        }
         if (p === 'ranking' && (!feature('results') || !allowed('exports'))) {
           source.set('current')
           return get('desktop-board?board=' + encodeURIComponent(board()))
@@ -509,14 +565,25 @@ export function workspace(
         (readProfile || !profile().contest || (printPage(p) && !background) || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
       ) {
         const settings = p === 'configuration' || (manager() && ['balloons', 'receipts', 'devices'].includes(p))
-        const view = settings ? '?view=settings' : printPage(p) || configurationPage(p) || ['workbench', 'floor', 'lab', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
+        const view = settings ? '?view=settings' : printPage(p) || configurationPage(p) || (siteManager() && sitePage(p)) || ['sites', 'workbench', 'floor', 'lab', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
         const state = await get('control/data' + view)
         if (gen !== seq) return
         // Do not mount the newly available feature with the previous empty payload.
         if (blocked()) updated.set(0)
+        const previousSite = siteId(), previousAccess = siteAccess(), previousManager = manager()
         applyProfile(state)
+        if (updated() && (sitePage(p) || p === 'sites') && (previousSite !== siteId() ||
+          previousManager !== manager() || previousAccess.some(before => !siteAccess().some(now => now.id === before.id)))) {
+          updated.set(0)
+          unsaved.set(false)
+          decision.set(null)
+          seatToEdit.set(null)
+          data.set({})
+          if (p === 'lab') void enterLab('').catch(() => {})
+        }
         if (!allowed(p)) {
-          go(landing(state.jobs))
+          unsaved.set(false)
+          go(siteManager() ? 'sites' : landing(state.jobs, rule()))
           return
         }
         if (!feature('results') && source() !== 'current') {
@@ -552,7 +619,7 @@ export function workspace(
         }
         // Clearing updated unmounts the editor and its unsaved input. Keep it
         // only after a successful read on this page, never after access is lost.
-        if (temporary && updated() && (configurationPage(p) || ['devices', 'documents', 'jobs', 'receipts', 'seats', 'director', 'desk', 'floor', 'lab', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
+        if (temporary && updated() && (configurationPage(p) || ['sites', 'devices', 'documents', 'jobs', 'receipts', 'seats', 'director', 'desk', 'floor', 'lab', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
           error.set('同步中断，当前显示上次读取的数据，请刷新后核对。' + message)
           return
         }
@@ -799,6 +866,7 @@ export function workspace(
     more,
     owner,
     select,
+    resetContest: reset,
     openCopy,
     data,
     profile,
@@ -830,6 +898,13 @@ export function workspace(
     blocked,
     enableService,
     manager,
+    siteManager,
+    siteAccess,
+    siteId,
+    activeSite,
+    switchSite,
+    rule,
+    points,
     unsaved,
     roles,
     allowed,

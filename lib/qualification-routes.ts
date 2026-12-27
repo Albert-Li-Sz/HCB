@@ -5,6 +5,8 @@ import {
 import type { BoardData } from './board';
 import type { RosterTeam } from './roster';
 import { ghostStandings, nativeRanks, scoreData, qualificationChange, type Qualifications } from './qualification';
+import { isPointsRule, supportedRule } from './contest-sites';
+import { managesContest } from './contest-manager';
 
 interface Decision { reason: string; by: number; at: Date }
 interface Register {
@@ -34,9 +36,8 @@ export function applyQualification(ctx: Context, loadGhost: (t: Tdoc, identity: 
             this.response.addHeader('Cache-Control', 'private, no-store');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const contest = await ContestModel.get(domainId, tid);
-            if (!contest || contest.rule !== 'acm') throw new NotFoundError('比赛不存在或不支持取消资格');
-            if (!this.user._id || !(this.user.role === 'root' || this.user.own(contest) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
-                throw new ForbiddenError('仅域 root 和本场比赛管理员可以管理参赛资格');
+            if (!contest || !supportedRule(contest.rule)) throw new NotFoundError('比赛不存在或不支持取消资格');
+            if (!managesContest(this.user, contest)) throw new ForbiddenError('仅本场比赛管理员可以管理参赛资格');
             this.contest = contest;
         }
 
@@ -85,9 +86,9 @@ export function applyQualification(ctx: Context, loadGhost: (t: Tdoc, identity: 
 
     ctx.on('handler/after', async (h: Handler) => {
         const { tdoc, tsdoc, team } = h as Handler & { tdoc?: Tdoc; tsdoc?: { uid: number; attend?: number }; team?: number };
-        if (tdoc?.rule !== 'acm') return;
+        if (!tdoc || !supportedRule(tdoc.rule)) return;
         // Ghost bypasses contest/scoreboard and exports the raw status collection.
-        if (h.args?.view === 'ghost' && typeof h.response.body === 'string' && h.response.body.startsWith('@contest ')) {
+        if (tdoc.rule === 'acm' && h.args?.view === 'ghost' && typeof h.response.body === 'string' && h.response.body.startsWith('@contest ')) {
             const state = await read(tdoc);
             if (state.excluded.size) {
                 const raw = await loadGhost(tdoc, h.user.hasPerm(PERM.PERM_VIEW_USER_PRIVATE_INFO));
@@ -97,15 +98,17 @@ export function applyQualification(ctx: Context, loadGhost: (t: Tdoc, identity: 
         }
         if (!h.UiContext || !h.response.template || !h.user?._id) return;
         if (h.response.template === 'contest_user.html') {
-            if (h.user.role === 'root' || h.user.own(tdoc) || h.user.hasPerm(PERM.PERM_EDIT_CONTEST))
+            if (managesContest(h.user, tdoc)) {
                 h.UiContext.hcbQualification = `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}/qualification`;
+                if (isPointsRule(tdoc.rule)) h.UiContext.hcbQualificationPoints = true;
+            }
         } else if (tsdoc?.attend && (await read(tdoc)).excluded.has(String(team ?? tsdoc.uid))) {
             h.UiContext.hcbDQ = true;
         }
     });
 
     ctx.on('contest/scoreboard', async (tdoc, rows, _users, problems) => {
-        if (tdoc.rule !== 'acm') return;
+        if (!supportedRule(tdoc.rule)) return;
         const state = await read(tdoc);
         if (!state.excluded.size) return;
         nativeRanks(rows, state);

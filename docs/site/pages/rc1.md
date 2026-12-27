@@ -2,19 +2,13 @@
 
 准备一道能评测的 A 题、两支测试队和一个管理员账号。用这场小赛核对交题、看榜和现场设备。使用 V0.8.1 稳定版的学校请看[办第一场比赛](first-contest.md)。
 
-先在独立测试站安装同一版插件和客户端。需要准备机房时，按[RC5 从排座到放行](rc5.md)演练。试办后可继续[演练断线、换机与交接](rc3.md)和[彩排监考赛](rc2.md)。
+先在独立测试站安装同一版插件和客户端。需要准备机房时，按[分区与排座步骤](rc6.md)演练。试办后可继续[演练断线、换机与交接](rc3.md)和[彩排监考赛](rc2.md)。
 
 ## 在测试站安装预览版
 
-试用 [V0.9.0-rc.5](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.5)，请选择配套 [HCB Plugin 2.8.0-rc.5](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.5/hydro-scoreboard-xcpcio-plus-2.8.0-rc.5.tgz) 和[校验值](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.5/hydro-scoreboard-xcpcio-plus-2.8.0-rc.5.tgz.sha256)。界面与发行行为以[该版离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.5/HCB-Handbook-0.9.0-rc.5.zip)为准。先按[安装前检查](install.md#安装前检查)核对环境。升级会重启 Hydro，请先备份数据库，在独立测试站运行。首次安装时将命令中的 `upgrade` 换为 `install`。
+按[试装预览版](install.md#试装预览版)安装插件 2.8.0-rc.6。请在独立测试站操作，升级前先备份。
 
-```bash
-curl -fsSL -o hcb.sh \
-  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.5/install.sh &&
-  bash hcb.sh upgrade --version v0.9.0-rc.5
-```
-
-确认插件版本后，再从同一发行页下载本场需要的 Desktop、CC 或 Relay。批量安装 CC 前，请先核对[系统架构和签名要求](cc-setup.md#选对安装包)，用一台比赛电脑完成入场检查。部署录像时请[固定 RC5 的 Relay 镜像](rc3.md#先在测试站配好版本)。
+确认插件版本后，再从同一发行页下载本场需要的 Desktop、CC 或 Relay。批量安装 CC 前，请先核对[系统架构和签名要求](cc-setup.md#选对安装包)，用一台比赛电脑完成入场检查。部署录像时请[固定 RC6 的 Relay 镜像](rc3.md#先在测试站配好版本)。
 
 ## 学校只有一个 Hydro 站，能办到哪一步
 
@@ -22,12 +16,13 @@ curl -fsSL -o hcb.sh \
 
 | 比赛场景 | 所需组件 | 开赛前先试什么 |
 | --- | --- | --- |
-| XCPC 线下赛 | Hydro + Plugin + Agent + Desktop | 技术组按[机房管理](seats.md#机房管理)排座、配机、放行。选手用浏览器、本地 IDE、独立 Agent 终端交题和打印 |
-| XCPC 网络赛 | Hydro + Plugin + CC + Desktop | CC 内读题、编程、交题、答疑和打印。赛前启用并保存获准采集设置，逐队确认所需画面，按需接 [Relay](relay.md) |
-| 日常线下赛 | Hydro + Plugin + Desktop | 两队在浏览器登录并交题，工作人员用 Desktop 办赛 |
-| 普通测试赛、娱乐赛 | Hydro + Plugin | 两队在浏览器直接参赛，主办方用网页核对评测和成绩 |
+| XCPC 现场赛 | Hydro + Plugin + Agent + Desktop | 技术组按[机房管理](seats.md#机房管理)排座、配机、放行。选手用浏览器、本地 IDE、独立 Agent 终端交题和打印 |
+| 网络赛 | Hydro + Plugin + CC + Desktop | CC 内读题、编程、交题、答疑和打印。赛前启用并保存获准采集设置，逐队确认所需画面，按需接 [Relay](relay.md) |
+| 线上线下并行赛 | Hydro + Plugin + CC，可选 Agent 和 Desktop | 一队用网页，另一队用网络 CC，按[多考点指南](rc6.md)检查两队使用同一赛程 |
+| 日常训练赛 | Hydro + Plugin + Desktop | 两队在浏览器登录并交题，工作人员用 Desktop 办赛 |
+| 普通周赛 | Hydro + Plugin | 两队在浏览器直接参赛，主办方用网页核对评测和成绩 |
 
-选择场景后核对参赛入口和功能清单，再按页面提示确认。需要录像或公开直播时，另行核对授权。正式入场后如全场确需改换入口，请先[预览受影响的机位、提交和录像](rc2.md#一台电脑坏了-还是全场都进不去)。
+选择场景后核对参赛入口和功能清单，再按页面提示确认。需要录像或公开直播时，另行核对授权。分区赛可在[已入场队伍旁应急调区](rc6.md#已入场的队伍如何换区)。原单入口比赛如全场确需改换入口，请先[预览受影响的机位、提交和录像](rc2.md#一台电脑坏了-还是全场都进不去)。
 
 ## 让两支队伍各交一次题
 
@@ -57,7 +52,7 @@ curl -fsSL -o hcb.sh \
 
 CC 选手在编辑器输入或粘贴代码，然后点「递交」。未收到答复时，保留草稿并点「核对回执」。开启了文档打印的比赛，可在客户端页面输入文本或选取 UTF-8 文本文件，预览后提交申请。详见[选手速查](cc.md)。
 
-XCPC 线下赛可以用网页，也可使用独立 [Agent](agent.md) 的 `submit` 和 `print`。技术组在放行后核对当前队伍、座位和本场已开放的操作。命令行与页面打印均由本场文档打印配置控制。
+XCPC 现场赛可以用网页，也可使用独立 [Agent](agent.md) 的 `submit` 和 `print`。技术组在放行后核对当前队伍、座位和本场已开放的操作。命令行与页面打印均由本场文档打印配置控制。
 
 ## 有人报障，比赛怎么继续
 

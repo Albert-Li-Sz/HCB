@@ -93,15 +93,24 @@ func roomDoctor(o options, out io.Writer) error {
 			}
 		}
 	}
+	cfg := installedConfig()
 	tid := o.tid
 	if tid == "" {
-		tid = installedContest()
+		tid = cfg.Tid
 	}
 	if contestIDPattern.MatchString(tid) {
 		fmt.Fprintln(out, "比赛编号 ·", tid)
 	} else {
 		fmt.Fprintln(out, "待处理 · 缺少有效的 24 位比赛编号，请下载本场安装包或指定 --tid。")
 		ready = false
+	}
+	if id, e := roomSiteID(o.siteID, tid, cfg); e != nil {
+		fmt.Fprintln(out, "待处理 ·", e)
+		ready = false
+	} else if id != "" {
+		fmt.Fprintln(out, "考点编号 ·", id)
+	} else {
+		fmt.Fprintln(out, "单考点模式 · 多考点请下载本考点安装包或用 --site-id 指定考点。")
 	}
 	browser, browserErr := roomBrowserFor(o)
 	if browserErr == nil {

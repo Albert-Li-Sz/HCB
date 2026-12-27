@@ -83,6 +83,23 @@
       {% endif %}
       <section class="section visible">
         <div class="section__header"><h2 class="section__title">已发布公告</h2></div>
+        {% if manager %}
+        <dialog id="desk-correction" aria-labelledby="desk-correction-title" aria-describedby="desk-correction-info">
+          <form id="desk-correction-form">
+            <h2 class="section__title" id="desk-correction-title"></h2>
+            <p id="desk-correction-info"></p>
+            <div id="desk-correction-original"></div>
+            <div id="desk-correction-editor">
+              <label for="desk-correction-text">更正后的公告（Markdown）</label>
+              <textarea class="textbox" id="desk-correction-text" rows="5" maxlength="2000" required></textarea>
+            </div>
+            <div class="desk-correction-actions">
+              <button class="rounded button" type="button" id="desk-correction-cancel">取消</button>
+              <button class="rounded primary button" type="submit" id="desk-correction-submit"></button>
+            </div>
+          </form>
+        </dialog>
+        {% endif %}
         <div class="section__table-container"><table class="data-table" aria-label="已发布公告"><thead><tr><th scope="col">分类</th><th scope="col">发布时间</th><th scope="col">公告内容</th></tr></thead><tbody id="desk-announcement-history"></tbody></table></div>
       </section>
     </div>

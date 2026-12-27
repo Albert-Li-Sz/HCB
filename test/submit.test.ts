@@ -11,14 +11,14 @@ import { alphabeticId, parsePrint, parsePrintReceipt, parseSubmit, problemByLabe
 import { createSubmitPreview, submitPreviewTid } from '../preview/submit';
 
 describe('contestant commands', () => {
-    it('registers the API, installation page and ZIP with the router shipped by Hydro', () => {
+    it('registers the API, installation page and ZIP with the router shipped by Hydro', async () => {
         const require = createRequire(import.meta.url);
         const hydro = createRequire(require.resolve('hydrooj/package.json'));
         const framework = createRequire(hydro.resolve('@hydrooj/framework/package.json'));
         const Router = framework('@koa/router');
         const router = new Router();
         const listeners = new Map<string, (h: any) => void>();
-        const context = { db: { collection: () => ({}) }, on: (name: string, fn: (h: any) => void) => listeners.set(name, fn), withHandlerClass() {},
+        const context = { db: { collection: () => ({ findOne: async () => null }) }, on: (name: string, fn: (h: any) => void) => listeners.set(name, fn), withHandlerClass() {},
             Route: (name: string, path: string) => router.get(name, path, () => {}) } as unknown as Context;
         applySubmitApi({ Handler: class {}, PERM: { PERM_VIEW_CONTEST: 1n } } as unknown as typeof import('hydrooj'), context, async () => null);
         for (const url of ['/xcpcio-submit/info', '/contest/demo/submit-client', '/contest/demo/submit-client/linux-amd64']) {
@@ -29,7 +29,7 @@ describe('contestant commands', () => {
             response: { body: { tdoc: { rule: 'acm', domainId: 'school', docId: submitPreviewTid,
                 xcpcioProfile: { features: { ...builtIn('training').features, print: true } } } } },
         };
-        listeners.get('handler/after/ContestProblemList')!(handler);
+        await listeners.get('handler/after/ContestProblemList')!(handler);
         expect(handler.UiContext).toEqual({ xcpcioSubmitClient: '/d/school/contest/' + submitPreviewTid + '/submit-client' });
     });
 

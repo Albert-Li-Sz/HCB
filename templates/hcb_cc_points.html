@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ title }} · 得分榜</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #000; font: 15px/1.5 system-ui, sans-serif; }
+    main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding: 16px; gap: 12px; }
+    header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    h1 { margin: 0 auto 0 0; font-size: 18px; overflow-wrap: anywhere; }
+    button { color: inherit; font: inherit; font-size: 14px; padding: 6px 12px; cursor: pointer;
+      border-radius: 5px; border: 1px solid #b8c4d0; background: #fff; }
+    button:hover { background: #f1f5f9; }
+    button:focus-visible, section:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+    p { margin: 0; font-size: 13px; }
+    section { overflow: auto; border: 1px solid #d7dfe8; border-radius: 6px; }
+    table { width: 100%; border-spacing: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    td, th { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+    thead th { position: sticky; top: 0; z-index: 2; background: #f1f5f9; }
+    th:nth-child(2) { position: sticky; left: 0; text-align: left; }
+    thead th:nth-child(2) { z-index: 3; }
+    tbody th { font-weight: 500; min-width: min(34vw, 145px); max-width: min(40vw, 320px);
+      white-space: normal; overflow-wrap: anywhere; background: #fff; }
+    td:nth-child(3) { font-weight: 700; }
+    tbody tr:last-child > * { border-bottom: none; }
+    tbody tr:hover > * { background: #f8fafc; }
+    tbody tr[aria-current] > * { background: #e5f1ff; }
+    tbody tr[aria-current] > :first-child { border-left: 3px solid #2563eb; }
+    @media (max-width: 600px) {
+      main { padding: 10px; gap: 8px; }
+      h1 { flex-basis: 100%; font-size: 16px; }
+      td, th { padding: 8px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>{{ title }} · {% if rule == 'strictioi' %}严格 {% endif %}IOI 得分榜</h1>
+    <button type="button" id="find-team">定位本队</button>
+    <button type="button" id="refresh">刷新榜单</button>
+  </header>
+  <p role="status" id="status">{% if locked %}已封榜。{% endif %}每 20 秒自动刷新。</p>
+  <section aria-label="成绩" tabindex="0">
+    <table>
+      <thead><tr>
+        <th scope="col">名次</th><th scope="col">队伍 / 选手</th><th scope="col">总分</th>
+        {% for label in problems %}<th scope="col">{{ label }}</th>{% endfor %}
+      </tr></thead>
+      <tbody>
+        {% for row in standings %}
+        <tr{% if row.own %} aria-current="true"{% endif %}>
+          <td>{{ row.rank }}</td><th scope="row">{{ row.name }}</th><td>{{ row.total }}</td>
+          {% for score in row.scores %}<td>{{ score }}</td>{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</main>
+<script>
+(() => {
+    const body = document.querySelector('tbody');
+    const message = document.querySelector('#status');
+    const refresh = document.querySelector('#refresh');
+    const locate = document.querySelector('#find-team');
+    const own = () => body.querySelector('[aria-current]');
+    locate.hidden = !own();
+    locate.onclick = () => own()?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    let closed = false;
+    async function update() {
+        if (closed || refresh.disabled || document.hidden) return;
+        refresh.disabled = true;
+        const request = new AbortController();
+        const cancel = setTimeout(() => request.abort(), 15000);
+        try {
+            const response = await fetch(location.pathname + '?json=true', {
+                headers: { Accept: 'application/json' }, cache: 'no-store', redirect: 'error', signal: request.signal,
+            });
+            if ([401, 403, 404].includes(response.status)) {
+                closed = true;
+                document.querySelector('section').hidden = true;
+                body.replaceChildren();
+                locate.hidden = refresh.hidden = true;
+                message.textContent = '榜单暂未开放或授权已结束，请从 HCB CC 重新打开。';
+                return;
+            }
+            if (!response.ok) throw Error();
+            const data = await response.json();
+            if (!Array.isArray(data.standings) || !Array.isArray(data.problems)) throw Error();
+            const header = document.querySelector('thead tr');
+            const labels = [...header.children].slice(3).map(c => c.textContent);
+            if (JSON.stringify(labels) !== JSON.stringify(data.problems)) return location.reload();
+            const rows = document.createDocumentFragment();
+            for (const row of data.standings) {
+                const tr = document.createElement('tr');
+                if (row.own) tr.setAttribute('aria-current', 'true');
+                for (const [index, value] of [row.rank, row.name, row.total, ...row.scores].entries()) {
+                    const cell = document.createElement(index === 1 ? 'th' : 'td');
+                    if (index === 1) cell.scope = 'row';
+                    cell.textContent = value;
+                    tr.append(cell);
+                }
+                rows.append(tr);
+            }
+            body.replaceChildren(rows);
+            locate.hidden = !own();
+            message.textContent = (data.locked ? '已封榜。' : '') + '更新于 ' + new Date().toLocaleTimeString() + '，每 20 秒自动刷新。';
+        } catch {
+            message.textContent = '刷新失败，保留上次的成绩。请检查网络。';
+        } finally {
+            clearTimeout(cancel);
+            refresh.disabled = false;
+        }
+    }
+    refresh.onclick = update;
+    setInterval(update, 20000);
+    document.addEventListener('visibilitychange', update);
+})();
+</script>
+</body>
+</html>

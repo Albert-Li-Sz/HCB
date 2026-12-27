@@ -71,6 +71,20 @@ export interface BalloonSettings {
     };
 }
 
+export interface SiteTickets {
+    siteId: string;
+    tickets: BalloonSettings['tickets'];
+}
+
+/** The original dispatch configuration belongs to main. Before the first site
+ * edit the global switch is a default, never a cross-site printer assignment. */
+export function ticketsForSite(settings: BalloonSettings['tickets'], overrides?: SiteTickets[], siteId?: string) {
+    if (!siteId) return settings;
+    const current = overrides?.find(entry => entry.siteId === siteId);
+    if (current) return { ...current.tickets, enabled: settings.enabled && current.tickets.enabled };
+    return { ...settings, enabled: !overrides && settings.enabled, rules: siteId === 'main' ? settings.rules : [] };
+}
+
 // Accepts after the freeze would show on the balloons: they wait for the board by default (CCPC 基本规则 3.6).
 export const defaultBalloonSettings = (): BalloonSettings => ({
     enabled: false, afterFreeze: 'hold', encourageCount: 3, colors: {},
@@ -332,6 +346,7 @@ export interface BalloonHoldContext {
 export interface ReconcileContext extends BalloonHoldContext {
     now: number;
     tickets: boolean;
+    takesTickets?: (uid: number) => boolean;
     /** Keys Hydro's own balloon page marked as sent. */
     hydroSent: Set<string>;
 }
@@ -367,12 +382,13 @@ export function reconcile(existing: StoredBalloon[], due: DueBalloon[], context:
     for (const balloon of due) {
         const stored = byKey.get(balloon.key);
         const sent = context.hydroSent.has(balloon.key);
+        const tickets = context.tickets && (!context.takesTickets || context.takesTickets(balloon.uid));
         if (!stored) {
             inserts.push({
                 key: balloon.key, uid: balloon.uid, pid: balloon.pid, rid: balloon.rid, submittedAt: balloon.submittedAt,
                 state: 'active', held: held.has(balloon.key),
                 delivered: sent ? { at: context.now, by: 'Hydro 气球页' } : null,
-                ticket: { status: context.tickets && !sent ? 'pending' : 'none', attempts: 0, prints: 0 },
+                ticket: { status: tickets && !sent ? 'pending' : 'none', attempts: 0, prints: 0 },
             });
             continue;
         }
@@ -380,8 +396,9 @@ export function reconcile(existing: StoredBalloon[], due: DueBalloon[], context:
         if (stored.rid !== balloon.rid || stored.submittedAt !== balloon.submittedAt) Object.assign(set, { rid: balloon.rid, submittedAt: balloon.submittedAt });
         if (stored.state === 'revoked') {
             set.state = 'active';
-            if (stored.ticket.status === 'none' && context.tickets && !stored.delivered) set.ticket = { ...stored.ticket, status: 'pending', attempts: 0 };
+            if (stored.ticket.status === 'none' && tickets && !stored.delivered) set.ticket = { ...stored.ticket, status: 'pending', attempts: 0 };
         }
+        if (context.takesTickets && !tickets && stored.ticket.status === 'pending') set.ticket = { ...stored.ticket, status: 'none' };
         const isHeld = held.has(balloon.key);
         if (stored.held !== isHeld) set.held = isHeld;
         if (sent && !stored.delivered) {

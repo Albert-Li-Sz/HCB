@@ -4,6 +4,9 @@ import { desktopId, desktopSecret, isSecret } from './desktop-access';
 import { currentMachine } from './venue-routes';
 import { ccStatus, limitCCConnection } from './cc-guard';
 import { ccUploadAllowed, ccUploadGraceMs, entryOf, entryStage, type CCRecordingWindow } from './contest-entry';
+import { supportedRule, type SiteEntry } from './contest-sites';
+import { hasCC, sameCCBinding } from './cc-site';
+import { readSitePlan, siteEntry } from './site-store';
 import { enabled } from './contest-features';
 import { SubmitError } from './submit';
 import { toScriptJson } from './settings';
@@ -57,21 +60,21 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
             if (removed.deletedCount && old.device) hooks.kick(old.contest, old.device);
         }
     }
-    function policy(t: Tdoc, settings: CaptureSettings & { relayMissing?: boolean }) {
+    function policy(t: Tdoc, settings: CaptureSettings & { relayMissing?: boolean }, site?: SiteEntry) {
         if (!enabled(t, 'capture') || (!settings.enabled && !settings.relayMissing)) return null;
         const recording = !settings.monitorOnly && (settings.recording.archive.enabled || settings.recording.clips.enabled);
         return {
-            rear: entryOf(t).rear === true, webcam: settings.webcam, audio: settings.webcam && settings.webcamAudio,
+            rear: (site?.entry ?? entryOf(t)).rear === true, webcam: settings.webcam, audio: settings.webcam && settings.webcamAudio,
             archive: recording && settings.recording.archive.enabled, clips: recording && settings.recording.clips.enabled,
             recording, broadcast: !settings.monitorOnly && settings.allowBroadcast !== false,
             relay: relayEnabled(), blocked: !!settings.relayMissing || (recording && !relayEnabled()),
         };
     }
     const signature = (p: ReturnType<typeof policy>) => desktopId(JSON.stringify(p));
-    async function inspect(t: Tdoc, grant: string, active: boolean) {
+    async function inspect(t: Tdoc, grant: string, active: boolean, site?: SiteEntry) {
         if (!enabled(t, 'capture')) return null;
         const settings = await hooks.loadSettings(hooks.key(t), t);
-        const rules = policy(t, settings);
+        const rules = policy(t, settings, site);
         if (!rules) return null;
         const policyId = signature(rules);
         const ids = [grant + '/main'];
@@ -99,9 +102,9 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         }
         return { ...rules, policyId, health, ready, screenOn, webcamOn, audioOn, rearState };
     }
-    async function issue(t: Tdoc, grant: string, team: number, slot: Slot, active: boolean, policyId?: string) {
+    async function issue(t: Tdoc, grant: string, team: number, slot: Slot, active: boolean, policyId?: string, site?: SiteEntry) {
         const contest = hooks.key(t);
-        const settings = await hooks.loadSettings(contest, t), rules = policy(t, settings);
+        const settings = await hooks.loadSettings(contest, t), rules = policy(t, settings, site);
         if (!rules || rules.blocked) return deny('本场未开放这一路采集，或视频中转未就绪');
         if (slot === 'rear' && (!active || !rules.rear || !policyId)) return deny('请先在本场 CC 正式入场并确认后置监考');
         // Keep old clients compatible. New clients bind consent to the exact notice displayed.
@@ -120,13 +123,17 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
     async function verify(t: Tdoc, camera: Camera, requireActive: boolean, part?: CCRecordingWindow) {
         const g = await grants.findOne({ _id: camera.grant, domain: t.domainId, tid: String(t.docId), team: camera.team,
             version: entryOf(t).revision, expires: { $gt: new Date() } });
-        if (!g || entryOf(t).mode !== 'cc' || !g.uid || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
+        if (!g || !supportedRule(t.rule) || !g.uid || !g.lastSeen || +g.lastSeen < Date.now() - 75000) return deny();
         if (requireActive && !g.machine) return deny();
-        const [status, machine, settings] = await Promise.all([
+        const [status, machine, settings, plan] = await Promise.all([
             ccStatus(t, camera.team),
             g.machine ? currentMachine(ctx, t, camera.team) : undefined,
             hooks.loadSettings(hooks.key(t), t),
+            readSitePlan(ctx, t, camera.team),
         ]);
+        const site = await siteEntry(ctx, t, camera.team, plan);
+        if (site === null || (site?.entry ?? entryOf(t)).mode !== 'cc' || !sameCCBinding(site, g)) return deny();
+        if (t.owner === g.uid || t.maintainer?.includes(g.uid) || plan?.sites.some(s => s.admins.includes(g.uid!))) return deny();
         if (!status?.attend || (g.uid !== camera.team && (!t.allowTeam || !status.members?.includes(g.uid)))) return deny();
         const clock = entryStage(t.beginAt, t.endAt, status, t.duration);
         if (clock.stage === 'ended' || camera.finished) {
@@ -134,7 +141,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
                 || !ccUploadAllowed(clock, part, +camera.readyAt)) return deny();
         }
         if (g.machine && (machine?.device !== camera.grant || machine.revision !== g.machine || machine.uid !== g.uid)) return deny();
-        const rules = policy(t, settings);
+        const rules = policy(t, settings, site);
         if (!rules || rules.blocked || camera.consent !== signature(rules)) return deny('采集权限已更新，请回到 CC 核对');
         if (camera.slot === 'rear') {
             if (part || !rules.rear || !g.machine) return deny();
@@ -175,7 +182,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         @param('tid', Types.ObjectId)
         async get(_domainId: string, tid: ObjectId) {
             const t = await ContestModel.get(this.domain._id, tid);
-            if (!t || entryOf(t).mode !== 'cc') return deny();
+            if (!t || !supportedRule(t.rule) || !hasCC(t, await readSitePlan(ctx, t, 0))) return deny();
             this.response.addHeader('Cache-Control', 'private, no-store');
             this.response.addHeader('Referrer-Policy', 'no-referrer');
             this.response.template = 'xcpcio_live_capture_device.html';
@@ -248,8 +255,13 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
     }
     ctx.Route('hcb_cc_camera', '/contest/:tid/cc-camera', CameraPage);
     async function reconcile(t: Tdoc, settings: CaptureSettings) {
+        const plan = await readSitePlan(ctx, t);
         const expected = signature(policy(t, settings));
-        for (const c of await cameras.find({ contest: hooks.key(t), consent: { $ne: expected } }).toArray()) {
+        for (const c of await cameras.find({ contest: hooks.key(t), ...(plan ? {} : { consent: { $ne: expected } }) }).toArray()) {
+            // A settings edit in one room must not revoke an unrelated room
+            // with different rear-camera requirements.
+            const site = plan && await siteEntry(ctx, t, c.team, plan);
+            if (site?.entry.mode === 'cc' && c.consent === signature(policy(t, settings, site))) continue;
             const removed = await cameras.deleteOne({ _id: c._id, consent: c.consent });
             if (removed.deletedCount && c.device) hooks.kick(c.contest, c.device);
         }

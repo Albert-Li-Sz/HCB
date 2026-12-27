@@ -42,6 +42,7 @@ import { Qualification } from './qualification'
 import { Staff, Audit } from './staff'
 import { CopyContest, Archive } from './transfer'
 import { Lab } from './lab'
+import { Sites } from './sites'
 import { Floor } from './floor'
 import { Seats } from './seats'
 import { Operations, Service } from './operations'
@@ -228,7 +229,7 @@ function Events(props: Props) {
   )
   return (
     <View style={{ gap: 14 }}>
-      <Head title="比赛列表" hint={d.user() + ' · ' + d.base() + ' · 有权限管理的 ACM 比赛'}>
+      <Head title="比赛列表" hint={d.user() + ' · ' + d.base() + ' · 有权限管理的比赛'}>
         <If when={canCreate()}>
           <Btn primary id="new-contest" label="新建比赛" press={() => creating.set(true)} />
         </If>
@@ -262,7 +263,9 @@ function Events(props: Props) {
               <Line
                 title={v().title}
                 hint={
-                  clock(v().beginAt) + '  —  ' + clock(v().endAt) + '    ·    ' + (v().count ?? 0) + ' 支队伍'
+                  clock(v().beginAt) + '  —  ' + clock(v().endAt) + '    ·    ' + (v().count ?? 0) + ' 支队伍' +
+                  (v().rule === 'ioi' ? ' · IOI' : v().rule === 'strictioi' ? ' · 严格 IOI' : '') +
+                  (v().siteManager && !v().manager ? ' · 考点管理员' : '')
                 }
               >
                 <Chip
@@ -354,14 +357,17 @@ export function checks(d: Desk) {
     values.push([title, ok === undefined ? '未能获取状态' : text, ok !== true])
   }
   add('参赛名单', h.roster ? !!h.roster.count : undefined, (h.roster?.count ?? 0) + ' 队')
-  if (d.feature('presence'))
+  const sites = h.roster?.sites
+  if (sites) add('考点与分区', sites.pending === 0,
+    sites.count + ' 个考点 · 线下 ' + sites.onsite + ' 队 · 线上 ' + sites.online + ' 队 · 待分区 ' + sites.pending + ' 队')
+  if (d.feature('presence') && (!sites || sites.physical))
     add('机位分配', h.roster ? h.roster.missing === 0 : undefined, (h.roster?.missing ?? 0) + ' 队未分配座位')
   for (const [key, label, name] of [
     ['judges', '评测机', ''],
     ['screens', '大屏', 'screens'],
     ['capture', '采集设备', 'capture'],
   ]) {
-    if (name && !d.feature(name)) continue
+    if (name && (!d.feature(name) || (name === 'screens' && d.points()))) continue
     const x = h[key]
     add(
       label,
@@ -371,7 +377,8 @@ export function checks(d: Desk) {
   }
   if (d.feature('print'))
     add('打印机', h.printers == null ? undefined : h.printers > 0, (h.printers ?? 0) + ' 台可用')
-  add(
+  if (d.points()) add('待评测', h.review ? !h.review.pending : undefined, (h.review?.pending ?? 0) + ' 次待评测')
+  else add(
     '评测与暂缓',
     h.review ? !h.review.pending && !h.review.holds : undefined,
     (h.review?.pending ?? 0) + ' 次待评测，' + (h.review?.holds ?? 0) + ' 项暂缓',
@@ -395,7 +402,7 @@ export function checks(d: Desk) {
       h.capacity?.low ? '可用空间不足' : '空间足够',
     )
   }
-  if (v.contest && Date.now() > +new Date(v.contest.endAt))
+  if (!d.points() && v.contest && Date.now() > +new Date(v.contest.endAt))
     add(
       '赛后成绩快照',
       h.snapshots ? !!h.snapshots.afterEnd : undefined,
@@ -411,6 +418,8 @@ const shortcuts: [Page, string, string][] = [
 ]
 const targets: Record<string, Page> = {
   参赛名单: 'presence',
+  考点与分区: 'sites',
+  待评测: 'monitor',
   机位分配: 'seats',
   评测机: 'monitor',
   大屏: 'screens',
@@ -692,7 +701,7 @@ export function NativePage(props: Props) {
             ? 'blocked'
             : 'data'
   // Keep section navigation and save controls visible while the settings list scrolls.
-  const editing = () => (configurationPage(p()) || p() === 'divisions') && mode() === 'data' && !!d.updated()
+  const editing = () => (configurationPage(p()) || p() === 'divisions' || p() === 'sites') && mode() === 'data' && !!d.updated()
   return (
     <View style={fill}>
       <If when={editing()}>
@@ -701,6 +710,7 @@ export function NativePage(props: Props) {
             <Note warn text={d.error()} />
           </If>
           <If when={p() === 'divisions'}><Divisions s={s} /></If>
+          <If when={p() === 'sites'}><Sites s={s} /></If>
           <If when={p() === 'configuration'}>
             <ContestSetup s={s} />
           </If>
@@ -721,6 +731,7 @@ export function NativePage(props: Props) {
 
 function WorkspaceContent(props: Props & { mode: string }) {
   const s = props.s, d = s.d, p = s.area, mode = () => props.mode
+  const onlineSite = () => !!d.data().siteId && d.data().sections?.length === 0
   return (
     <PageScroll s={s} padding={20}>
       <View style={{ gap: 14 }}>
@@ -772,8 +783,11 @@ function WorkspaceContent(props: Props & { mode: string }) {
             <Media s={s} />
           </If>
           <If when={p() === 'lab'}><Lab s={s} /></If>
-          <If when={p() === 'floor'}><Floor s={s} /></If>
-          <If when={p() === 'seats'}>
+          <If when={(p() === 'floor' || p() === 'seats') && onlineSite()}>
+            <Note text="此考点仅有线上分区，无需安排机位。可在上方切换考点。" />
+          </If>
+          <If when={p() === 'floor' && !onlineSite()}><Floor s={s} /></If>
+          <If when={p() === 'seats' && !onlineSite()}>
             <Seats s={s} />
           </If>
           <If when={['balloons', 'presence', 'monitor', 'desk', 'jury'].includes(p())}>

@@ -2,6 +2,26 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-28 V0.9.0-rc.6 多考点、分区报名和 IOI
+
+[配置指南](contest-sites.md) · [应急调区演练](../test/sites-hydro.cjs) · [得分制演练](../test/points-hydro.cjs)
+
+本地用 Hydro 5.1.5、独立 MongoDB 测试库和解包后的插件验证。测试数据由脚本创建。[发行说明](releases/v0.9.0-rc.6.md) · [在线手册](https://albert-li-sz.github.io/HCB/rc6/)
+
+插件主测试 1,021 项通过，跳过大规模监看性能采样。完整页面回归检查 219 个视图和主要交互。Desktop 常规测试 121 项通过，另用 macOS 原生界面复查考点和机房设备。CC 常规测试 38 项通过，原生测试 28 项通过，发布渠道检查留待发布时执行。Agent 和打印客户端的下载、交题、打印与回执检查通过。
+
+| 演练 | 核对结果 |
+| --- | --- |
+| 两个现场考点和一个网络考点 | 两地可同时使用 A-01。现场 Web、Web 加 Agent、现场 CC 和网络 CC 使用同场赛程，线上队伍无需排座。考点管理员的名单、机位、监看和配送按授权范围显示。 |
+| Hydro 组队报名 | 邀请、口令、资格不一致、最后一个名额并发报名、取消和过期预占恢复均经过检查。报名只选有资格且有余量的考点。 |
+| 赛中调区 | 预览后设备变化须重新核对。未决回执阻止调区。已接收的记录保留，调区期间未送达的提交给出明确提示。旧授权失效，其他队伍继续在线。 |
+| IOI 与严格 IOI | 核对不同队员的提交、子任务合并、权重、并列、重判、成绩可见范围和 CSV。严格 IOI 的单次评测分布取自原始评测记录。 |
+| 旧赛升级 | 从 0.8.1 和 0.9.0-rc.1 至 rc.5 分别升级、回退、再升级，保留已入场的 CC、公告、提交回执、打印任务和录像索引。仅验证旧赛沿用原入口。 |
+
+复测时，`CCS_TEST_MONGO_URI` 指向独立的测试 MongoDB，`HCB_TEST_ADDON_DIR` 指向解包后的插件目录。`HCB_ROOM_E2E=1` 启用真实浏览器的考点管理演练。跨版本演练读取 `HCB_TEST_STABLE_DIR` 和 `HCB_TEST_RC1_DIR` 至 `HCB_TEST_RC5_DIR` 对应的旧版插件目录。然后运行 `pnpm test`。
+
+本地浏览器、macOS 原生界面和模拟音视频无法代替 Windows、Ubuntu 实体机房及百人规模演练。正式部署前仍需核对各考点的登录、录像、打印和应急换机。
+
 ## 2026-12-27 V0.9.0-rc.5 机房与比赛场景
 
 [下载 RC5](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.5) · [RC5 试办步骤](site/pages/rc5.md) · [逐平台验收表](site/pages/agent-lab-platforms.md#逐平台验收记录) · [变更及升级说明](releases/v0.9.0-rc.5.md)

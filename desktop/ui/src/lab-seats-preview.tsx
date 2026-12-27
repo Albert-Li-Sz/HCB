@@ -54,7 +54,7 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
   const draft = () => data().draft
   const published = () => data().published
   const canManage = () => !!data().permissions?.manage && data().mode === 'web'
-  const enabled = () => data().mode === 'web' && data().enabled === true
+  const enabled = () => data().mode === 'web' && (data().enabled === true || data().managedAreas === true)
   const readPublished = signal(false)
   const exported = signal('')
   const review = signal<{ owner: string; revision: number } | null>(null)
@@ -132,7 +132,9 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
     const plan: LabDraft | null | undefined = shown()
     const id = d.owner()
     const version = data().publishedVersion
-    if (!plan || !id || d.busy() || !canManage() || (labels && (!readPublished() || plan !== published() || !version))) return
+    const { siteRevision, siteId } = data()
+    if (!plan || !id || d.busy() || !canManage() || (data().needsRepublish && plan === published())
+      || (labels && (!readPublished() || plan !== published() || !version))) return
     const rows = plan.teams.filter(team => !!team.seat).map(team => ({
       area: team.area, seat: team.seat, name: team.name,
       english: team.english, school: team.school,
@@ -142,8 +144,8 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
     exported.set('')
     void d.perform(async () => {
       const body = labels ? { rows, version, title: data().settings?.title || d.contest()?.title || '', english: data().settings?.english || '' } : { rows }
-      const result = await d.rpc(labels ? 'labExportLabels' : 'labExportCsv', { path: id, body })
-      if (!result.canceled && result.path && d.owner() === id) {
+      const result = await d.rpc(labels ? 'labExportLabels' : 'labExportCsv', { path: id, body: { ...body, siteRevision } })
+      if (!result.canceled && result.path && d.owner() === id && data().siteId === siteId) {
         exported.set(labels ? '已保存桌签 · ' + result.path + '。用浏览器打开，按 A4 纵向打印，每页两张。' : '已保存座位表 · ' + result.path)
       }
     }, '', false)
@@ -157,9 +159,9 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
           press={() => readPublished.set(false)} />
         <Btn id="lab-preview-published" label="已发布座位表" primary={readPublished() && !!published()}
           disabled={!published()} press={() => readPublished.set(true)} />
-        <Btn id="lab-seats-export" label="导出座位表 CSV" disabled={d.busy() || !shown()?.teams.some(team => !!team.seat)}
+        <Btn id="lab-seats-export" label="导出座位表 CSV" disabled={d.busy() || !!(data().needsRepublish && readPublished()) || !shown()?.teams.some(team => !!team.seat)}
           press={() => exportPlan()} />
-        <Btn id="lab-seats-labels" label="导出可打印桌签" disabled={d.busy() || !canManage() || !readPublished() || !published() || !data().publishedVersion}
+        <Btn id="lab-seats-labels" label="导出可打印桌签" disabled={d.busy() || !!data().needsRepublish || !canManage() || !readPublished() || !published() || !data().publishedVersion}
           press={() => exportPlan(true)} />
       </View>
       <If when={!!exported()}><Note text={exported()} /></If>
@@ -167,7 +169,7 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
       <Note text={published()
         ? '已发布' + (data().publishedVersion === undefined ? '' : ' · 版本 ' + data().publishedVersion)
           + (pending() ? `。草稿新增 ${state().added} 队，调整 ${state().changed} 队，移除 ${state().removed} 队`
-          + (state().areaChanges ? '，区域有变化。' : '。') : ' · 草稿与发布表一致。')
+          + (state().areaChanges ? '，区域有变化。' : '。') : data().needsRepublish ? ' · 需要重新发布。' : ' · 草稿与发布表一致。')
         : '尚未发布座位表。'} />
       <If when={!readPublished() || !published()}>
         <Small>{`草稿 · 已排座 ${assigned()} 队，待排座 ${unseated()} 队。`}</Small>
@@ -195,13 +197,13 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
       <View style={{ ...row, flexWrap: 'wrap' }}>
         <If when={canManage()}>
           <Btn id="lab-seats-publish" primary label={published() ? '发布草稿更新' : '发布座位表'}
-            disabled={d.busy() || !enabled() || !assigned() || (!!published() && !pending()) || (hasLegacy() && !reviewed())}
+            disabled={d.busy() || !enabled() || !assigned() || (!!published() && !pending() && !data().needsRepublish) || (hasLegacy() && !reviewed())}
             press={() => save('publish')} />
           <If when={!!published()}>
             <Btn id="lab-seats-unpublish" label="取消发布" disabled={d.busy()} press={() => save('unpublish')} />
           </If>
         </If>
-        <If when={!!published() && enabled()}>
+        <If when={!!published() && data().enabled && (!data().managedAreas || !!data().agentAreas?.length)}>
           <Btn id="lab-seats-next" label="去配机和放行" press={p.onDevices} />
         </If>
       </View>

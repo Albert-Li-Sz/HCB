@@ -7,12 +7,21 @@ import type { Context, Handler } from 'hydrooj';
 import { deleteRelayFiles, mediaLink, relayEnabled, relayRequest, sealRecording, type Transfer } from './live/video-relay';
 import { missingIntervals, readRange, RecordingError, type StreamName } from './recording';
 
-export interface Segment {
+export interface RecordingOrigin {
+    siteId?: string;
+    siteVersion?: number;
+}
+// Old footage belongs to the original, unpartitioned contest. Its absence of
+// site metadata must never match a recording made after assigning sites.
+export const sameRecordingOrigin = ({ siteId, siteVersion }: RecordingOrigin) => ({
+    siteId: siteId ?? { $exists: false }, siteVersion: siteVersion ?? { $exists: false },
+});
+export interface Segment extends RecordingOrigin {
     _id: string; contestKey: string; teamUid: number; device: string; kind: 'archive' | 'clip' | 'test'; stream: StreamName;
     startAt: number; endAt: number; bytes: number; mime: string; path: string; createdAt: number; testId?: string;
     sourceKind?: string; quality?: unknown;
 }
-export interface Clip {
+export interface Clip extends RecordingOrigin {
     _id: string; contestKey: string; teamUid: number; rid: string; pid: number; status: number; firstSolve: boolean; priority: number;
     state: 'requested' | 'uploading' | 'ready' | 'partial' | 'missing'; windowStart: number; windowEnd: number;
     submittedAt: number; judgedAt: number; device: string | null; requestedAt: number; readyAt?: number; refreshToken?: string;
@@ -69,8 +78,9 @@ export async function inspectSegment(path: string, claimed: string) {
         return { bytes: size, mime, extension: mp4 ? 'mp4' : 'webm' };
     } finally { await file.close(); }
 }
-export const segmentId = (s: Pick<Segment, 'contestKey' | 'device' | 'teamUid' | 'kind' | 'stream' | 'startAt' | 'testId' | 'sourceKind'>) =>
-    createHash('sha256').update(JSON.stringify([s.contestKey, s.teamUid, s.device, s.kind, s.stream, s.startAt, s.testId || '', s.sourceKind || ''])).digest('hex');
+export const segmentId = (s: RecordingOrigin & Pick<Segment, 'contestKey' | 'device' | 'teamUid' | 'kind' | 'stream' | 'startAt' | 'testId' | 'sourceKind'>) =>
+    createHash('sha256').update(JSON.stringify([s.contestKey, s.teamUid, s.device, s.kind, s.stream, s.startAt, s.testId || '', s.sourceKind || '',
+        ...(s.siteId ? [s.siteId, s.siteVersion] : [])])).digest('hex');
 
 interface Reservation { key: string; ticket: string; bytes: number }
 interface Owner { scope: string; pid: number; started: string }
@@ -234,7 +244,7 @@ export class RecordingStore {
         }
     }
     async finishClip(clip: Clip, reason: string) {
-        const docs: Segment[] = await this.segments.find({ contestKey: clip.contestKey, kind: 'clip', teamUid: clip.teamUid, deleting: { $ne: true },
+        const docs: Segment[] = await this.segments.find({ contestKey: clip.contestKey, kind: 'clip', teamUid: clip.teamUid, ...sameRecordingOrigin(clip), deleting: { $ne: true },
             startAt: { $lt: clip.windowEnd }, endAt: { $gt: clip.windowStart } }).sort({ startAt: 1 }).toArray();
         const streams: Clip['streams'] = {};
         let complete = true, any = false;

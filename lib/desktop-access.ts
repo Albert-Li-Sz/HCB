@@ -17,6 +17,7 @@ export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
     if (!match) return false;
+    if (!lens && ((method === 'GET' && match[2] === 'sites/data') || (method === 'POST' && match[2] === 'sites'))) return true;
     if (lens)
         return (
             method === 'GET' &&
@@ -55,6 +56,7 @@ const controlSettings = ['schedule', 'divisions', 'features', 'enable_feature', 
 // A settings request is authorized independently of operational jobs. A contest
 // owner can configure recording without gaining access to a camera or replay.
 export function desktopConfiguration(resource: string, method: string, body: Record<string, unknown>, view?: unknown) {
+    if (resource === 'sites/data' || resource === 'sites') return true;
     if (resource === 'qualification' || resource === 'control/audit' || resource === 'control/copy' || resource === 'control/divisions' || resource === 'workstations/staff' || resource === 'workstations/seats' || (resource === 'workstations/map' && method === 'POST')) return true;
     if (method === 'GET') return resource === 'live/capture/tests' || (view === 'settings' &&
         ['control/data', 'live/capture/data', 'reactions/manage/data'].includes(resource));
@@ -72,6 +74,23 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
     if (!desktopRoute(path, 'POST', false)) return false;
     const resource = path.split('/').slice(3).join('/');
     const op = body.operation;
+    if (resource === 'sites') {
+        if (op !== undefined || !Number.isSafeInteger(body.revision) || Number(body.revision) < 0) return false;
+        switch (body.action) {
+            case 'enableTeam': return true;
+            case 'save': return Array.isArray(body.sites);
+            case 'assign': return Array.isArray(body.uids) && typeof body.siteId === 'string' && typeof body.section === 'string';
+            case 'preview-transfer':
+            case 'transfer':
+                return Number.isSafeInteger(body.uid) && !!body.uid && typeof body.siteId === 'string' && typeof body.section === 'string'
+                    && (body.action === 'preview-transfer' || (typeof body.version === 'string' && Number.isSafeInteger(body.expires)
+                        && typeof body.reason === 'string' && body.confirm === true));
+            case 'auto': return body.siteId === undefined || typeof body.siteId === 'string';
+            case 'save-template': return typeof body.name === 'string';
+            case 'remove-template': return typeof body.id === 'string';
+            default: return false;
+        }
+    }
     switch (resource) {
         case 'workstations/lab':
             if (!Number.isSafeInteger(body.revision) || Number(body.revision) < 0 || typeof body.action !== 'string') return false;
@@ -166,4 +185,16 @@ export interface DeskGrant {
 
 export function allowedGrant(grant: DeskGrant | null, domain: string, now: number) {
     return !!(grant?.active && grant.uid && grant.domain === domain && grant.expires.getTime() > now);
+}
+
+/** Only endpoints which re-check the site and filter their response can be used
+ * by a site administrator. The same allow-list is applied when a lens renews. */
+export function siteResource(path: string, method: string, view: unknown) {
+    if (path === 'sites/data' || path === 'sites' || path === 'control/data' && view === 'profile') return true;
+    if (/^workstations\/(lab|seats|map)$/.test(path) || path === 'station' || path === 'presence/data'
+        || ['balloons', 'balloons/dispatch', 'balloons/data'].includes(path)) return true;
+    if (method !== 'GET') return false;
+    if (path === 'live/capture/data') return !view || view === 'watch';
+    if (path === 'live/capture/recordings/data') return view === 'replay' || view === 'integrity';
+    return path === 'live/ws/capture' || /^live\/capture\/recordings\/media\/[\w-]+$/.test(path);
 }

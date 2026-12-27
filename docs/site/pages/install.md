@@ -2,7 +2,7 @@
 
 在 **Hydro 服务器** 上完成安装。HCB Web 和服务端随插件一起加载，无需另外部署 Web、数据库或 Docker。
 
-本页默认安装稳定版。试办 V0.9.0-rc.5 时，请先做下面的检查，再按[预览版安装步骤](rc1.md#在测试站安装预览版)显式指定版本。
+本页默认安装 V0.8.1 稳定版。试办多考点或 IOI 比赛时，请先完成安装前检查，再在独立测试站[试装预览版](install.md#试装预览版)。
 
 ## 安装前检查
 
@@ -50,9 +50,22 @@ pm2 list
 
 ![Hydro 比赛配置与工作台中的赛事检查](../../images/manual/control.png)
 
+## 试装预览版
+
+[V0.9.0-rc.6 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.6) 配套 HCB Plugin 2.8.0-rc.6。先备份数据库，避开比赛时段。已有插件的测试站把下方的 `install --version` 改为 `upgrade --version`。操作会重启 Hydro。
+
+```bash
+curl -fsSL -o hcb.sh \
+  https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.6/install.sh &&
+  bash hcb.sh install --version v0.9.0-rc.6
+bash hcb.sh status
+```
+
+确认插件版本为 **2.8.0-rc.6** 后，从同一发行页按需下载 Desktop 和 CC **0.9.0-rc.6**。按[多考点指南](rc6.md)核对报名、入场和计分。
+
 ## 指定版本与目录
 
-需要固定到本手册对应的版本时，可用下面的命令代替交互安装。已安装的站点改用 `upgrade`。
+需要固定到稳定版时，可用下面的命令代替交互安装。已安装的站点改用 `upgrade`。
 
 ```bash
 bash hcb.sh install --version v0.8.1

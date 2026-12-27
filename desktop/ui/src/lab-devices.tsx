@@ -57,7 +57,12 @@ export function LabDevices(p: Props) {
   const settings = () => data().settings ?? fallback
   const devices = computed(() => [...(data().devices ?? [])].sort((a, b) => bySeat(a, b) || deviceName(a).localeCompare(deviceName(b))))
   const byID = computed(() => new Map(devices().map(device => [device.id, device])))
-  const published = () => data().published
+  const published = computed(() => {
+    const { published: draft, agentAreas } = data()
+    if (!draft || !agentAreas) return draft
+    const allowed = new Set(agentAreas)
+    return { areas: draft.areas.filter(area => allowed.has(area.code)), teams: draft.teams.filter(team => allowed.has(team.area)) }
+  })
   const teamsBySeat = computed(() => new Map((published()?.teams ?? []).filter(team => team.seat).map(team => [team.seat, team])))
   const canUse = () => data().enabled !== false
   const canPair = () => canUse() && !!data().permissions?.pair
@@ -68,7 +73,7 @@ export function LabDevices(p: Props) {
   const setup = signal(false)
   function download(platform: string) {
     if (!canPair()) return
-    const url = roomPackageURL(d.base(), d.owner(), platform)
+    const url = roomPackageURL(d.base(), d.owner(), platform, data().siteId)
     if (!url) return d.error.set('请重新连接比赛站点并打开本场比赛。')
     void openUrl(url).catch(() => d.error.set('无法打开下载链接，请检查系统默认浏览器。'))
   }
@@ -149,7 +154,7 @@ export function LabDevices(p: Props) {
 
   const releaseTargets = computed(() => scope() === 'all' ? devices()
     : scope() === 'area' ? (activeArea() ? local() : []) : picked())
-  const scopeLabel = () => scope() === 'all' ? '全场' : scope() === 'area' ? activeArea()?.title || '当前区域' : '所选设备'
+  const scopeLabel = () => scope() === 'all' ? data().siteId ? '本考点' : '全场' : scope() === 'area' ? activeArea()?.title || '当前区域' : '所选设备'
   function targets(op: LabDeviceOperation) {
     const isPairing = pairingOperation(op)
     return (op === 'manual' || isPairing ? picked() : releaseTargets())
@@ -174,7 +179,8 @@ export function LabDevices(p: Props) {
     const list = names + (found.length > 8 ? ' 等' : '')
     const context = inScope + '中符合条件的 ' + found.length + ' 台' + (offline ? '，其中离线 ' + offline + ' 台' : '')
       + (active ? '，已登录 ' + active + ' 台' : '') + '。' + list + '。'
-    const pairingNotice = op === 'approve' ? (pairArea ? '只允许绑定 ' + pairArea + ' 区的座位。' : '允许绑定本场所有区域的座位。')
+    const pairingNotice = op === 'approve' ? (pairArea ? '只允许绑定 ' + pairArea + ' 区的座位。' :
+      data().siteName ? '仅允许绑定本考点使用 Agent 的分区座位。' : '允许绑定本场所有区域的座位。')
       : op === 'unbind' && !pairing() ? '配机窗口目前关闭。' : ''
     confirmLab(d, revision, title, context + detail + pairingNotice, () => {
       if (!allowed() || blocked()) return
@@ -267,7 +273,8 @@ export function LabDevices(p: Props) {
             </If>
           </View>
           <If when={setup() && canPair()}>
-            <Small>选择选手电脑的系统。浏览器用当前网页账号下载，安装包已带本场站点和比赛编号。</Small>
+            <Small>{data().siteName ? '安装包已绑定「' + data().siteName + '」，仅用于本考点的 Agent 分区。'
+              : '选择选手电脑的系统。浏览器用当前网页账号下载，安装包已带本场站点和比赛编号。'}</Small>
             <If when={d.base().startsWith('http://')}><Note warn text="当前站点使用明文 HTTP，请在可信机房网络内下载并核对来源。" /></If>
             <View style={{ ...row, flexWrap: 'wrap' }}>
               <Each of={roomPackages} key={item => item[0]}>
@@ -303,7 +310,7 @@ export function LabDevices(p: Props) {
             <View style={{ ...row, flexWrap: 'wrap' }}>
               <If when={areas().length > 0}>
                 <LabSelect id="lab-device-area" label="区域" placeholder="全场区域"
-                  items={[{ value: '', title: '全场区域' }, ...areas()]} value={activeArea()?.value ?? ''}
+                  items={[{ value: '', title: data().siteId ? '本考点区域' : '全场区域' }, ...areas()]} value={activeArea()?.value ?? ''}
                   select={value => { area.set(value); at.set(1) }} />
               </If>
               <View style={{ ...fill, flexBasis: 200 }}>

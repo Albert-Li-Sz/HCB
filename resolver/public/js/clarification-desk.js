@@ -168,6 +168,7 @@ function previewEditor(name) {
 const previewReply = previewEditor('reply');
 const previewPublic = previewEditor('public');
 const previewAnnouncement = previewEditor('announcement');
+const previewCorrection = previewEditor('correction');
 
 // Private drafts live only in this page, keyed by question, never by the current row index.
 const drafts = new Map();
@@ -183,7 +184,8 @@ function rememberReply() {
 }
 byId('reply').addEventListener('input', rememberReply);
 window.addEventListener('beforeunload', (event) => {
-    if (drafts.size || state.settingsDirty || byId('announcement-text')?.value.trim()) event.preventDefault();
+    if (drafts.size || state.settingsDirty || byId('announcement-text')?.value.trim() ||
+        (byId('correction')?.open && byId('correction-text').value !== byId('correction-original').textContent)) event.preventDefault();
 });
 byId('discard').onclick = () => {
     if (byId('unsent').hidden || !confirm('丢弃这条提问的本地草稿？已有的裁判回复会保留。')) return;
@@ -306,6 +308,43 @@ function renderQueue() {
     updateActions();
 }
 
+// Keep the editor outside the table so polling never replaces the current draft
+// or silently switches the revision an administrator is about to change.
+function reviewAnnouncement(row, remove) {
+    const dialog = byId('correction'), form = byId('correction-form');
+    const input = byId('correction-text'), cancel = byId('correction-cancel');
+    const original = byId('correction-original');
+    form.querySelector('.desk-post-error')?.remove();
+    byId('correction-title').textContent = remove ? '撤回公告' : '更正公告';
+    byId('correction-info').textContent = row.label + ' · ' + date(row.at) + '。' +
+        (remove ? '撤回后会通知全部参赛队忽略这条公告。' : '更正后会通知全部参赛队，并重新统计送达情况。');
+    original.textContent = row.text;
+    original.hidden = !remove;
+    byId('correction-editor').hidden = remove;
+    byId('correction-submit').textContent = remove ? '确认撤回' : '发布更正';
+    input.disabled = remove;
+    input.value = row.text;
+    if (!remove) previewCorrection();
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = event => { if (state.busy) event.preventDefault(); };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (state.busy || state.expired) return;
+        input.readOnly = true;
+        try {
+            await send({
+                action: remove ? 'announcement-remove' : 'announcement-edit',
+                id: row.id, version: row.version, previous: row.text, text: remove ? undefined : input.value,
+            }, remove ? '已撤回公告。' : '已发布更正。', () => dialog.close(), form);
+        } finally {
+            input.readOnly = false;
+            if (state.expired) dialog.close();
+        }
+    };
+    dialog.showModal();
+    (remove ? cancel : input).focus();
+}
+
 function renderAnnouncementList() {
     const history = byId('announcement-history');
     const expanded = new Set([...history.querySelectorAll('details[open]')].map(el => el.dataset.id));
@@ -315,22 +354,41 @@ function renderAnnouncementList() {
         showMarkdown(content, row.text);
         const message = element('td'); message.append(content);
         if (row.delivery) {
-            const { confirmed, total, missing, version, delivered } = row.delivery;
+            const { confirmed, total, missing, version, delivered, channels } = row.delivery;
             const list = element('details');
             list.dataset.id = row.id;
             list.open = expanded.has(row.id);
-            list.append(element('summary', delivered === undefined ? `已确认 ${confirmed} / ${total} 队 · 待确认 ${missing.length} 队`
-                : 'CC 已送达 ' + delivered + ' / ' + total + ' 队 · 未送达 ' + missing.length + ' 队'));
+            const summary = channels ? [
+                channels.web && `网页确认 ${channels.webConfirmed} / ${channels.web} 队`,
+                channels.cc && `CC 送达 ${channels.ccDelivered} / ${channels.cc} 队`,
+                channels.waiting && `待排区 ${channels.waiting} 队`,
+            ].filter(Boolean).join(' · ') : delivered === undefined ? `已确认 ${confirmed} / ${total} 队 · 待确认 ${missing.length} 队`
+                : 'CC 已送达 ' + delivered + ' / ' + total + ' 队 · 未送达 ' + missing.length + ' 队';
+            list.append(element('summary', summary));
             if (missing.length) {
-                const remind = element('button', '提醒未确认队伍', 'button');
-                remind.type = 'button';
-                remind.onclick = () => void send({ action: 'announcement-remind', id: row.id, version }, '已处理提醒，请核对确认名单。');
-                const names = element('p', missing.map(team => [team.seat, team.name].filter(Boolean).join(' ')).join('、'));
+                const labels = { web: '网页待确认', cc: 'CC 未送达', waiting: '待排区' };
+                const names = element('p', missing.map(team =>
+                    [channels && labels[team.channel], team.seat, team.name].filter(Boolean).join(' ')).join('、'));
                 names.style.cssText = 'max-height:12rem;overflow:auto;overflow-wrap:anywhere';
                 list.append(names);
-                if (delivered === undefined) list.append(remind);
+                if (channels ? channels.webConfirmed < channels.web : delivered === undefined) {
+                    const remind = element('button', channels ? '提醒未确认的网页队伍' : '提醒未确认队伍', 'button');
+                    remind.type = 'button';
+                    remind.onclick = () => void send({ action: 'announcement-remind', id: row.id, version }, '已处理提醒，请核对确认名单。');
+                    list.append(remind);
+                }
             }
             message.append(list);
+        }
+        if (runtime.manageNotices && row.version) {
+            const actions = element('div', undefined, 'desk-correction-actions');
+            for (const remove of [false, true]) {
+                const button = element('button', remove ? '撤回' : '更正', 'rounded button');
+                button.type = 'button';
+                button.onclick = () => reviewAnnouncement(row, remove);
+                actions.append(button);
+            }
+            message.append(actions);
         }
         tr.append(element('td', row.label), element('td', (row.corrected ? '更正 · ' : '') + date(row.at)), message);
         return tr;
@@ -427,6 +485,8 @@ async function refresh({ sound = true } = {}) {
         if (response.status === 404 || response.status === 403 || response.status === 401) {
             state.expired = true;
             for (const control of root.querySelectorAll('form button, button[data-desk-tab]')) control.disabled = true;
+            if (byId('correction')?.open) byId('correction').close();
+            updateActions();
             return status(runtime.manager ? '管理权限已失效，请刷新页面。' : '答疑员链接已失效。', true);
         }
         if (!response.ok) throw new Error();

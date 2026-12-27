@@ -57,7 +57,8 @@ function Features(p: Props & { f: Draft; emergency: () => void }) {
     const names = services().names || {}
     const extra = Object.keys(names).filter((k) => !known.has(k))
     return [...sections, { title: '其他功能', keys: extra }]
-      .map((g) => ({ title: g.title, keys: g.keys.filter((k) => names[k]) }))
+      .map((g) => ({ title: g.title, keys: g.keys.filter((k) => names[k] &&
+        (!d.points() || !['resolver', 'screens', 'balloons', 'live', 'archive', 'jury', 'reactions'].includes(k))) }))
       .filter((g) => g.keys.length)
   })
   const own = () => rows(services().presets)
@@ -94,6 +95,14 @@ function Features(p: Props & { f: Draft; emergency: () => void }) {
   }
   return (
     <View style={{ gap: 12 }}>
+      <If when={d.allowed('sites') && (d.siteAccess().length > 0 || services().current?.kind === 'mixed')}>
+        <Panel>
+          <Line title="按分区参赛" hint={d.siteAccess().length ? '设置考点、参赛方式和报名资格，安排各分区的队伍。'
+            : '请先核对线上和线下分区，保存后再开放报名。'}>
+            <Btn id="sites-from-features" primary label="考点与分区" press={() => p.s.go('sites')} />
+          </Line>
+        </Panel>
+      </If>
       <If when={!!scenarios()}>
         <ScenarioSettings d={d} options={scenarios()!} unsaved={!!f.base()} emergency={p.emergency} />
         <View style={{ ...row, flexWrap: 'wrap', justifyContent: 'space-between' }}>
@@ -683,7 +692,11 @@ export function ContestSetup(p: Props) {
   const s = p.s,
     d = s.d,
     data = d.data,
-    tab = signal(s.startTab() || 'features')
+    tab = signal(d.points() && ['awards', 'balloons'].includes(s.startTab()) ? 'features' : s.startTab() || 'features')
+  const availableTabs = () => d.points()
+    ? Object.fromEntries(Object.entries(categories).filter(([name]) => !['awards', 'balloons'].includes(name)))
+    : categories
+  const grouped = () => !!d.siteAccess().length || data().services?.current?.kind === 'mixed'
   const section = () => (tab() === 'awards' ? 'board' : tab())
   const source = () => {
     const v = data()
@@ -798,9 +811,10 @@ export function ContestSetup(p: Props) {
         title="比赛配置"
         hint={d.contest()?.title || ''}
         save={save}
-        disabled={blocked() || !!locked() || (section() === 'schedule' && (!data().schedule || !!data().schedule.locked))}
+        disabled={blocked() || !!locked() || (tab() === 'participation' && grouped()) ||
+          (section() === 'schedule' && (!data().schedule || !!data().schedule.locked))}
       />
-      <Tabs id="config" options={categories} active={tab()} select={(key) => f.leave(() => tab.set(key))} />
+      <Tabs id="config" options={availableTabs()} active={tab()} select={(key) => f.leave(() => tab.set(key))} />
       <SettingsBody section={tab()}>
         <If when={blocked()}>
           <EnableService d={d} feature={section()} />
@@ -814,13 +828,31 @@ export function ContestSetup(p: Props) {
         <If when={section() === 'board' && !d.feature('board')}>
           <EnableService d={d} feature="board" />
         </If>
-        <If when={tab() === 'board'}>
+        <If when={tab() === 'board' && d.points()}>
+          <Panel>
+            <Line title={d.rule() === 'strictioi' ? '严格 IOI' : 'IOI'}
+              hint={d.rule() === 'strictioi' ? '按每个子任务的历次最高分合并，全场沿用 Hydro 的排名和可见时间。'
+                : '按每题历次提交的最高分计分，全场沿用 Hydro 的排名和可见时间。'}>
+              <If when={d.allowed('ranking') && d.feature('board')}>
+                <Btn id="config-points" label="查看得分榜" press={() => s.go('ranking')} />
+              </If>
+            </Line>
+          </Panel>
+        </If>
+        <If when={tab() === 'board' && !d.points()}>
           <Board f={f} />
         </If>
         <If when={tab() === 'awards'}>
           <Awards f={f} />
         </If>
-        <If when={locked()}>
+        <If when={tab() === 'participation' && grouped()}>
+          <Panel>
+            <Line title="按分区参赛" hint="线上统一使用 CC。线下可按机房选择 Web、Web + Agent 或 CC。">
+              <Btn id="entry-sites" label="考点与分区" primary press={() => s.go('sites')} />
+            </Line>
+          </Panel>
+        </If>
+        <If when={locked() && !grouped()}>
           <Note
             text={
               data().participation
@@ -830,18 +862,21 @@ export function ContestSetup(p: Props) {
             }
           />
         </If>
-        <If when={locked() && !!data().participation?.canSwitch}>
+        <If when={locked() && !grouped() && !!data().participation?.canSwitch}>
           <EntryEmergency f={f} />
         </If>
-        <If when={tab() === 'participation' && !locked()}>
+        <If when={tab() === 'participation' && !grouped() && !locked()}>
           <Panel>
             <Choice
               f={f}
               path="mode"
               title="参赛入口"
-              hint="每场选择一种。选手正式入场后锁定。"
+              hint="所有队伍使用同一入口。选手正式入场后锁定。"
               options={{ web: '网页', cc: 'HCB CC' }}
             />
+            <Line title="需要多考点或不同入口？" hint="可按分区设置线上、线下及参赛方式。">
+              <Btn id="entry-sites" label="考点与分区" press={() => s.go('sites')} />
+            </Line>
             <If when={f.get('mode') === 'cc'}>
               <Entry
                 f={f}
@@ -862,13 +897,13 @@ export function ContestSetup(p: Props) {
             </If>
           </Panel>
         </If>
-        <If when={tab() === 'participation' && f.get('mode') === 'web' && !d.feature('submit')}>
+        <If when={tab() === 'participation' && !grouped() && f.get('mode') === 'web' && !d.feature('submit')}>
           <EnableService d={d} feature="submit" />
         </If>
-        <If when={tab() === 'participation' && f.get('mode') === 'web' && d.profile().services?.current?.features?.submit === true}>
+        <If when={tab() === 'participation' && !grouped() && f.get('mode') === 'web' && d.profile().services?.current?.features?.submit === true}>
           <Note text="已允许使用 Agent 命令行交题，选手仍可直接在网页提交。" />
         </If>
-        <If when={tab() === 'participation' && f.get('mode') === 'cc'}>
+        <If when={tab() === 'participation' && !grouped() && f.get('mode') === 'cc'}>
           <If when={!d.feature('capture') && !!f.get('rear')}>
             <EnableService d={d} feature="capture" />
           </If>

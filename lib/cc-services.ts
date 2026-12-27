@@ -3,6 +3,7 @@ import type { ProblemDoc, ProblemStatementDoc } from 'hydrooj/src/model/problem'
 import { ContestModel, Handler, PERM, StorageModel, type Tdoc, type Context, type ContestStatusDoc } from 'hydrooj';
 import type { ContestPrintHandler, ContestProblemListHandler } from 'hydrooj/src/handler/contest';
 import { enabled } from './contest-features';
+import type { SiteEntry } from './contest-sites';
 import { desktopId } from './desktop-access';
 import { labelOf, MAX_PRINT_CHARS, parsePrint, problemByLabel, SubmitError } from './submit';
 
@@ -64,11 +65,12 @@ export function ccServices(ctx: Context) {
     ctx.withHandlerClass('ContestProblemList', cls => { questions = cls.prototype as ContestProblemListHandler; });
     ctx.withHandlerClass('ContestPrint', cls => { printing = cls.prototype as ContestPrintHandler; });
 
-    function availability(h: Handler, t: Tdoc, running: boolean) {
+    const printEnabled = (t: Tdoc, site?: SiteEntry) => site?.kind !== 'online' && enabled(t, 'print') && !!t.allowPrint;
+    function availability(h: Handler, t: Tdoc, running: boolean, site?: SiteEntry) {
         return {
             board: (running || ContestModel.isDone(t)) && enabled(t, 'board') && h.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD)
                 && ContestModel.canShowScoreboard.call(h, t, false),
-            desk: enabled(t, 'desk'), print: running && enabled(t, 'print') && !!t.allowPrint,
+            desk: enabled(t, 'desk'), print: running && printEnabled(t, site),
         };
     }
     const members = (h: Handler, t: Tdoc, status: ContestStatusDoc) =>
@@ -99,9 +101,9 @@ export function ccServices(ctx: Context) {
         });
         return { _id, items, unread: items.filter(x => x.unread).length };
     }
-    async function service(h: Handler, t: Tdoc, status: ContestStatusDoc, action: string, running: boolean) {
+    async function service(h: Handler, t: Tdoc, status: ContestStatusDoc, action: string, running: boolean, site?: SiteEntry) {
         const body = h.request.body, domain = t.domainId, tid = t.docId;
-        const can = availability(h, t, running);
+        const can = availability(h, t, running, site);
         if (can.desk && (action === 'messages' || action === 'read')) {
             const { _id, items, unread } = await inbox(h, t, status, running);
             if (action === 'messages') return { items, unread };
@@ -159,7 +161,7 @@ export function ccServices(ctx: Context) {
         }
         throw new SubmitError('本场暂未开放这项服务', 403);
     }
-    return { availability, service, inbox };
+    return { availability, service, inbox, printEnabled };
 }
 
 export async function attachment(domain: string, pid: number, label: string, files: { name: string; size?: number }[], name: unknown) {

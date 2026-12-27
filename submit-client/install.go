@@ -17,6 +17,7 @@ const configName = "submit-server.json"
 type config struct {
 	Server        string `json:"server"`
 	Tid           string `json:"tid,omitempty"`
+	SiteID        string `json:"siteId,omitempty"`
 	PrintCommands bool   `json:"printCommands,omitempty"`
 }
 
@@ -240,7 +241,8 @@ func install(base, requested string, out io.Writer) error {
 			return err
 		}
 	}
-	raw, err = json.Marshal(config{Server: base, Tid: installedContest(), PrintCommands: true})
+	cfg := installedConfig()
+	raw, err = json.Marshal(config{Server: base, Tid: cfg.Tid, SiteID: cfg.SiteID, PrintCommands: true})
 	if err != nil {
 		return err
 	}

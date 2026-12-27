@@ -28,7 +28,7 @@ const services: Record<string, [string, string]> = {
 
 export function EnableService(p: { d: Desk; feature: string; id?: string }) {
   const d = p.d
-  const title = () => services[p.feature]?.[0] || '此功能'
+  const title = () => p.feature === 'results' && d.points() ? '成绩导出' : services[p.feature]?.[0] || '此功能'
   const unavailable = () => d.profile().services?.unavailable?.[p.feature]
   const intake = () => p.feature === 'print' || p.feature === 'balloons'
   const disabled = () => d.busy() || d.loading() || d.unsaved()
@@ -39,7 +39,8 @@ export function EnableService(p: { d: Desk; feature: string; id?: string }) {
           hint={unavailable() ? unavailable() + '，请联系站点管理员。'
             : !d.manager() ? '需要本场管理员开启。'
             : d.unsaved() ? '请先保存或放弃当前修改，避免丢失设置。'
-            : services[p.feature]?.[1]}>
+            : d.points() && p.feature === 'results' ? '导出 Hydro 得分榜的总分和各题得分。'
+            : d.points() && p.feature === 'board' ? '核对每题得分和总分。' : services[p.feature]?.[1]}>
           <If when={d.manager() && !unavailable()}>
             <View style={{ ...row, gap: 8, flexWrap: 'wrap' }}>
               <If when={intake()}>
@@ -59,9 +60,9 @@ export function EnableService(p: { d: Desk; feature: string; id?: string }) {
 export function RecordingChoices(p: { d: Desk }) {
   return (
     <View style={{ gap: 12 }}>
-      <Note text="可以只开启一种录制方式。开启后仍需核对录制授权和存储空间。" />
+      <Note text={p.d.points() ? '开启后请核对录制授权和存储空间。' : '可以只开启一种录制方式。开启后仍需核对录制授权和存储空间。'} />
       <EnableService d={p.d} feature="recording" />
-      <EnableService d={p.d} feature="reactions" />
+      <If when={!p.d.points()}><EnableService d={p.d} feature="reactions" /></If>
     </View>
   )
 }

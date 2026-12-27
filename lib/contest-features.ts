@@ -1,4 +1,6 @@
-/** Separate a contest's services from its scoring rules (Hydro / ICPC / CCPC). */
+import { isPointsRule } from './contest-sites';
+
+/** Select services independently of the contest's scoring rule. */
 export const featureNames = {
     board: 'XCPCIO 榜单', resolver: '滚榜与颁奖', screens: '场馆大屏', results: '成绩快照与导出',
     archive: '比赛代码归档', overview: '赛况总览', monitor: '评测队列与监控', jury: '裁判操作',
@@ -9,8 +11,11 @@ export const featureNames = {
 export type Feature = keyof typeof featureNames;
 export type Features = Record<Feature, boolean>;
 export const featureKeys = Object.keys(featureNames) as Feature[];
+export function featureNamesForRule(rule?: string) {
+    return isPointsRule(rule) ? { ...featureNames, board: 'Hydro 得分榜', results: '成绩与导出' } : featureNames;
+}
 export const scenarioKinds = {
-    'xcpc-onsite': 'XCPC 线下赛', 'xcpc-online': 'XCPC 网络赛', 'daily-onsite': '日常线下赛', casual: '普通测试赛、娱乐赛',
+    'xcpc-onsite': 'XCPC 现场赛', 'xcpc-online': '网络赛', mixed: '线上线下并行赛', 'daily-onsite': '日常训练赛', casual: '普通周赛',
 };
 export type ScenarioId = keyof typeof scenarioKinds;
 const legacyKinds = { online: '线上赛', onsite: '线下赛', training: '训练赛', legacy: '原有比赛' };
@@ -24,25 +29,44 @@ export const prerequisites: Partial<Record<Feature, Feature>> = { archive: 'resu
 const common: Feature[] = ['board', 'results', 'overview'];
 const contestStaff: Feature[] = [...common, 'archive', 'monitor', 'jury', 'desk', 'perspective'];
 const xcpcStaff: Feature[] = [...contestStaff, 'resolver', 'screens', 'print', 'live', 'capture'];
+const onsiteServices: Feature[] = [...xcpcStaff, 'submit', 'balloons', 'presence'];
 const scenarioFeatures: Record<ScenarioId, Feature[]> = {
-    'xcpc-onsite': [...xcpcStaff, 'submit', 'balloons', 'presence'],
+    'xcpc-onsite': onsiteServices,
     'xcpc-online': xcpcStaff,
+    mixed: onsiteServices,
     'daily-onsite': contestStaff,
     casual: common,
 };
-export function builtIn(kind: ContestKind): ContestProfile {
-    if (Object.hasOwn(scenarioFeatures, kind)) {
-        const selected = scenarioFeatures[kind as ScenarioId];
-        return { kind, features: Object.fromEntries(featureKeys.map(key => [key, selected.includes(key)])) as Features };
-    }
+// Scoring, archive exports and jury workflows here use the ACM result model.
+// IOI uses Hydro rejudging. CC monitoring is independent of ICPC Live scores.
+export const acmOnly: readonly Feature[] = ['resolver', 'screens', 'balloons', 'live', 'jury', 'archive', 'reactions'];
+
+function featuresFor(kind: ContestKind) {
+    if (Object.hasOwn(scenarioFeatures, kind)) return scenarioFeatures[kind as ScenarioId];
+    if (kind === 'legacy') return featureKeys;
     const enabled: Feature[] = ['board', 'resolver', 'screens', 'results', 'archive', 'overview'];
     if (kind !== 'training') enabled.push('monitor', 'jury', 'desk', 'perspective', 'live');
     if (kind === 'onsite') enabled.push('submit', 'print', 'balloons', 'presence');
     if (kind === 'online') enabled.push('capture');
-    return { kind, features: Object.fromEntries(featureKeys.map(k => [k, kind === 'legacy' || enabled.includes(k)])) as Features };
+    return enabled;
 }
 
-export function parseProfile(input: unknown): ContestProfile {
+// Never rewrite the saved domain preset or the original ACM profile when
+// displaying an existing contest after a change of scoring rule.
+function forRule<T extends ContestProfile>(profile: T, rule?: string): T {
+    if (!isPointsRule(rule)) return profile;
+    const features = { ...profile.features };
+    for (const key of acmOnly) features[key] = false;
+    return { ...profile, features };
+}
+
+export function builtIn(kind: ContestKind, rule?: string): ContestProfile {
+    const selected = featuresFor(kind);
+    const features = Object.fromEntries(featureKeys.map(k => [k, selected.includes(k)])) as Features;
+    return forRule({ kind, features }, rule);
+}
+
+export function parseProfile(input: unknown, rule?: string): ContestProfile {
     const { kind, features } = (input || {}) as ContestProfile;
     if (typeof kind !== 'string' || !Object.hasOwn(kinds, kind) || !features || typeof features !== 'object' || Array.isArray(features)
         || Object.keys(features).some(key => !Object.hasOwn(featureNames, key))) throw new Error('比赛类型或功能列表无效');
@@ -53,7 +77,7 @@ export function parseProfile(input: unknown): ContestProfile {
         if (parent && features[key] && !features[parent]) throw new Error(featureNames[key] + '需要先开启' + featureNames[parent]);
         result.features[key] = features[key];
     }
-    return result;
+    return forRule(result, rule);
 }
 
 export function changeProfile(previous: ProfileDocument | undefined, input: Record<string, unknown>) {
@@ -89,17 +113,17 @@ export function namedPreset(input: unknown) {
     const name = (input as { name?: unknown })?.name;
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 48) throw new Error('请填写 1 至 48 个字符的预设名称');
     const profile = parseProfile(input);
-    const baseKinds = { 'xcpc-onsite': 'onsite', 'xcpc-online': 'online', 'daily-onsite': 'training', casual: 'training' } as const;
+    const baseKinds = { 'xcpc-onsite': 'onsite', 'xcpc-online': 'online', mixed: 'onsite', 'daily-onsite': 'training', casual: 'training' } as const;
     const kind = Object.hasOwn(baseKinds, profile.kind) ? baseKinds[profile.kind as ScenarioId] : profile.kind;
     return { name: name.trim(), ...profile, kind };
 }
 
-export function featureState(profile: ProfileDocument | undefined, presets: NamedPreset[], canManage: boolean) {
+export function featureState(profile: ProfileDocument | undefined, presets: NamedPreset[], canManage: boolean, rule?: string) {
     return {
-        current: profile || { ...builtIn('legacy'), revision: 0 },
-        names: featureNames, prerequisites, canManage, presets,
+        current: profile ? forRule(profile, rule) : { ...builtIn('legacy', rule), revision: 0 },
+        names: featureNamesForRule(rule), prerequisites, canManage, presets: presets.map(item => forRule(item, rule)),
         kinds: profile && Object.hasOwn(scenarioKinds, profile.kind) ? { ...legacyKinds, [profile.kind]: kinds[profile.kind] } : legacyKinds,
-        builtins: (['online', 'onsite', 'training'] as const).map(kind => ({ ...builtIn(kind), name: kinds[kind], id: kind })),
+        builtins: (['online', 'onsite', 'training'] as const).map(kind => ({ ...builtIn(kind, rule), name: kinds[kind], id: kind })),
     };
 }
 
@@ -107,6 +131,7 @@ export function profileOf(doc: unknown): ProfileDocument | undefined {
     return (doc as { xcpcioProfile?: ProfileDocument } | undefined)?.xcpcioProfile;
 }
 export function enabled(doc: unknown, feature: Feature) {
+    if (isPointsRule((doc as { rule?: string } | undefined)?.rule) && acmOnly.includes(feature)) return false;
     const flags = profileOf(doc)?.features;
     const parent = prerequisites[feature];
     return flags?.[feature] !== false && (!parent || flags?.[parent] !== false);

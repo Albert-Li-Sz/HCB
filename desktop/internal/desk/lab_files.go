@@ -188,16 +188,20 @@ func (s *labScope) labFile(ctx context.Context, action string, in input) respons
 		if failure.Error != "" {
 			return failure
 		}
-		if auth.PublishedVersion != request.Version {
+		if auth.PublishedVersion != request.Version || auth.SiteRevision != request.SiteRevision {
 			return fail("已发布座位表有变化，请刷新后重新导出桌签", 409)
 		}
+		request.SiteName = auth.SiteName
 		raw, err := labfile.ExportLabels(request)
 		if err != nil {
 			return fail(err.Error(), 400)
 		}
 		return saveLabFile(path, ".html", raw)
 	case "labTemplate", "labExportCsv", "labBadge":
-		var request struct{ Rows []labfile.SeatRow }
+		var request struct {
+			Rows         []labfile.SeatRow
+			SiteRevision int64
+		}
 		if action == "labExportCsv" && (!decodeLab(in.Body, &request) || request.Rows == nil) {
 			return fail("无效的座位表导出请求", 400)
 		}
@@ -205,7 +209,8 @@ func (s *labScope) labFile(ctx context.Context, action string, in input) respons
 		if path == "" {
 			return reply
 		}
-		if _, _, failure := s.require(ctx, "manage", nil); failure.Error != "" {
+		auth, _, failure := s.require(ctx, "manage", nil)
+		if failure.Error != "" {
 			return failure
 		}
 		if action == "labTemplate" {
@@ -214,7 +219,10 @@ func (s *labScope) labFile(ctx context.Context, action string, in input) respons
 		if action == "labBadge" {
 			return readLabBadge(path)
 		}
-		return saveLabCSV(path, request.Rows)
+		if auth.SiteRevision != request.SiteRevision {
+			return fail("报名或考点分配有变化，请刷新后重新导出座位表", 409)
+		}
+		return saveLabCSV(path, request.Rows, auth.SiteName)
 	case "labRemotePick":
 		var request struct{ Mode string }
 		if !decodeLab(in.Body, &request) || pickPermission(action, request.Mode) == "" {
@@ -310,8 +318,8 @@ func (s *labScope) readLabSheet(source labRosterFile, mapping []labfile.ColumnMa
 	return s.parseLabSheet(source, raw, mapping)
 }
 
-func saveLabCSV(path string, rows []labfile.SeatRow) response {
-	raw, err := labfile.ExportCSV(rows)
+func saveLabCSV(path string, rows []labfile.SeatRow, siteName string) response {
+	raw, err := labfile.ExportSiteCSV(rows, siteName)
 	if err != nil {
 		return fail(err.Error(), 400)
 	}

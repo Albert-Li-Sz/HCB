@@ -9,9 +9,15 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
     const root = global.addons['hydro-scoreboard-xcpcio-plus'];
     const { version } = require(root + '/package.json');
     const previous = phase === 'prepare' || phase === 'rollback';
-    assert.notEqual(baseline, candidate);
+    // The unreleased development tree and the most recent release can have
+    // the same semver. Still prove that we loaded the intended implementation.
+    if (baseline === candidate) assert.equal(require('node:fs').existsSync(root + '/lib/site-routes.ts'), !previous);
     assert.equal(version, previous ? baseline : candidate);
-    const [client, build] = { '2.7.1': ['0.8.1', 14], '2.8.0-rc.1': ['0.9.0-rc.1', 15], '2.8.0-rc.2': ['0.9.0-rc.2', 16] }[baseline];
+    const [client, build] = {
+        '2.7.1': ['0.8.1', 14], '2.8.0-rc.1': ['0.9.0-rc.1', 15], '2.8.0-rc.2': ['0.9.0-rc.2', 16],
+        '2.8.0-rc.3': ['0.9.0-rc.3', 17], '2.8.0-rc.4': ['0.9.0-rc.4', 18], '2.8.0-rc.5': ['0.9.0-rc.5', 19],
+    }[baseline];
+    const supportsCliPrint = build >= 15 && build < 19;
     const { segmentId } = require(root + '/lib/recording-store');
     const segments = ctx.db.collection('xcpcio.recording.segments');
     const { ContestModel, DomainModel, ProblemModel, RecordModel, UserModel, TokenModel, PRIV, PERM } = require('hydrooj');
@@ -62,11 +68,19 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         const save = (operation, payload) => request('control', state.admin, { operation, payload: JSON.stringify(payload) });
         const cc = (action, body = {}) => request('cc/' + action, { 'X-HCB-CC': state.proof }, body);
         if (setup) {
-            await save('participation', { mode: 'cc', revision: 0, ...(build >= 15 ? { cliPrint: true } : {}), contact: '找现场裁判' });
+            await save('participation', { mode: 'cc', revision: 0, ...(supportsCliPrint ? { cliPrint: true } : {}), contact: '找现场裁判' });
             const config = await admin();
             const { features } = config.services.builtins.find(p => p.id === 'onsite');
             await save('features', { kind: 'onsite', features, revision: config.services.current.revision,
                 _versions: config.versions, _reason: '升级演练' });
+            if (build === 19) {
+                // RC5 separates enabling the print service from opening intake.
+                const updated = await admin();
+                assert.equal(updated.services.current.features.print, true);
+                if (!updated.contest.allowPrint)
+                    await save('print', { allowPrint: true, _versions: updated.versions });
+                assert.equal((await admin()).contest.allowPrint, true);
+            }
             const device = await request('cc/connect', {}, { client, protocol: 2, build: build + '.000000000abc' });
             state.proof = device.proof;
             const { nonce } = await request('cc', state.team);
@@ -89,7 +103,7 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         const { participation, services } = await admin();
         assert.equal(participation.mode, 'cc');
         assert.equal(participation.locked, true);
-        assert.equal(participation.cliPrint === true, previous && build >= 15);
+        assert.equal(participation.cliPrint === true, previous && supportsCliPrint);
         assert.equal(participation.cliSubmit === true, false);
         const segment = await segments.findOne({ contestKey: domain + '/' + state.tid, _id: segmentId(state.segment) });
         assert.deepEqual(segment, state.segment);
@@ -100,6 +114,9 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         assert.equal(clock.stage, 'running');
         assert.equal(clock.plugin, version);
         if (!previous) {
+            const sites = await request('sites/data', state.admin);
+            assert.equal(sites.enabled, false);
+            assert.equal(sites.locked, true);
             const auth = { 'X-HCB-CC': state.proof };
             assert.ok(!('cli' in clock) && !('cliSubmit' in participation) && !('cliPrint' in participation));
             await request('cc/cliInfo', auth, {}, 404);

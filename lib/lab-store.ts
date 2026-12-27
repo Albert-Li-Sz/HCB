@@ -3,17 +3,21 @@ import { entryOf } from './contest-entry';
 import { enabled } from './contest-features';
 import { desktopSecret } from './desktop-access';
 import { buildLabPublication } from './lab-publication';
-import { type createLabRoster, LabRosterError } from './lab-roster';
+import { type createLabRoster, LabRosterError, type LabRosterPreviewRow } from './lab-roster';
 import { checkRosterSeats, mergeLabTeams } from './lab-roster-merge';
 import { LabSeatingError, type LabDraft } from './lab-seating';
 import {
     checkBindings, deviceState, editLab, labLocks, mayChangeLab, newLab, withDraft, type LabAccess, type LabState,
 } from './lab-state';
 import { labEmblems, previewEmblem, updateEmblem } from './lab-emblems';
-import { emptyVenue, venueKey, type Venue } from './workstations';
+import { emptyVenue, type Venue } from './workstations';
+import { siteVenueKey } from './contest-sites';
+import { checkSiteDraft, labSiteFields, needsRepublish, restrictLab, sitePublication, siteTeams, type LabSite } from './lab-site';
 
 export interface LabSession {
     _id: string;
+    siteId?: string;
+    siteVersion?: number;
     guarded?: boolean;
     domain: string;
     tid: string;
@@ -32,6 +36,7 @@ export interface LabSession {
 }
 export interface LabPresence {
     _id: string;
+    siteId?: string;
     domain: string;
     tid: string;
     id: string;
@@ -51,10 +56,10 @@ declare module 'hydrooj' {
 
 export type LabRoster = ReturnType<typeof createLabRoster>;
 export type InvalidateSeats = (contest: Tdoc, previous: Venue, next: Venue) => Promise<void>;
-export const labActive = (t: Tdoc) => entryOf(t).mode === 'web' && enabled(t, 'presence');
+export const labActive = (t: Tdoc, site?: LabSite) => (site ? !!site.agentAreas.length : entryOf(t).mode === 'web') && enabled(t, 'presence');
 export const labClock = (t: Tdoc) => ({ beginAt: +t.beginAt, endAt: +t.endAt, now: Date.now() });
 export const labConflict = () => new LabSeatingError('机房设置或设备已变化，请刷新后重新核对', 409);
-export const labKey = (t: Tdoc) => venueKey(t.domainId, String(t.docId));
+export const labKey = (t: Tdoc, siteId?: string) => siteVenueKey(t.domainId, String(t.docId), siteId);
 
 export function currentLab(t: Tdoc, venue: Venue): LabState {
     const epoch = entryOf(t).epoch || 0;
@@ -74,15 +79,22 @@ function readable(draft: LabDraft, manage: boolean) {
     })) };
 }
 
-export async function labView(ctx: Context, t: Tdoc, venue: Venue, permissions: LabAccess, operator: number) {
-    const lab = entryOf(t).mode === 'cc' ? newLab(t.title) : currentLab(t, venue);
+export async function labView(ctx: Context, t: Tdoc, venue: Venue, permissions: LabAccess, operator: number, site?: LabSite) {
+    const mode = site?.sections.size ? 'web' : site ? 'cc' : entryOf(t).mode;
+    const lab = mode === 'cc' ? newLab(t.title) : site ? restrictLab(site, currentLab(t, venue)) : currentLab(t, venue);
+    let stale = false;
+    if (site && lab.published) {
+        const visible = sitePublication(site, lab.published);
+        stale = needsRepublish(site, lab.published, visible);
+        lab.published = visible;
+    }
     const showDevices = permissions.manage || permissions.pair || permissions.release;
     const showAssets = permissions.manage || permissions.terminal || permissions.command || permissions.distribute || permissions.collect;
     const published = showDevices && lab.published ? readable(lab.published, permissions.manage) : null;
     const draft = permissions.manage ? lab.draft : published || { areas: [], teams: [] };
     const clock = labClock(t);
     const seen = showDevices && lab.devices.length ? await ctx.db.collection('hcb.lab.presence')
-        .find({ domain: t.domainId, tid: String(t.docId) }).toArray() : [];
+        .find({ domain: t.domainId, tid: String(t.docId), siteId: site?.id ?? { $exists: false } }).toArray() : [];
     const byId = new Map(seen.map(row => [row.id, row]));
     const devices = showDevices ? lab.devices.map(d => {
         const live = byId.get(d.id);
@@ -98,17 +110,18 @@ export async function labView(ctx: Context, t: Tdoc, venue: Venue, permissions: 
     }) : [];
     const { logos, publishedLogos } = await labEmblems(ctx, lab, permissions.manage, showDevices);
     return {
-        revision: venue.revision, operator, enabled: labActive(t), permissions, draft, published, ...clock,
-        mode: entryOf(t).mode, canUndo: permissions.manage && !!lab.undo, settings: lab.settings, logos, publishedLogos, devices,
+        revision: venue.revision, operator, enabled: labActive(t, site), permissions, draft, published, ...clock, ...labSiteFields(site),
+        ...(stale ? { needsRepublish: true } : {}),
+        mode, canUndo: permissions.manage && !!lab.undo, settings: lab.settings, logos, publishedLogos, devices,
         publishedVersion: lab.publishedVersion, pairingUntil: lab.pairingUntil, assets: showAssets ? lab.assets : [],
-        previousSeats: permissions.manage && !lab.published && entryOf(t).mode === 'web' ? venue.seats.length : 0,
-        legacyLabels: permissions.manage && !lab.published && entryOf(t).mode === 'web' ? venue.seats.map(({ seat, room, zone }) => ({ seat, room, zone })) : [],
+        previousSeats: permissions.manage && !lab.published && mode === 'web' ? venue.seats.length : 0,
+        legacyLabels: permissions.manage && !lab.published && mode === 'web' ? venue.seats.map(({ seat, room, zone }) => ({ seat, room, zone })) : [],
     };
 }
 
-export async function readLab(ctx: Context, t: Tdoc, remote = false) {
+export async function readLab(ctx: Context, t: Tdoc, remote = false, siteId?: string) {
     const options = remote ? { projection: { staff: 1, labPublished: 1, 'lab.assets': 1, 'lab.publishedVersion': 1 } } : {};
-    return await ctx.db.collection('hcb.venues').findOne({ _id: labKey(t) }, options) || emptyVenue(t.domainId, String(t.docId));
+    return await ctx.db.collection('hcb.venues').findOne({ _id: labKey(t, siteId) }, options) || emptyVenue(t.domainId, String(t.docId), siteId);
 }
 
 async function purgeRetired(ctx: Context, venue: Venue, before: LabState, after: LabState) {
@@ -129,26 +142,45 @@ async function purgeRetired(ctx: Context, venue: Venue, before: LabState, after:
 
 export async function changeLab(
     ctx: Context, t: Tdoc, venue: Venue, access: LabAccess, operator: number, input: Record<string, unknown>,
-    roster: LabRoster, invalidateSeats: InvalidateSeats,
+    roster: LabRoster, invalidateSeats: InvalidateSeats, site?: LabSite,
 ) {
     const { action, operation } = input;
-    if (entryOf(t).mode === 'cc') throw new LabSeatingError('CC 网络赛不使用机房管理', 403);
-    if (!mayChangeLab(access, action, operation, labActive(t))) throw new LabSeatingError('当前岗位或参赛方式不能执行这项机房操作', 403);
-    if (input.revision !== venue.revision) throw labConflict();
-    const lab = currentLab(t, venue);
+    if (site ? !site.sections.size : entryOf(t).mode === 'cc') throw new LabSeatingError('线上比赛不使用机房管理', 403);
+    if (!mayChangeLab(access, action, operation, (!!site && action === 'publish') || labActive(t, site)))
+        throw new LabSeatingError('当前岗位或参赛方式不能执行这项机房操作', 403);
+    if (site && !site.canImport && (action === 'roster-preview' || action === 'roster-apply'))
+        throw new LabSeatingError('请同步本考点已报名的队伍，导入新报名需由比赛管理员完成', 403);
+    if (site && action === 'devices' && input.pairArea && !site.agentAreas.includes(String(input.pairArea).trim().toUpperCase()))
+        throw new LabSeatingError('请选择本考点使用 Agent 的分区', 403);
+    if (site && (action === 'join' || action === 'random-all'))
+        throw new LabSeatingError('请使用区内随机排座。如需调区，请在考点中修改', 409);
+    if (input.revision !== venue.revision || input.siteRevision !== undefined && input.siteRevision !== site?.revision) throw labConflict();
+    const original = currentLab(t, venue);
+    const lab = site ? restrictLab(site, original) : original;
     const locked = labLocks(lab);
     const allowCreate = access.create;
     const collection = ctx.db.collection('hcb.venues');
     const match = { _id: venue._id, revision: venue.revision };
     const clock = labClock(t);
     const free = { $or: [{ labImport: { $exists: false } }, { 'labImport.until': { $lt: new Date() } }] };
-    if (action === 'logo' || action === 'logo-search') return previewEmblem(ctx, lab, access, input);
+    if (action === 'logo' || action === 'logo-search') return previewEmblem(ctx, site && lab.published
+        ? { ...lab, published: sitePublication(site, lab.published) } : lab, access, input);
     if (action === 'roster-preview' || action === 'roster-apply' || action === 'sync') {
         if (!lab.draft.areas.length) throw new LabSeatingError('请先建立机房区域，再添加参赛队伍');
     }
+    function checked(rows: LabRosterPreviewRow[]) {
+        if (!site) return checkRosterSeats(lab.draft, rows, locked);
+        return checkRosterSeats(lab.draft, rows.map(item => {
+            if (item.action === 'conflict') return item;
+            const area = item.team && site.placements.get(item.team)?.section;
+            if (item.row.area && item.row.area !== area) return { ...item, action: 'conflict' as const,
+                message: '指定座位与考点分区不符。新增报名请留空区域和座位号，分区后再排座' };
+            return area ? { ...item, row: { ...item.row, area } } : { ...item, message: '仅导入报名，分区后请同步本考点名单' };
+        }), locked);
+    }
     if (action === 'roster-preview') {
-        const preview = await roster.preview(t, input.teams, { allowCreate });
-        return { revision: preview.revision, rows: checkRosterSeats(lab.draft, preview.rows, locked) };
+        const preview = await roster.preview(t, input.teams, { allowCreate, site });
+        return { revision: preview.revision, rows: checked(preview.rows) };
     }
     const metadata = { updatedAt: new Date(), updatedBy: operator };
     if (action === 'roster-apply') {
@@ -156,14 +188,31 @@ export async function changeLab(
         // Claim the revision *before* any Hydro writes. Independent devices can
         // continue reporting status and checking in during a large import.
         const labImport = { id: desktopSecret(), until: new Date(Date.now() + 600000) };
-        const acquired = await collection.updateOne({ ...match, ...free }, { $set: { labImport } });
-        if (!acquired.matchedCount) throw labConflict();
+        const acquired = await collection.updateOne({ ...match, ...free }, {
+            $set: { labImport }, ...(venue.revision === 0 ? {
+                $setOnInsert: { domain: venue.domain, tid: venue.tid, staff: [], seats: [], policy: 'manual' as const,
+                    ...(site ? { siteId: site.id } : {}), lab },
+            } : {}),
+        }, { upsert: venue.revision === 0 }).catch((error: { code?: number }) => {
+            if (error.code === 11000) throw labConflict();
+            throw error;
+        });
+        if (!acquired.matchedCount && !acquired.upsertedCount) throw labConflict();
         const own = { _id: venue._id, 'labImport.id': labImport.id };
         try {
             const applied = await roster.apply(t, input.teams, {
-                allowCreate, revision: input.previewRevision, validateRows: rows => checkRosterSeats(lab.draft, rows, locked),
+                allowCreate, revision: input.previewRevision, validateRows: checked, site,
             });
-            const draft = mergeLabTeams(lab.draft, applied.teams, locked, applied.rows);
+            const local = site ? siteTeams(site, applied.teams) : applied.teams;
+            const assigned = new Map(local.map(team => [team.team, team.area]));
+            if (site) for (const item of applied.rows) {
+                if (item.status !== 'applied' || !item.team) continue;
+                const area = assigned.get(item.team);
+                if (area) item.row.area = area;
+                else item.message ||= '已导入报名，分区后请同步本考点名单';
+            }
+            const draft = mergeLabTeams(lab.draft, local, locked, applied.rows);
+            if (site) checkSiteDraft(site, draft);
             // Update only the draft. Do not overwrite a device that just reported
             // its login. Import never releases or changes an existing assignment.
             const committed = await collection.updateOne(own, {
@@ -180,17 +229,21 @@ export async function changeLab(
     if (action === 'logo-set') {
         next = await updateEmblem(ctx, lab, access, input);
     } else if (action === 'sync') {
-        next = withDraft(lab, mergeLabTeams(lab.draft, await roster.sync(t), locked));
+        const teams = await roster.sync(t, site);
+        next = withDraft(lab, mergeLabTeams(lab.draft, site ? siteTeams(site, teams) : teams, locked));
     } else if (action === 'publish') {
         checkBindings(lab, lab.draft);
         const publication = buildLabPublication(lab.draft, venue, locked);
-        await roster.validateParticipants(t, lab.draft.teams.filter(team => team.seat));
+        if (site) for (const seat of publication.seats) seat.siteVersion = site.placements.get(seat.team!)?.version;
+        await roster.validateParticipants(t, lab.draft.teams.filter(team => team.seat), site?.id);
         if (!lab.published && venue.seats.length && input.confirmLegacy !== true)
             throw new LabSeatingError('本场已有旧机位表，请预览并明确确认切换到座位号配机', 409);
         const previous = lab.previous || {
             seats: venue.seats, policy: venue.policy, layout: venue.layout || [], hasLoginOverrides: !!venue.hasLoginOverrides,
         };
-        next = { ...lab, previous, published: lab.draft, publishedVersion: lab.publishedVersion + 1 };
+        const published = site ? { ...lab.draft, teams: lab.draft.teams.map(team =>
+            ({ ...team, siteVersion: site.placements.get(team.team)?.version })) } : lab.draft;
+        next = { ...lab, previous, published, publishedVersion: lab.publishedVersion + 1 };
         Object.assign(fields, publication, { labPublished: true });
     } else if (action === 'unpublish') {
         if (!lab.published || locked.length) throw new LabSeatingError('请先解绑已配机的座位，再撤下座位表', 409);
@@ -200,7 +253,8 @@ export async function changeLab(
     } else {
         next = editLab(lab, input, clock);
     }
-    const value = { ...fields, ...metadata, lab: next, domain: venue.domain, tid: venue.tid };
+    if (site) checkSiteDraft(site, next.draft);
+    const value = { ...fields, ...metadata, lab: next, domain: venue.domain, tid: venue.tid, ...(site ? { siteId: site.id } : {}) };
     const result = await collection.updateOne({ ...match, ...free }, {
         $set: value, $inc: { revision: 1 }, $setOnInsert: { staff: [], ...(!fields.seats ? { seats: [], policy: 'manual' as const } : {}) },
     }, { upsert: venue.revision === 0 }).catch((err: { code?: number }) => {
@@ -213,6 +267,6 @@ export async function changeLab(
         ctx.broadcast('hcb/seats-changed', venue._id);
         await invalidateSeats(t, venue, { ...venue, ...value, revision: venue.revision + 1 });
     }
-    await purgeRetired(ctx, venue, lab, next);
+    await purgeRetired(ctx, venue, original, next);
     return { ok: true, revision: venue.revision + 1 };
 }

@@ -741,7 +741,7 @@ test('monitor refresh only reuses the live page after an exact revision match', 
 const groupFeeds = (devices: RecordData[], stream: string, prefix: string, group: number, limit: number) =>
   feedPage(matchingFeeds(devices, stream, prefix), stream, group, limit)
 
-test('49 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
+test('50 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
   const pages = nav.flatMap((g) => g.tabs.map((t) => t.id))
   expect(nav.length).toBe(10)
   const changed = rebindKeys(defaultKeys, 0, 'screens')
@@ -749,9 +749,9 @@ test('49 native destinations and output-only URLs, camera groups are disjoint an
   expect(changed[6]).toBe('home')
   expect(defaultKeys[0]).toBe('home')
   expect(validKeys(['unknown', ...changed.slice(1)])).toBe(false)
-  expect(new Set(pages).size).toBe(49)
-  expect(pages.length).toBe(49)
-  for (const page of ['workbench','qualification','divisions','lab','floor','copy','audit','staff','archive'] as const)
+  expect(new Set(pages).size).toBe(50)
+  expect(pages.length).toBe(50)
+  for (const page of ['workbench','qualification','divisions','lab','sites','floor','copy','audit','staff','archive'] as const)
     expect(pages.includes(page)).toBe(true)
   const id = 'a'.repeat(24),
     origin = 'https://oj.example',
@@ -1194,7 +1194,7 @@ for (const width of [820, 1200]) {
     }
     await click('new-contest')
     await app.waitFor('这场比赛怎么办？')
-    for (const id of ['xcpc-onsite', 'xcpc-online', 'daily-onsite', 'casual'])
+    for (const id of ['xcpc-onsite', 'xcpc-online', 'mixed', 'daily-onsite', 'casual'])
       await app.waitFor('id:create-scenario-' + id)
     await click('create-scenario-xcpc-online')
     await app.waitFor('id:create-in-hydro')
@@ -1205,13 +1205,13 @@ for (const width of [820, 1200]) {
     await click('scenario-xcpc-online')
     await app.waitFor('连接 Relay 后才能开始录像')
     await click('scenario-apply')
-    await app.waitFor('套用「XCPC 网络赛」')
+    await app.waitFor('套用「网络赛」')
     await click('cancel-action')
     await app.waitFor('当前 · 既有配置')
     await click('scenario-daily-onsite')
     await click('scenario-apply')
     await click('do-action')
-    await app.waitFor('当前 · 日常线下赛')
+    await app.waitFor('当前 · 日常训练赛')
   })
   test('contest configuration and leaving with unsaved changes on ' + width, async () => {
     const { app, click } = await openSettingsDesk()

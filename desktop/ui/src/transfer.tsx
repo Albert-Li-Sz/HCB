@@ -13,6 +13,18 @@ export function CopyContest(props: Props) {
     data = d.data
   const from = data().source
   if (!from) return <Note warn text="暂时无法读取复制配置。请确认服务器已升级到支持比赛复制的版本。" />
+  if (data().blocked) return (
+    <View style={{ gap: 14 }}>
+      <Head title="复用考点与分区" hint={from.title} />
+      <Note text={data().blocked} />
+      <If when={d.allowed('sites')}>
+        <View style={row}>
+          <Btn id="copy-template" primary label="打开考点模板" press={() => s.go('sites', 'all', 'templates')} />
+        </View>
+      </If>
+    </View>
+  )
+  const points = from.rule === 'ioi' || from.rule === 'strictioi'
   const start = new Date(Date.now() + 86400000)
   start.setMinutes(0, 0, 0)
   const initial = {
@@ -91,7 +103,7 @@ export function CopyContest(props: Props) {
   }
   return (
     <View style={{ gap: 14 }}>
-      <Head title="复制比赛" hint={'来源　' + from.title + '　·　保留原比赛，目标仅限同一 Hydro 域。'}>
+      <Head title="复制比赛" hint={'来源　' + from.title + '　·　保留原比赛，目标限同域、同赛制。'}>
         <If when={!pending() && !done()}>
           <Btn
             primary
@@ -208,7 +220,7 @@ export function CopyContest(props: Props) {
             (preview()?.existing ? '原可见范围不变' : preview()?.visible ? '域内开放' : '暂不开放')}
         </Small>
         <Stats
-          items={[
+          items={points ? [['赛制', from.rule === 'strictioi' ? '严格 IOI' : 'IOI'], [preview()?.reused ? '复用题目' : '目标题目', preview()?.problems]] : [
             [preview()?.reused ? '复用题目' : '目标题目', preview()?.problems],
             ['分榜', preview()?.boards],
             ['特别奖', preview()?.awards],
@@ -217,17 +229,23 @@ export function CopyContest(props: Props) {
           ]}
         />
         <Panel>
+          <If when={typeof preview()?.allowTeam === 'boolean'}>
+            <Line title="组队报名" hint={preview()?.allowTeam ? '允许组队，开启后无法关闭。' : '个人参赛'} />
+          </If>
           <Line title="参赛入口" hint={preview()?.mode === 'cc' ? 'HCB CC' : 'Web 与 Agent'} />
-          <Line title="封榜时间" hint={preview()?.lockAt ? localTime(new Date(preview()?.lockAt)) : '未设置'} />
-          <Line
-            title="人员与权限"
-            hint={'跳过 ' + preview()?.omitted + ' 个指定获奖队伍的特别奖，分榜保留规则并清空队伍。'}
-          />
+          <If when={!points}>
+            <Line title="封榜时间" hint={preview()?.lockAt ? localTime(new Date(preview()?.lockAt)) : '未设置'} />
+            <Line
+              title="人员与权限"
+              hint={'跳过 ' + preview()?.omitted + ' 个指定获奖队伍的特别奖，分榜保留规则并清空队伍。'}
+            />
+          </If>
         </Panel>
         <If when={preview()?.existing}>
           <Note
             warn
-            text="将替换目标的比赛规则、功能开关、分榜与奖项、机房布局及气球设置。请确认选中了正确的目标比赛。"
+            text={points ? '将替换目标比赛的组队、参赛入口、功能开关、语言、个人限时与榜单可见性。请核对目标比赛。'
+              : '将替换目标的比赛规则、功能开关、分榜与奖项、机房布局及气球设置。请确认选中了正确的目标比赛。'}
           />
         </If>
         <View style={row}>
@@ -243,7 +261,8 @@ export function CopyContest(props: Props) {
       </If>
       <If when={!done()}>
         <Small>
-          复制赛制、功能、分榜、奖项规则和空座位。不带参赛账号、IP 绑定、密钥、岗位、成绩、录像和公开授权。
+          {points ? '复制组队、参赛入口、功能、语言、个人限时与榜单可见性。参赛账号、岗位、成绩和录像不随配置迁移。'
+            : '复制赛制、功能、分榜、奖项规则和空座位。不带参赛账号、IP 绑定、密钥、岗位、成绩、录像和公开授权。'}
         </Small>
       </If>
     </View>

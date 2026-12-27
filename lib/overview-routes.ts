@@ -1,13 +1,19 @@
-import { isDesk } from './workstations';
+import { deskGrant, isDesk } from './workstations';
 import { timeZone } from './time-zone';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-    ContestModel, Context, Handler, NotFoundError, ObjectId, param, PERM, PRIV, TaskModel, Tdoc, Types,
+    ContestModel, Context, ForbiddenError, Handler, NotFoundError, ObjectId, param, PERM, PRIV, RecordModel, TaskModel, Tdoc, Types,
 } from 'hydrooj';
 import type { BoardData } from './board';
 import { hostPressure, judgePressure, type StatusReport } from './host';
 import { contestOverview, type ContestOverview } from './overview';
+import { managesContest } from './contest-manager';
+import { isPointsRule, supportedRule } from './contest-sites';
+import { readSitePlan } from './site-store';
+import { attendanceBySite, type SiteAttendance } from './overview-sites';
+import { readPoints } from './points-routes';
+import { pointsOverview, type PointsOverviewEntry } from './overview-points';
 import { resolverCodeBase } from './resolver-data';
 import { type BoardSettings, toScriptJson } from './settings';
 
@@ -23,7 +29,14 @@ export function applyOverview(ctx: Context, dependencies: {
     const codeBase = resolverCodeBase(version);
     const contestBase = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}`;
     const cache = new Map<string, { expires: number; value: Promise<OverviewBody> }>();
-    type OverviewBody = ContestOverview & { system: Awaited<ReturnType<typeof system>> };
+    type OverviewBody = ContestOverview & { system: Awaited<ReturnType<typeof system>>; sites?: SiteAttendance };
+    async function attendance(tdoc: Tdoc) {
+        const plan = await readSitePlan(ctx, tdoc);
+        if (!plan) return;
+        const enrolled = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, attend: 1 })
+            .project<{ uid: number }>({ uid: 1 }).toArray();
+        return attendanceBySite(plan, enrolled.map(e => e.uid));
+    }
     // Judge machines and Hydro servers report to Hydro's `status` collection (service/monitor.ts).
     const status = ctx.db.collection('status' as never) as unknown as {
         find: (query: object, options?: object) => { toArray: () => Promise<StatusReport[]> };
@@ -52,8 +65,11 @@ export function applyOverview(ctx: Context, dependencies: {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             if (!tdoc) throw new NotFoundError('Contest not found');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
-            if (tdoc.rule !== 'acm') throw new NotFoundError('赛况总览仅支持 ACM 比赛');
+            const grant = deskGrant(this);
+            if (grant?.siteIds) throw new ForbiddenError('请在本考点的机位监控查看入场状态');
+            if (grant && !isDesk(this, tdoc, 'overview')) throw new ForbiddenError('需要本场比赛的赛况总览权限');
+            if (!grant && !managesContest(this.user, tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!supportedRule(tdoc.rule)) throw new NotFoundError('该赛制暂不支持赛况总览');
             this.tdoc = tdoc;
         }
 
@@ -62,7 +78,9 @@ export function applyOverview(ctx: Context, dependencies: {
             this.response.template = 'xcpcio_overview.html';
             this.response.body = {
                 codeBase, tdoc: this.tdoc, contestUrl: base,
-                runtimeJson: toScriptJson({ timeZone: timeZone(), dataUrl: `${base}/overview/data`, contestUrl: base, refreshMs: 3000 }),
+                canManageSites: !deskGrant(this) && managesContest(this.user, this.tdoc),
+                runtimeJson: toScriptJson({ timeZone: timeZone(), dataUrl: `${base}/overview/data`, contestUrl: base,
+                    refreshMs: isPointsRule(this.tdoc.rule) ? 10000 : 3000 }),
             };
         }
     }
@@ -72,6 +90,35 @@ export function applyOverview(ctx: Context, dependencies: {
 
         async get() {
             const tdoc = this.tdoc;
+            this.response.type = 'application/json';
+            if (isPointsRule(tdoc.rule)) {
+                // The duty to monitor submissions does not grant access to
+                // unpublished results. Never share this response across users.
+                const allowed = this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD);
+                const scores = allowed ? await readPoints(this, tdoc, 'board').catch(error => {
+                    if (error instanceof ForbiddenError) return null;
+                    throw error;
+                }) : null;
+                const visibleRecords = !!scores && ContestModel.canShowRecord.call(this, tdoc, true);
+                const strict = tdoc.rule === 'strictioi';
+                const [entries, sites, machines, records] = await Promise.all([
+                    ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, attend: 1 })
+                        .project<PointsOverviewEntry>({
+                            uid: 1, unrank: 1, 'journal.pid': 1, 'journal.rid': 1, ...(visibleRecords && !strict ? { 'journal.status': 1 } : {}),
+                        }).toArray(),
+                    readSitePlan(ctx, tdoc), system(),
+                    visibleRecords && strict ? RecordModel.getMulti(tdoc.domainId, { contest: tdoc.docId },
+                        { projection: { _id: 1, status: 1 } }).toArray() : undefined,
+                ]);
+                const summary = pointsOverview({
+                    rule: tdoc.rule, title: tdoc.title, beginAt: +tdoc.beginAt, endAt: +tdoc.endAt, now: Date.now(),
+                    lockAt: !tdoc.unlocked && tdoc.lockAt ? +tdoc.lockAt : null, pids: tdoc.pids,
+                    entries, sites, standings: scores?.points || null, visibleRecords,
+                    recordStatuses: records && new Map(records.map(record => [String(record._id), record.status])),
+                });
+                this.response.body = JSON.stringify({ ...summary, system: machines });
+                return;
+            }
             const settings = await dependencies.loadSettings(tdoc);
             const identity = settings.showIdentity || this.user.own(tdoc) || this.user.hasPerm(PERM.PERM_VIEW_USER_PRIVATE_INFO);
             const key = `${tdoc.domainId}/${tdoc.docId}/${identity ? 1 : 0}`;
@@ -81,19 +128,18 @@ export function applyOverview(ctx: Context, dependencies: {
             if (!entry) {
                 entry = {
                     expires: now + 2000,
-                    value: Promise.all([dependencies.loadData(tdoc, true, identity, 'live'), system()]).then(([data, machines]) => ({
+                    value: Promise.all([dependencies.loadData(tdoc, true, identity, 'live'), system(), attendance(tdoc)]).then(([data, machines, sites]) => ({
                         ...contestOverview({
                             title: tdoc.title, beginAt: tdoc.beginAt.getTime(), endAt: tdoc.endAt.getTime(),
                             lockAt: tdoc.lockAt ? tdoc.lockAt.getTime() : null, unlocked: !!tdoc.unlocked, now: Date.now(), data,
                             unofficialFirstSolve: settings.unofficialFirstSolve, tieBreak: settings.tieBreak,
                         }),
-                        system: machines,
+                        system: machines, sites,
                     })),
                 };
                 entry.value.catch(() => cache.delete(key));
                 cache.set(key, entry);
             }
-            this.response.type = 'application/json';
             this.response.body = JSON.stringify(await entry.value);
         }
     }

@@ -103,6 +103,7 @@ const actions: Record<string, string> = {
     report: '更新赛后问题',
 };
 const areas: [RegExp, AuditScope, string][] = [
+    [/^sites$/, 'seats', '考点与分区'],
     [/^control(?:\/copy)?$|^xcpcio-settings$/, 'setup', '比赛设置'],
     [/^workstations(?:\/(?:seats|staff|map|data|lab))?$/, 'seats', '机位配置'],
     [/^presence\/data$/, 'seats', '机位监控'],
@@ -131,6 +132,24 @@ export function auditDetail(
     const area = areas.find(([regex]) => regex.test(path));
     if (!area) return null;
     const [, scope, section] = area;
+    if (path === 'sites') {
+        // Never copy names, eligibility groups, assigned users or templates to the audit log.
+        switch (input.action) {
+            case 'save': return { scope: 'setup', action: '保存考点与权限',
+                target: Array.isArray(input.sites) ? input.sites.length + ' 个考点' : undefined };
+            case 'assign': return { scope, action: input.section === '' ? '撤销分区安排' : '指定分区',
+                target: Array.isArray(input.uids) ? input.uids.length + ' 队' : undefined };
+            case 'auto': {
+                const count = Array.isArray(response?.roster)
+                    ? response.roster.filter(row => row?.section && (!input.siteId || input.siteId === row.siteId)).length
+                    : undefined;
+                return { scope, action: '自动排区', target: count === undefined ? undefined : '已排区 ' + count + ' 队' };
+            }
+            case 'save-template': return { scope: 'setup', action: '保存考点模板' };
+            case 'remove-template': return { scope: 'setup', action: '移除考点模板' };
+            default: return { scope, action: section };
+        }
+    }
     let payload: Record<string, unknown> = {};
     if (typeof input.payload === 'string' && input.payload.length < 100_000) {
         try {

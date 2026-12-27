@@ -2,6 +2,18 @@
 #clarification-desk .data-table { table-layout: auto; }
 #clarification-desk .data-table td { white-space: normal; overflow-wrap: anywhere; }
 #clarification-desk .data-table td:last-child { white-space: nowrap; overflow-wrap: normal; }
+#clarification-desk #desk-announcement-history td:last-child { white-space: normal; overflow-wrap: anywhere; }
+#desk-correction {
+    width: min(36rem, calc(100vw - 2rem)); max-height: 88vh; overflow: auto; box-sizing: border-box;
+    margin: auto; padding: 1.25rem; border: none; border-radius: .5rem; line-height: 1.6;
+}
+.theme--dark #desk-correction { color-scheme: dark; }
+#desk-correction::backdrop { background: rgba(0, 0, 0, .4); }
+#desk-correction-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin: 0; }
+#desk-correction-original { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; }
+#clarification-desk .desk-correction-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .5rem; }
+#clarification-desk .desk-correction-actions .button { margin: 0; }
+#desk-correction-form .desk-correction-actions { justify-content: flex-end; }
 #clarification-desk .data-table .button { white-space: nowrap; }
 #desk-queue .desk-preview { max-width: 25rem; }
 #desk-questions .section { scroll-margin-top: 4rem; }

@@ -1,3 +1,6 @@
+import { managesContest } from './contest-manager';
+import { isPointsRule, deskSiteAccess, supportedRule } from './contest-sites';
+import { initializeMixedSites, readSitePlan } from './site-store';
 import { isDesk, deskGrant } from './workstations';
 import { applyAudit } from './audit-routes';
 import type { CCCamera } from './cc-camera';
@@ -6,7 +9,7 @@ import { canEditContest, saveSchedule, scheduleView } from './contest-schedule';
 import { applyContestCopy } from './copy-routes';
 import { changeDivision } from './desktop-divisions';
 import type { RosterTeam } from './roster';
-import { enabled as serviceEnabled, profileOf, featureNames, featureState } from './contest-features';
+import { enabled as serviceEnabled, profileOf, featureNames, featureState, acmOnly } from './contest-features';
 import { featureStore } from './feature-store';
 import { currentEpoch, entryMatch, entryOf, nextEntry } from './contest-entry';
 import { isScenarioId, scenarioEntry, scenarioPlan, scenarioState, type ScenarioOptions } from './contest-scenarios';
@@ -71,9 +74,13 @@ export function applyControl(ctx: Context, dependencies: {
         ...(!dependencies.capture || !dependencies.reactions ? { reactions: '站点未启用画面采集或反应视频服务' } : {}),
     };
 
+    function unavailableFor(tdoc: Tdoc) {
+        return isPointsRule(tdoc.rule) ? { ...unavailable, ...Object.fromEntries(acmOnly.map(key => [key, '本场使用 Hydro 得分制'])) } : unavailable;
+    }
+
     function contestInfo(tdoc: Tdoc) {
         return {
-            title: tdoc.title, beginAt: tdoc.beginAt, endAt: tdoc.endAt, lockAt: tdoc.lockAt || null, unlocked: !!tdoc.unlocked,
+            title: tdoc.title, rule: tdoc.rule, beginAt: tdoc.beginAt, endAt: tdoc.endAt, lockAt: tdoc.lockAt || null, unlocked: !!tdoc.unlocked,
             phase: contestPhase(tdoc, Date.now()), allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint,
         };
     }
@@ -90,8 +97,8 @@ export function applyControl(ctx: Context, dependencies: {
             entry.mode === 'cc' ? ctx.db.collection('hcb.cc.grants').findOne({ ...scope, version: entry.revision,
                 team: { $exists: true }, expires: { $gt: new Date(now) } }, { projection: { _id: 1 } }) : null,
         ]) : [];
-        const [relay, evidence] = await Promise.all([dependencies.capture ? contestRelay(ctx, key) : null, occupied]);
-        return { canApply, now, unavailable, relayAvailable: relay !== null && relayAvailable(relay), participantsEntered: evidence.some(Boolean),
+        const [relay, evidence, plan] = await Promise.all([dependencies.capture ? contestRelay(ctx, key) : null, occupied, readSitePlan(ctx, tdoc, 0)]);
+        return { canApply, now, unavailable: unavailableFor(tdoc), sitesEnabled: !!plan, relayAvailable: relay !== null && relayAvailable(relay), participantsEntered: evidence.some(Boolean),
             capture, balloonsEnabled: balloons.enabled };
     }
 
@@ -101,22 +108,24 @@ export function applyControl(ctx: Context, dependencies: {
             dependencies.reactions?.summary(tdoc),
         ]);
         const base = contestBase(tdoc);
+        const points = isPointsRule(tdoc.rule);
         const [services, scenario] = await Promise.all([profiles.read(tdoc, canManage), scenarioOptions(tdoc, canApplyScenario, capture, balloons)]);
         return {
-            services: { ...services, unavailable, scenarios: scenarioState(tdoc, scenario) },
+            services: { ...services, unavailable: unavailableFor(tdoc), scenarios: scenarioState(tdoc, scenario),
+                ...(isPointsRule(tdoc.rule) ? { excluded: acmOnly } : {}) },
             versions: {
                 board: revisions(board), balloons: revisions(balloons), capture: capture && revisions(capture),
                 print: revisions({ allowPrint: !!(tdoc as { allowPrint?: boolean }).allowPrint }),
                 reactions: reactions && revisions({ publicEnabled: reactions.publicEnabled }),
                 unlock: revisions({ unlocked: !!tdoc.unlocked, lockAt: tdoc.lockAt, endAt: tdoc.endAt }),
             },
-            fields: contestFields, canVerdict, systemAdmin,
+            fields: contestFields, canVerdict: !points && canVerdict, systemAdmin,
             contest: contestInfo(tdoc),
             preset: presetOf(board, balloons),
             presets: presetIds.map((id) => ({ id, name: presets[id].name, changes: presetChanges(id, board, balloons) })),
             board: {
                 tieBreak: board.tieBreak, ccpcBoard: board.ccpcBoard, ignoreAfterAccept: board.ignoreAfterAccept, autoUnfreezeMinutes: board.autoUnfreezeMinutes, unfreezePolicy: board.unfreezePolicy,
-                medalCounts: board.medalBasis === 'count' ? board.medals : controlMedalCounts(board, await dependencies.loadAwardData(tdoc, board)),
+                medalCounts: isPointsRule(tdoc.rule) || board.medalBasis === 'count' ? board.medals : controlMedalCounts(board, await dependencies.loadAwardData(tdoc, board)),
                 podiumCounts: board.podiumCounts,
                 goldCitation: board.goldCitation, silverCitation: board.silverCitation, bronzeCitation: board.bronzeCitation,
                 medals: board.medals, medalBasis: board.medalBasis, medalBase: board.medalBase, medalRounding: board.medalRounding, medalFixed: board.medalFixed, honors: board.honors,
@@ -135,10 +144,16 @@ export function applyControl(ctx: Context, dependencies: {
                 monitorOnly: capture.monitorOnly, allowBroadcast: capture.allowBroadcast,
             },
             links: {
-                submit: entryOf(tdoc).mode === 'web' ? base + '/submit-client' : null,
-                settings: `${base}/xcpcio-settings`, board: canBoard ? base + '/scoreboard/xcpcio-plus' : null, audience: canBoard ? base + '/xcpcio-audience' : null, publicBoard: board.publicAccess ? `${base}/xcpcio-public` : null,
-                results: `${base}/results`, perspective: `${base}/perspective`, jury: `${base}/jury`, resolver: `${base}/resolver`, screens: `${base}/screens`,
-                reactions: reactions ? base + '/reactions/manage' : null, balloons: `${base}/balloons`, live: dependencies.live ? `${base}/live` : null, capture: dependencies.capture ? `${base}/live/capture` : null,
+                sites: base + '/sites',
+                submit: entryOf(tdoc).mode === 'web' || scenario.sitesEnabled ? base + '/submit-client' : null,
+                settings: points ? null : base + '/xcpcio-settings',
+                board: points ? base + '/scoreboard' : canBoard ? base + '/scoreboard/xcpcio-plus' : null,
+                audience: !points && canBoard ? base + '/xcpcio-audience' : null,
+                publicBoard: !points && board.publicAccess ? base + '/xcpcio-public' : null,
+                results: `${base}/results`, perspective: `${base}/perspective`, jury: points ? null : base + '/jury',
+                resolver: points ? null : base + '/resolver', screens: points ? null : base + '/screens',
+                reactions: !points && reactions ? base + '/reactions/manage' : null, balloons: points ? null : base + '/balloons',
+                live: !points && dependencies.live ? base + '/live' : null, capture: dependencies.capture ? `${base}/live/capture` : null,
                 presence: `${base}/presence`, monitor: `${base}/monitor`, overview: `${base}/overview`, desk: `${base}/clarification-desk`,
                 printers: systemAdmin ? '/manage/xcpcio-printers' : null,
                 judges: systemAdmin ? '/manage/xcpcio-judges' : null, seats: canManage ? base + '/workstations' : null, edit: `${base}/edit`,
@@ -156,8 +171,11 @@ export function applyControl(ctx: Context, dependencies: {
             if (!tdoc) throw new NotFoundError('Contest not found');
             if (!this.user._id) throw new ControlError('请登录比赛管理账号', 403);
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
-            if (tdoc.rule !== 'acm') throw new ControlError('比赛配置仅支持 ACM 比赛');
+            if (!isDesk(this, tdoc) && !managesContest(this.user, tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!supportedRule(tdoc.rule)) throw new ControlError('本场比赛不支持 HCB 配置');
+            if (isPointsRule(tdoc.rule) && (this instanceof DivisionsHandler ||
+                ['board', 'divisions', 'balloons', 'preset', 'unlock', 'reactions'].includes(this.request.body?.operation)))
+                throw new ControlError('得分制比赛使用 Hydro 原生榜单和复评', 400);
             this.tdoc = tdoc;
         }
 
@@ -197,6 +215,7 @@ export function applyControl(ctx: Context, dependencies: {
     class ControlHandler extends ControlBase {
         @param('payload', Types.String)
         async postEmergency(_domainId: string, input: string) {
+            if (await readSitePlan(ctx, this.tdoc, 0)) throw new ControlError('本场按分区参赛，不能覆盖全场入口', 409);
             const { patch, reason } = this.input(input, '');
             this.response.body = await handover(ctx, this.tdoc, this.user, patch, reason, dependencies.cc);
         }
@@ -241,8 +260,9 @@ export function applyControl(ctx: Context, dependencies: {
         }
         @param('payload', Types.String)
         async postParticipation(_domainId: string, input: string) {
+            if (await readSitePlan(ctx, this.tdoc, 0)) throw new ControlError('请在考点与分区中调整参赛方式', 409);
             const t = this.tdoc;
-            if (!(this.user.role === 'root' || this.user.own(t) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
+            if (!managesContest(this.user, t))
                 throw new ControlError('请使用本场管理员账号设置参赛方式', 403);
             const { patch, reason } = this.input(input, '选择选手参赛方式');
             const before = entryOf(t);
@@ -268,7 +288,7 @@ export function applyControl(ctx: Context, dependencies: {
         async get() {
             const base = `${contestBase(this.tdoc)}/control`;
             this.response.template = 'xcpcio_control.html';
-            this.response.body = { tdoc: this.tdoc, workstations: this.user.own(this.tdoc) || this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) ? contestBase(this.tdoc) + '/workstations' : null, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
+            this.response.body = { tdoc: this.tdoc, sites: contestBase(this.tdoc) + '/sites', workstations: managesContest(this.user, this.tdoc) ? contestBase(this.tdoc) + '/workstations' : null, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
         }
 
         @param('payload', Types.String)
@@ -300,6 +320,7 @@ export function applyControl(ctx: Context, dependencies: {
             const balloonRevision = revisions(balloons);
             const updated = await profiles.apply(tdoc, { ...plan.profile, revision: before?.revision ?? 0 }, { print, balloons: balloonRevision }, balloons,
                 enabled => dependencies.balloons.save(tdoc, { enabled }, this.user._id, balloonRevision, reason), 'profile', { entry });
+            if (id === 'mixed') await initializeMixedSites(ctx, tdoc);
             const key = `${tdoc.domainId}/${tdoc.docId}`;
             ctx.broadcast('xcpcio/features', key);
             ctx.broadcast('xcpcio/ccs-touch', key);
@@ -309,10 +330,14 @@ export function applyControl(ctx: Context, dependencies: {
         }
 
         private async updateFeatures(input: string, mode: 'profile' | 'enable') {
-            if (!(this.user.role === 'root' || this.user.own(this.tdoc) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
+            if (!managesContest(this.user, this.tdoc))
                 throw new ControlError('请使用本场管理员账号修改比赛功能', 403);
             const { patch, versions, reason } = this.input(input, '切换比赛功能');
             const tdoc = this.tdoc;
+            const unavailable = unavailableFor(tdoc);
+            if (isPointsRule(tdoc.rule) && mode === 'profile' &&
+                acmOnly.some(key => (patch.features as Record<string, unknown> | undefined)?.[key]))
+                throw new ControlError('得分制比赛不使用 ACM 专属功能，请刷新后核对配置');
             if (mode === 'enable' && typeof patch.feature === 'string' && Object.hasOwn(unavailable, patch.feature))
                 throw new ControlError(unavailable[patch.feature as keyof typeof unavailable]!);
             const balloons = mode === 'profile' || patch.feature === 'balloons' ? await dependencies.balloons.get(tdoc) : undefined;
@@ -455,12 +480,11 @@ export function applyControl(ctx: Context, dependencies: {
                 this.response.body = await dependencies.health(t);
                 return;
             }
-            const _id = t.domainId + '/' + t.docId;
             const now = Date.now();
             const [health, settings, staff, problems, tickets] = await Promise.all([
                 dependencies.health(t), dependencies.loadSettings(t).catch(() => null),
-                ctx.db.collection('hcb.venues').findOne({ _id }, { projection: { 'staff.uid': 1 } })
-                    .then(v => v?.staff?.length || 0).catch(() => null),
+                ctx.db.collection('hcb.venues').find({ domain: t.domainId, tid: String(t.docId) }, { projection: { 'staff.uid': 1 } })
+                    .toArray().then(venues => new Set(venues.flatMap(v => (v.staff || []).map(s => s.uid))).size).catch(() => null),
                 ProblemModel.getMulti(t.domainId, { docId: { $in: t.pids } }).project({ docId: 1 }).toArray()
                     .then(p => p.length).catch(() => null),
                 serviceEnabled(t, 'balloons') && +t.endAt > now
@@ -480,23 +504,28 @@ export function applyControl(ctx: Context, dependencies: {
         async get() {
             this.response.type = 'application/json';
             const grant = deskGrant(this);
-            const canGrant = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
-            const manager = canGrant || this.user.own(this.tdoc);
+            const plan = await readSitePlan(ctx, this.tdoc, 0);
+            const canGrant = this.user.role === 'root' || this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) ||
+                !!plan && this.user.own(this.tdoc);
+            const manager = managesContest(this.user, this.tdoc);
+            const siteAccess = deskSiteAccess(plan, this.user._id, manager);
+            const rule = this.tdoc.rule === 'acm' ? {} : { rule: this.tdoc.rule };
             const configuration = grant && manager && this.request.query?.view === 'settings';
             if (grant && !configuration && (!grant.roles.includes('control') || this.request.query?.view === 'profile')) {
                 // No standings, awards, history, media or domain preset queries for a station profile.
-                const { current } = featureState(profileOf(this.tdoc), [], false);
-                this.response.body = { contest: contestInfo(this.tdoc), services: { current, unavailable }, manager, canGrant, jobs: grant.roles };
+                const { current } = featureState(profileOf(this.tdoc), [], false, this.tdoc.rule);
+                this.response.body = { contest: contestInfo(this.tdoc), services: { current, unavailable: unavailableFor(this.tdoc) }, manager, canGrant, jobs: grant.roles, ...rule, ...siteAccess };
                 return;
             }
             const value = await state(this.tdoc, this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM),
                 this.user.hasPerm(PERM.PERM_REJUDGE), this.user.hasPerm(PERM.PERM_VIEW_CONTEST_SCOREBOARD), this.user.hasPerm(PERM.PERM_EDIT_CONTEST),
                 canEditContest(this.user, this.tdoc));
             if (manager) value.links.seats = contestBase(this.tdoc) + '/workstations';
-            this.response.body = { ...value, manager, canGrant, jobs: grant?.roles,
+            this.response.body = { ...value, ...rule, ...siteAccess, manager, canGrant, jobs: grant?.roles,
                 canInspectIncidents: canEditContest(this.user, this.tdoc) && (!grant || isDesk(this, this.tdoc, 'control')),
                 schedule: configuration || (!grant && manager) ? { ...scheduleView(this.tdoc,this.user), canAnnounce: this.canAnnounce } : undefined, participation: grant && !configuration ? undefined : {
-                ...entryOf(this.tdoc), canSwitch: canEditContest(this.user, this.tdoc) && Date.now() < +this.tdoc.endAt,
+                ...entryOf(this.tdoc), ...(plan ? { bySite: true, hasAgent: plan.sites.some(s => s.sections.some(r => r.policy === 'agent')) } : {}),
+                canSwitch: !plan && canEditContest(this.user, this.tdoc) && Date.now() < +this.tdoc.endAt,
                 sharedLimit: SystemModel.get('limit.by_user') ? null : Number(SystemModel.get('limit.add_record') || SystemModel.get('limit.submission')),
             } };
         }

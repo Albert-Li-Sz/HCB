@@ -243,6 +243,19 @@ function Monitor(props: Props) {
     </View>
   )
 }
+export function deliveryTitle(delivery: RecordData) {
+  const c = delivery.channels
+  if (c) return [
+    c.web ? '网页确认 ' + c.webConfirmed + '/' + c.web : '',
+    c.cc ? 'CC 送达 ' + c.ccDelivered + '/' + c.cc : '',
+    c.waiting ? '待分区 ' + c.waiting + ' 队' : '',
+  ].filter(Boolean).join(' · ')
+  return (delivery.delivered == null ? '已确认 ' + delivery.confirmed : 'CC 已送达 ' + delivery.delivered) + ' / ' + delivery.total + ' 队'
+}
+export function webPending(delivery: RecordData) {
+  const c = delivery.channels
+  return c ? Math.max(0, c.web - c.webConfirmed) : delivery.delivered == null ? rows(delivery.missing).length : 0
+}
 function Questions(props: Props) {
   const s = props.s
   const d = s.d,
@@ -255,7 +268,8 @@ function Questions(props: Props) {
   const showMissing = signal('')
   const important = signal(true)
   function remind(item: RecordData) {
-    const count = rows(item.delivery.missing).length
+    const count = webPending(item.delivery)
+    if (!count) return
     d.question('提醒未确认队伍', '仅发送给仍未确认该版本的队伍（当前 ' + count + ' 队）。', () => {
       void d.perform(async () => {
         const result = await d.post('clarification-desk/data', payload('', {
@@ -393,18 +407,21 @@ function Questions(props: Props) {
         {(q) => (
           <View style={{ gap: 6 }}>
             <If when={tab() === 'announcements' && !!q().delivery}>
-              <Line title={(q().delivery?.delivered == null ? '已确认 ' + q().delivery?.confirmed : 'CC 已送达 ' + q().delivery?.delivered) + ' / ' + q().delivery?.total + ' 队'}>
+              <Line title={deliveryTitle(q().delivery || {})}>
                 <If when={!!rows(q().delivery?.missing).length}>
                   <Btn id={'missing-' + q().id}
-                    label={showMissing() === q().id ? '收起名单' : (q().delivery?.delivered == null ? '待确认 ' : '未送达 ') + rows(q().delivery?.missing).length + ' 队'}
+                    label={showMissing() === q().id ? '收起名单' : (q().delivery?.channels ? '查看名单 ' : q().delivery?.delivered == null ? '待确认 ' : '未送达 ') + rows(q().delivery?.missing).length + ' 队'}
                     press={() => showMissing.set(showMissing() === q().id ? '' : q().id)} />
-                  <If when={q().delivery?.delivered == null}>
+                  <If when={webPending(q().delivery || {}) > 0}>
                     <Btn id={'remind-' + q().id} label="提醒未确认队伍" disabled={d.busy()} press={() => remind(q())} />
                   </If>
                 </If>
               </Line>
               <If when={showMissing() === q().id}>
-                <Note text={rows(q().delivery?.missing).map(t => [t.seat, t.name].filter(Boolean).join(' ')).join('、')} />
+                <Note text={rows(q().delivery?.missing).map(t => [
+                  t.channel === 'waiting' ? '待分区' : t.channel === 'cc' ? 'CC 未送达' : t.channel === 'web' ? '网页待确认' : '',
+                  t.seat, t.name,
+                ].filter(Boolean).join(' ')).join('、')} />
               </If>
             </If>
             <Line

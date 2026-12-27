@@ -21,6 +21,22 @@ import (
 
 var roomSecretPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var roomShortIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,24}$`)
+var roomSitePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func roomSiteID(explicit, tid string, cfg config) (string, error) {
+	id := explicit
+	if id == "" {
+		id = os.Getenv("HCB_SITE_ID")
+	}
+	// A station can host several contests. Never reuse an unrelated package's site.
+	if id == "" && cfg.Tid == tid {
+		id = cfg.SiteID
+	}
+	if id != "" && !roomSitePattern.MatchString(id) {
+		return "", errors.New("考点编号无效，请核对考点安装包或 --site-id")
+	}
+	return id, nil
+}
 
 type roomView struct {
 	State       string `json:"state"`
@@ -29,6 +45,8 @@ type roomView struct {
 	NeedsKiosk  bool   `json:"needsKiosk,omitempty"`
 	PairArea    string `json:"pairArea,omitempty"`
 	ID          string `json:"id"`
+	SiteID      string `json:"siteId,omitempty"`
+	SiteName    string `json:"siteName,omitempty"`
 	Title       string `json:"title"`
 	English     string `json:"english"`
 	BeginAt     int64  `json:"beginAt"`
@@ -54,11 +72,12 @@ type roomReply struct {
 }
 
 type roomRemote struct {
-	api   *apiClient
-	tid   string
-	key   string
-	host  string
-	guard string
+	api    *apiClient
+	tid    string
+	siteID string
+	key    string
+	host   string
+	guard  string
 }
 
 // A launch acknowledgement can only describe a specific one-use attempt.
@@ -92,6 +111,9 @@ func (r roomRemote) request(ctx context.Context, action, seat, binding string, r
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	body := map[string]string{"action": action, "tid": r.tid, "host": r.host, "os": runtime.GOOS}
+	if r.siteID != "" {
+		body["siteId"] = r.siteID
+	}
 	if r.guard != "" {
 		body["guard"] = r.guard
 	}
@@ -128,6 +150,9 @@ func (r roomRemote) request(ctx context.Context, action, seat, binding string, r
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
 	if err != nil || len(raw) > 64<<10 || json.Unmarshal(raw, &reply) != nil {
 		return roomReply{}, errors.New("机房服务返回无效状态")
+	}
+	if (r.siteID != "" && reply.SiteID != r.siteID) || (reply.SiteID != "" && !roomSitePattern.MatchString(reply.SiteID)) {
+		return roomReply{}, errors.New("机房服务返回的考点与本机不符，请联系技术组")
 	}
 	switch reply.State {
 	case "pending", "revoked", "unbound", "waiting", "released", "opened", "ended":

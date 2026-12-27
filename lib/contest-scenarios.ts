@@ -1,24 +1,28 @@
 import { copyDigest } from './contest-copy';
 import { entryOf, nextEntry, type Participation } from './contest-entry';
-import { builtIn, changeProfile, featureKeys, featureNames, prerequisites, profileOf, scenarioKinds, type Feature, type ScenarioId } from './contest-features';
+import { builtIn, changeProfile, featureKeys, featureNamesForRule, prerequisites, profileOf, scenarioKinds, type Feature, type ScenarioId } from './contest-features';
 import type { CaptureSettings } from './live/capture';
 
 const descriptions = {
     'xcpc-onsite': {
-        entry: 'web', participants: '网页与 HCB Agent，支持本地 IDE、终端交题与打印', staff: 'HCB Desktop，按岗位分配权限',
-        media: '授权机房可配机、候赛与群控。可配置实时监看和直播，录像另需 HCB Relay。',
+        entry: 'web', participants: '网页答题，机房预装 Agent', staff: 'Desktop 排座、配机和候赛放行',
+        media: '支持本地 IDE、终端交题和打印。录像需 Relay。',
     },
     'xcpc-online': {
-        entry: 'cc', participants: 'HCB CC，编程、提交、打印与答疑均在页面进行', staff: 'HCB Desktop，按岗位分配权限',
-        media: '只使用 CC 授权采集。可配置实时监看和直播，录像另需 HCB Relay。',
+        entry: 'cc', participants: '全程使用 CC 答题与提交', staff: 'Desktop 管理答疑和监考',
+        media: '无需配机。监考画面由 CC 授权采集，录像需 Relay。',
+    },
+    mixed: {
+        entry: 'web', participants: '线上用 CC，现场按分区用网页或 CC', staff: '下一步设置线上资格和现场机房',
+        media: '预建现场和网络两个考点。录像需 Relay。',
     },
     'daily-onsite': {
-        entry: 'web', participants: '浏览器', staff: 'HCB Desktop，按岗位分配权限',
-        media: '默认使用网页参赛，无需安装 Agent、CC 或 Relay。',
+        entry: 'web', participants: '网页答题，保留答疑与公告', staff: '可用 Desktop 查看评测队列、管理训练',
+        media: '无需设置机房或安装选手端。',
     },
     casual: {
-        entry: 'web', participants: '浏览器', staff: '网页管理',
-        media: '仅需 Hydro 与 HCB 插件，默认关闭机房管理和媒体。',
+        entry: 'web', participants: '打开网页即可参赛', staff: '在网页查看榜单与成绩',
+        media: '无需设置机房或安装客户端。',
     },
 } as const;
 
@@ -35,6 +39,9 @@ interface ScenarioContest {
     beginAt: Date;
     endAt: Date;
     allowPrint?: boolean;
+    rule?: string;
+    attend?: number;
+    hcbSitesRequired?: boolean;
 }
 
 export interface ScenarioOptions {
@@ -42,6 +49,7 @@ export interface ScenarioOptions {
     relayAvailable: boolean;
     unavailable?: Partial<Record<Feature, string>>;
     participantsEntered?: boolean;
+    sitesEnabled?: boolean;
     capture?: Pick<CaptureSettings, 'enabled' | 'allowBroadcast' | 'recording'> | null;
     balloonsEnabled?: boolean;
     now?: number;
@@ -50,8 +58,8 @@ export interface ScenarioOptions {
 const toggle = (enabled: boolean) => enabled ? '开启' : '关闭';
 const entryLabel = (mode: Participation['mode']) => mode === 'cc' ? 'HCB CC' : '浏览器';
 
-function availableProfile(id: ScenarioId, unavailable: ScenarioOptions['unavailable']) {
-    const profile = builtIn(id);
+function availableProfile(id: ScenarioId, unavailable: ScenarioOptions['unavailable'], rule?: string) {
+    const profile = builtIn(id, rule);
     for (const feature of featureKeys) if (unavailable?.[feature]) profile.features[feature] = false;
     for (const feature of featureKeys) {
         const parent = prerequisites[feature];
@@ -60,27 +68,32 @@ function availableProfile(id: ScenarioId, unavailable: ScenarioOptions['unavaila
     return profile;
 }
 
-export function scenarioDefaults(id: ScenarioId, unavailable?: ScenarioOptions['unavailable']) {
+export function scenarioDefaults(id: ScenarioId, unavailable?: ScenarioOptions['unavailable'], rule?: string) {
     const mode = descriptions[id].entry;
     return {
-        xcpcioProfile: { ...availableProfile(id, unavailable), revision: 1 },
+        xcpcioProfile: { ...availableProfile(id, unavailable, rule), revision: 1 },
         hcbEntry: { mode, editor: mode === 'cc' ? 'internal' : 'both', revision: 1 } satisfies Participation,
+        // If the separate site plan goes missing, never fall back to Web entry.
+        ...(id === 'mixed' ? { hcbSitesRequired: true } : {}),
         allowPrint: false,
     };
 }
 
 export function scenarioPlan(contest: ScenarioContest, id: ScenarioId, options: ScenarioOptions) {
     const original = profileOf(contest);
-    const before = original || builtIn('legacy');
+    const before = original || builtIn('legacy', contest.rule);
     const entry = entryOf(contest);
+    const sitesEnabled = options.sitesEnabled || contest.hcbSitesRequired || before.kind === 'mixed';
     const target = descriptions[id];
-    const defaults = builtIn(id);
-    const profile = availableProfile(id, options.unavailable);
+    const defaults = builtIn(id, contest.rule);
+    const profile = availableProfile(id, options.unavailable, contest.rule);
+    const featureNames = featureNamesForRule(contest.rule);
     const blockers: string[] = [];
     const warnings = featureKeys.filter(key => defaults.features[key] && options.unavailable?.[key])
         .map(key => featureNames[key] + '：' + options.unavailable![key]);
     if (!options.canApply) blockers.push('需要本场 Hydro 比赛编辑权限');
-    if ((options.now ?? Date.now()) >= +contest.beginAt || entry.locked)
+    if (sitesEnabled) blockers.push('已启用分区参赛，请在「考点与分区」调整各区的参赛方式。');
+    else if ((options.now ?? Date.now()) >= +contest.beginAt || entry.locked)
         blockers.push('比赛已开赛或入口已锁定。赛中更换参赛入口请使用裁判应急交接。');
     else if (options.participantsEntered) blockers.push('已有队伍入场或机房已配机，请先在原入口核对在场队伍。');
 
@@ -96,14 +109,20 @@ export function scenarioPlan(contest: ScenarioContest, id: ScenarioId, options: 
         }
     }
     if (target.entry === 'cc') profile.features.submit = false;
-    if ((id === 'xcpc-onsite' || id === 'xcpc-online') && !options.relayAvailable)
+    if (id === 'mixed' && !sitesEnabled) {
+        warnings.push('请在「考点与分区」指定线上资格。');
+        if (contest.attend) warnings.push('已有报名队伍需分配考点和分区后才能入场。');
+    }
+    if (defaults.features.capture && !options.relayAvailable)
         warnings.push('录制、试录和新反应视频需要 HCB Relay。请在采集与录制设置中接入 Relay。');
 
     const next = changeProfile(original, { ...profile });
     const changes = featureKeys.filter(key => before.features[key] !== profile.features[key])
         .map(key => ({ label: featureNames[key], before: toggle(before.features[key]), after: toggle(profile.features[key]) }));
     const previousScenario = isScenarioId(before.kind) ? descriptions[before.kind] : null;
-    if (entry.mode !== target.entry) changes.unshift({ label: '参赛入口', before: entryLabel(entry.mode), after: entryLabel(target.entry) });
+    const beforeLabel = sitesEnabled ? '按分区参赛' : entryLabel(entry.mode);
+    const afterLabel = id === 'mixed' ? '按分区参赛' : entryLabel(target.entry);
+    if (beforeLabel !== afterLabel) changes.unshift({ label: '参赛入口', before: beforeLabel, after: afterLabel });
     if (previousScenario?.staff !== target.staff) changes.push({ label: '工作人员', before: previousScenario?.staff || '沿用当前配置', after: target.staff });
     if (next.print === false && contest.allowPrint) changes.push({ label: '文档接单', before: '接收打印', after: '暂停接单' });
     if (next.balloons === false && options.balloonsEnabled) changes.push({ label: '气球发放', before: '接收配送', after: '暂停配送' });
@@ -118,7 +137,7 @@ export function scenarioState(contest: ScenarioContest, options: ScenarioOptions
         const { changes, blockers, warnings } = scenarioPlan(contest, item.id, options);
         return { ...item, changes, blockers, warnings };
     });
-    const version = copyDigest([contest.domainId, contest.docId, contest.beginAt, contest.endAt, profileOf(contest), entryOf(contest),
+    const version = copyDigest([contest.domainId, contest.docId, contest.rule, contest.beginAt, contest.endAt, contest.attend, profileOf(contest), entryOf(contest),
         !!contest.allowPrint, !!options.balloonsEnabled, options.relayAvailable, !!options.participantsEntered,
         options.unavailable, options.capture?.enabled, options.capture?.allowBroadcast, presets]);
     return { current: isScenarioId(kind) ? kind : null, canApply: options.canApply, version, presets };

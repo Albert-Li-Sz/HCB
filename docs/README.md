@@ -1,12 +1,16 @@
 # HCB 办赛手册
 
-[在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载 HCB](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
+**[V0.9.0-rc.6 预览版](releases/v0.9.0-rc.6.md)**　[RC6 试办指南](site/pages/rc6.md) · [配置多考点、团队报名、混合赛和 IOI](contest-sites.md)
+
+预览版先安装 HCB Plugin 2.8.0-rc.6，Desktop、CC 和 Relay 按需使用 0.9.0-rc.6。稳定版 V0.8.1 配套插件 2.7.1。
+
+[在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载稳定版](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 
 [V0.8.1 发行说明](releases/v0.8.1.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
 
-**[V0.8.1 办赛工作台](operations.md)**　[复制比赛](operations.md#复制比赛) · [分配岗位](operations.md#分工和权限) · [布置机房](operations.md#机房图) · [一键检查](operations.md#一键检查) · [主备中转](operations.md#主备中转) · [操作审计和归档](operations.md#审计与归档)
+**[办赛工作台](operations.md)**　[复制比赛](operations.md#复制比赛) · [分配岗位](operations.md#分工和权限) · [布置机房](operations.md#机房图) · [一键检查](operations.md#一键检查) · [主备中转](operations.md#主备中转) · [操作审计和归档](operations.md#审计与归档)
 
-第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[选择办赛场景](site/pages/first-contest.md#选择办赛场景)和[两队试办](site/pages/rc1.md)。选手按场景使用网页或 HCB CC。需要工作站的场次再[连接 Desktop](../desktop/README.md#第一次连接比赛)。看榜、打印和现场颁奖无需 Relay。只看实时视频可按网络条件直连，需要保存新录像时先[接入 Relay](relay.md)。
+第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[选择办赛场景](site/pages/first-contest.md#选择办赛场景)和[两队试办](site/pages/rc1.md)。启用分区后，选手报名时只选考点，按分区使用网页、网页加 Agent 或 HCB CC。需要工作站的场次再[连接 Desktop](../desktop/README.md#第一次连接比赛)。看榜、打印和现场颁奖无需 Relay。只看实时视频可按网络条件直连，需要保存新录像时先[接入 Relay](relay.md)。
 
 [取消和恢复参赛资格](contest.md#取消和恢复参赛资格) · [Linux 工作站安装与更新](../desktop/README.md#linux-图形版开发测试)
 

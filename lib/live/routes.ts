@@ -2,6 +2,8 @@ import { Admission, admissionSource, type Release } from '../admission';
 import { ForbiddenError } from 'hydrooj';
 import { isDesk } from '../workstations';
 import { enabled as featureEnabled } from '../contest-features';
+import { supportedRule } from '../contest-sites';
+import { siteScope } from '../site-store';
 import { schoolLogos } from '../school-logos';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -318,11 +320,14 @@ export function applyLive(ctx: Context, dependencies: {
         if (!tdoc) throw new NotFoundError('Contest not found');
         // A guest gets Hydro's sign-in prompt.
         handler.checkPriv(PRIV.PRIV_USER_PROFILE);
-        const route = (handler.context?.originalPath || handler.request?.path || '').split('/live/')[1] || '';
+        const route = (handler.context?.originalPath || handler.request?.path || '').split(/[?#]/)[0].split('/live/')[1] || '';
         if (/^(?:admin|api|preview|ws)(?:\/|$)/.test(route) && !isDesk(handler, tdoc))
             throw new ForbiddenError('直播导播和实时监看已移至 HCB Desktop');
-        if (!isDesk(handler, tdoc) && !handler.user.own(tdoc)) handler.checkPerm(PERM.PERM_EDIT_CONTEST);
-        if (tdoc.rule !== 'acm') throw new NotFoundError('直播仅支持 ACM 比赛');
+        if (!isDesk(handler, tdoc) && !handler.user.own(tdoc) && !(await siteScope(ctx, tdoc, handler.user)).contest)
+            handler.checkPerm(PERM.PERM_EDIT_CONTEST);
+        // Camera monitoring is independent of the ACM-only director/overlay.
+        const captureRoute = /^(?:capture(?:\/|$)|ws\/capture\/?$)/.test(route);
+        if (tdoc.rule !== 'acm' && !(captureRoute && supportedRule(tdoc.rule))) throw new NotFoundError('直播仅支持 ACM 比赛');
         return tdoc;
     }
 

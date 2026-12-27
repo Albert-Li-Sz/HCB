@@ -20,7 +20,7 @@ export function featureStore(ctx: Context) {
         async read(tdoc: Tdoc, canManage: boolean) {
             const list = await presets.find({ domainId: tdoc.domainId }).sort({ name: 1 }).toArray();
             return featureState(profileOf(tdoc), list.map(({ id, name, revision, features, kind }) =>
-                ({ id, name, revision, features, kind })), canManage);
+                ({ id, name, revision, features, kind })), canManage, tdoc.rule);
         },
         async editPreset(domainId: string, input: Record<string, unknown>) {
             const { id, revision, action } = input;
@@ -60,12 +60,13 @@ export function featureStore(ctx: Context) {
             const beforeEntry = (tdoc as Tdoc & { hcbEntry?: Participation }).hcbEntry;
             const entry = scenario?.entry;
             const phase = scenario ? {
-                rule: 'acm', beginAt: { $eq: tdoc.beginAt, $gt: new Date() }, endAt: tdoc.endAt, hcbEntry: beforeEntry ?? null,
+                rule: tdoc.rule, hcbSitesRequired: { $ne: true }, beginAt: { $eq: tdoc.beginAt, $gt: new Date() }, endAt: tdoc.endAt, hcbEntry: beforeEntry ?? null,
                 owner: tdoc.owner, maintainer: tdoc.maintainer ?? null,
             } : {};
             const applied = await contests.updateOne({ ...scope, 'xcpcioProfile.revision': prev?.revision ?? { $exists: false },
                 ...(print === undefined && !scenario ? {} : { allowPrint: allowPrint ? true : { $ne: true } }), ...phase },
-            { $set: { xcpcioProfile: profile, ...(print === undefined ? {} : { allowPrint: print }), ...(entry ? { hcbEntry: entry } : {}) } });
+            { $set: { xcpcioProfile: profile, ...(print === undefined ? {} : { allowPrint: print }), ...(entry ? { hcbEntry: entry } : {}),
+                ...(scenario && next.kind === 'mixed' ? { hcbSitesRequired: true } : {}) } });
             if (!applied.matchedCount) throw new RevisionConflict(scenario ? '比赛赛程、权限、入口或功能已变化，请重新预览' : '比赛功能或打印设置已变化，请重新加载');
             try {
                 if (delivery !== undefined && balloons?.enabled !== delivery) await saveBalloons(delivery);
@@ -75,8 +76,9 @@ export function featureStore(ctx: Context) {
                     ...(print === undefined ? {} : { allowPrint: print }), ...(entry ? { hcbEntry: entry } : {}) },
                 { $set: { ...(print === undefined ? {} : { allowPrint }), ...(prev ? { xcpcioProfile: prev } : {}),
                     ...(entry && beforeEntry ? { hcbEntry: beforeEntry } : {}) },
-                    ...(!prev || (entry && !beforeEntry)
-                        ? { $unset: { ...(!prev ? { xcpcioProfile: '' } : {}), ...(entry && !beforeEntry ? { hcbEntry: '' } : {}) } } : {}) });
+                    ...(!prev || (entry && !beforeEntry) || (scenario && next.kind === 'mixed')
+                        ? { $unset: { ...(!prev ? { xcpcioProfile: '' } : {}), ...(entry && !beforeEntry ? { hcbEntry: '' } : {}),
+                            ...(scenario && next.kind === 'mixed' ? { hcbSitesRequired: '' } : {}) } } : {}) });
                 if (!rolled.matchedCount) throw new RevisionConflict('同步气球失败且配置又有更新，请核对现场服务');
                 throw error;
             }

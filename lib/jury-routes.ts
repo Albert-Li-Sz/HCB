@@ -1,4 +1,5 @@
 import { enabled } from './contest-features';
+import { managesContest } from './contest-manager';
 import { copyDigest } from './contest-copy';
 import { juryBatches } from './jury-batch';
 import { isDesk } from './workstations';
@@ -130,8 +131,8 @@ export function applyJuryRoutes(ctx: Context, dependencies: {
             this.response.addHeader('Cache-Control', 'no-store');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tdoc = await ContestModel.get(this.domain._id, tid);
-            if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('裁判操作仅支持 ACM 比赛');
-            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('此页仅支持 ACM 裁判操作。得分制比赛请在 Hydro 中重测，以保留各子任务分数。');
+            if (!isDesk(this, tdoc, 'jury') && !managesContest(this.user, tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             this.tdoc = tdoc;
         }
 

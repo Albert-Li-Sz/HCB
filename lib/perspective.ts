@@ -5,11 +5,13 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import {
-    ContestModel, type Context, ForbiddenError, Handler, NotFoundError, ObjectId, param, PERM, PRIV, RecordModel, type Tdoc, Types, UserModel,
+    ContestModel, type Context, ForbiddenError, Handler, NotFoundError, ObjectId, param, PRIV, RecordModel, type Tdoc, Types, UserModel,
 } from 'hydrooj';
 import { resolverCodeBase } from './resolver-data';
 import pkg from '../package.json';
 import { toScriptJson } from './settings';
+import { isPointsRule, supportedRule } from './contest-sites';
+import { managesContest } from './contest-manager';
 
 interface PerspectiveDoc { _id: string; adminUid: number; domainId: string; tid: string; uid: number; name: string; expiresAt: Date }
 declare module 'hydrooj' { interface Collections { 'xcpcio.perspectives': PerspectiveDoc } }
@@ -69,8 +71,7 @@ export class Perspectives {
     }
 }
 
-type Marked = Handler & { xcpcioPerspective?: { uid: number; name: string; tid: string }; tsdoc?: { attend?: number; startAt?: Date } };
-const canManage = (handler: Handler, tdoc: Tdoc) => handler.user.own(tdoc) || handler.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+type Marked = Handler & { xcpcioPerspective?: { uid: number; name: string; tid: string; points: boolean }; tsdoc?: { attend?: number; startAt?: Date } };
 
 export function applyPerspective(ctx: Context, dependencies: {
     /** The contest's teams as the board names them. */
@@ -109,10 +110,10 @@ export function applyPerspective(ctx: Context, dependencies: {
             if (/^\/record(?:-conn)?\/?$/.test(page) && (Types.Boolean[0](handler.args.all) || Types.Boolean[0](handler.args.allDomain))) return;
         }
         const tdoc = await ContestModel.get(doc.domainId, new ObjectId(doc.tid));
-        if (!tdoc || !canManage(handler, tdoc)) return;
+        if (!tdoc || !supportedRule(tdoc.rule) || !managesContest(handler.user, tdoc)) return;
         const team = await UserModel.getById(doc.domainId, doc.uid);
         if (!team) return;
-        (handler as Marked).xcpcioPerspective = { uid: team._id, name: doc.name || team.uname, tid: doc.tid };
+        (handler as Marked).xcpcioPerspective = { uid: team._id, name: doc.name || team.uname, tid: doc.tid, points: isPointsRule(tdoc.rule) };
         handler.user = team;
     });
     // Hydro starts a team's own clock when it first opens the problems or a private file; a manager's look does not.
@@ -124,7 +125,8 @@ export function applyPerspective(ctx: Context, dependencies: {
         const view = (handler as Marked).xcpcioPerspective;
         if (!view || !handler.UiContext) return;
         const base = `/d/${encodeURIComponent(handler.domain._id)}/contest/${view.tid}`;
-        handler.UiContext.xcpcioPerspective = { name: view.name, exit: '/xcpcio-perspective/exit', back: `${base}/scoreboard/xcpcio-plus` };
+        handler.UiContext.xcpcioPerspective = { name: view.name, exit: '/xcpcio-perspective/exit',
+            back: view.points ? `${base}/scoreboard` : `${base}/scoreboard/xcpcio-plus` };
     });
 
     class PerspectiveHandler extends Handler {
@@ -134,8 +136,8 @@ export function applyPerspective(ctx: Context, dependencies: {
             this.response.addHeader('Cache-Control', 'no-store');
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             const tdoc = await ContestModel.get(this.domain._id, tid);
-            if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('比赛不存在');
-            if (!this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
+            if (!tdoc || !supportedRule(tdoc.rule)) throw new NotFoundError('比赛不存在');
+            if (!managesContest(this.user, tdoc)) throw new ForbiddenError('仅本场比赛管理员可以进入选手视角');
             this.tdoc = tdoc;
         }
         async get() {

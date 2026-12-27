@@ -2,9 +2,11 @@ import { ContestModel, ObjectId, ProblemModel, PERM, SettingModel, SystemModel, 
 import type { ContestDetailHandler, ContestPrintHandler, ContestProblemListHandler } from 'hydrooj/src/handler/contest';
 import type { ProblemDetailHandler, ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
 import type { RecordDetailHandler, RecordListHandler } from 'hydrooj/src/handler/record';
+import { teamPoints, showTeamPoints } from './cc-team-points';
 import { ccDocument } from './cc-document';
 import { clarificationId, announcementImages, ccStatement } from './cc-services';
 import { objectIdPattern } from './contest-entry';
+import { isPointsRule } from './contest-sites';
 import { heldProblems, type JuryState } from './jury';
 import { labelOf, describeLanguage, problemByLabel, statusOf, SubmitError } from './submit';
 
@@ -112,6 +114,7 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
         if (!h.tsdoc?.attend) throw new SubmitError('请先报名参赛', 403);
         let name: string;
         let metadata = {};
+        let teamScores: ReturnType<typeof teamPoints> | undefined;
         if (history) {
             metadata = await recordPage(handler, t);
             name = view === 'record' ? 'record_detail' : 'record_main';
@@ -155,10 +158,20 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
             data.rdocs = own.map(r => hidden(r)
                 ? { _id: r._id, domainId, uid: r.uid, pid: r.pid, contest: tid, lang: r.lang, status: 0 } : r);
             data.rdict = Object.fromEntries(data.rdocs.map((r: RecordDoc) => [String(r._id), r]));
+            if (isPointsRule(t.rule) && h.team) {
+                teamScores = teamPoints(t.pids, h.tsdoc.detail, t.score, holds, data.canViewRecord);
+            }
             data.psdict = {};
             for (const r of own) {
-                if (!data.psdict[r.pid] || String(h.tsdoc.detail?.[r.pid]?.rid) === String(r._id))
-                    data.psdict[r.pid] = { rid: r._id, score: hidden(r) ? undefined : r.score };
+                const best = h.tsdoc.detail?.[r.pid];
+                const chosen = String(best?.rid) === String(r._id);
+                if (!data.psdict[r.pid] || chosen) {
+                    // Strict IOI combines the best subtasks from multiple runs.
+                    // Show Hydro's aggregate on the problem list, keeping each
+                    // history row tied to the submitting account and that run.
+                    const score = !teamScores && chosen && isPointsRule(t.rule) ? best?.score : r.score;
+                    data.psdict[r.pid] = { rid: r._id, score: hidden(r) ? undefined : score };
+                }
             }
             data.tcdocs = [];
             metadata = { concealed: own.filter(hidden).map(r => String(r._id)) };
@@ -222,6 +235,6 @@ export function ccPages(ctx: Context, loadJury: (t: Tdoc) => Promise<JuryState |
             : running && (view === 'submit' || view === 'problem')
                 ? t.pids.map(pid => String(h.pdoc.docId === pid ? h.pdoc.pid || pid : pid))
                 : [];
-        return { ...metadata, view, name, html, theme, tid: id, domainId, aliases, problems: running ? t.pids : [] };
+        return { ...metadata, view, name, html: teamScores ? showTeamPoints(html, teamScores) : html, theme, tid: id, domainId, aliases, problems: running ? t.pids : [] };
     };
 }

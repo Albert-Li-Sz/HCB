@@ -1,4 +1,7 @@
-import { isDesk } from './workstations';
+import { deskGrant, isDesk } from './workstations';
+import { serviceFilters, serviceSite, siteStationKey, stationContest } from './print-sites';
+import { readSitePlan, siteScope } from './site-store';
+import type { SitePlan } from './contest-sites';
 import { checkRevision, contestHistory, revisions, RevisionConflict } from './contest-ops';
 import { notStarted } from './desktop-print';
 import { timeZone } from './time-zone';
@@ -11,26 +14,28 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-    ContestModel, Context, getAlphabeticId, Handler, NotFoundError, ObjectId, param, PERM, PRIV, ProblemModel, Tdoc, Types, UserModel,
+    ContestModel, Context, getAlphabeticId, Handler, NotFoundError, ObjectId, param, PRIV, ProblemModel, Tdoc, Types, UserModel,
 } from 'hydrooj';
 import {
     BalloonError, balloonKey, balloonLook, defaultReceiptConfig, dueBalloons, firstBalloons, firstNumbers, normalizeBalloonSettings, pickTarget, problemColors,
-    dispatchStopped, receiptBalloons, reconcile, ticketLines, ticketReady, ticketTargets, testTicketLines, zoneOf,
+    dispatchStopped, receiptBalloons, reconcile, ticketLines, ticketReady, ticketTargets, ticketsForSite, testTicketLines, zoneOf, type SiteTickets,
     type BalloonHoldContext, type BalloonSettings, type ReceiptConfig, type ReceiptPrinter, type StoredBalloon, type TicketStatus,
 } from './balloons';
 import { gbkAvailable, receiptJob, type ReceiptJob } from './escpos';
-import { ONLINE_MS, preferenceOf, seatOf, TICKET_CLAIM_MS, type PrinterPreference } from './print';
+import { ONLINE_MS, preferenceOf, PrintError, seatOf, TICKET_CLAIM_MS, useSeatZone, type PrinterPreference } from './print';
 import type { ContestLinks } from './links';
 import { heldProblems, type JuryState } from './jury';
 import { VERDICT_CHANGED } from './verdict-event';
 import { resolverCodeBase } from './resolver-data';
 import { awardsFor, toScriptJson, type BoardSettings } from './settings';
-import { describeTeam, isTeamEntry, loadSeats, memberIds, type TeamEntry } from './teams';
+import { deliverySites, describeTeam, isTeamEntry, loadSeats, memberIds, type TeamEntry, type DeliverySite } from './teams';
 
 interface SettingsDoc {
     _id: string;
     settings: Partial<BalloonSettings>;
+    siteTickets?: SiteTickets[];
     token: string;
+    siteDesks?: { siteId: string; token: string; tokenAt: Date }[];
     /** When the desk token was issued (absent on documents from early versions). */
     tokenAt?: Date;
     /** Bumped on every change, so pages poll cheaply. */
@@ -174,53 +179,75 @@ export function applyBalloons(ctx: Context, dependencies: {
     const bump = (key: string) => settingsColl.updateOne({ _id: key }, { $inc: { revision: 1 } });
     const resetToken = async (key: string) => {
         const token = newToken();
-        await settingsColl.updateOne({ _id: key }, { $set: { token, tokenAt: new Date() }, $inc: { revision: 1 } });
+        await settingsColl.updateOne({ _id: key }, {
+            $set: { token, tokenAt: new Date() }, $unset: { siteDesks: '' }, $inc: { revision: 1 },
+        });
         return token;
     };
+    async function siteDeskToken(key: string, doc: SettingsDoc, siteId: string, reset = false) {
+        const existing = doc.siteDesks?.find(d => d.siteId === siteId);
+        if (existing && !reset) return existing.token;
+        const desk = { siteId, token: newToken(), tokenAt: new Date() };
+        const result = await settingsColl.updateOne({ _id: key, token: doc.token,
+            ...(existing ? { siteDesks: { $elemMatch: { siteId, token: existing.token } } } : { 'siteDesks.siteId': { $ne: siteId } }) },
+        { ...(existing ? { $set: { 'siteDesks.$': desk } } : { $push: { siteDesks: desk } }), $inc: { revision: 1 } });
+        if (result.matchedCount) return desk.token;
+        if (reset) throw new BalloonError('链接已变化，请刷新后重新确认', 409);
+        const current = (await loadDoc(key)).siteDesks?.find(d => d.siteId === siteId);
+        if (!current) throw new BalloonError('链接已重置，请刷新页面', 409);
+        return current.token;
+    }
     const settingsOf = (doc: SettingsDoc | null, tdoc: Tdoc) => normalizeBalloonSettings(doc?.settings || {}, tdoc.pids);
 
     dependencies.links?.add({
         id: 'balloons', label: '气球台',
         async status(tdoc) {
             const doc: SettingsDoc | null = await settingsColl.findOne({ _id: contestKey(tdoc) });
-            return { count: doc ? 1 : 0, issuedAt: doc?.tokenAt ?? null };
+            return { count: doc ? 1 + (doc.siteDesks?.length || 0) : 0, issuedAt: doc?.tokenAt ?? null };
         },
         // Desks poll with their token, so open ones stop at their next refresh.
         async revoke(tdoc) {
-            if (!await settingsColl.findOne({ _id: contestKey(tdoc) }, { projection: { _id: 1 } })) return 0;
+            const doc: SettingsDoc | null = await settingsColl.findOne({ _id: contestKey(tdoc) }, { projection: { 'siteDesks.siteId': 1 } });
+            if (!doc) return 0;
             await resetToken(contestKey(tdoc));
-            return 1;
+            return 1 + (doc.siteDesks?.length || 0);
         },
     });
 
     /** Teams with what staff need: name, school, members, seat; members of a team map to it. */
-    type BalloonTeams = Map<number, { name: string; school: string; members: string[]; seat: string; unofficial: boolean }>;
-    const teamCache = new Map<string, { at: number; value: Promise<{ teams: BalloonTeams; labPublished?: true }> }>();
-    ctx.on('hcb/seats-changed', (key) => { teamCache.delete(key); });
-    function contestTeams(tdoc: Tdoc) {
+    type BalloonTeams = Map<number, { name: string; school: string; members: string[]; seat: string; location?: DeliverySite; unofficial: boolean }>;
+    const teamCache = new Map<string, { at: number; revision?: number; value: Promise<{ teams: BalloonTeams; labPublished?: true }> }>();
+    ctx.on('hcb/seats-changed', async (key) => {
+        const contest = stationContest(key);
+        teamCache.delete(contest);
+        await bump(contest);
+    });
+    function contestTeams(tdoc: Tdoc, plan: SitePlan | null) {
         const key = contestKey(tdoc);
         const now = Date.now();
         for (const [k, item] of teamCache) if (now - item.at >= 10_000) teamCache.delete(k);
         const cached = teamCache.get(key);
-        if (cached && now - cached.at < 10_000) return cached.value;
+        if (cached && cached.revision === plan?.revision && now - cached.at < 10_000) return cached.value;
         const value = (async () => {
             const entries = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId })
                 .project<TeamEntry & { unrank?: boolean }>({ uid: 1, members: 1, displayName: 1, unrank: 1 }).toArray();
             const uids = [...entries.map((entry) => entry.uid), ...memberIds(tdoc, entries)];
-            const [users, seats] = await Promise.all([UserModel.getList(tdoc.domainId, uids), loadSeats(ctx.db, uids, tdoc)]);
+            const [users, seats] = await Promise.all([UserModel.getList(tdoc.domainId, uids), loadSeats(ctx.db, uids, tdoc, undefined, plan)]);
             const teams: BalloonTeams = new Map();
             for (const entry of entries) {
                 const team = describeTeam(entry, users, true);
                 if (!team) continue;
+                const location = seats.locations?.get(entry.uid);
                 teams.set(entry.uid, {
                     name: team.name, school: team.school || '', members: team.members || [], unofficial: !!entry.unrank,
-                    seat: seatOf(seats, entry.uid, isTeamEntry(entry) ? entry.members : []),
+                    location, seat: seatOf(seats, entry.uid, isTeamEntry(entry) ? entry.members : [])
+                        || (location ? location.siteName + ' · ' + location.section + ' 区（未排座）' : ''),
                 });
             }
             return { teams, labPublished: seats.labPublished };
         })();
         value.catch(() => { if (teamCache.get(key)?.value === value) teamCache.delete(key); });
-        teamCache.set(key, { at: Date.now(), value });
+        teamCache.set(key, { at: Date.now(), revision: plan?.revision, value });
         return value;
     }
 
@@ -254,17 +281,25 @@ export function applyBalloons(ctx: Context, dependencies: {
         try {
             const [domainId, tid] = key.split('/');
             const tdoc = await ContestModel.get(domainId, new ObjectId(tid));
-            if (!tdoc) return 'skip';
+            if (!tdoc || tdoc.rule !== 'acm') return 'skip';
             const settings = settingsOf(lease, tdoc);
-            const [entries, stored, sent, jury] = await Promise.all([
+            const [entries, stored, sent, jury, plan] = await Promise.all([
                 ContestModel.getMultiStatus(domainId, { docId: tdoc.docId }).project({ uid: 1, journal: 1 }).toArray(),
                 balloons.find({ contest: key }).toArray() as Promise<BalloonDoc[]>,
                 hydroBalloons.find({ domainId, tid: tdoc.docId, sent: { $exists: true } }).project({ uid: 1, pid: 1 }).toArray() as Promise<{ uid: number; pid: number }[]>,
                 dependencies.jury?.(tdoc) ?? null,
+                readSitePlan(ctx, tdoc),
             ]);
+            // The first solve is contest-wide. A remote first solve must not
+            // turn the second solve into an onsite first-solve ticket.
+            const locations = deliverySites(plan);
             const due = dueBalloons(key, tdoc, entries as never);
             const { inserts, updates } = reconcile(stored.map(toStored), due, {
                 ...holdContext(tdoc, settings, jury), now, tickets: settings.tickets.enabled,
+                takesTickets: locations ? uid => {
+                    const location = locations.get(uid);
+                    return location?.team === uid && ticketsForSite(settings.tickets, lease.siteTickets, location.siteId).enabled;
+                } : undefined,
                 hydroSent: new Set(sent.map((row) => balloonKey(key, row.uid, row.pid))),
             });
             if (inserts.length) {
@@ -375,8 +410,9 @@ export function applyBalloons(ctx: Context, dependencies: {
 
     // ---------------------------------------------------------------- Receipt printers
 
-    async function receiptPrinters(now: number, key?: string): Promise<ReceiptPrinter[]> {
-        const scope = key ? { $or: [{ contests: key }, { contests: { $size: 0 } }, { contests: { $exists: false } }] } : {};
+    async function receiptPrinters(now: number, key?: string | string[]): Promise<ReceiptPrinter[]> {
+        const scope = Array.isArray(key) ? { contests: { $in: key } }
+            : key ? { $or: [{ contests: key }, { contests: { $size: 0 } }, { contests: { $exists: false } }] } : {};
         const docs = await printServers.find(scope).project({
             name: 1, enabled: 1, lastSeen: 1, paused: 1, jobs: 1, contests: 1, seatPrefixes: 1,
             'client.capabilities': 1, printers: 1, preferences: 1,
@@ -406,10 +442,11 @@ export function applyBalloons(ctx: Context, dependencies: {
         const doc = await withSeed(await settingsColl.findOne({ _id: key }) as SettingsDoc | null);
         const [domainId, tid] = key.split('/');
         const tdoc = await ContestModel.get(domainId, new ObjectId(tid));
-        if (!doc || !tdoc) return null;
+        if (!doc || !tdoc || tdoc.rule !== 'acm') return null;
         const settings = settingsOf(doc, tdoc);
+        const plan = await readSitePlan(ctx, tdoc);
         const [{ teams, labPublished }, pdict, active, board, jury] = await Promise.all([
-            contestTeams(tdoc),
+            contestTeams(tdoc, plan),
             ProblemModel.getList(domainId, tdoc.pids, true, false, ['docId', 'title'] as never) as Promise<Record<number, { title?: string }>>,
             balloons.find({ contest: key, state: 'active' }).project({
                 key: 1, uid: 1, pid: 1, rid: 1, submittedAt: 1, state: 1, seq: 1, held: 1,
@@ -422,7 +459,8 @@ export function applyBalloons(ctx: Context, dependencies: {
             active.map((balloon) => ({ ...balloon, submittedAt: new Date(balloon.submittedAt).getTime() })), holdContext(tdoc, settings, jury),
             (uid) => unofficialFirst || !teams.get(uid)?.unofficial);
         const look = looks(tdoc, settings, doc, visible, first, numberFirstBefore);
-        return { tdoc, settings, teams, labPublished, pdict, visible, look, visibleRecords: new Map(visible.map((balloon) => [balloon.key, balloon.rid])) };
+        return { tdoc, settings, plan, siteTickets: doc.siteTickets, teams, labPublished, pdict, visible, look,
+            visibleRecords: new Map(visible.map((balloon) => [balloon.key, balloon.rid])) };
     }
 
     function ticketFor(balloon: BalloonDoc, context: NonNullable<Awaited<ReturnType<typeof ticketContext>>>, target: ReceiptPrinter, now: number) {
@@ -438,7 +476,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             color: appearance?.color ?? null, first: appearance?.first ?? false, firstLabel: appearance?.firstLabel || '', team: team?.name || `UID ${balloon.uid}`, school: team?.school || '',
             members: team?.members || [], unofficial: !!team?.unofficial, submittedAt: new Date(balloon.submittedAt).getTime(), beginAt: tdoc.beginAt.getTime(),
             solved, printedAt: now, copy: (balloon.ticket.prints || 0) + 1,
-        }, context.settings.tickets);
+        }, ticketsForSite(context.settings.tickets, context.siteTickets, team?.location?.siteId));
         return receiptJob(`balloon-${balloon._id}.${balloon.ticket.claim}`, `气球 #${balloon.seq} · ${team?.seat || '无座位'} · ${label}`, target.printer, lines, target.config);
     }
 
@@ -466,10 +504,17 @@ export function applyBalloons(ctx: Context, dependencies: {
                     if (jobs.length >= limit) break;
                     after = balloon.seq;
                     if (!ticketReady(toStored(balloon)) || context.visibleRecords.get(balloon.key) !== balloon.rid) continue;
-                    const seat = context.teams.get(balloon.uid)?.seat || '';
+                    const team = context.teams.get(balloon.uid);
+                    const location = team?.location;
+                    if (context.plan && (!location || location.team !== balloon.uid)) continue;
+                    const tickets = ticketsForSite(context.settings.tickets, context.siteTickets, location?.siteId);
+                    if (!tickets.enabled) continue;
+                    const key = siteStationKey(doc._id, location?.siteId || '');
+                    const local = location ? printers.filter(p => p.contests.includes(key)) : printers;
+                    const seat = location ? location.seat || '' : team?.seat || '';
                     const manual = balloon.ticket.manualServer;
-                    const options = manual ? printers.filter(p => p.usable && p.server === manual && p.contests.includes(doc._id))
-                        : ticketTargets(balloon, seat, doc._id, context.settings.tickets.rules, printers, context.labPublished).printers;
+                    const options = manual ? local.filter(p => p.usable && p.server === manual && p.contests.includes(key))
+                        : ticketTargets(balloon, seat, key, tickets.rules, local, useSeatZone(location, context.labPublished)).printers;
                     const target = pickTarget(String(balloon._id), options);
                     if (!target || target.server !== serverId) continue;
                     if (dispatchStopped(context.settings.afterFreeze, context.tdoc)) break;
@@ -532,9 +577,11 @@ export function applyBalloons(ctx: Context, dependencies: {
             const before = settingsOf(doc, tdoc);
             checkRevision(before, base);
             const settings = normalizeBalloonSettings(input, tdoc.pids, before);
+            const resetSites = doc.siteTickets && before.tickets.enabled !== settings.tickets.enabled;
+            const siteTickets = resetSites ? doc.siteTickets?.map(s => ({ ...s, tickets: { ...s.tickets, enabled: settings.tickets.enabled } })) : undefined;
             const result = await settingsColl.updateOne(
                 { _id: key, revision: doc.revision },
-                { $set: { settings, updatedAt: new Date() }, $inc: { revision: 1 }, $unset: { syncedAt: '' } },
+                { $set: { settings, ...(siteTickets ? { siteTickets } : {}), updatedAt: new Date() }, $inc: { revision: 1 }, $unset: { syncedAt: '' } },
             );
             if (!result.matchedCount) continue;
             await history.write(tdoc, uid, '气球配送', reason, before, settings);
@@ -551,26 +598,61 @@ export function applyBalloons(ctx: Context, dependencies: {
         throw new BalloonError('其他管理员正在修改气球设置，请重试', 409);
     }
 
+    async function saveLocalTickets(tdoc: Tdoc, plan: SitePlan, siteId: string, input: unknown, uid: number, base: unknown) {
+        const key = contestKey(tdoc);
+        const sites = plan.sites.filter(s => s.sections.some(r => r.kind === 'onsite'));
+        const site = sites.find(s => s.id === siteId);
+        if (!site) throw new BalloonError('当前考点不提供现场小票', 403);
+        for (let attempt = 0; attempt < 6; attempt++) {
+            const doc = await loadDoc(key);
+            const settings = settingsOf(doc, tdoc);
+            const before = ticketsForSite(settings.tickets, doc.siteTickets, siteId);
+            checkRevision({ siteId, tickets: before }, base);
+            const next = normalizeBalloonSettings({ tickets: input }, tdoc.pids, { ...settings, tickets: before }).tickets;
+            const siteTickets = sites.map(s => ({ siteId: s.id, tickets: s.id === siteId ? next
+                : ticketsForSite(settings.tickets, doc.siteTickets, s.id) }));
+            settings.tickets.enabled = siteTickets.some(s => s.tickets.enabled);
+            const result = await settingsColl.updateOne({ _id: key, revision: doc.revision }, {
+                $set: { siteTickets, settings, updatedAt: new Date() }, $inc: { revision: 1 }, $unset: { syncedAt: '' },
+            });
+            if (!result.matchedCount) continue;
+            if (before.enabled && !next.enabled) await balloons.updateMany({
+                contest: key, ...serviceFilters(plan, siteId).receipts, 'ticket.status': 'pending',
+            }, { $set: { 'ticket.status': 'none' } });
+            await history.write(tdoc, uid, '气球小票', site.name + ' · 小票分单', { tickets: before }, { tickets: next });
+            return { tickets: next };
+        }
+        throw new BalloonError('考点分单规则已变化，请刷新后重试', 409);
+    }
+
     // ---------------------------------------------------------------- Pages
 
-    async function view(tdoc: Tdoc, doc: SettingsDoc, manager: boolean) {
+    async function view(tdoc: Tdoc, doc: SettingsDoc, manager: boolean, plan: SitePlan | null, siteId = '', localDesk = false) {
         const settings = settingsOf(doc, tdoc);
         const key = contestKey(tdoc);
         const now = Date.now();
-        const { teams, labPublished } = await contestTeams(tdoc);
+        const { teams: allTeams, labPublished } = await contestTeams(tdoc, plan);
+        const teams = plan ? new Map([...allTeams].filter(([uid, team]) => team.location?.team === uid
+            && (!siteId || team.location.siteId === siteId))) : allTeams;
         const pdict = await ProblemModel.getList(tdoc.domainId, tdoc.pids, true, false, ['docId', 'title'] as never) as Record<number, { title?: string }>;
-        const stored: BalloonDoc[] = await balloons.find({ contest: key }).sort({ seq: 1 }).toArray();
+        const all: BalloonDoc[] = await balloons.find({ contest: key }).sort({ seq: 1 }).toArray();
+        const stored = plan ? all.filter(item => teams.has(item.uid)) : all;
         const board = await dependencies.loadSettings(tdoc);
-        const printers: ReceiptPrinter[] = manager ? await receiptPrinters(now) : [];
+        const printers: ReceiptPrinter[] = manager ? await receiptPrinters(now, plan
+            ? plan.sites.map(s => siteStationKey(key, s.id)) : key) : [];
         const unofficialFirst = awardsFor(board, 'all').unofficialFirstSolve;
-        const first = firstBalloons(stored.map(toStored), (uid) => unofficialFirst || !teams.get(uid)?.unofficial);
-        const look = looks(tdoc, settings, doc, stored.map(toStored), first);
+        const first = firstBalloons(all.map(toStored), (uid) => unofficialFirst || !allTeams.get(uid)?.unofficial);
+        const look = looks(tdoc, settings, doc, all.map(toStored), first);
         const stopped = dispatchStopped(settings.afterFreeze, tdoc);
+        const zoneFor = (uid: number) => {
+            const team = teams.get(uid);
+            return team?.location ? team.location.siteName + ' · ' + team.location.section : zoneOf(team?.seat || '', labPublished);
+        };
         const backlog = new Map<string, { zone: string; count: number; inTransit: number; minutes: number }>();
         if (stopped) {
             for (const b of stored) {
                 if (b.state !== 'active' || b.delivered) continue;
-                const zone = zoneOf(teams.get(b.uid)?.seat || '', labPublished) || '未分区';
+                const zone = zoneFor(b.uid) || '未分区';
                 const row = backlog.get(zone) || { zone, count: 0, inTransit: 0, minutes: 0 };
                 row.count++;
                 if (b.ticket.status === 'printing' || b.ticket.status === 'printed') row.inTransit++;
@@ -587,12 +669,13 @@ export function applyBalloons(ctx: Context, dependencies: {
                 locked: stopped || ContestModel.isLocked(tdoc), ended: ContestModel.isDone(tdoc),
             },
             backlog: [...backlog.values()],
-            enabled: settings.enabled, tickets: settings.tickets.enabled, afterFreeze: settings.afterFreeze, encourageCount: settings.encourageCount,
+            enabled: settings.enabled, tickets: ticketsForSite(settings.tickets, doc.siteTickets, siteId).enabled,
+            afterFreeze: settings.afterFreeze, encourageCount: settings.encourageCount,
             firstStyle: settings.first.style, teamColors: settings.teamColors,
             problems: tdoc.pids.map((pid, index) => ({
                 pid, label: getAlphabeticId(index), title: pdict[pid]?.title || '', color: colors[index],
             })),
-            teams: [...teams].map(([uid, team]) => ({ uid, name: team.name, school: team.school, seat: team.seat, zone: zoneOf(team.seat, labPublished), unofficial: team.unofficial })),
+            teams: [...teams].map(([uid, team]) => ({ uid, name: team.name, school: team.school, seat: team.seat, zone: zoneFor(uid), unofficial: team.unofficial })),
             balloons: stored.map((balloon) => ({
                 id: String(balloon._id), uid: balloon.uid, pid: balloon.pid, seq: balloon.seq, at: balloon.submittedAt, state: balloon.state, held: balloon.held || (stopped && !balloon.delivered),
                 first: first.has(balloon.key), delivered: balloon.delivered,
@@ -601,6 +684,7 @@ export function applyBalloons(ctx: Context, dependencies: {
                 ticket: { status: balloon.ticket.status, printer: balloon.ticket.printer || '', server: serverNames.get(balloon.ticket.server || '') || '',
                     error: balloon.ticket.error || '', prints: balloon.ticket.prints || 0 },
             })),
+            ...(localDesk && siteId ? { deskUrl: `${contestBase(tdoc)}/balloon-desk/${await siteDeskToken(key, doc, siteId)}` } : {}),
             ...manager ? {
                 settings, deskUrl: `${contestBase(tdoc)}/balloon-desk/${doc.token}`, gbk: gbkAvailable(),
                 hydroColors: tdoc.pids.map((pid) => tdoc.balloon?.[pid] ?? null),
@@ -614,14 +698,23 @@ export function applyBalloons(ctx: Context, dependencies: {
         };
     }
 
-    async function deliver(tdoc: Tdoc, payload: Record<string, unknown>, by: string, staffUid: number) {
-        const ids = (Array.isArray(payload.ids) ? payload.ids : []).map(String).filter((id) => /^[a-f\d]{24}$/i.test(id)).slice(0, 500).map((id) => new ObjectId(id));
-        if (!ids.length) throw new BalloonError('请选择气球');
+    async function selectedBalloons(key: string, payload: Record<string, unknown>, plan: SitePlan | null, siteId: string) {
+        const ids = Array.isArray(payload.ids) ? [...new Set(payload.ids)] : [];
+        if (!ids.length || ids.length > 500 || ids.some(id => typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id)))
+            throw new BalloonError('请一次选择 1 至 500 个气球');
+        const filter = { _id: { $in: ids.map(id => new ObjectId(id)) }, contest: key, ...serviceFilters(plan, siteId).receipts };
+        if (plan && await balloons.countDocuments(filter) !== ids.length)
+            throw new BalloonError('选择中包含非本考点的气球，请刷新后重试', 403);
+        return filter;
+    }
+
+    async function deliver(tdoc: Tdoc, payload: Record<string, unknown>, by: string, staffUid: number, plan: SitePlan | null, siteId: string) {
         const key = contestKey(tdoc);
+        const selected = await selectedBalloons(key, payload, plan, siteId);
         const undo = payload.undo === true;
         if (!undo && dispatchStopped(settingsOf(await loadDoc(key), tdoc).afterFreeze, tdoc))
             throw new BalloonError('本场已封榜，暂停配送，请核对在途气球', 409);
-        const filter = { _id: { $in: ids }, contest: key, ...(!undo ? { state: 'active', held: false } : {}) };
+        const filter = { ...selected, ...(!undo ? { state: 'active', held: false } : {}) };
         if (undo) await balloons.updateMany(filter, { $set: { delivered: null } });
         else {
             await balloons.updateMany({ ...filter, delivered: null }, { $set: { delivered: { at: new Date(), by } } });
@@ -638,15 +731,15 @@ export function applyBalloons(ctx: Context, dependencies: {
         return { updated: touched.length };
     }
 
-    async function reprint(tdoc: Tdoc, payload: Record<string, unknown>) {
+    async function reprint(tdoc: Tdoc, payload: Record<string, unknown>, plan: SitePlan | null, siteId: string) {
         const doc = await loadDoc(contestKey(tdoc));
         if (dispatchStopped(settingsOf(doc, tdoc).afterFreeze, tdoc)) throw new BalloonError('本场已封榜，暂停补打气球小票', 409);
-        if (!settingsOf(doc, tdoc).tickets.enabled) throw new BalloonError('请先在设置中开启小票打印');
-        const filter: Record<string, unknown> = { contest: contestKey(tdoc), state: 'active', held: false, delivered: null, 'ticket.status': { $ne: 'printing' } };
+        if (!ticketsForSite(settingsOf(doc, tdoc).tickets, doc.siteTickets, siteId).enabled)
+            throw new BalloonError('请先在设置中开启小票打印');
+        const filter: Record<string, unknown> = { contest: contestKey(tdoc), state: 'active', held: false, delivered: null,
+            'ticket.status': { $ne: 'printing' }, ...serviceFilters(plan, siteId).receipts };
         if (payload.all !== true) {
-            const ids = (Array.isArray(payload.ids) ? payload.ids : []).map(String).filter((id) => /^[a-f\d]{24}$/i.test(id)).slice(0, 500);
-            if (!ids.length) throw new BalloonError('请选择气球');
-            filter._id = { $in: ids.map((id) => new ObjectId(id)) };
+            filter._id = (await selectedBalloons(contestKey(tdoc), payload, plan, siteId))._id;
         } else filter['ticket.status'] = { $in: ['none', 'failed'] };
         const result = await balloons.updateMany(filter, { $set: { 'ticket.status': 'pending', 'ticket.attempts': 0 }, $unset: { 'ticket.error': '', 'ticket.server': '' } });
         await bump(contestKey(tdoc));
@@ -655,6 +748,8 @@ export function applyBalloons(ctx: Context, dependencies: {
 
     abstract class BalloonBase extends Handler {
         tdoc!: Tdoc;
+        plan: SitePlan | null = null;
+        siteId = '';
 
         payload(input: string): Record<string, unknown> {
             if (input.length > 200000) throw new BalloonError('请求内容过大');
@@ -665,7 +760,7 @@ export function applyBalloons(ctx: Context, dependencies: {
         }
 
         async onerror(error: Parameters<Handler['onerror']>[0] | BalloonError) {
-            if (error instanceof BalloonError || error instanceof RevisionConflict) {
+            if (error instanceof BalloonError || error instanceof RevisionConflict || error instanceof PrintError) {
                 this.response.status = error.status;
                 this.response.body = { error: error.message };
                 return;
@@ -676,6 +771,15 @@ export function applyBalloons(ctx: Context, dependencies: {
 
     /** Contest managers: the same people as for 大屏, 滚榜 and 直播. */
     abstract class ManagerBase extends BalloonBase {
+        manager = false;
+        localDesk = false;
+        sites: { id: string; name: string }[] = [];
+        siteName = '';
+
+        requireContest() {
+            if (!this.manager) throw new BalloonError('该设置会影响所有考点，请联系比赛管理员', 403);
+        }
+
         @param('tid', Types.ObjectId)
         async prepare(_domainId: string, tid: ObjectId) {
             this.response.addHeader('Cache-Control', 'no-store');
@@ -683,9 +787,25 @@ export function applyBalloons(ctx: Context, dependencies: {
             if (!tdoc) throw new NotFoundError('Contest not found');
             if (!this.user._id) throw new BalloonError('请登录比赛管理账号', 403);
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
-            if (!isDesk(this, tdoc) && !this.user.own(tdoc)) this.checkPerm(PERM.PERM_EDIT_CONTEST);
             if (tdoc.rule !== 'acm') throw new BalloonError('气球配送仅支持 ACM 比赛');
             this.tdoc = tdoc;
+            this.plan = await readSitePlan(ctx, tdoc);
+            const access = await siteScope(ctx, tdoc, this.user, this.plan);
+            const desktop = isDesk(this, tdoc);
+            const read = this.request.method?.toUpperCase() === 'GET';
+            const requested = read ? this.request.query?.siteId
+                : this.request.body?.siteId ?? (!desktop ? this.request.query?.siteId : undefined);
+            const bound = deskGrant(this)?.siteIds;
+            const site = serviceSite(this.plan, access, requested, desktop && !bound, !desktop);
+            if (bound && !bound.includes(site.id)) throw new BalloonError('该工作站无权管理这个考点', 403);
+            this.siteId = this.plan ? site.id : '';
+            this.siteName = this.plan ? site.name : '';
+            this.manager = access.contest && !this.siteId;
+            this.localDesk = !!this.siteId && !desktop && site.onsite;
+            this.sites = (this.plan?.sites || []).filter(s => (access.contest || access.siteIds.includes(s.id))
+                && s.sections.some(r => r.kind === 'onsite')).map(s => ({ id: s.id, name: s.name }));
+            if (access.contest && this.plan) this.sites.unshift({ id: '', name: '全部考点' });
+            if (!site.onsite && !read) throw new BalloonError('线上分区不配送气球', 403);
         }
     }
 
@@ -693,21 +813,27 @@ export function applyBalloons(ctx: Context, dependencies: {
         async get() {
             await loadDoc(contestKey(this.tdoc));
             const base = `${contestBase(this.tdoc)}/balloons`;
+            const suffix = this.siteId ? '?siteId=' + encodeURIComponent(this.siteId) : '';
             this.response.template = 'xcpcio_balloons.html';
             this.response.body = {
-                tdoc: this.tdoc, codeBase, desk: false,
-                runtimeJson: toScriptJson({ timeZone: timeZone(), mode: 'manager', base, dataUrl: `${base}/data`, contestUrl: contestBase(this.tdoc), printersUrl: '/manage/xcpcio-printers', title: this.tdoc.title }),
+                tdoc: this.manager ? this.tdoc : { title: this.tdoc.title, docId: this.tdoc.docId, domainId: this.tdoc.domainId },
+                codeBase, desk: false, local: !this.manager,
+                runtimeJson: toScriptJson({ timeZone: timeZone(), mode: this.manager ? 'manager' : 'site',
+                    siteId: this.siteId, sites: this.sites, siteName: this.siteName, base: base + suffix, dataUrl: `${base}/data${suffix}`,
+                    contestUrl: contestBase(this.tdoc), printersUrl: '/manage/xcpcio-printers', title: this.tdoc.title }),
             };
         }
 
         @param('payload', Types.String)
         async postEnable(_domainId: string, input: string) {
+            this.requireContest();
             await saveSettings(this.tdoc, { enabled: this.payload(input).enabled === true }, this.user._id);
             this.response.body = { ok: true };
         }
 
         @param('payload', Types.String)
         async postSettings(_domainId: string, input: string) {
+            this.requireContest();
             const settings = this.payload(input).settings as Partial<BalloonSettings>;
             // Web controls the feature switch only. Do not overwrite dispatch changes
             // made by a Desktop while a browser has an older settings form open.
@@ -718,19 +844,20 @@ export function applyBalloons(ctx: Context, dependencies: {
 
         @param('payload', Types.String)
         async postDeliver(_domainId: string, input: string) {
-            this.response.body = await deliver(this.tdoc, this.payload(input), this.user.uname, this.user._id);
+            this.response.body = await deliver(this.tdoc, this.payload(input), this.user.uname, this.user._id, this.plan, this.siteId);
         }
 
         @param('payload', Types.String)
         async postReprint(_domainId: string, input: string) {
             if (!isDesk(this, this.tdoc, 'balloons')) throw new BalloonError('请在 HCB Desktop 补打', 403);
-            this.response.body = await reprint(this.tdoc, this.payload(input));
+            this.response.body = await reprint(this.tdoc, this.payload(input), this.plan, this.siteId);
         }
 
         async postResetToken() {
+            if (!this.localDesk) this.requireContest();
             const key = contestKey(this.tdoc);
-            await loadDoc(key);
-            const token = await resetToken(key);
+            const doc = await loadDoc(key);
+            const token = this.localDesk ? await siteDeskToken(key, doc, this.siteId, true) : await resetToken(key);
             this.response.body = { deskUrl: `${contestBase(this.tdoc)}/balloon-desk/${token}` };
         }
     }
@@ -739,11 +866,13 @@ export function applyBalloons(ctx: Context, dependencies: {
         private async dispatch() {
             if (!isDesk(this, this.tdoc, 'receipts')) throw new BalloonError('请使用获气球小票权限的 Desktop', 403);
             const key = contestKey(this.tdoc);
-            const [doc, all] = await Promise.all([loadDoc(key), receiptPrinters(Date.now())]);
+            const station = siteStationKey(key, this.siteId);
+            const [doc, all] = await Promise.all([loadDoc(key), receiptPrinters(Date.now(), station)]);
             const current = settingsOf(doc, this.tdoc);
-            const printers = all.filter(p => p.contests.includes(key)).map(({ server, serverName, printer, usable }) =>
+            const printers = all.filter(p => p.contests.includes(station)).map(({ server, serverName, printer, usable }) =>
                 ({ server, serverName, printer, usable }));
-            return { tickets: current.tickets, versions: revisions(current), printers,
+            const tickets = ticketsForSite(current.tickets, doc.siteTickets, this.siteId);
+            return { tickets, versions: revisions(this.siteId ? { siteId: this.siteId, tickets } : current), printers,
                 problems: this.tdoc.pids.map((pid, i) => ({ pid, label: getAlphabeticId(i) })) };
         }
         async get() { this.response.body = await this.dispatch(); }
@@ -756,7 +885,8 @@ export function applyBalloons(ctx: Context, dependencies: {
                     printers.some(d => p?.server === d.server && p.printer === d.printer))) throw new BalloonError('请选择本场的小票机');
                 if (!Array.isArray(rule.problems) || !rule.problems.every((pid: number) => problems.some(p => p.pid === pid))) throw new BalloonError('题目已变更，请刷新分单规则');
             }
-            const result = await saveSettings(this.tdoc, { tickets }, this.user._id, versions, 'Desktop 小票分单');
+            const result = this.plan ? await saveLocalTickets(this.tdoc, this.plan, this.siteId, tickets, this.user._id, versions)
+                : await saveSettings(this.tdoc, { tickets }, this.user._id, versions, 'Desktop 小票分单');
             this.response.body = { tickets: result.tickets };
         }
     }
@@ -770,7 +900,8 @@ export function applyBalloons(ctx: Context, dependencies: {
             await sync(key).catch(() => false);
             const doc = await loadDoc(key);
             this.response.type = 'application/json';
-            this.response.body = rev === doc.revision ? { revision: doc.revision, unchanged: true } : await view(this.tdoc, doc, true);
+            this.response.body = rev === doc.revision ? { revision: doc.revision, unchanged: true }
+                : await view(this.tdoc, doc, this.manager, this.plan, this.siteId, this.localDesk);
         }
     }
 
@@ -786,12 +917,18 @@ export function applyBalloons(ctx: Context, dependencies: {
             const tdoc = await ContestModel.get(this.domain._id, tid);
             const doc = tdoc?.rule === 'acm' ? await withSeed(await settingsColl.findOne({ _id: contestKey(tdoc) }) as SettingsDoc | null) : null;
             const given = Buffer.from(String(token));
-            if (!tdoc || !doc?.token || given.length !== Buffer.byteLength(doc.token) || !timingSafeEqual(given, Buffer.from(doc.token))) {
+            const matches = (value: string) => given.length === Buffer.byteLength(value) && timingSafeEqual(given, Buffer.from(value));
+            const desk = doc?.siteDesks?.find(item => matches(item.token));
+            if (!tdoc || !doc?.token || (!matches(doc.token) && !desk)) {
                 throw new NotFoundError('气球配送链接无效或已作废');
             }
+            this.plan = await readSitePlan(ctx, tdoc);
+            if (desk && !this.plan?.sites.some(s => s.id === desk.siteId && s.sections.some(r => r.kind === 'onsite')))
+                throw new NotFoundError('气球配送链接无效或已作废');
+            this.siteId = desk?.siteId || '';
             if (!normalizeBalloonSettings(doc.settings || {}, tdoc.pids).enabled) throw new BalloonError('这场比赛的气球配送尚未开启', 403);
             this.tdoc = tdoc;
-            this.doc = doc;
+            this.doc = { ...doc, token };
         }
     }
 
@@ -810,7 +947,7 @@ export function applyBalloons(ctx: Context, dependencies: {
             await this.limitRate('xcpcio_balloon_desk', 60, 240);
             const payload = this.payload(input);
             const by = String(payload.by || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20) || '配送员';
-            this.response.body = await deliver(this.tdoc, payload, `${by}（配送员链接）`, this.tdoc.owner);
+            this.response.body = await deliver(this.tdoc, payload, `${by}（配送员链接）`, this.tdoc.owner, this.plan, this.siteId);
         }
 
     }
@@ -824,7 +961,8 @@ export function applyBalloons(ctx: Context, dependencies: {
             await sync(key).catch(() => false);
             const doc = await loadDoc(key);
             this.response.type = 'application/json';
-            this.response.body = rev === doc.revision ? { revision: doc.revision, unchanged: true } : await view(this.tdoc, doc, false);
+            this.response.body = rev === doc.revision ? { revision: doc.revision, unchanged: true }
+                : await view(this.tdoc, doc, false, this.plan, this.siteId);
         }
     }
 
@@ -842,8 +980,24 @@ export function applyBalloons(ctx: Context, dependencies: {
             get: async (tdoc: Tdoc) => settingsOf(await loadDoc(contestKey(tdoc)), tdoc),
             async checkTickets(tdoc: Tdoc, now: number) {
                 const key = contestKey(tdoc);
-                const settings = settingsOf(await settingsColl.findOne({ _id: key }, { projection: { settings: 1 } }), tdoc);
+                const doc: SettingsDoc | null = await settingsColl.findOne({ _id: key }, { projection: { settings: 1, siteTickets: 1 } });
+                const settings = settingsOf(doc, tdoc);
                 if (!settings.enabled || !settings.tickets.enabled) return { enabled: false, delivery: settings.enabled, available: 0, blocked: 0 };
+                const plan = await readSitePlan(ctx, tdoc, 0);
+                if (plan) {
+                    const sites = plan.sites.flatMap(site => {
+                        const tickets = ticketsForSite(settings.tickets, doc?.siteTickets, site.id);
+                        return tickets.enabled && site.sections.some(s => s.kind === 'onsite')
+                            ? [{ key: siteStationKey(key, site.id), rules: tickets.rules }] : [];
+                    });
+                    const printers = (await receiptPrinters(now, sites.map(s => s.key))).filter(p => p.usable);
+                    let blocked = 0;
+                    for (const site of sites) {
+                        const local = new Set(printers.filter(p => p.contests.includes(site.key)).map(p => p.server + '\n' + p.printer));
+                        blocked += site.rules.filter(rule => !rule.printers.some(p => local.has(p.server + '\n' + p.printer))).length;
+                    }
+                    return { enabled: !!sites.length, delivery: true, available: printers.length, blocked };
+                }
                 const printers = (await receiptPrinters(now, key)).filter(p => p.usable);
                 const available = new Set(printers.map(p => p.server + '\n' + p.printer));
                 const blocked = settings.tickets.rules.filter(rule =>
@@ -861,7 +1015,9 @@ export function applyBalloons(ctx: Context, dependencies: {
             if (dispatchStopped(settings.afterFreeze, tdoc) || settings.teamColors || settings.first.style !== 'problem') return { pending: [], colors: [], withheld: true };
             await sync(key).catch(() => false);
             const index = new Map(tdoc.pids.map((pid, position) => [pid, String(position)]));
-            const waiting = await balloons.find({ contest: key, state: 'active', held: false, delivered: null }).project({ uid: 1, pid: 1, rid: 1 }).toArray() as BalloonDoc[];
+            const plan = await readSitePlan(ctx, tdoc);
+            const waiting = await balloons.find({ contest: key, state: 'active', held: false, delivered: null,
+                ...serviceFilters(plan).receipts }).project({ uid: 1, pid: 1, rid: 1 }).toArray() as BalloonDoc[];
             return {
                 pending: waiting.flatMap((balloon) => (index.has(balloon.pid) ? [{ teamId: String(balloon.uid), problemId: index.get(balloon.pid)!, submissionId: balloon.rid }] : [])),
                 colors: problemColors(settings, tdoc.pids, tdoc.balloon as Record<string, unknown> | undefined).map((color) => color?.hex || ''),

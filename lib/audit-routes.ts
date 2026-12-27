@@ -1,5 +1,7 @@
-import { ContestModel, type Context, Handler, ObjectId, PERM, PRIV, ForbiddenError, ValidationError } from 'hydrooj';
+import { ContestModel, type Context, Handler, ObjectId, PRIV, ForbiddenError, ValidationError } from 'hydrooj';
+import { managesContest } from './contest-manager';
 import { auditDetail, auditFilter, auditScopes, type AuditDetail, type AuditResult } from './operation-audit';
+import { supportedRule } from './contest-sites';
 import { desktopId } from './desktop-access';
 import { deskGrant } from './workstations';
 import type { BundleAccess } from './contest-bundle';
@@ -126,7 +128,7 @@ export function applyAudit(ctx: Context) {
                 tid = String(this.request.params.tid);
             if (!/^[a-f0-9]{24}$/.test(tid)) throw new ValidationError('tid');
             const t = await ContestModel.get(domain, new ObjectId(tid));
-            if (t.rule !== 'acm' || !(this.user.role === 'root' || this.user.own(t) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST)))
+            if (!t || !supportedRule(t.rule) || !managesContest(this.user, t))
                 throw new ForbiddenError('仅本场比赛管理员可以查阅操作审计');
             const query = this.request.query;
             const before = query.before;

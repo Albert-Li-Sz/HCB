@@ -1,4 +1,5 @@
 import { normalizeIp, validIp } from './onsite';
+import { siteVenueKey } from './contest-sites';
 
 export const jobs = {
     overview: '赛事总览',
@@ -33,6 +34,7 @@ export type LoginPolicy = 'ip' | 'manual' | 'mixed';
 export interface Seat {
     uid: number;
     team?: number;
+    siteVersion?: number;
     room: string;
     zone: string;
     seat: string;
@@ -44,6 +46,8 @@ export interface Venue {
     _id: string;
     domain: string;
     tid: string;
+    /** The original unqualified key remains the main site for older contests. */
+    siteId?: string;
     revision: number;
     policy: LoginPolicy;
     seats: Seat[];
@@ -58,8 +62,9 @@ export interface Venue {
     updatedAt?: Date;
 }
 export const venueKey = (domain: string, tid: string) => domain + '/' + tid;
-export function emptyVenue(domain: string, tid: string): Venue {
-    return { _id: venueKey(domain, tid), domain, tid, revision: 0, seats: [], policy: 'manual', staff: [] };
+export function emptyVenue(domain: string, tid: string, siteId = 'main'): Venue {
+    return { _id: siteVenueKey(domain, tid, siteId), domain, tid, ...(siteId === 'main' ? {} : { siteId }),
+        revision: 0, seats: [], policy: 'manual', staff: [] };
 }
 export function permissions(doc: Pick<Venue, 'staff'> | null, uid: number, role: string, manager = false) {
     if (role === 'root') return jobKeys;
@@ -106,7 +111,7 @@ export function importSeats(input: string): Seat[] {
     }
     return seats;
 }
-export function editSeats(doc: Venue, input: Record<string, unknown>) {
+export function editSeats(doc: Venue, input: Record<string, unknown>, prepare?: (seats: Seat[]) => Seat[]) {
     const policy = input.action === 'venue' || input.action === 'policy' ? input.policy : doc.policy;
     if (policy !== 'ip' && policy !== 'manual' && policy !== 'mixed') throw Error('请选择本场登录方式');
     let seats = doc.seats;
@@ -137,6 +142,8 @@ export function editSeats(doc: Venue, input: Record<string, unknown>) {
             seats[index < 0 ? seats.length : index] = row;
         }
     } else if (input.action !== 'policy') throw Error('不支持的机位操作');
+    // Section-specific login defaults (e.g. onsite CC) precede IP validation.
+    if (prepare) seats = prepare(seats);
     const unique = new Set<string>();
     const conflicts = new Set<string>();
     for (const seat of seats) {
@@ -239,9 +246,9 @@ export function requiredJobs(path: string, method: string, operation?: string): 
     }
 }
 type GrantCheck = (required?: Job) => Promise<boolean>;
-const authorized = new WeakMap<object, { tid: string; roles: Job[]; grant: string; valid: GrantCheck }>();
-export function markDesk(h: object, tid: string, roles: Job[], grant: string, valid: GrantCheck) {
-    authorized.set(h, { tid, roles, grant, valid });
+const authorized = new WeakMap<object, { tid: string; roles: Job[]; grant: string; valid: GrantCheck; siteIds?: string[] }>();
+export function markDesk(h: object, tid: string, roles: Job[], grant: string, valid: GrantCheck, siteIds?: string[]) {
+    authorized.set(h, { tid, roles, grant, valid, ...(siteIds ? { siteIds } : {}) });
 }
 export function deskGrant(h: object) {
     return authorized.get(h);

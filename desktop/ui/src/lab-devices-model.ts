@@ -7,10 +7,11 @@ export const roomPackages = [
 
 // Use the validated Desktop connection only. No server-supplied URL or
 // Desktop token should ever cross into the system browser.
-export function roomPackageURL(base: string, contest: string, platform: string) {
+export function roomPackageURL(base: string, contest: string, platform: string, siteId = '') {
   if (!/^https?:\/\/[^/\\\s@?#]+\/d\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$/.test(base) ||
+    (siteId && !/^[a-z][a-z0-9_-]{0,31}$/.test(siteId)) ||
     !/^[a-f0-9]{24}$/.test(contest) || !roomPackages.some(([id]) => id === platform)) return ''
-  return base + '/contest/' + contest + '/submit-client/' + platform
+  return base + '/contest/' + contest + '/submit-client/' + platform + (siteId ? '?siteId=' + siteId : '')
 }
 
 export interface LabDeviceSettings {
@@ -47,6 +48,9 @@ export interface LabDeviceLogo {
 
 export interface LabDeviceData {
   revision: number
+  siteId?: string
+  siteName?: string
+  agentAreas?: string[]
   enabled?: boolean
   permissions: { manage: boolean; pair: boolean; release: boolean }
   settings: LabDeviceSettings

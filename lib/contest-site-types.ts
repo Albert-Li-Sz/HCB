@@ -1,0 +1,105 @@
+export type SitePolicy = 'web' | 'agent' | 'cc';
+export type SiteKind = 'onsite' | 'online';
+export interface SiteSection {
+    code: string;
+    name: string;
+    kind: SiteKind;
+    policy: SitePolicy;
+    capacity: number;
+    rear?: boolean;
+    /** Physical sequence numbers only. A copied section can use a different code. */
+    desks?: { start: number; count: number; reserved: number[]; disabled: number[] };
+}
+export interface ContestSite {
+    id: string;
+    name: string;
+    admins: number[];
+    groups: string[];
+    sections: SiteSection[];
+}
+export interface SiteAssignment {
+    uid: number;
+    members?: number[];
+    siteId: string;
+    section: string;
+    kind: SiteKind;
+    version: number;
+    entered?: boolean;
+    lease?: string;
+    expires?: number;
+}
+export interface SitePlan {
+    _id: string;
+    domain: string;
+    tid: string;
+    revision: number;
+    admins: number[];
+    onlineGroups: string[];
+    onlineUids?: number[];
+    sites: ContestSite[];
+    assignments: SiteAssignment[];
+}
+export interface SiteScope {
+    contest: boolean;
+    siteIds: string[];
+}
+export interface SiteRosterRow {
+    uid: number;
+    name: string;
+    siteId: string;
+    section: string;
+    kind?: SiteKind;
+    entered?: boolean;
+}
+export interface SiteTemplate {
+    id: string;
+    name: string;
+    canRemove?: boolean;
+    sites: Pick<ContestSite, 'name' | 'sections'>[];
+}
+export interface SiteTransferPreview {
+    uid: number;
+    siteId: string;
+    section: string;
+    from: string;
+    to: string;
+    pending: number;
+    machines: number;
+    agents: number;
+    cameras: number;
+    backlog: number;
+    expires: number;
+    version: string;
+}
+/** GET sites/data and the response to every successful POST sites. */
+export interface SiteData {
+    transfer?: SiteTransferPreview;
+    warning?: string;
+    enabled: boolean;
+    allowTeam?: boolean;
+    services?: { presence: boolean; submit: boolean; capture: boolean; print: boolean; balloons?: boolean };
+    revision: number;
+    scope: SiteScope;
+    sites: ContestSite[];
+    admins: number[];
+    groups: string[];
+    onlineGroups: string[];
+    onlineUids?: number[];
+    roster: SiteRosterRow[];
+    templates: SiteTemplate[];
+    rule: string;
+    title: string;
+    locked: boolean;
+}
+export type SiteAction = {
+    revision: number;
+} & (
+    | { action: 'save'; sites: ContestSite[]; admins?: number[]; onlineGroups?: string[]; onlineUids?: number[] }
+    | { action: 'assign'; uids: number[]; siteId: string; section: string }
+    | { action: 'preview-transfer'; uid: number; siteId: string; section: string }
+    | { action: 'transfer'; uid: number; siteId: string; section: string; reason: string; expires: number; version: string; confirm: true }
+    | { action: 'auto'; siteId?: string }
+    | { action: 'enableTeam' }
+    | { action: 'save-template'; name: string }
+    | { action: 'remove-template'; id: string }
+);

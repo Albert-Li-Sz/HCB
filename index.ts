@@ -1,4 +1,7 @@
 import { applyVenue } from './lib/venue-routes';
+import { applySites } from './lib/site-routes';
+import { applySiteRegistration } from './lib/site-registration';
+import { supportedRule } from './lib/contest-sites';
 import { applyContestCenter } from './lib/cc-routes';
 // Derived from hydro-dev/Hydro/packages/scoreboard-xcpcio (AGPL-3.0-or-later).
 import fs from 'node:fs';
@@ -203,7 +206,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
         try { resource = decodeURIComponent(route[2]); } catch { throw new NotFoundError('无效的比赛地址'); }
         if (!routeFeature(resource)) return;
         const doc = await ContestModel.get(handler.domain._id, new ObjectId(route[1]));
-        if (doc?.rule === 'acm' && !routeAllowed(doc, resource)) throw new NotFoundError('本场比赛未启用此功能');
+        if (doc && supportedRule(doc.rule) && !routeAllowed(doc, resource)) throw new NotFoundError('本场比赛未启用此功能');
     };
     ctx.on('handler/create/http', checkFeatures);
     ctx.on('handler/create/ws', checkFeatures);
@@ -525,6 +528,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     applyResolver(ctx, { links, loadSettings, loadData: archiveData, loadJury: jury.load, qualification, sessionDays: config.resolverSessionDays ?? 0 });
     const history = contestHistory(ctx);
     applyDesktop(ctx);
+    applySiteRegistration(ctx);
     const ccVenue = applyVenue(ctx);
     const monitor = applyMonitor(ctx);
     // 气球配送: its balloons feed the 气球配送图 screen, its tickets the print servers' receipt printers.
@@ -554,6 +558,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
     const live = config.live !== false
         ? applyLive(ctx, { loadSettings, loadData: (tdoc, identity) => loadData(tdoc, false, identity, 'live'), capture: config.liveCapture !== false, publicVideos: reactions?.publicVideos, staffReplay: reactions?.staffReplay, captureStunPort: config.liveCaptureStunPort ?? 3478, links })
         : null;
+    applySites(ctx, live?.cc);
     applyContestCenter(ctx, ccVenue.bind, jury.load, (h, t, json) => respond(h, t, false, json, 'contestant'), live?.cc);
     const desk = applyClarificationDesk(ctx, { links, liveTicker: live?.announceOnTicker });
     applyJuryRoutes(ctx, { store: jury, correct: desk.correct, loadData: (tdoc) => archiveData(tdoc, true, true, true), snapshot: results.snapshot });

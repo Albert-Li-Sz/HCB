@@ -38,7 +38,7 @@ describe('HCB Contest Center entry', () => {
     it('preserves Web for old contests and rejects stale or locked changes', () => {
         const old = { mode: 'web', editor: 'both', revision: 0 };
         expect(entryOf({})).toEqual(old);
-        expect(entryMatch({})).toEqual({ 'hcbEntry.revision': { $exists: false }, 'hcbEntry.locked': { $ne: true } });
+        expect(entryMatch({})).toEqual({ 'hcbEntry.revision': { $exists: false }, 'hcbEntry.locked': { $ne: true }, hcbSitesRequired: { $ne: true } });
         const input = { mode: 'cc', editor: 'file', revision: 0 };
         const doc = { hcbEntry: nextEntry({}, input) };
         expect(doc.hcbEntry).toEqual({ ...input, editor: 'internal', revision: 1 });

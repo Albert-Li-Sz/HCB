@@ -20,6 +20,19 @@
 .hcb-venue [hidden], .hcb-venue .hv-feedback:has(#hv-status:empty) { display: none !important; }
 .hcb-venue :is(.hv-row, footer, nav) { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
 .hcb-venue .hv-row { justify-content: space-between; }
+.hcb-venue .hv-site { justify-content: flex-start; padding: .25rem 1.25rem .85rem; }
+.hcb-venue .hv-site label { margin: 0; }
+.hcb-venue .hv-site #hv-site {
+    width: min(27rem, 100%);
+    min-height: 2.4rem;
+    margin: 0;
+    border: 1px solid var(--hv-line);
+    border-radius: .3rem;
+    padding-inline: .45rem;
+    font: inherit;
+}
+.hcb-venue .hv-site:not([hidden]) + nav:has([data-panel='staff'][hidden]) { display: none; }
+.hcb-venue .hv-site .supplementary { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .hcb-venue .section__header .section__title, .hcb-venue .button { margin: 0; }
 .hcb-venue :is(.section__title, #hv-status, #hv-members) { overflow-wrap: anywhere; min-width: 0; }
 .hcb-venue .section__header a, .hcb-venue .hv-link { font-size: .875rem; color: var(--hv-link); }
@@ -119,6 +132,7 @@
 }
 @media (max-width: 760px) {
     .hcb-venue .hv-layout { grid-template-columns: minmax(0, 1fr); }
+    .hcb-venue #hv-seats > #hv-assign { order: -1; }
     .hcb-venue #hv-members { max-height: 12rem; }
     .hcb-venue #hv-jobs label { padding: .6rem .35rem; font-size: .875rem; }
     .hcb-venue #hv-revoke { margin-left: 0; }

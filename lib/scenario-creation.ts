@@ -1,19 +1,30 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { type Context, type Handler, ValidationError } from 'hydrooj';
+import { type Context, DocumentModel, type Handler, ValidationError } from 'hydrooj';
 import { builtIn, type ScenarioId } from './contest-features';
 import { contestScenarios, isScenarioId, scenarioDefaults, type ScenarioOptions } from './contest-scenarios';
+import { supportedRule } from './contest-sites';
+import { initializeMixedSites } from './site-store';
 
 /** Use Hydro's native creator and its permission, input and schedule checks. */
 export function applyScenarioCreation(ctx: Context, unavailable: ScenarioOptions['unavailable']) {
-    const pending = new AsyncLocalStorage<{ id: ScenarioId; owner: number; applied: boolean }>();
+    const pending = new AsyncLocalStorage<{ id: ScenarioId; domain: string; owner: number; applied?: boolean }>();
 
     ctx.on('contest/before-add', doc => {
-        if (doc.rule !== 'acm') return;
+        if (!supportedRule(doc.rule)) return;
         const scope = pending.getStore();
         if (scope && !scope.applied && scope.owner === doc.owner) {
             scope.applied = true;
-            Object.assign(doc, scenarioDefaults(scope.id, unavailable));
-        } else Object.assign(doc, { xcpcioProfile: { ...builtIn('training'), revision: 1 }, allowPrint: false });
+            Object.assign(doc, scenarioDefaults(scope.id, unavailable, doc.rule));
+        } else Object.assign(doc, { xcpcioProfile: { ...builtIn('training', doc.rule), revision: 1 }, allowPrint: false });
+    });
+
+    // Hydro assigns the id before awaiting document/add, then inserts the
+    // contest. A failed plan write must stop creation before Web entry opens.
+    ctx.on('document/add', async doc => {
+        const scope = pending.getStore();
+        if (scope?.id !== 'mixed' || !scope.applied || doc.docType !== DocumentModel.TYPE_CONTEST
+            || doc.owner !== scope.owner || doc.domainId !== scope.domain || !doc.hcbSitesRequired) return;
+        await initializeMixedSites(ctx, doc);
     });
 
     ctx.on('handler/after/ContestEdit#get', (handler: Handler) => {
@@ -28,10 +39,14 @@ export function applyScenarioCreation(ctx: Context, unavailable: ScenarioOptions
         if (handler.args.tid || handler.request.body?.operation !== 'update') return;
         const id = handler.request.body.hcbScenario;
         if (id === undefined || id === '') return;
-        if (!isScenarioId(id) || handler.args.rule !== 'acm') throw new ValidationError('hcbScenario', '请为 ACM 比赛选择有效的比赛场景');
+        if (!isScenarioId(id) || !supportedRule(handler.args.rule)) throw new ValidationError('hcbScenario', '比赛场景支持 ACM、IOI 和严格 IOI');
         const native = handler as Handler & { postUpdate(args: Handler['args']): Promise<unknown> };
         const create = native.postUpdate.bind(native);
-        native.postUpdate = args => pending.run({ id, owner: handler.user._id, applied: false },
-            () => create({ ...args, allowPrint: false }));
+        native.postUpdate = args => pending.run({ id, owner: handler.user._id, domain: handler.domain._id }, async () => {
+            const result = await create({ ...args, allowPrint: false });
+            const tid = handler.response.body?.tid;
+            if (id === 'mixed' && tid) handler.response.redirect = handler.url('contest_hcb_sites', { tid });
+            return result;
+        });
     });
 }

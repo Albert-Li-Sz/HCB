@@ -5,6 +5,7 @@ import { $, copyText, el, get, notify, openDialog, post, runtime, section } from
 import { venueClock } from './venue-time.js';
 
 const manager = runtime.mode === 'manager';
+const siteView = runtime.mode === 'site';
 const storageKey = `xcpcio-balloons:${runtime.mode}:${runtime.base.replace(/\/balloon-desk\/.*$/, '')}`;
 const saved = (() => { try { return JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { return {}; } })();
 const view = {
@@ -307,7 +308,7 @@ function renderDeliver() {
     if (data.afterFreeze === 'stop' && data.contest.locked) notes.push('已封榜，气球小票和配送均已暂停。请收回在途气球，解封后再核对。');
     if (data.afterFreeze === 'hold' && data.contest.locked) notes.push('已封榜：封榜后的通过暂缓配送，解除封榜后自动转为待配送。');
     if (data.afterFreeze === 'encourage' && data.contest.locked) notes.push(`已封榜：气球不足 ${data.encourageCount} 个的队伍继续配送，其余暂缓到解除封榜。`);
-    if (!data.teams.some((team) => team.seat)) notes.push('还没有导入座位号：气球无法按考场分组。可用 onsite-toolkit 导入座位后刷新。');
+    if (data.teams.length && !data.teams.some((team) => team.seat)) notes.push('还没有分配座位号。请先在机房管理中排座并发布座位表。');
     for (const row of data.backlog || []) {
         notes.push(row.zone + ' · 待核对 ' + row.count + ' 个，已领票或已打印 ' + row.inTransit + ' 个，最久等待 ' + row.minutes + ' 分钟。');
     }
@@ -319,6 +320,7 @@ function renderDeliver() {
 function intro() {
     const controls = manager ? [el('button', { class: 'button primary', type: 'button', text: '开启气球配送',
         onclick: () => act('enable', { enabled: true }, () => '已开启气球配送') })] : [];
+    if (siteView) controls.push('请联系比赛管理员开启全场气球配送。');
     return section('气球配送设置', detailTable([['配送状态', '已关闭 ', ...controls]], '气球配送'));
 }
 
@@ -393,11 +395,13 @@ function renderSettings() {
             ...(draft.first.style === 'sequence' ? [fieldCells('一血编号', firstLabels)] : []),
             fieldCells('每队使用各自的颜色对应', teamColors),
         ], '配送设置'),
-        el('label', {}, '配送员链接（免登录，可查看并标记气球；请只发给志愿者）'),
+        el('label', {}, runtime.sites?.length ? '全场配送员链接（免登录）。只需负责一个考点时，请先选择该考点再复制链接。'
+            : '配送员链接（免登录，可查看并标记气球，请只发给志愿者）'),
         el('div', { class: 'manage-toolbar' }, desk,
             el('button', { class: 'button', type: 'button', text: '复制', onclick: async (event) => { event.target.textContent = await copyText(desk.value) ? '已复制' : '请手动复制'; } }),
             el('button', { class: 'button', type: 'button', text: '作废并重新生成', onclick: () => openDialog({ title: '作废配送员链接', confirm: '作废并重新生成',
-                body: [el('p', { text: '旧链接立即失效，已打开的配送员页面需要换用新链接。' })],
+                body: [el('p', { text: runtime.sites?.length ? '所有考点的旧链接都会失效，请重新发给配送员。'
+                    : '旧链接立即失效，已打开的配送员页面需要换用新链接。' })],
                 submit: async () => { await post('resetToken', {}); await refresh(true); } }) })));
 
     // Colours
@@ -445,6 +449,44 @@ function renderSettings() {
 // ---------------------------------------------------------------- Page
 
 function renderHeading() {
+    if (heading && (manager || siteView)) {
+        const tools = el('div', { class: 'manage-toolbar' });
+        if (runtime.sites?.length > 1) {
+            const selector = el('select', { class: 'select', 'aria-label': '配送考点' },
+                ...runtime.sites.map(site => new Option(site.name, site.id, false, site.id === runtime.siteId)));
+            selector.addEventListener('change', () => {
+                if (dirty && !confirm('要放弃未保存的设置并切换考点吗？')) {
+                    selector.value = runtime.siteId;
+                    return;
+                }
+                dirty = false;
+                const next = new URL(location.href);
+                if (selector.value) next.searchParams.set('siteId', selector.value);
+                else next.searchParams.delete('siteId');
+                next.hash = 'deliver';
+                location.assign(next);
+            });
+            tools.append(el('label', { class: 'balloon-inline' }, '配送考点', selector));
+        } else if (siteView) tools.append(el('strong', { text: runtime.siteName }));
+        if (siteView && data?.deskUrl) {
+            const link = new URL(data.deskUrl, location.href).href;
+            const actions = el('div', { class: 'balloon-inline' });
+            actions.append(el('button', { class: 'button', type: 'button', text: '复制本考点配送员链接',
+                onclick: async (event) => {
+                    if (await copyText(link)) event.target.textContent = '已复制本考点链接';
+                    else prompt('复制本考点配送员链接', link);
+                } }),
+            el('button', { class: 'button', type: 'button', text: '重置链接', onclick: () => openDialog({
+                title: '重置本考点配送员链接', confirm: '重置',
+                body: [el('p', { text: runtime.siteName + ' 的旧链接会立即失效，其他考点不受影响。' })],
+                submit: async () => { await post('resetToken', {}); await refresh(true); },
+            }) }));
+            tools.append(actions);
+        }
+        if (siteView) tools.append(el('a', { href: runtime.contestUrl, text: '返回比赛' }));
+        if (tools.childElementCount) heading.replaceChildren(tools);
+        if (siteView) return;
+    }
     if (manager) {
         for (const link of $('balloon-tabs').querySelectorAll('a')) {
             const current = link.hash === '#' + view.tab;
@@ -473,11 +515,17 @@ async function refresh(force = false) {
     try {
         const response = await get(force || !data ? {} : { rev: data.revision });
         if (response.unchanged) return;
+        const linkChanged = data?.deskUrl !== response.deskUrl;
         data = response;
+        if (siteView && linkChanged) renderHeading();
         // The settings form keeps what is being edited; everything else follows the server.
         if (view.tab === 'settings') { if (!dirty && !root.contains(document.activeElement)) { draft = null; renderSettings(); } }
         else renderDeliver();
     } catch (error) {
+        if (error.status === 403 || error.status === 404) {
+            data = null;
+            if (siteView) heading?.replaceChildren();
+        }
         notify(status, `刷新失败：${error.message}`, true);
         if (!data) root.replaceChildren(status);
     } finally { refreshing = false; }

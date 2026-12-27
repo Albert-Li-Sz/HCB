@@ -44,7 +44,8 @@ with open('submit-server.json', encoding='utf-8') as src:
     settings = json.load(src)
 url = urllib.parse.urlsplit(settings.get('server', ''))
 if (url.scheme != 'https' or not url.hostname or url.username is not None or url.password is not None
-        or url.query or url.fragment or not re.fullmatch('[a-f0-9]{24}', settings.get('tid', ''))):
+        or url.query or url.fragment or not re.fullmatch('[a-f0-9]{24}', settings.get('tid', ''))
+        or ('siteId' in settings and not re.fullmatch('[a-z][a-z0-9_-]{0,31}', settings['siteId']))):
     raise SystemExit('Use the HTTPS contest package with a valid contest ID.')
 PY
 install -d -m 0755 "$dir"
@@ -60,7 +61,7 @@ cat > "$stage/start" <<'LAUNCH'
 set -eu
 export HCB_GDM_SESSION=1
 export PATH="/usr/local/lib/hcb-room:$PATH"
-unset HYDRO_SUBMIT_SERVER
+unset HYDRO_SUBMIT_SERVER HCB_SITE_ID
 exec /usr/local/lib/hcb-room/hcb-agent room --kiosk
 LAUNCH
 chmod 0755 "$stage/start"

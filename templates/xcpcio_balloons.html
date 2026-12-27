@@ -4,18 +4,18 @@
 <link rel="stylesheet" href="{{ codeBase }}/hydro-config.css">
 <link rel="stylesheet" href="{{ codeBase }}/hydro-manage.css">
 <link rel="stylesheet" href="{{ codeBase }}/hydro-balloons.css">
-<div class="row resolver-config xcpcio-manage xcpcio-balloons xcpcio-workspace" id="hydro-resolver-config" data-mode="{{ 'desk' if desk else 'manager' }}">
-  <div class="{{ 'medium-12' if desk else 'medium-9' }} columns">
+<div class="row resolver-config xcpcio-manage xcpcio-balloons xcpcio-workspace" id="hydro-resolver-config" data-mode="{{ 'desk' if desk or local else 'manager' }}">
+  <div class="{{ 'medium-12' if desk or local else 'medium-9' }} columns">
     <section class="section visible">
       <div class="section__header"><h1 class="section__title">{{ '气球配送' if desk else '气球配送与小票' }}</h1></div>
       <div class="section__body">
         <p>{{ tdoc.title }}{% if desk %} · 配送员页面{% endif %}</p>
-        {% if desk %}<div id="balloon-heading-actions"></div>{% endif %}
+        <div id="balloon-heading-actions"></div>
       </div>
     </section>
     <div id="balloon-root"><p class="supplementary">加载中…</p></div>
   </div>
-  {% if not desk %}
+  {% if not desk and not local %}
   <aside class="medium-3 columns">
     <nav class="section side visible" aria-label="气球配送分类">
       <ul class="menu" role="tablist" id="balloon-tabs">

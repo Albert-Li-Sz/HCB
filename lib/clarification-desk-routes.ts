@@ -1,12 +1,15 @@
 import { clarificationId } from './cc-services';
 import { noticeDelivery, notifyTeams, type Notice } from './announcement-delivery';
 import { isDesk } from './workstations';
+import { supportedRule } from './contest-sites';
+import { managesContest } from './contest-manager';
+import { enabled } from './contest-features';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
     ContestModel, Context, DocumentModel, getAlphabeticId, Handler, MessageModel, NotFoundError, ObjectId,
-    param, PERM, PRIV, ProblemModel, Tdoc, Types, UserModel,
+    param, PRIV, ProblemModel, Tdoc, Types, UserModel,
 } from 'hydrooj';
 import {
     clarificationAnnouncements, clarificationClaimMs, ClarificationDeskError, deskSettings, deskView, firstDeskReply,
@@ -57,7 +60,7 @@ const token = () => randomBytes(24).toString('hex');
 const duplicate = (error: unknown) => (error as { code?: number } | null)?.code === 11000;
 const isManager = (handler: Handler, tdoc: Tdoc) => !!handler.user._id
     && (typeof handler.user.hasPriv !== 'function' || handler.user.hasPriv(PRIV.PRIV_USER_PROFILE))
-    && (handler.user.own(tdoc) || handler.user.hasPerm(PERM.PERM_EDIT_CONTEST));
+    && managesContest(handler.user, tdoc);
 
 function readId(value: unknown) {
     if (typeof value !== 'string' || !/^[a-f\d]{24}$/i.test(value)) throw new ClarificationDeskError('编号无效');
@@ -222,10 +225,12 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             actor.pid === null ? links.find({ contest }).sort({ tokenAt: -1 }).toArray() : [],
         ]);
         const summary = deskView(docs, subjects, identities, new Map(currentClaims.map((claim) => [claim._id.split('/').pop()!, claim])), actor, now);
-        const notices = actor.pid === null ? await delivery.coverage(tdoc, docs.filter(doc => !doc.owner).slice(0, 50)) : null;
+        const announcements = actor.pid === null ? docs.filter(doc => !doc.owner).slice(0, 50) : [];
+        const notices = await delivery.coverage(tdoc, announcements);
+        const versions = new Map(announcements.map(doc => [String(doc.docId), clarificationId(doc)]));
         return {
             ...summary, now, viewer: actor.label,
-            announcements: summary.announcements.map(row => ({ ...row, delivery: notices?.get(row.id)?.status })),
+            announcements: summary.announcements.map(row => ({ ...row, version: versions.get(row.id), delivery: notices.get(row.id)?.status })),
             ...actor.pid === null ? {
                 settings: deskSettings(config?.settings),
                 freeze: { at: tdoc.lockAt?.getTime() ?? null, sent: config?.checkedFreeze === tdoc.lockAt?.getTime() && !!tdoc.lockAt },
@@ -266,7 +271,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
         const requestIp = handler.request.ip;
         const operation = payload.action;
         const live = manager && payload.live === true;
-        if (live && !dependencies.liveTicker) throw new ClarificationDeskError('本站未启用直播');
+        if (live && (!dependencies.liveTicker || !enabled(tdoc, 'live'))) throw new ClarificationDeskError('本场比赛未启用直播');
         const pushLive = async (text: string) => {
             if (!live) return '';
             try {
@@ -347,7 +352,10 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
         }
         if (operation === 'announcement-remind') return delivery.remind(tdoc, readId(payload.id), payload.version);
         if (operation === 'announcement-edit' || operation === 'announcement-remove') {
-            if (!isDesk(handler, tdoc, 'desk')) throw new ClarificationDeskError('需要本场 Desktop 答疑与公告权限', 403);
+            if (!isDesk(handler, tdoc, 'desk')) {
+                if (!isManager(handler, tdoc)) throw new ClarificationDeskError('需要本场比赛管理员权限', 403);
+                if (typeof payload.version !== 'string') throw new ClarificationDeskError('请刷新后确认公告版本', 409);
+            }
             if (typeof payload.previous !== 'string') throw new ClarificationDeskError('请刷新后确认公告内容');
             const filter = {
                 domainId: tdoc.domainId, docType: DocumentModel.TYPE_CONTEST_CLARIFICATION, parentType: DocumentModel.TYPE_CONTEST,
@@ -359,7 +367,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
                 const latest = await native.findOne(filter) as unknown as Notice | null;
                 if (!latest || clarificationId(latest) !== payload.version)
                     throw new ClarificationDeskError('公告已更正，请刷新后重试', 409);
-                Object.assign(filter, { hcbRevision: latest.hcbRevision });
+                Object.assign(filter, { hcbRevision: latest.hcbRevision ?? { $exists: false } });
             }
             const at = Date.now();
             const remove = operation === 'announcement-remove';
@@ -377,7 +385,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
                 : '【公告更正】' + stamp(at) + ' 起取代 ' + stamp(original) + ' 的公告，请以此为准：' + text;
             const result = await notifyTeams(tdoc, message, true);
             const warnings = [result.warning];
-            if (changed.hcbLive) {
+            if (changed.hcbLive && enabled(tdoc, 'live')) {
                 try {
                     if (!dependencies.liveTicker) throw new Error();
                     await dependencies.liveTicker(tdoc, message);
@@ -404,7 +412,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             this.response.addHeader('Cache-Control', 'no-store');
             this.response.addHeader('Referrer-Policy', 'no-referrer');
             const tdoc = await ContestModel.get(this.domain._id, tid);
-            if (!tdoc || tdoc.rule !== 'acm') throw new NotFoundError('Contest not found');
+            if (!tdoc || !supportedRule(tdoc.rule)) throw new NotFoundError('Contest not found');
             this.tdoc = tdoc;
             this.base = `${baseOf(tdoc)}/clarification-desk`;
         }
@@ -415,9 +423,10 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
             this.response.body = {
                 tdoc: this.tdoc, codeBase, manager,
                 runtimeJson: toScriptJson({
-                    title: this.tdoc.title, manager, dataUrl: `${this.base}/data`, contestUrl: baseOf(this.tdoc),
+                    title: this.tdoc.title, manager, manageNotices: manager && isManager(this, this.tdoc),
+                    dataUrl: `${this.base}/data`, contestUrl: baseOf(this.tdoc),
                     nativeUrl: `${baseOf(this.tdoc)}/clarification`, markdownUrl: this.url('markdown'),
-                    live: manager && !!dependencies.liveTicker, announcementTemplates: clarificationAnnouncements,
+                    live: manager && !!dependencies.liveTicker && enabled(this.tdoc, 'live'), announcementTemplates: clarificationAnnouncements,
                 }),
             };
         }
@@ -451,7 +460,7 @@ export function applyClarificationDesk(ctx: Context, dependencies: {
         @param('tid', Types.ObjectId)
         async prepare(_domainId: string, tid: ObjectId) {
             await this.load(tid);
-            if (!isDesk(this, this.tdoc) && !isManager(this, this.tdoc)) throw new ClarificationDeskError('请登录比赛管理账号', 403);
+            if (!isDesk(this, this.tdoc, 'desk') && !isManager(this, this.tdoc)) throw new ClarificationDeskError('请登录比赛管理账号', 403);
             this.actor = { id: `user:${this.user._id}`, label: this.user.displayName || this.user.uname, pid: null };
         }
 

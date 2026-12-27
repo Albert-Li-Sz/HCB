@@ -1,4 +1,5 @@
-import { el, formatTime, get, input, openDialog, postJson, runtime } from './hydro-manage-common.js';
+import { $, el, formatTime, get, input, openDialog, postJson, runtime } from './hydro-manage-common.js';
+import { openManagementPanel } from './management-panel.js';
 
 const endpoint = runtime.dataUrl.replace(/\/data(?=\?|$)/, '/copy');
 const hint = (text) => el('p', { class: 'supplementary', text });
@@ -22,14 +23,24 @@ export function copyPanel() {
     return root;
 }
 
-function editor({ canCreate, source, targets, next }) {
-    if (!canCreate && !targets.length) return hint('当前账号不能新建比赛，也没有可套用的空比赛。');
+function editor({ canCreate, source, targets, next, blocked }) {
+    if (blocked) {
+        const sites = $('control-sites');
+        const href = sites?.href || runtime.base.split('?')[0].replace(/\/control$/, '/sites');
+        return el('div', {}, hint(blocked), el('a', {
+            class: 'button primary', href, text: '打开考点与分区', 'data-no-instant': '', 'aria-haspopup': 'dialog',
+            onclick: sites?.onclick || openManagementPanel,
+        }));
+    }
+    const points = source.rule === 'ioi' || source.rule === 'strictioi';
+    const rule = source.rule === 'strictioi' ? '严格 IOI' : points ? 'IOI' : 'ACM';
+    if (!canCreate && !targets.length && !next) return hint('当前账号不能新建比赛，也没有可套用的同赛制空比赛。');
     const status = el('div', { role: 'status' });
     const mode = el(
         'select',
         { class: 'select' },
         canCreate && new Option('新建比赛', 'create'),
-        targets.length > 0 && new Option('套用到同域未开赛的空比赛', 'existing'),
+        (targets.length > 0 || !!next) && new Option('套用到同域未开赛的空比赛', 'existing'),
     );
     const option = (t) => new Option(t.title + ' · ' + formatTime(t.beginAt) + ' · ' + t.problems + ' 题', t.id);
     const target = el('select', { class: 'select' }, new Option('请选择比赛', ''), ...targets.map(option));
@@ -78,7 +89,7 @@ function editor({ canCreate, source, targets, next }) {
         {},
         label('目标比赛', target),
         more,
-        hint('保留目标的标题、时间、可见范围与已有题单。已有参赛者、成绩或机房的比赛无法套用。'),
+        hint('仅列出同赛制、未启用分区的比赛。保留目标标题、时间、可见范围与题单。已有参赛者、成绩或机房时无法套用。'),
     );
     const reuse = el('label', { class: 'checkbox' }, problems, ' 复用本场 ' + source.problems + ' 道题（引用同域原题）');
     const message = hint('目标题单已有题目，将保留原题单。');
@@ -86,11 +97,11 @@ function editor({ canCreate, source, targets, next }) {
     const form = el(
         'form',
         {},
-        hint(
-            '来源 · ' +
-                source.title +
-                '。复制赛制、功能、手动分榜、奖项规则和空座位。不会带入队伍、IP、密钥、岗位、成绩、录像和公开授权。',
-        ),
+        hint('来源 · ' + source.title + '（' + rule + '）'),
+        hint(points
+            ? '复制组队设置、参赛入口和功能。沿用 Hydro 得分榜，跳过 ACM 分榜、奖项、气球和机房。'
+            : '复制组队设置、参赛入口、功能、手动分榜、奖项规则和空座位。'),
+        hint('不会带入队伍、管理员、报名组、IP、密钥、岗位、成绩、录像和公开授权。'),
         row(label('复制方式', mode)),
         create,
         existing,
@@ -162,21 +173,12 @@ function editor({ canCreate, source, targets, next }) {
                                   ? '立即向域内开放'
                                   : '限制参加范围',
                         ),
-                        hint(
-                            (p.reused ? '复用原题' : p.existing ? '保留原题单' : '空题单') +
-                                ' · ' +
-                                p.problems +
-                                ' 题 · ' +
-                                p.boards +
-                                ' 个手动分榜 · ' +
-                                p.awards +
-                                ' 个特别奖规则 · ' +
-                                p.rooms +
-                                ' 间机房 · ' +
-                                p.seats +
-                                ' 个座位',
-                        ),
-                        hint('分榜成员和机位绑定需要重新分配。跳过 ' + p.omitted + ' 个指定队伍的特别奖。'),
+                        hint(rule + ' · ' + (p.reused ? '复用原题' : p.existing ? '保留原题单' : '空题单') + ' · ' + p.problems + ' 题'),
+                        typeof p.allowTeam === 'boolean' && hint(p.allowTeam ? '允许组队参赛，开启后无法关闭。' : '仅限个人参赛。'),
+                        points
+                            ? hint('使用 Hydro 得分榜，不复制 ACM 分榜、奖项、气球和机房。')
+                            : hint(p.boards + ' 个手动分榜 · ' + p.awards + ' 个特别奖规则 · ' + p.rooms + ' 间机房 · ' + p.seats + ' 个座位'),
+                        !points && hint('分榜成员和机位绑定需要重新分配。跳过 ' + p.omitted + ' 个指定队伍的特别奖。'),
                         p.replacesRules && el('p', { class: 'manage-error', text: '会替换目标原有的榜单和奖项规则。' }),
                     ),
                 ],

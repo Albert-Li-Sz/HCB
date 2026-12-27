@@ -112,6 +112,7 @@ function counts(data) {
 }
 
 const seatTone = { online: 'pass', weak: 'progress', offline: 'fail', never: 'pending' };
+const locationLabel = (team) => team.seat || (team.kind === 'online' ? team.sectionName || '线上' : '无座位');
 
 function tile(team, now, phase) {
     const state = labels[team.state];
@@ -120,7 +121,7 @@ function tile(team, now, phase) {
         team.alerts.length ? team.alerts.length + ' 条告警' : null].filter(Boolean).join(' · ');
     return el('button', { type: 'button', class: 'button presence-seat', 'data-uid': team.uid,
         onclick: () => details(team.uid) },
-        el('b', { text: team.seat || '无座位' }), el('span', { text: team.name }),
+        el('b', { text: locationLabel(team) }), el('span', { text: team.name }),
         el('small', { class: 'record-status--text ' + seatTone[team.state], text: detail }));
 }
 
@@ -144,6 +145,8 @@ function details(uid) {
     const team = seats.find((item) => item.uid === uid);
     if (!team) return;
     const rows = [
+        team.siteName ? ['考点', team.siteName] : null,
+        team.sectionName ? ['分区', team.sectionName] : null,
         ['状态', `${labels[team.state]}${team.lastSeen && team.state !== 'online' ? ` · ${clock(team.lastSeen)}` : ''}`],
         team.members.length ? ['队员', team.members.join('、')] : null,
         ['IP', team.ip || '—'],
@@ -155,24 +158,54 @@ function details(uid) {
     ].filter(Boolean);
     const issues = (last.alerts || []).filter((alert) => alert.uid === uid);
     if (issues.some((alert) => alert.kind === 'sharedIp')) {
-        const peers = seats.filter((other) => other.uid !== uid && other.ip === team.ip && ['online', 'weak'].includes(other.state));
+        const peers = seats.filter((other) => other.uid !== uid && other.siteId === team.siteId &&
+            other.ip === team.ip && ['online', 'weak'].includes(other.state));
         if (peers.length > 4) rows.push(['同一 IP 的其他机位', peers.map((other) => other.seat || other.name).join('、')]);
     }
-    const dialog = el('dialog', { class: 'presence-dialog' }, el('form', { method: 'dialog' },
-        el('h2', { text: `${team.seat || '无座位'} · ${team.name}` }),
+    const seatsUrl = runtime.seatsUrl && team.kind !== 'online' ? new URL(runtime.seatsUrl, location.href) : null;
+    if (seatsUrl && team.siteId) seatsUrl.searchParams.set('siteId', team.siteId);
+    const dialog = el('dialog', { class: 'presence-dialog', 'data-uid': uid, 'data-site': team.siteId || '' }, el('form', { method: 'dialog' },
+        el('h2', { text: `${locationLabel(team)} · ${team.name}` }),
         issues.length ? el('ul', { class: 'typo' }, ...issues.map((alert) => el('li', { class: 'record-status--text progress', text: alert.text }))) : null,
         detailTable(rows, '机位详情'),
-        el('div', { class: 'resolver-actions' }, runtime.seatsUrl ? el('a', { class: 'button', href: runtime.seatsUrl, text: '座位与 IP' }) : null, el('button', { class: 'button primary', text: '关闭' }))));
+        el('div', { class: 'resolver-actions' }, seatsUrl ? el('a', { class: 'button', href: seatsUrl.href, text: '座位与 IP' }) : null, el('button', { class: 'button primary', text: '关闭' }))));
     document.getElementById('hydro-resolver-config').append(dialog);
     dialog.addEventListener('close', () => dialog.remove());
     dialog.showModal();
 }
 
+function clearSnapshot() {
+    known = null;
+    last = null;
+    for (const id of ['counts', 'map', 'alerts']) $(id).replaceChildren();
+    for (const dialog of document.querySelectorAll('#hydro-resolver-config .presence-dialog')) dialog.close();
+}
+
+let pending;
 async function refresh() {
+    if (pending) return;
+    const request = new AbortController();
+    pending = request;
+    const timeout = setTimeout(() => {
+        if (pending !== request) return;
+        request.abort();
+        $('updated').textContent = '更新超时，正在重试';
+        $('updated').classList.add('text-red');
+    }, 15000);
     try {
-        const response = await fetch(runtime.dataUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        const response = await fetch(runtime.dataUrl, { signal: request.signal, credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        if (request.signal.aborted) return;
+        if ([401, 403, 404].includes(response.status)) {
+            clearSnapshot();
+            throw new Error('考点或权限已调整，请刷新页面');
+        }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
+        if (request.signal.aborted) return;
+        for (const dialog of document.querySelectorAll('#hydro-resolver-config .presence-dialog')) {
+            if (!data.zones.some(zone => zone.teams.some(team => String(team.uid) === dialog.dataset.uid
+                && (team.siteId || '') === dialog.dataset.site))) dialog.close();
+        }
         last = data;
         counts(data);
         map(data);
@@ -184,10 +217,31 @@ async function refresh() {
         $('updated').textContent = `${clock(data.now)} 更新`;
         $('updated').classList.remove('text-red');
     } catch (error) {
+        if (request.signal.aborted) return;
         $('updated').textContent = `更新失败：${error.message}`;
         $('updated').classList.add('text-red');
+    } finally {
+        clearTimeout(timeout);
+        if (pending === request) pending = null;
     }
 }
+
+$('presence-site')?.addEventListener('change', (event) => {
+    const siteId = event.target.value;
+    const atSite = (url) => {
+        const target = new URL(url, location.href);
+        if (siteId) target.searchParams.set('siteId', siteId);
+        else target.searchParams.delete('siteId');
+        return target.href;
+    };
+    pending?.abort();
+    pending = null;
+    clearSnapshot();
+    runtime.dataUrl = atSite(runtime.dataUrl);
+    history.replaceState(history.state, '', atSite(location.href));
+    $('updated').textContent = '加载中…';
+    refresh();
+});
 
 refresh();
 // With the sound on, a monitor left in a background tab keeps watching.

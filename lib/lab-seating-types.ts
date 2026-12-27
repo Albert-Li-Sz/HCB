@@ -8,6 +8,8 @@ export interface LabArea {
 }
 
 export interface LabTeam {
+    /** Assigned by the server on publication. Never accepted from a draft. */
+    siteVersion?: number;
     id: string;
     uid: number;
     team: number;

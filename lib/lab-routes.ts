@@ -1,12 +1,15 @@
 import * as hydro from 'hydrooj';
 import { type Context, ContestModel, ForbiddenError, Handler, ObjectId, PERM, PRIV, type Tdoc } from 'hydrooj';
-import { conditionalRoomLogin, roomDeviceId, roomExchange, roomRequest } from './lab-room';
+import { conditionalRoomLogin, roomDeviceId, roomExchange, roomRequest, roomSiteId } from './lab-room';
 import { createLabRoster, LabRosterError } from './lab-roster';
 import { LabSeatingError } from './lab-seating';
 import { labAccess, type LabAccess } from './lab-state';
 import { changeLab, type InvalidateSeats, labActive, labKey, labView, readLab } from './lab-store';
-import { deskGrant, isDesk, permissions, type Venue } from './workstations';
+import { deskGrant, isDesk, jobKeys, permissions, type Venue } from './workstations';
 import { currentEpoch, entryOf } from './contest-entry';
+import { SiteError, supportedRule } from './contest-sites';
+import { readSitePlan, selectSite } from './site-store';
+import { labSite, labSiteFields, type LabSite } from './lab-site';
 import { isSecret } from './desktop-access';
 
 export function applyLab(ctx: Context, invalidateSeats: InvalidateSeats) {
@@ -32,7 +35,7 @@ export function applyLab(ctx: Context, invalidateSeats: InvalidateSeats) {
     ctx.on('domain/delete', domain => cleanup(domain));
     ctx.on('contest/del', (domain, tid) => cleanup(domain, String(tid)));
     ctx.on('contest/edit', async t => {
-        if (t.rule !== 'acm' || entryOf(t).mode !== 'web') return;
+        if (!supportedRule(t.rule) || entryOf(t).mode !== 'web' && !await readSitePlan(ctx, t, 0)) return;
         const now = new Date();
         // The schedule controls session lifetime, never the one-use entry ticket.
         // Only current, unexpired sessions follow an extension or shortened contest.
@@ -47,13 +50,13 @@ export function applyLab(ctx: Context, invalidateSeats: InvalidateSeats) {
     async function contest(domain: string, tid: unknown) {
         if (typeof tid !== 'string' || !/^[a-f0-9]{24}$/.test(tid)) throw new ForbiddenError('请核对比赛编号');
         const t = await ContestModel.get(domain, new ObjectId(tid));
-        if (!t || t.rule !== 'acm') throw new ForbiddenError('该场比赛不支持机房配机');
+        if (!t || !supportedRule(t.rule)) throw new ForbiddenError('该场比赛不支持机房配机');
         return t;
     }
 
     abstract class LabHandler extends Handler {
         async onerror(error: Parameters<Handler['onerror']>[0]) {
-            if (error instanceof LabRosterError || error instanceof LabSeatingError) {
+            if (error instanceof LabRosterError || error instanceof LabSeatingError || error instanceof SiteError) {
                 this.response.status = error.status;
                 const details = (error as LabSeatingError).details;
                 this.response.body = { error: error.message, ...details };
@@ -74,38 +77,47 @@ export function applyLab(ctx: Context, invalidateSeats: InvalidateSeats) {
         t!: Tdoc;
         venue!: Venue;
         access!: LabAccess;
+        site?: LabSite;
         async prepare() {
             await super.prepare();
             this.checkPriv(PRIV.PRIV_USER_PROFILE);
             this.t = await contest(this.domain._id, this.request.params.tid);
-            const manager = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) || this.user.own(this.t);
-            const remote = this.request.method.toUpperCase() === 'GET' && this.request.query?.view === 'authorization';
-            this.venue = await readLab(ctx, this.t, remote);
-            const roles = permissions(this.venue, this.user._id, this.user.role, manager);
+            const read = this.request.method.toUpperCase() === 'GET';
+            const selected = read ? this.request.query?.siteId : this.request.body?.siteId;
+            const { scope, siteId, plan, site } = await selectSite(ctx, this.t, this.user, selected);
+            if (!read && selected == null && scope.siteIds.length > 1)
+                throw new LabSeatingError('请先选择本次要管理的考点', 409);
+            const manager = plan ? scope.contest || scope.siteIds.includes(siteId)
+                : this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST) || this.user.own(this.t);
+            this.site = labSite(plan, site, scope.contest);
+            this.venue = await readLab(ctx, this.t, read && this.request.query?.view === 'authorization', siteId);
+            const roles = manager && plan ? jobKeys : permissions(this.venue, this.user._id, this.user.role, manager);
             const grant = deskGrant(this);
             if (this.request.headers['x-hcb-desktop'] && !isDesk(this, this.t)) throw new ForbiddenError('桌面授权无效');
             this.access = labAccess(roles.filter(role => !grant || grant.roles.includes(role)), manager,
-                this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM), labActive(this.t));
+                this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) && (!plan || scope.contest), labActive(this.t, this.site));
             if (!Object.values(this.access).some(Boolean)) throw new ForbiddenError('没有本场机房权限');
         }
         async get() {
             if (this.request.query?.view === 'authorization') {
                 const p = this.access;
-                const show = entryOf(this.t).mode === 'web' && (p.terminal || p.command || p.distribute || p.collect);
-                const version = p.manage && entryOf(this.t).mode === 'web' && this.venue.labPublished
+                const show = p.terminal || p.command || p.distribute || p.collect;
+                const local = this.site ? this.site.sections.size > 0 : entryOf(this.t).mode === 'web';
+                const version = p.manage && local && this.venue.labPublished
                     ? this.venue.lab?.publishedVersion : undefined;
                 this.response.body = {
                     operator: this.user._id, permissions: p, assets: show ? this.venue.lab?.assets || [] : [], publishedVersion: version,
+                    ...labSiteFields(this.site),
                 };
                 return;
             }
-            this.response.body = await labView(ctx, this.t, this.venue, this.access, this.user._id);
+            this.response.body = await labView(ctx, this.t, this.venue, this.access, this.user._id, this.site);
         }
         async post() {
             const input = this.request.body;
             if (input.operation !== undefined) throw new LabSeatingError('不支持该机房操作');
             this.response.body = await changeLab(ctx, this.t, this.venue, this.access, this.user._id,
-                { ...input, operation: input.deviceAction }, roster(), invalidateSeats);
+                { ...input, operation: input.deviceAction }, roster(), invalidateSeats, this.site);
         }
     }
 
@@ -133,10 +145,11 @@ export function applyLab(ctx: Context, invalidateSeats: InvalidateSeats) {
         if (!isSecret(key) || h.request.headers.cookie || h.request.headers.authorization ||
             typeof tid !== 'string' || !/^[a-f0-9]{24}$/.test(tid)) return;
         const t = await ContestModel.get(h.domain._id, new ObjectId(tid));
-        if (!t || t.rule !== 'acm' || !labActive(t) || +t.endAt <= Date.now()) return;
-        const id = roomDeviceId(t, key);
+        if (!t || !supportedRule(t.rule) || +t.endAt <= Date.now()) return;
+        const siteId = roomSiteId(h.request.body.siteId);
+        const id = roomDeviceId(t, key, siteId);
         const known = await ctx.db.collection('hcb.venues').findOne({
-            _id: labKey(t), labPublished: true, 'lab.epoch': entryOf(t).epoch || 0,
+            _id: labKey(t, siteId), labPublished: true, 'lab.epoch': entryOf(t).epoch || 0,
             'lab.devices': { $elemMatch: { id, status: 'approved' } },
         }, { projection: { _id: 1 } });
         if (!known) return;

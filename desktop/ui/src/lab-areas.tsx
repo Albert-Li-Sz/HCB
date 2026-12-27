@@ -140,8 +140,10 @@ export function LabAreas(p: Props & { onRoster: () => void }) {
   const stale = () => version() !== data().revision
   return (
     <View style={{ gap: 10 }}>
-      <Head title="区域与座位" hint="区域可以是一间机房，也可以是机房内的分区。">
-        <If when={canManage() && editing() === undefined}>
+      <Head title="区域与座位" hint={data().managedAreas
+        ? '已沿用考点的线下分区。可调整座位编号范围、备用和停用座位。'
+        : '区域可以是一间机房，也可以是机房内的分区。'}>
+        <If when={canManage() && !data().managedAreas && editing() === undefined}>
           <Btn id="lab-area-new" label="添加区域" primary disabled={d.busy()} press={() => edit(null)} />
         </If>
       </Head>
@@ -155,8 +157,10 @@ export function LabAreas(p: Props & { onRoster: () => void }) {
               <If when={canManage()}>
                 <View style={{ ...row, flexWrap: 'wrap' }}>
                   <Btn id={'lab-area-edit-' + item().id} label="编辑" disabled={d.busy()} press={() => edit(item().area)} />
-                  <Btn id={'lab-area-remove-' + item().id} label="移除" disabled={d.busy()}
-                    press={() => update(item().area, null, data().revision!)} />
+                  <If when={!data().managedAreas}>
+                    <Btn id={'lab-area-remove-' + item().id} label="移除" disabled={d.busy()}
+                      press={() => update(item().area, null, data().revision!)} />
+                  </If>
                 </View>
               </If>
             </Line>
@@ -171,14 +175,16 @@ export function LabAreas(p: Props & { onRoster: () => void }) {
           <View style={{ padding: 14, gap: 10 }}>
             <H2>{editing() ? '编辑区域 · ' + editing()?.code : '新建区域'}</H2>
             <View style={{ ...row, flexWrap: 'wrap' }}>
-              <View style={{ ...fill, minWidth: 100, gap: 4 }}>
-                <Small>区域编号</Small>
-                <Field id="lab-area-code" hint="例如 A" value={fields().code} set={value => change('code', value)} />
-              </View>
-              <View style={{ ...fill, minWidth: 120, gap: 4 }}>
-                <Small>区域名称</Small>
-                <Field id="lab-area-name" hint="例如 东楼 201" value={fields().name} set={value => change('name', value)} />
-              </View>
+              <If when={!data().managedAreas}>
+                <View style={{ ...fill, minWidth: 100, gap: 4 }}>
+                  <Small>区域编号</Small>
+                  <Field id="lab-area-code" hint="例如 A" value={fields().code} set={value => change('code', value)} />
+                </View>
+                <View style={{ ...fill, minWidth: 120, gap: 4 }}>
+                  <Small>区域名称</Small>
+                  <Field id="lab-area-name" hint="例如 东楼 201" value={fields().name} set={value => change('name', value)} />
+                </View>
+              </If>
               <View style={{ ...fill, minWidth: 85, gap: 4 }}>
                 <Small>起始序号</Small>
                 <Field id="lab-area-start" hint="从 01 起" value={fields().start} set={value => change('start', value)} />

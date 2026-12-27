@@ -21,11 +21,11 @@ const formRows = [
   ['zone', 'host'],
 ]
 const title = (v: RecordData) => ['UID ' + v.uid, v.room, v.zone, v.seat].filter(Boolean).join(' · ')
-function LoginChoice(p: { local?: boolean; value: string; set: (v: string) => void }) {
+function LoginChoice(p: { local?: boolean; scope?: string; value: string; set: (v: string) => void }) {
   return (
     <View style={{ ...row, flexWrap: 'wrap' }}>
       <If when={p.local}>
-        <Btn id="seat-mode-inherit" label="跟随全场" primary={!p.value} press={() => p.set('')} />
+        <Btn id="seat-mode-inherit" label={'跟随' + (p.scope || '全场')} primary={!p.value} press={() => p.set('')} />
       </If>
       <Each of={Object.keys(names)}>
         {(k) => (
@@ -45,6 +45,9 @@ export function Seats(p: Props) {
     d = s.d,
     data = d.data
   const managed = () => data().labPublished === true
+  const scope = () => data().siteId ? '本考点' : '全场'
+  const sectors = computed(() => rows(data().sections))
+  const onlyCC = () => sectors().length > 0 && sectors().every(item => item.policy === 'cc')
   const publishedLabel = (v: RecordData) => [v.seat, v.room, v.zone].filter(Boolean).join(' · ')
   const editing = signal(false),
     draft = signal<RecordData>({}),
@@ -86,14 +89,14 @@ export function Seats(p: Props) {
   }
   async function importList() {
     if (managed() || d.busy() || revision() !== data().revision) return
-    const input = {policy: data().policy, seats:bulk(), revision:revision()}
+    const input = {policy: onlyCC() ? 'manual' : data().policy, seats:bulk(), revision:revision()}
     if (!preview()) {
       await d.perform(async () => {
         const result = await d.post(api,{action:'preview_seats',...input})
         if (!result.preview || !result.total) throw Error('未读到有效机位，请核对表格。')
         if (!managed()) preview.set(result)
       },'',false)
-    } else if (await d.act(api,{action:'venue',...input},'已更新全场机位')) finish()
+    } else if (await d.act(api,{action:'venue',...input},'已更新' + scope() + '机位')) finish()
   }
   async function seatCode(item: RecordData) {
     if (managed()) return
@@ -123,14 +126,14 @@ export function Seats(p: Props) {
     if (managed() || policy === data().policy || d.busy()) return
     const body = { action: 'policy', revision: data().revision, policy }
     d.question(
-      '全场改为' + names[policy],
+      scope() + '改为' + names[policy],
       '已单独设置的机位继续沿用原方式。其余登录方式发生变化的机位需重新确认，旧授权将失效。',
-      () => { if (!managed()) void d.act(api, body, '已更改全场登录方式') },
+      () => { if (!managed()) void d.act(api, body, '已更改' + scope() + '登录方式') },
     )
   }
   const save = () => {
     if (managed()) return
-    const v = draft(),
+    const v: RecordData = onlyCC() ? { ...draft(), login: 'manual' } : draft(),
       old = previous()
     if (
       !/^[1-9]\d*$/.test(v.uid) ||
@@ -177,12 +180,13 @@ export function Seats(p: Props) {
   }
   return (
     <View style={{ gap: 12, paddingBottom: 20 }}>
-      <Head title="机位分配" hint={managed() ? '查看本场已发布的座位号、机房和座区。'
-        : '点击登录方式可修改全场默认值。单台机位可独立设置，或恢复跟随全场。'}>
+      <Head title="机位分配" hint={managed() ? '查看已发布的座位号、机房和座区。'
+        : data().siteId ? '按本考点线下分区排座。现场 CC 统一使用手动登录。'
+          : '点击登录方式可修改全场默认值。单台机位可独立设置，或恢复跟随全场。'}>
         <If when={!editing() && !importing()}>
           <Btn label="机房图" id="seat-map" press={() => s.go('floor')} />
         </If>
-        <If when={managed() && d.allowed('lab')}>
+        <If when={(managed() || !!data().siteId) && d.allowed('lab')}>
           <Btn id="seat-lab" label="机房管理" primary press={() => s.go('lab')} />
         </If>
         <If when={!managed() && !editing() && !importing()}>
@@ -212,10 +216,11 @@ export function Seats(p: Props) {
         <Panel>
           <View style={{gap:10,padding:14}}>
             <H2>粘贴完整机位表</H2>
-            <Small>依次填写 UID、机房、座区、座位、IP、计算机名、登录方式，用逗号或制表符分隔。登录方式可填 manual、ip、mixed，留空跟随全场。</Small>
+            <Small>{'依次填写 UID、机房、座区、座位、IP、计算机名、登录方式，用逗号或制表符分隔。' +
+              (onlyCC() ? '现场 CC 请填 manual。' : '登录方式可填 manual、ip、mixed，留空跟随' + scope() + '。')}</Small>
             <View class="bg-card border border-border focus-within:border-primary" style={{borderRadius:7,padding:10}}>
               <Input testID="seat-bulk" accessibilityLabel="机位表" multiline submitBehavior="newline" autoCorrect={false}
-                value={bulk()} placeholder="42,东楼 201,A,A01,10.0.1.1,PC-01,ip" readonly={d.busy()}
+                value={bulk()} placeholder="42,东楼 201,A,A-01,10.0.1.1,PC-01,manual" readonly={d.busy()}
                 style={{height:122,fontSize:13,lineHeight:20}} class="text-foreground"
                 onChange={e => {bulk.set(e.value);preview.set(null);d.unsaved.set(!!e.value)}}/>
             </View>
@@ -231,10 +236,10 @@ export function Seats(p: Props) {
           </View>
         </Panel>
       </If>
-      <If when={!managed() && !editing() && !importing()}>
+      <If when={!managed() && !editing() && !importing() && !onlyCC()}>
         <Panel>
           <View style={{ gap: 10, padding: 14 }}>
-            <H2>{'全场默认 · ' + (names[data().policy] || '读取中')}</H2>
+            <H2>{scope() + '默认 · ' + (names[data().policy] || '读取中')}</H2>
             <LoginChoice value={data().policy} set={change} />
           </View>
         </Panel>
@@ -264,8 +269,10 @@ export function Seats(p: Props) {
                 </View>
               )}
             </Each>
-            <Small>{'本机登录方式 · 全场默认' + names[data().policy]}</Small>
-            <LoginChoice local value={draft().login || ''} set={(v) => update('login', v)} />
+            <If when={!onlyCC()}>
+              <Small>{'本机登录方式 · ' + scope() + '默认' + names[data().policy]}</Small>
+              <LoginChoice local scope={scope()} value={draft().login || ''} set={(v) => update('login', v)} />
+            </If>
             <Note
               text={
                 revision() !== data().revision
@@ -298,7 +305,7 @@ export function Seats(p: Props) {
             hint={managed() ? undefined : [
               item().ip || '未指定 IP',
               item().host,
-              (item().login ? '本机 · ' : '全场 · ') + names[item().login || data().policy],
+              (item().login ? '本机 · ' : scope() + ' · ') + names[item().login || data().policy],
             ]
               .filter(Boolean)
               .join('　')}

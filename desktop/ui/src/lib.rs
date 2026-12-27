@@ -174,7 +174,7 @@ async fn lab_request(action: String, arg: String) -> String {
     if action == "desk.labPickTicket" {
         return native_failure("请先打开系统文件选择对话框");
     }
-    let mut payload = json!({ "path": input.get("path"), "body": input.get("body") });
+    let mut payload = json!({ "path": input.get("path"), "siteId": input.get("siteId"), "body": input.get("body") });
     if !lab_request_fits(&action, &payload) {
         return native_failure("本次机房数据过大，请缩小操作范围或改用文件导入。");
     }
@@ -212,6 +212,7 @@ async fn lab_request(action: String, arg: String) -> String {
     let purpose = action.strip_prefix("desk.").unwrap_or_default();
     let ticket_request = json!({
         "path": payload["path"],
+        "siteId": payload["siteId"],
         "body": { "purpose": purpose, "mode": mode }
     });
     let reply = worker_request("desk.labPickTicket".into(), ticket_request.to_string()).await;

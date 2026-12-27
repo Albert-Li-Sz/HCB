@@ -8,7 +8,17 @@ import { ZipReader, Uint8ArrayReader, TextWriter } from '@zip.js/zip.js';
 async function checkScenarioCreator(context, presets) {
     const form = await context.newPage();
     try {
-        await form.setContent('<form method="post"><div class="section__body"><select name="rule"><option>oi</option><option>acm</option></select></div></form>');
+        await form.setContent(`<form method="post">
+          <div class="section__body">
+            <select name="rule"><option>oi</option><option>acm</option><option>ioi</option><option>strictioi</option></select>
+          </div>
+          <div class="form__item" id="team-home">
+            <label>允许团队<div class="checkbox-container"><label class="checkbox">
+              <input type="checkbox" name="allowTeam">允许团队参赛
+            </label></div></label>
+            <p class="help-text">一旦启用，该比赛将无法关闭团队参赛。</p>
+          </div>
+        </form>`);
         await form.evaluate(hcbScenarios => {
             window.UiContext = { hcbScenarios, hcbScenario: 'xcpc-online' };
             window.NamedPage = class { constructor(name, apply) { this.name = name; this.apply = apply; } };
@@ -17,15 +27,34 @@ async function checkScenarioCreator(context, presets) {
         const source = await readFile(new URL('../frontend/contest-scenario.page.js', import.meta.url), 'utf8');
         await form.addScriptTag({ content: source.replace(/^import .+;/, '') });
         const submitted = () => form.evaluate(() => Object.fromEntries(new FormData(document.querySelector('form'))));
-        assert.equal(await form.getByRole('radio').count(), 4);
+        assert.equal(await form.getByRole('radio').count(), 5);
+        assert.equal(await form.locator('[name=allowTeam]').count(), 1);
+        assert.ok(await form.locator('#hcb-create-scenario .help-text').isVisible());
         assert.deepEqual(await submitted(), { rule: 'acm', hcbScenario: 'xcpc-online' });
         await form.setViewportSize({ width: 360, height: 780 });
-        await form.getByRole('radio', { name: 'XCPC 线下赛' }).check();
+        await form.getByRole('radio', { name: 'XCPC 现场赛' }).check();
         assert.deepEqual(await submitted(), { rule: 'acm', hcbScenario: 'xcpc-onsite' });
         assert.ok(await form.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        await form.locator('select').selectOption('ioi');
+        await form.getByRole('radio', { name: '线上线下并行赛' }).check();
+        assert.deepEqual(await submitted(), { rule: 'ioi', hcbScenario: 'mixed' });
+        const hint = form.locator('#hcb-scenario-details');
+        assert.match(await hint.innerText(), /每题历次最高分/);
+        assert.match(await hint.innerText(), /按分区/);
+        await form.locator('select').selectOption('strictioi');
+        assert.deepEqual(await submitted(), { rule: 'strictioi', hcbScenario: 'mixed' });
+        assert.match(await hint.innerText(), /各子任务历次最高分/);
+        await form.locator('#hcb-create-scenario [name=allowTeam]').check();
+        assert.deepEqual(await submitted(), { rule: 'strictioi', hcbScenario: 'mixed', allowTeam: 'on' });
+        assert.ok(await form.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
         await form.locator('select').selectOption('oi');
-        assert.deepEqual(await submitted(), { rule: 'oi' });
+        assert.deepEqual(await submitted(), { rule: 'oi', allowTeam: 'on' });
+        assert.ok(await form.locator('#team-home [name=allowTeam]').isChecked());
+        assert.ok(await form.locator('#team-home .help-text').isVisible());
         assert.equal(await form.getByRole('radio').count(), 0);
+        await form.locator('select').selectOption('acm');
+        assert.deepEqual(await submitted(), { rule: 'acm', hcbScenario: 'mixed', allowTeam: 'on' });
+        assert.doesNotMatch(await hint.innerText(), /最高分/);
     } finally { await form.close(); }
 }
 
@@ -62,7 +91,7 @@ export async function contestFeatures(browser, base) {
         if (process.env.CC_REVIEW_DIR) await page.locator('.control-scenarios').screenshot({
             path: path.join(process.env.CC_REVIEW_DIR, 'scenarios.png'), animations: 'disabled',
         });
-        for (const [id, mode] of [['xcpc-onsite', 'web'], ['xcpc-online', 'cc'], ['daily-onsite', 'web'], ['casual', 'web']]) {
+        for (const [id, mode] of [['xcpc-onsite', 'web'], ['xcpc-online', 'cc'], ['mixed', 'web'], ['daily-onsite', 'web'], ['casual', 'web']]) {
             const preset = before.services.scenarios.presets.find(preset => preset.id === id);
             assert.equal(preset.entry, mode);
             const card = page.locator(`[data-scenario="${id}"]`);

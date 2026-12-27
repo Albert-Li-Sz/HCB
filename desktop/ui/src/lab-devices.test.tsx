@@ -7,6 +7,8 @@ test('downloads only the current site and contest package and limits setup contr
   const base = 'https://oj.example.edu/d/arena', id = 'a'.repeat(24)
   for (const [platform] of roomPackages) {
     expect(roomPackageURL(base, id, platform)).toBe(base + '/contest/' + id + '/submit-client/' + platform)
+    expect(roomPackageURL(base, id, platform, 'east')).toBe(base + '/contest/' + id + '/submit-client/' + platform + '?siteId=east')
+    expect(roomPackageURL(base, id, platform, 'east&siteId=west')).toBe('')
   }
   expect(roomPackageURL(base, id, '../other')).toBe('')
   expect(roomPackageURL(base + '?other=1', id, 'linux-amd64')).toBe('')
@@ -79,6 +81,8 @@ test('requests the selected school emblem and previews bilingual published ident
   expect(app.texts()).toContain('样例比赛')
   expect(app.texts()).toContain('Testing Contest')
   expect(app.texts()).toContain('A-01   甲队')
+  expect(app.shows('id:lab-preview-select-web')).toBe(false)
+  expect(app.shows('id:lab-preview-select-cc')).toBe(false)
   await app.waitFor('id:lab-preview-logo')
   expect(app.count('id:lab-preview-logo')).toBe(1)
   await app.press('id:lab-preview-select-two')

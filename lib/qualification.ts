@@ -65,6 +65,10 @@ type Cell = { type: string; value: string; raw?: unknown; style?: string; score?
 
 /** Hydro's native HTML + CSV use precomputed ranks (0 is an exhibition team). */
 export function nativeRanks(rows: Cell[][], { excluded }: Qualification) {
+    if (!rows.length) return;
+    // IOI uses Hydro's own score columns, ties and subtask aggregation. It has
+    // no ACM time column or penalty, and 100 may only be a weighted partial score.
+    const points = rows[0].some(cell => cell.type === 'total_score');
     const visible: Cell[][] = [];
     const tail: Cell[][] = [];
     const first = new Map<number, number>();
@@ -75,8 +79,12 @@ export function nativeRanks(rows: Cell[][], { excluded }: Qualification) {
         const uid = row.find(cell => cell.type === 'user')?.raw;
         if (excluded.has(String(uid))) {
             row[0].value = 'DQ';
-            const from = row.findIndex(cell => cell.type === 'time');
-            for (let i = from; i >= 0 && i < row.length; i++) row[i] = { type: row[i].type, value: '—' };
+            const from = row.findIndex(cell => cell.type === (points ? 'total_score' : 'time'));
+            for (let i = from; i >= 0 && i < row.length; i++) {
+                // Drop the record id, the strict IOI subtask hover and any
+                // post-contest practice comparison together with the value.
+                row[i] = { type: row[i].type === 'records' ? 'record' : row[i].type, value: '—' };
+            }
             tail.push(row);
             continue;
         }
@@ -88,17 +96,20 @@ export function nativeRanks(rows: Cell[][], { excluded }: Qualification) {
             row[0].value = String(rank);
         }
         visible.push(row);
+        if (points) continue;
         row.forEach((cell, i) => {
             if (cell.type !== 'record' || cell.score !== 100) return;
             const time = parseInt(String(cell.raw).slice(0, 8), 16);
             if (Number.isFinite(time)) first.set(i, Math.min(first.get(i) ?? Infinity, time));
         });
     }
-    for (const row of visible) row.forEach((cell, i) => {
-        if (cell.type !== 'record' || cell.score !== 100) return;
-        cell.style = first.get(i) === parseInt(String(cell.raw).slice(0, 8), 16)
-            ? 'background-color: rgb(217, 240, 199);' : undefined;
-    });
+    if (!points) {
+        for (const row of visible) row.forEach((cell, i) => {
+            if (cell.type !== 'record' || cell.score !== 100) return;
+            cell.style = first.get(i) === parseInt(String(cell.raw).slice(0, 8), 16)
+                ? 'background-color: rgb(217, 240, 199);' : undefined;
+        });
+    }
     rows.length = 1;
     for (const row of visible) rows.push(row);
     for (const row of tail) rows.push(row);

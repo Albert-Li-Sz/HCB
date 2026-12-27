@@ -9,7 +9,8 @@ import { time, type Area, type Filter, type Store } from './model'
 import { Connect, Devices, Home, IntakeBar, Jobs } from './home'
 import { Settings } from './preferences'
 import { mod, Popup } from './dialogs'
-import { groupFor, nav, printPage } from './navigation'
+import { groupFor, nav, printPage, sitePage } from './navigation'
+import { LabSelect } from './lab-select'
 import { NativePage, Welcome, Confirm } from './pages'
 import { Outputs } from './output'
 import { tint } from './kit'
@@ -328,6 +329,23 @@ export function Shell(props: { s: Store }) {
         <Rail s={s} />
         <View class="bg-card border border-border" style={{ ...fill, borderRadius: 12, overflow: 'hidden' }}>
           <Tabs s={s} />
+          <If when={!!s.d.owner() && sitePage(s.area()) && !!s.d.activeSite()}>
+            <View class="border-b border-border" style={{ ...row, paddingVertical: 7, paddingHorizontal: 18, flexWrap: 'wrap' }}>
+              <Small>当前考点</Small>
+              <If when={s.d.siteAccess().length > 1}>
+                <LabSelect id="active-site" label="考点" placeholder="选择考点"
+                  items={s.d.siteAccess().map(item => ({ value: item.id, title: item.name }))}
+                  value={s.d.siteId()} disabled={s.d.busy() || !!s.busy()}
+                  select={id => s.d.switchSite(id)} />
+              </If>
+              <If when={s.d.siteAccess().length === 1}>
+                <Text class="text-foreground" style={{ ...body, ...cut }}>{s.d.activeSite()?.name}</Text>
+              </If>
+              <If when={s.d.allowed('sites')}>
+                <Btn id="local-sites" ghost label="考点与分区" press={() => s.go('sites')} />
+              </If>
+            </View>
+          </If>
           <If when={!s.ready()}>
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
               <Small>正在连接本机服务…</Small>
@@ -370,7 +388,9 @@ export function Shell(props: { s: Store }) {
                   <Devices s={s} />
                 </If>
                 <If when={printPage(s.area()) && s.d.owner() && !s.view().demo}>
-                  <StationPanel s={s} />
+                  <Each of={[s.d.siteId()]} key={id => id}>
+                    {() => <StationPanel s={s} />}
+                  </Each>
                 </If>
                 <If when={!s.printReview() && ['jobs', 'documents', 'receipts'].includes(s.area())}>
                   <If when={s.area() === 'jobs'}>

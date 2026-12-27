@@ -2,6 +2,7 @@ import { autoAccount, venueKey } from './workstations';
 import { agentContestLoader, agentSession, loginVenue } from './agent-session';
 import { enabled } from './contest-features';
 import { currentEpoch, entryOf, sameEntry } from './contest-entry';
+import { supportedRule, type SiteEntry } from './contest-sites';
 import type { Context, ContestStatusDoc, Handler as HydroHandler, Tdoc } from 'hydrooj';
 import type { ContestPrintHandler } from 'hydrooj/src/handler/contest';
 import type { ProblemSubmitHandler } from 'hydrooj/src/handler/problem';
@@ -13,19 +14,20 @@ import { seatOf } from './print';
 import { printReceipts } from './print-receipts';
 import { alphabeticId, describeLanguage, labelOf, parseAgentPrint, parsePrintReceipt, parseSubmit, pickContest, problemByLabel, requireIpLogin, statusOf, SubmitError } from './submit';
 import { submitDownload, submitDownloads } from './submit-download';
+import { readSitePlan, siteEntry, siteScope } from './site-store';
 import { resolverCodeBase } from './resolver-data';
 import { loadPrintSeats } from './teams';
 import pkg from '../package.json';
 
-interface Entry { title: string; tid: string; tdoc: Tdoc; status: ContestStatusDoc }
+interface Entry { title: string; tid: string; tdoc: Tdoc; status: ContestStatusDoc; site?: SiteEntry }
 const downloadPath = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}/submit-client`;
 
 export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loadJury: (tdoc: Tdoc) => Promise<JuryState | null>,
-    onEntry?: (ctx: Context, tdoc: Tdoc) => Promise<void>) {
+    onEntry?: (ctx: Context, tdoc: Tdoc, team?: number, site?: SiteEntry) => Promise<void>) {
     const { ContestModel, DocumentModel, Handler, NotFoundError, ObjectId, PERM, PRIV, ProblemModel, RecordModel, SettingModel, SystemModel, UserModel } = host;
     const loadAgentContest = agentContestLoader(host);
     const printingReceipts = printReceipts(ctx, host, 'hcb.agents.printReceipts');
-    const scoped = new WeakMap<object, {tid:string; team:number; epoch?:number}>();
+    const scoped = new WeakMap<object, {tid:string; team:number; epoch?:number; siteId?:string; siteVersion?:number}>();
     async function participantContests(handler: HydroHandler, feature: 'submit' | 'print'): Promise<Entry[]> {
         const domain = handler.domain._id, uid = handler.user._id, now = new Date();
         const contests = await ContestModel.getMulti(domain, { beginAt: { $lte: now }, endAt: { $gt: now }, rule: { $ne: 'homework' } }).toArray();
@@ -33,24 +35,29 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
         const groups = contests.some(c => c.assign?.length) ? (await UserModel.listGroup(domain, uid)).map(g => g.name) : [];
         const entries: Entry[] = [];
         for (const tdoc of contests) {
-            if (entryOf(tdoc).mode === 'cc' || !enabled(tdoc, feature)) continue;
+            if (!enabled(tdoc, feature)) continue;
             const binding = scoped.get(handler);
             if (binding && (binding.tid !== String(tdoc.docId) || !sameEntry(tdoc, binding))) continue;
+            const enrolled = statuses.filter(s => String(s.docId) === String(tdoc.docId));
+            const status = (tdoc.allowTeam && enrolled.find(s => s.members?.includes(uid))) || enrolled.find(s => s.uid === uid);
+            if (!status?.attend || binding && binding.team !== status.uid ||
+                status.startAt && status.startAt > now || !ContestModel.isOngoing(tdoc, status)) continue;
+            const site = await siteEntry(ctx, tdoc, status.uid);
+            // Command-line operations require the Agent credential issued for this
+            // allocation. The legacy IP login never chooses a site on the user's behalf.
+            if (site === null || site && (site.kind !== 'onsite' || site.policy !== 'agent'
+                || binding?.siteId !== site.siteId || binding.siteVersion !== site.entry.revision)) continue;
+            if (!site && (binding?.siteId || entryOf(tdoc).mode === 'cc')) continue;
             if (!binding) {
                 // The old IP client cannot represent a device once the venue or an active seat exists.
                 const key = domain + '/' + String(tdoc.docId);
                 if (await ctx.db.collection('hcb.venues').findOne({ _id:key }, { projection: { _id: 1 } })) continue;
-                const team = statuses.find(s => String(s.docId) === String(tdoc.docId) && (s.members?.includes(uid) || s.uid === uid));
-                if (team && await ctx.db.collection('hcb.machines').findOne({ _id:key + '/' + team.uid })) continue;
+                if (await ctx.db.collection('hcb.machines').findOne({ _id:key + '/' + status.uid })) continue;
             }
             if (!ContestModel.RULES[tdoc.rule] || ContestModel.RULES[tdoc.rule].hidden) continue;
             if (tdoc.assign?.length && !handler.user.own(tdoc) && !handler.user.hasPerm(PERM.PERM_VIEW_HIDDEN_CONTEST)
                 && !tdoc.assign.some(group => groups.includes(group))) continue;
-            const enrolled = statuses.filter(s => String(s.docId) === String(tdoc.docId));
-            const status = (tdoc.allowTeam && enrolled.find(s => s.members?.includes(uid))) || enrolled.find(s => s.uid === uid);
-            if (status?.attend && (!binding || binding.team === status.uid) && (!status.startAt || status.startAt <= now) && ContestModel.isOngoing(tdoc, status)) {
-                entries.push({ title: tdoc.title, tid: String(tdoc.docId), tdoc, status });
-            }
+            entries.push({ title: tdoc.title, tid: String(tdoc.docId), tdoc, status, site });
         }
         return entries;
     }
@@ -76,7 +83,7 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                 const account = await UserModel.getById(this.domain._id,auth.uid);
                 if (!account) throw new SubmitError('账号不可用',403);
                 this.user = await account.private();
-                scoped.set(this, {tid:auth.tid,team:auth.team,epoch:auth.epoch});
+                scoped.set(this, { tid: auth.tid, team: auth.team, epoch: auth.epoch, siteId: auth.siteId, siteVersion: auth.siteVersion });
             } else {
                 const tid = String(this.request.headers['x-hcb-contest'] || '');
                 const venue = /^[a-f0-9]{24}$/.test(tid) && await loginVenue(ctx, venueKey(this.domain._id, tid), ip);
@@ -159,11 +166,11 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
             if (action === 'submit') {
                 this.checkPerm(PERM.PERM_SUBMIT_PROBLEM);
                 const input = parseSubmit(this.request.body, SystemModel.get('limit.codelength') || 128 * 1024);
-                const { tdoc, status } = pickContest(await participantContests(this, 'submit'), input.tid);
+                const { tdoc, status, site } = pickContest(await participantContests(this, 'submit'), input.tid);
                 const problem = problemByLabel(tdoc.pids, input.problem);
                 if (!problem) throw new SubmitError('该比赛没有这个题号');
                 if (!submission) throw new SubmitError('Hydro 提交服务尚未就绪', 503);
-                if (tdoc.rule === 'acm') await onEntry?.(ctx, tdoc);
+                if (supportedRule(tdoc.rule)) await onEntry?.(ctx, tdoc, site ? status.uid : undefined, site);
                 if (!status.startAt) {
                     // Starting from the CLI is equivalent to opening the contest problems page.
                     // Never upsert a status or move a teammate's existing start time.
@@ -215,26 +222,46 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
         }
     }
 
+    async function downloadSites(h: HydroHandler, t: Tdoc) {
+        const plan = await readSitePlan(ctx, t, 0);
+        if (!plan) return;
+        const scope = await siteScope(ctx, t, h.user, plan);
+        if (scope.contest || scope.siteIds.length) {
+            const sites = plan.sites.filter(s => (scope.contest || scope.siteIds.includes(s.id))
+                && s.sections.some(section => section.kind === 'onsite' && section.policy === 'agent'));
+            return { sites, manager: true };
+        }
+        if (!h.user._id) return { sites: [], manager: false };
+        const team = t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, h.user._id);
+        const placement = await siteEntry(ctx, t, team || h.user._id);
+        return { sites: placement?.policy === 'agent' ? plan.sites.filter(s => s.id === placement.siteId) : [], manager: false };
+    }
+
     class SubmitDownloadHandler extends Handler {
         async get() {
             const { tid, platform } = this.request.params;
             if (!ObjectId.isValid(tid)) throw new NotFoundError();
             const tdoc = await ContestModel.get(this.domain._id, new ObjectId(tid));
             if (!tdoc || tdoc.rule === 'homework' || !ContestModel.RULES[tdoc.rule] || ContestModel.RULES[tdoc.rule].hidden) throw new NotFoundError();
-            if (tdoc.assign?.length && !this.user.own(tdoc) && !this.user.hasPerm(PERM.PERM_VIEW_HIDDEN_CONTEST)) {
+            const access = await downloadSites(this, tdoc);
+            const requested = this.request.query?.siteId;
+            const selected = access?.sites.filter(s => requested === undefined || s.id === requested);
+            if (access ? (!selected?.length || (platform && selected.length !== 1)) : requested !== undefined) throw new NotFoundError();
+            if (!access?.manager && tdoc.assign?.length && !this.user.own(tdoc) && !this.user.hasPerm(PERM.PERM_VIEW_HIDDEN_CONTEST)) {
                 const groups = await UserModel.listGroup(this.domain._id, this.user._id);
                 if (!groups.some(group => tdoc.assign?.includes(group.name))) throw new NotFoundError();
             }
-            // Downloads contain the public address only. Team authentication is checked by each command.
+            // Site metadata preselects a lab. It cannot grant access to equipment.
             if (platform) {
                 try {
                     const domainPath = `/d/${encodeURIComponent(this.domain._id)}`;
                     let refererOrigin = this.context.origin;
                     try { if (this.request.headers.referer) refererOrigin = new URL(this.request.headers.referer).origin; } catch { /* use request origin */ }
                     const origin = workerOrigin(refererOrigin, SystemModel.get('server.url'), this.request.host, this.context.protocol);
-                    this.response.body = await submitDownload(platform, origin + domainPath, undefined, tid);
+                    const siteId = selected?.[0].id;
+                    this.response.body = await submitDownload(platform, origin + domainPath, undefined, tid, siteId);
                     this.response.type = 'application/zip';
-                    this.response.disposition = `attachment; filename="hcb-agent-${platform.replace(/\.exe$/, '')}.zip"`;
+                    this.response.disposition = `attachment; filename="hcb-agent-${siteId ? siteId + '-' : ''}${platform.replace(/\.exe$/, '')}.zip"`;
                 } catch (error) {
                     if (!(error instanceof SubmitError)) throw error;
                     this.response.status = error.status;
@@ -243,18 +270,22 @@ export function applySubmitApi(host: typeof import('hydrooj'), ctx: Context, loa
                 return;
             }
             this.response.template = 'xcpcio_submit_client.html';
-            this.response.body = { tdoc, codeBase: resolverCodeBase(pkg.version), downloads: submitDownloads(downloadPath(tdoc)) };
+            const base = downloadPath(tdoc);
+            const downloads = selected ? selected.flatMap(site => submitDownloads(base, site.id)
+                .map(item => ({ ...item, title: site.name + ' · ' + item.title }))) : submitDownloads(base);
+            this.response.body = { tdoc, codeBase: resolverCodeBase(pkg.version), downloads };
         }
     }
 
     ctx.Route('xcpcio_submit_api', '/xcpcio-submit/:action', SubmitApiHandler);
     ctx.Route('contest_xcpcio_submit_client', '/contest/:tid/submit-client', SubmitDownloadHandler, PERM.PERM_VIEW_CONTEST);
     ctx.Route('contest_xcpcio_submit_download', '/contest/:tid/submit-client/:platform', SubmitDownloadHandler, PERM.PERM_VIEW_CONTEST);
-    ctx.on('handler/after/ContestProblemList', (h: HydroHandler) => {
+    ctx.on('handler/after/ContestProblemList', async (h: HydroHandler) => {
         const tdoc: Tdoc | undefined = h.response.body?.tdoc;
-        if (tdoc && entryOf(tdoc).mode === 'web' && tdoc.rule !== 'homework'
+        if (tdoc && tdoc.rule !== 'homework'
             && (enabled(tdoc, 'submit') || enabled(tdoc, 'print') || enabled(tdoc, 'presence') || enabled(tdoc, 'capture'))) {
-            h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
+            const access = await downloadSites(h, tdoc);
+            if (access ? access.sites.length : entryOf(tdoc).mode === 'web') h.UiContext.xcpcioSubmitClient = downloadPath(tdoc);
         }
     });
 }

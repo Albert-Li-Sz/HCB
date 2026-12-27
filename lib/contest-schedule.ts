@@ -1,12 +1,13 @@
-import { ContestModel, type Context, DocumentModel, type Handler, PERM, ProblemModel, type Tdoc } from 'hydrooj';
+import { managesContest } from './contest-manager';
+import { ContestModel, type Context, DocumentModel, type Handler, PERM, PRIV, ProblemModel, type Tdoc } from 'hydrooj';
 import { copyDigest, newSchedule } from './contest-copy';
 import { entryOf, stagedContest } from './contest-entry';
 import { RevisionConflict } from './contest-ops';
 
 export function canEditContest(user: Handler['user'], t: Tdoc) {
-    return (
-        user.role === 'root' || user.hasPerm(PERM.PERM_EDIT_CONTEST) || (user.own(t) && user.hasPerm(PERM.PERM_EDIT_CONTEST_SELF))
-    );
+    if ((t as Tdoc & { hcbSitesRequired?: boolean }).hcbSitesRequired) return managesContest(user, t);
+    return user.role === 'root' || user.hasPerm(PERM.PERM_EDIT_CONTEST) || !!user.hasPriv?.(PRIV.PRIV_EDIT_SYSTEM)
+        || (user.own(t) && user.hasPerm(PERM.PERM_EDIT_CONTEST_SELF));
 }
 
 // This also verifies numeric document IDs. A public problem slug that looks like a
@@ -49,7 +50,7 @@ export function scheduleView(t: Tdoc, user: Handler['user']) {
         : t.autoHide ? '本场会自动恢复题目，请在 Hydro 编辑比赛时一并调整恢复时间。'
             : t.duration ? '本场按个人限时，请在 Hydro 核对每位选手的计时。' : '';
     const before = !staged && +t.beginAt > Date.now();
-    const freeze = !staged && +t.endAt > Date.now() && canEditContest(user, t) && !t.duration && !t.unlocked;
+    const freeze = t.rule === 'acm' && !staged && +t.endAt > Date.now() && canEditContest(user, t) && !t.duration && !t.unlocked;
     return { ...values, locked, entrants: t.attend || 0, freeze, frozen: ContestModel.isLocked(t),
         delay: before && !extensionBlock, extension: live ? { blocked: extensionBlock, entrants: t.attend || 0 } : undefined,
         version: copyDigest([t.domainId, t.docId, values, t.assign, t.owner, t.maintainer, t.unlocked, t.autoHide, entryOf(t)]) };
@@ -59,7 +60,7 @@ export function scheduleView(t: Tdoc, user: Handler['user']) {
 // write. Hydro 5.1 types $unset as mandatory even though the model passes undefined.
 export async function checkContestPatch(ctx: Context, t: Tdoc, fields: Partial<Tdoc>, unset?: { hcbDraft: '' }) {
     await ctx.parallel('contest/before-edit', t, fields);
-    ContestModel.RULES.acm.check({ ...t, ...fields });
+    ContestModel.RULES[t.rule].check({ ...t, ...fields });
     await ctx.parallel('document/set', t.domainId, DocumentModel.TYPE_CONTEST, t.docId, fields, unset as never);
 }
 
@@ -101,7 +102,7 @@ export async function saveSchedule(ctx: Context, user: Handler['user'], t: Tdoc,
         }
         await checkContestPatch(ctx, t, fields);
         const next = await ctx.db.collection('document').findOneAndUpdate({
-            domainId: t.domainId, docType: DocumentModel.TYPE_CONTEST, docId: t.docId, rule: 'acm',
+            domainId: t.domainId, docType: DocumentModel.TYPE_CONTEST, docId: t.docId, rule: t.rule,
             beginAt: t.beginAt, endAt: t.endAt, lockAt: t.lockAt ?? null, pids: t.pids, owner: t.owner,
             duration: t.duration ?? null, autoHide: freeze ? t.autoHide ?? null : { $ne: true }, hcbDraft: { $exists: false },
             unlocked: t.unlocked ?? null, maintainer: t.maintainer ?? null,
@@ -139,7 +140,7 @@ export async function saveSchedule(ctx: Context, user: Handler['user'], t: Tdoc,
             domainId: t.domainId,
             docType: DocumentModel.TYPE_CONTEST,
             docId: t.docId,
-            rule: 'acm',
+            rule: t.rule,
             attend: 0,
             beginAt: t.beginAt,
             endAt: t.endAt,

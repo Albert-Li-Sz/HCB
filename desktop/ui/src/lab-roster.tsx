@@ -78,6 +78,7 @@ export function LabRoster(p: Props) {
   const d = p.s.d
   const data = d.data
   const canManage = () => data().permissions?.manage === true
+  const canImport = () => data().canImport !== false
   const canCreate = () => canManage() && data().permissions?.create === true
   const locked = () => !canManage() || d.busy()
   const areas = () => (data().draft?.areas || []) as Area[]
@@ -339,13 +340,19 @@ export function LabRoster(p: Props) {
       </If>
       <If when={!emblem() && !mappingOpen()}>
         <If when={!edit() && !importMode()}>
+          <If when={data().managedAreas}>
+            <Note text="先在「考点与分区」给新报名队伍分区，再同步本考点名单。线上队伍不占机位。" />
+          </If>
           <View style={wrap}>
-            <Btn id="lab-roster-sync" label="同步本场报名" disabled={locked() || !ready()}
-              press={() => void d.act(rosterPath, { action: 'sync', revision: revision() }, '已同步本场报名')} />
-            <Btn id="lab-roster-file" label="导入 Excel / CSV" primary disabled={locked()} press={() => void parse()} />
-            <Btn id="lab-roster-template" label="保存 Excel 模板" disabled={locked()} press={() => void saveTemplate()} />
-            <Btn id="lab-roster-paste" label="粘贴表格" disabled={locked() || !ready()} press={() => importMode.set('paste')} />
-            <Btn id="lab-roster-manual" label="手动添加" disabled={locked() || !ready()} press={() => startRow()} />
+            <Btn id="lab-roster-sync" label={data().managedAreas ? '同步本考点报名' : '同步本场报名'}
+              primary={!!data().managedAreas} disabled={locked() || !ready()}
+              press={() => void d.act(rosterPath, { action: 'sync', revision: revision() }, data().managedAreas ? '已同步本考点报名' : '已同步本场报名')} />
+            <If when={canImport()}>
+              <Btn id="lab-roster-file" label="导入 Excel / CSV" primary={!data().managedAreas} disabled={locked()} press={() => void parse()} />
+              <Btn id="lab-roster-template" label="保存 Excel 模板" disabled={locked()} press={() => void saveTemplate()} />
+              <Btn id="lab-roster-paste" label="粘贴表格" disabled={locked() || !ready()} press={() => importMode.set('paste')} />
+              <Btn id="lab-roster-manual" label="手动添加" disabled={locked() || !ready()} press={() => startRow()} />
+            </If>
           </View>
           <If when={!!savedTemplate()}><Note text={'模板已保存 · ' + savedTemplate() + '。依次填写「区域」和「队伍」，示例页不会导入。'} /></If>
         </If>

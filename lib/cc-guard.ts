@@ -1,5 +1,8 @@
 import { type Context, ContestModel, DocumentModel, ForbiddenError, ObjectId, OpcountExceededError, PERM, RecordModel, type Handler, type ConnectionHandler, type Tdoc, type ContestStatusDoc } from 'hydrooj';
 import { contestantPath, entryMatch, entryOf, objectIdPattern } from './contest-entry';
+import { SiteError, supportedRule, type SiteEntry } from './contest-sites';
+import { lockSiteEntry, siteEntry, siteScope } from './site-store';
+import { awaitingSection } from './cc-site';
 
 export const ccPath = (t: Tdoc) => '/d/' + encodeURIComponent(t.domainId) + '/contest/' + t.docId + '/cc';
 
@@ -24,7 +27,19 @@ export function ccStatus(t: Tdoc, team: number) {
 }
 
 // First formal entry and an admin's change compete for the same document revision.
-export async function lockEntry(ctx: Context, t: Tdoc) {
+export async function lockEntry(ctx: Context, t: Tdoc, team?: number, site?: SiteEntry) {
+    // A managed team locks only its own allocation. The contest-wide setting
+    // remains the compatibility path for contests that have no sites.
+    if (team !== undefined) {
+        try {
+            const allocation = site ?? await siteEntry(ctx, t, team);
+            if (allocation === null) throw new ForbiddenError(awaitingSection(t));
+            if (allocation) return await lockSiteEntry(ctx, t, team, allocation.entry.revision);
+        } catch (err) {
+            if (err instanceof SiteError) throw new ForbiddenError(err.message);
+            throw err;
+        }
+    }
     const entry = entryOf(t);
     if (entry.locked) return;
     const changed = await ctx.db.collection('document').updateOne({
@@ -54,28 +69,51 @@ export function guardContestEntries(ctx: Context) {
         }
         if (!tid) return;
         const t = await ContestModel.get(h.domain._id, new ObjectId(tid));
-        if (!t || t.rule !== 'acm' || ContestModel.isDone(t)) return;
+        if (!t || !supportedRule(t.rule) || ContestModel.isDone(t)) return;
         const staff = h.user.role === 'root' || h.user.own(t) || h.user.hasPerm(PERM.PERM_EDIT_CONTEST);
-        if (entryOf(t).mode === 'cc') {
+        // Staff download a site-bound Agent package even when they are not a
+        // contestant. The download handler validates the requested site.
+        if (h.request.method?.toLowerCase() === 'get' && /\/submit-client(?:\/|$)/i.test(path)) {
+            const scope = await siteScope(ctx, t, h.user);
+            if (scope.contest || scope.siteIds.length) return;
+        }
+        const uid = h.user._id;
+        const team = (uid && t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) || uid;
+        const site = staff ? undefined : await siteEntry(ctx, t, team);
+        if (site === null) {
+            if (!uid || !(await ccStatus(t, team))?.attend) throw new ForbiddenError('请先在比赛页面登录并报名');
+            throw new ForbiddenError(awaitingSection(t));
+        }
+        const entry = site?.entry ?? entryOf(t);
+        if (entry.mode === 'cc') {
             // Staff may inspect contest material and records but cannot submit as participants.
             if (staff && !/\/(?:submit|submit-client|agent|machine|live-capture|presence|print)(?:\/|$)/i.test(path)) return;
             if (/\/problems\/?$/i.test(path) && h.request.method.toLowerCase() === 'get' && !h.request.json) {
                 return ccPath(t);
             }
-            throw new ForbiddenError('本场请使用 HCB CC 参赛');
+            throw new ForbiddenError(site ? '你所在的分区请使用 HCB CC 参赛' : '本场请使用 HCB CC 参赛');
         }
-        if (!staff && !entryOf(t).locked && ContestModel.isOngoing(t) && h.user._id &&
+        if (site && site.policy !== 'agent' && /\/(agent|submit-client)(?:\/|$)/i.test(path))
+            throw new ForbiddenError('你所在的分区使用网页参赛，无需安装 Agent');
+        // A manager viewing this team's read-only perspective must see the
+        // assigned entrance without initiating a participant's formal entry.
+        const view = (h as { xcpcioPerspective?: { uid: number; tid: string } }).xcpcioPerspective;
+        if (view?.tid === String(t.docId) && view.uid === uid) return;
+        if (!staff && !(site ? site.entered : entry.locked) && ContestModel.isOngoing(t) && uid &&
             (/\/problems\/?$/i.test(path) || /\/p\/[^/]+(?:\/submit)?\/?$/i.test(path))) {
-            const team = t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, h.user._id);
-            if ((await ContestModel.getStatus(t.domainId, t.docId, team || h.user._id))?.attend) await lockEntry(ctx, t);
+            if ((await ccStatus(t, team))?.attend) await lockEntry(ctx, t, site ? team : undefined, site);
         }
     };
+    const checked = (h: Handler | ConnectionHandler) => check(h).catch(err => {
+        if (err instanceof SiteError) throw new ForbiddenError(err.message);
+        throw err;
+    });
     ctx.on('handler/before-prepare', async h => {
-        const redirect = await check(h);
+        const redirect = await checked(h);
         if (redirect) {
             h.response.redirect = redirect;
             return 'cleanup';
         }
     });
-    ctx.on('handler/create/ws', async h => { await check(h); });
+    ctx.on('handler/create/ws', async h => { await checked(h); });
 }

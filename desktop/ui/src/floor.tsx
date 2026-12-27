@@ -20,7 +20,8 @@ export function Floor(props: Props) {
     d = s.d,
     data = d.data
   const managed = () => data().labPublished === true
-  const canLayout = (op: string) => d.manager() && (!managed() || op === 'move' || op === 'arrange')
+  const localManager = () => d.manager() || d.siteManager()
+  const canLayout = (op: string) => localManager() && (!managed() || op === 'move' || op === 'arrange')
   const group = signal(''),
     status = signal(''),
     search = signal(''),
@@ -151,7 +152,7 @@ export function Floor(props: Props) {
         hint={
           managed()
             ? '选择座位查看状态。管理员可调整座位在图上的位置。'
-            : d.manager()
+            : localManager()
             ? '选择座位查看在线状态、分配账号或移动位置。'
             : '选择座位查看状态。机位调整需本场管理员操作。'
         }
@@ -374,7 +375,7 @@ export function Floor(props: Props) {
                     .filter(Boolean)
                     .join('　')}
                 >
-                  <If when={d.manager()}>
+                  <If when={localManager()}>
                     <Btn label="移动" id="floor-move" press={() => mode.set('move')} />
                     <If when={!managed() && !current()?.uid}>
                       <Btn label="删除" danger id="floor-remove" press={() => layout('remove')} />
@@ -391,7 +392,7 @@ export function Floor(props: Props) {
                 </Line>
               </If>
             </Panel>
-            <If when={d.manager()}>
+            <If when={localManager()}>
               <View style={row}>
                 <Btn label="调整每行列数" id="floor-arrange" press={() => mode.set('arrange')} />
                 <If when={!managed()}>
@@ -409,7 +410,7 @@ export function Floor(props: Props) {
         </If>
         <If when={!room()}>
           <Note
-            text={d.manager() && !managed() ? '尚无座位。可以添加空座位，或在「机位分配」中导入机位表。' : '尚无可查看的机位。'}
+            text={localManager() && !managed() ? '尚无座位。可以添加空座位，或在「机位分配」中导入机位表。' : '尚无可查看的机位。'}
           />
         </If>
       </If>

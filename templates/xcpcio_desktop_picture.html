@@ -11,7 +11,7 @@ figcaption:empty{display:none}
 </style><body>
 <script type="module">
 import { CaptureViewer, socketUrl } from {{ modulePath | safe }};
-let viewer, base, replay;
+let viewer, base, replay, siteQuery='';
 const active = new Map();
 const send = (data) => window.nsh?.postMessage(JSON.stringify(data));
 function clear(){
@@ -51,7 +51,7 @@ function monitor(feeds){
     tile.f.remove();
     active.delete(key);
   }
-  viewer??=new CaptureViewer(socketUrl(base+'/live/ws/capture'));
+  viewer??=new CaptureViewer(socketUrl(base+'/live/ws/capture'+siteQuery));
   document.body.style.gridTemplateColumns='repeat('+Math.ceil(Math.sqrt(next.size))+',minmax(0,1fr))';
   let order=0;
   for(const [key,item] of next){
@@ -74,9 +74,12 @@ window.addEventListener('message',async event=>{
   try{
     const m=JSON.parse(event.data);
     if(m.ticket && !base){
+      if(m.siteId!==undefined && (typeof m.siteId!=='string'||!/^[a-z][a-z0-9_-]{0,31}$/.test(m.siteId)))throw Error();
       const r=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({ticket:m.ticket})});
       if(!r.ok)throw Error();
       const grant=await r.json();
+      // The site stays fixed for the lifetime of this surface, including reconnects.
+      siteQuery=m.siteId?'?siteId='+encodeURIComponent(m.siteId):'';
       base='/d/'+encodeURIComponent(grant.domain)+'/contest/'+grant.contest;
       send({ready:true});return;
     }
@@ -94,7 +97,7 @@ window.addEventListener('message',async event=>{
     if(m.file){
       if(!/^\/(?:live\/capture\/recordings\/media|reactions\/manage\/video)\/[\w.~\-]+$/.test(m.file))throw Error();
       document.body.style.gridTemplateColumns='1fr';
-      replay=cell('').v;replay.src=base+m.file;
+      replay=cell('').v;replay.src=base+m.file+(m.file.startsWith('/live/')?siteQuery:'');
       replay.onerror=()=>send({failure:true});
       replay.ontimeupdate=()=>send({seconds:Math.floor(replay.currentTime),total:Math.floor(replay.duration)});
     }

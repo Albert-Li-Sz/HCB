@@ -1,3 +1,18 @@
+import type { SitePlan } from './contest-sites';
+
+/** Build the assignment index only once per desk refresh, even with many announcements. */
+export function noticeChannels(plan: SitePlan | null, fallback: 'web' | 'cc'): (uid: number) => 'web' | 'cc' | 'waiting' {
+    if (!plan) return () => fallback;
+    const sections = new Map(plan.sites.map(site => [site.id, new Map(site.sections.map(s => [s.code, s]))]));
+    const modes = new Map<number, 'web' | 'cc'>();
+    for (const a of plan.assignments) {
+        const s = sections.get(a.siteId)?.get(a.section);
+        if (!a.section || !s || a.lease || s.kind !== a.kind || (s.kind === 'online' && s.policy !== 'cc')) continue;
+        modes.set(a.uid, s.policy === 'cc' ? 'cc' : 'web');
+    }
+    return uid => modes.get(uid) ?? 'waiting';
+}
+
 export const clarificationReplyPresets = [
     '否', '是', '请仔细阅读题面', '无可奉告', '不提供额外数据', '将在答疑环节统一回答',
 ];

@@ -90,20 +90,27 @@ func (c *apiClient) handshakeContext(ctx context.Context, proof, action, tid str
 	return state, err
 }
 
-func installedContest() string {
+func installedConfig() config {
 	exe, err := os.Executable()
 	if err != nil {
-		return ""
+		return config{}
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
 	}
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), configName))
 	if err != nil {
-		return ""
+		return config{}
 	}
 	var cfg config
 	if json.Unmarshal(b, &cfg) != nil {
-		return ""
+		return config{}
 	}
-	return cfg.Tid
+	return cfg
+}
+
+func installedContest() string {
+	return installedConfig().Tid
 }
 
 func runAgent(c *apiClient, o options, out io.Writer) error {

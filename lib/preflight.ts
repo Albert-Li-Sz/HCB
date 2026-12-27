@@ -1,6 +1,7 @@
 import type { Tdoc } from 'hydrooj';
 import { enabled } from './contest-features';
 import { entryOf, stagedContest } from './contest-entry';
+import { isPointsRule } from './contest-sites';
 import type { inspectContest } from './contest-health';
 import type { BoardSettings } from './settings';
 import { hasAwardRules } from './results';
@@ -77,21 +78,37 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
         );
     if (stagedContest(t)) add('参赛范围', 'configuration', '复制的比赛尚未开放，请先核对题单与参赛范围', 'blocked');
     const entry = entryOf(t);
-    add(
-        '参赛入口',
-        'configuration',
-        entry.mode === 'cc' ? (entry.warmup ? 'HCB CC · 已设置测试题' : 'HCB CC · 未设置测试题') : 'Web 与 Agent',
-        entry.mode === 'cc' && !entry.warmup ? 'attention' : 'ok',
-    );
-    if (!roster) unknown('参赛名单', 'presence');
-    else add('参赛名单', 'presence', roster.count + ' 队', roster.count ? 'ok' : 'attention');
-    if (enabled(t, 'presence')) {
+    const sites = roster?.sites;
+    const physical = sites?.physical ?? entry.mode !== 'cc';
+    const points = isPointsRule(t.rule);
+    if (!roster) unknown('参赛入口', 'sites');
+    else if (sites) {
+        const modes = [sites.policies.web && 'Web ' + sites.web + ' 队',
+            sites.policies.agent && 'Web + Agent ' + sites.agent + ' 队',
+            sites.policies.onsiteCC && '现场 CC ' + sites.onsiteCC + ' 队',
+            sites.remote && '网络 CC ' + sites.onlineCC + ' 队'].filter(Boolean);
+        add('参赛入口', 'sites', modes.join(' · '));
+        add('考点与分区', 'sites', sites.count + ' 个考点 · ' + sites.sections + ' 个分区 · '
+            + (sites.pending ? sites.pending + ' 队待分配，完成排区后方可入场' : sites.entered + ' 队已入场'),
+        sites.pending ? 'blocked' : 'ok');
+    } else {
+        add('参赛入口', 'configuration',
+            entry.mode === 'cc' ? (entry.warmup ? 'HCB CC · 已设置测试题' : 'HCB CC · 未设置测试题') : 'Web 与 Agent',
+            entry.mode === 'cc' && !entry.warmup ? 'attention' : 'ok');
+    }
+    if (!roster) unknown('参赛名单', 'sites');
+    else add('参赛名单', sites ? 'sites' : 'presence', roster.count + ' 队', roster.count ? 'ok' : 'attention');
+    if (physical && (sites || enabled(t, 'presence'))) {
         if (!roster) unknown('机位分配', 'floor');
-        else add('机位分配', 'floor', roster.missing + ' 队尚未安排座位', roster.missing ? 'attention' : 'ok');
-    } else disabled('机位监控', 'presence');
-    if (staff === null) unknown('岗位分配', 'staff');
+        else add('机位分配', 'floor', (sites ? '现场 ' + sites.onsite + ' 队 · ' : '') + roster.missing + ' 队尚未安排座位',
+            roster.missing ? 'attention' : 'ok');
+    } else if (physical) disabled('机位监控', 'presence');
+    if (sites) add('考点授权', 'sites', sites.admins ? sites.admins + ' 个考点管理员账号' : '由比赛管理员统一管理');
+    else if (staff === null) unknown('岗位分配', 'staff');
     else add('岗位分配', 'staff', staff + ' 个授权账号，不含默认管理权限', staff ? 'ok' : 'attention');
-    if (enabled(t, 'board')) {
+    if (points) {
+        add('计分规则', 'ranking', (t.rule === 'strictioi' ? '严格 IOI · 各子任务取最高分' : 'IOI · 每题取最高分') + '，以 Hydro 得分榜为准');
+    } else if (enabled(t, 'board')) {
         if (!settings) unknown('分榜奖项', 'divisions');
         else {
             const missing = settings.manualBoards.filter((b) => !hasAwardRules(settings, 'manual-' + b.id)).length;
@@ -106,12 +123,14 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
     } else disabled('榜单', 'ranking');
     if (!ended) {
         devices('评测机', 'monitor', judges, true);
-        if (!enabled(t, 'print')) disabled('文档打印', 'devices');
-        else if (!t.allowPrint) paused('文档打印', 'devices', '已开启文档打印，暂不接受新申请');
-        else {
-            if (printers == null) unknown('文档打印', 'devices');
+        if (!sites || physical) {
+            if (!enabled(t, 'print')) disabled('文档打印', 'devices');
+            else if (!t.allowPrint) paused('文档打印', 'devices', '已开启文档打印，暂不接受新申请');
+            else if (printers == null) unknown('文档打印', 'devices');
             else add('文档打印', 'devices', printers + ' 台打印服务可用', printers ? 'ok' : 'blocked');
         }
+    }
+    if (!ended && !points && (!sites || physical)) {
         const { tickets } = extra;
         if (!enabled(t, 'balloons')) disabled('气球小票', 'receipts');
         else if (!tickets) unknown('气球小票', 'receipts');
@@ -129,7 +148,10 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
         if (enabled(t, 'screens')) devices('场馆大屏', 'screens', screens, false);
         else disabled('场馆大屏', 'screens');
     }
-    if (!review) unknown('待评测与暂缓', 'jury');
+    if (points) {
+        if (!review) unknown('待评测', 'monitor');
+        else add('待评测', 'monitor', review.pending + ' 次提交等待评测', review.pending ? 'attention' : 'ok');
+    } else if (!review) unknown('待评测与暂缓', 'jury');
     else
         add(
             '待评测与暂缓',
@@ -223,7 +245,7 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
             }
         }
     }
-    if (ended && enabled(t, 'results')) {
+    if (ended && !points && enabled(t, 'results')) {
         if (!snapshots) unknown('赛后成绩快照', 'archive');
         else add('赛后成绩快照', 'archive', snapshots.afterEnd + ' 份', snapshots.afterEnd ? 'ok' : 'attention');
     }

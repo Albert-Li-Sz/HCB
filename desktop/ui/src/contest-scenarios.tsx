@@ -3,7 +3,7 @@ import { Btn, H2, hover, Panel, row, tint } from './kit'
 import { Line, Note } from './parts'
 import { payload, type Desk } from './workspace'
 
-export type ScenarioId = 'xcpc-onsite' | 'xcpc-online' | 'daily-onsite' | 'casual'
+export type ScenarioId = 'xcpc-onsite' | 'xcpc-online' | 'mixed' | 'daily-onsite' | 'casual'
 export interface Scenario {
   id: ScenarioId
   name: string

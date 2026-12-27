@@ -22,6 +22,7 @@ type labAuditOutcome struct {
 type labAuditRecord struct {
 	At       time.Time         `json:"at"`
 	Contest  string            `json:"contest"`
+	SiteID   string            `json:"siteId,omitempty"`
 	ID       string            `json:"id"`
 	Action   string            `json:"action"`
 	Operator int               `json:"operator"`
@@ -65,7 +66,7 @@ func (s *labScope) audit(task *labTask, state string, results []labremote.Result
 		return err
 	}
 	defer file.Close()
-	entry := labAuditRecord{At: time.Now().UTC(), Contest: s.contest, ID: task.id, Action: task.action,
+	entry := labAuditRecord{At: time.Now().UTC(), Contest: s.contest, SiteID: s.siteID, ID: task.id, Action: task.action,
 		Operator: task.actor, State: state, Targets: task.targets}
 	for _, result := range results {
 		entry.Result = append(entry.Result, labAuditOutcome{result.AssetID, result.Status, result.Code, result.ExitCode})

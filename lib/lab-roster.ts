@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Context, Tdoc } from 'hydrooj';
 import { labSeat, type LabTeam } from './lab-seating';
+import { siteVenueKey } from './contest-sites';
+import type { LabSite } from './lab-site';
 
 type Host = typeof import('hydrooj');
 export interface LabRosterRow {
@@ -34,6 +36,7 @@ export interface LabRosterAppliedRow extends LabRosterPreviewRow {
 
 interface RosterAccess {
     allowCreate?: boolean;
+    site?: LabSite;
 }
 
 interface RosterApplyOptions extends RosterAccess {
@@ -217,15 +220,18 @@ export function createLabRoster(host: Host, ctx: Context) {
         | PRIV.PRIV_VIEW_USER_SECRET | PRIV.PRIV_JUDGE | PRIV.PRIV_REJUDGE | PRIV.PRIV_READ_PROBLEM_DATA
         | PRIV.PRIV_READ_RECORD_CODE | PRIV.PRIV_VIEW_HIDDEN_RECORD;
 
-    async function facts(t: Tdoc, ids: number[], names: string[], all = false) {
+    async function facts(t: Tdoc, ids: number[], names: string[], all = false, siteId?: string) {
         const requestedIds = { _id: { $in: ids } };
-        const [accounts, nameCollisions, domain, venue, savedClaims] = await Promise.all([
+        const [accounts, nameCollisions, domain, venue, savedClaims, local] = await Promise.all([
             users.find(names.length ? { $or: [requestedIds, { unameLower: { $in: names } }] } : requestedIds)
                 .project<Account>(accountFields).toArray(),
             names.length ? virtual.find({ unameLower: { $in: names } }).project<{ unameLower: string }>({ _id: 0, unameLower: 1 }).toArray() : [],
             DomainModel.get(t.domainId),
             ctx.db.collection('hcb.venues').findOne({ _id: `${t.domainId}/${t.docId}` }, { projection: { staff: 1 } }),
             names.length ? claims.find({ _id: { $in: names.map(name => claimKey(t, name)) } }).toArray() : [],
+            siteId && siteId !== 'main' ? ctx.db.collection('hcb.venues').findOne({
+                _id: siteVenueKey(t.domainId, String(t.docId), siteId),
+            }, { projection: { staff: 1 } }) : null,
         ]);
         if (!domain || domain._id !== t.domainId) throw new LabRosterError('当前比赛域不存在', 409);
         const identities = [...new Set([...ids, ...accounts.map(a => a._id)])];
@@ -238,6 +244,7 @@ export function createLabRoster(host: Host, ctx: Context) {
         const membersByUid = new Map(memberships.map(membership => [membership.uid, membership]));
         const grouped = new Set(groups.flatMap(g => g.uids));
         const staffed = new Set(venue?.staff?.map(s => s.uid));
+        for (const row of local?.staff || []) staffed.add(row.uid);
         const assignedGroups = new Set(t.assign);
         const maintainers = new Set(t.maintainer);
         const rolePerm = (role: string) => {
@@ -279,16 +286,21 @@ export function createLabRoster(host: Host, ctx: Context) {
         return !!claim && account.mailLower === UserModel._handleMailLower(claim.mail) && (claim.uid === undefined || claim.uid === account._id);
     }
 
-    async function sync(t: Tdoc): Promise<LabTeam[]> {
-        const registrations = await readRegistrations(t);
+    async function sync(t: Tdoc, site?: LabSite): Promise<LabTeam[]> {
+        if (site && !site.placements.size) return [];
+        const ids = site ? [...site.placements.values()].flatMap(row => [row.uid, ...(row.members || [])]) : undefined;
+        const registrations = await readRegistrations(t, ids);
         const byMember = registrationsByAccount(t, registrations);
-        const snapshot = await facts(t, [...byMember.keys()], [], true);
+        const snapshot = await facts(t, [...byMember.keys()], [], true, site?.id);
         const accountById = new Map(snapshot.accounts.map(a => [a._id, a]));
         const result: LabTeam[] = [];
         for (const r of registrations) {
-            if (!isAttending(r)) continue;
+            const assignment = site?.placements.get(r.uid);
+            if (!isAttending(r) || (site && !assignment)) continue;
             const choices = r.uid > 0 ? [r.uid] : t.allowTeam ? r.members || [] : [];
-            const account = choices.map(uid => accountById.get(uid)).find(a => a && byMember.get(a._id) === r && !snapshot.accountIssue(a));
+            const account = choices.map(uid => accountById.get(uid))
+                .find(a => a && (!site || r.uid > 0 || assignment?.members?.includes(a._id))
+                    && !site?.managers.has(a._id) && byMember.get(a._id) === r && !snapshot.accountIssue(a));
             if (account) result.push(rosterTeam(account, r, undefined, {
                 name: r.displayName || snapshot.membersByUid.get(account._id)?.displayName,
             }));
@@ -297,7 +309,7 @@ export function createLabRoster(host: Host, ctx: Context) {
     }
 
     /** Validate the selected login account, which may be any eligible member of its registered team. */
-    async function validateParticipants(t: Tdoc, identities: ParticipantIdentity[]): Promise<void> {
+    async function validateParticipants(t: Tdoc, identities: ParticipantIdentity[], siteId?: string): Promise<void> {
         const uids = new Set<number>();
         const teams = new Set<number>();
         for (const { uid, team } of identities) {
@@ -308,7 +320,7 @@ export function createLabRoster(host: Host, ctx: Context) {
             teams.add(team);
         }
         if (!uids.size) return;
-        const snapshot = await facts(t, [...uids], []);
+        const snapshot = await facts(t, [...uids], [], false, siteId);
         const accountById = new Map(snapshot.accounts.map(a => [a._id, a]));
         const byAccount = registrationsByAccount(t, snapshot.registrations);
         for (const { uid, team } of identities) {
@@ -328,7 +340,7 @@ export function createLabRoster(host: Host, ctx: Context) {
         markDuplicates(source, item => accountKey(item.row.name), '中文队名');
         markDuplicates(source, item => item.row.seat, '指定座位号');
         const names = [...new Set(source.filter(item => item.action !== 'conflict').map(item => accountKey(item.row.username)))];
-        const snapshot = await facts(t, [], names);
+        const snapshot = await facts(t, [], names, false, access.site?.id);
         const accountsByName = new Map(snapshot.accounts.map(account => [account.unameLower, account]));
         const ended = ContestModel.isDone(t);
         const rows = source.map((item): LabRosterPreviewRow => {
@@ -344,7 +356,8 @@ export function createLabRoster(host: Host, ctx: Context) {
                 return { ...item, action: 'create' };
             }
             if (create && !matchesClaim(account, claim)) return conflict(item, '同名账号已存在，请确认身份后改用关联已有');
-            const issue = snapshot.accountIssue(account, create && !!claim && !claim.joined);
+            const issue = access.site?.managers.has(account._id) ? '管理员账号不能作为参赛账号'
+                : snapshot.accountIssue(account, create && !!claim && !claim.joined);
             if (issue) return conflict(item, issue);
             const registrations = forAccount(t, snapshot.registrations, account._id);
             const [registration] = registrations;
@@ -358,7 +371,8 @@ export function createLabRoster(host: Host, ctx: Context) {
                 ...(registration ? { currentUnrank: !!registration.unrank } : {}) };
         });
         markDuplicates(rows, item => item.team === undefined ? '' : String(item.team), '本场参赛身份');
-        return { revision: digest([t.domainId, String(t.docId), t.allowTeam, t.endAt, t.assign, rows]), rows };
+        const scope = access.site ? [access.site.id, access.site.revision] : [];
+        return { revision: digest([t.domainId, String(t.docId), t.allowTeam, t.endAt, t.assign, rows, ...scope]), rows };
     }
 
     async function reserveAccount(t: Tdoc, username: string) {
@@ -376,7 +390,7 @@ export function createLabRoster(host: Host, ctx: Context) {
     async function applyRow(t: Tdoc, item: LabRosterPreviewRow, options: RosterApplyOptions): Promise<{ result: LabRosterAppliedRow; team: LabTeam }> {
         const { row } = item;
         const key = accountKey(row.username);
-        const here = async () => await facts(t, [], [key]);
+        const here = async () => await facts(t, [], [key], false, options.site?.id);
         let snapshot = await here();
         const find = () => snapshot.accounts.find(account => account.unameLower === key);
         let account = find();

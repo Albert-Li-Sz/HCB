@@ -14,8 +14,9 @@ var version = "dev"
 
 const usage = `HCB Agent · 机位、命令行提交与打印
 hcb-agent start [--tid 比赛编号]
-hcb-agent doctor [--kiosk] [--tid 比赛编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
-hcb-agent room [--kiosk] [--tid 比赛编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
+hcb-agent doctor [--kiosk] [--tid 比赛编号] [--site-id 考点编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
+hcb-agent room [--kiosk] [--tid 比赛编号] [--site-id 考点编号] [--server 比赛站点地址] [--browser 浏览器绝对路径]
+多考点请使用对应考点安装包。技术组也可用 --site-id 或 HCB_SITE_ID 预置考点，配机时只需填写座位号。
 --kiosk 仅在授权机房使用。Windows 使用独立候赛桌面，Ubuntu 从 GDM 的 HCB 会话启动。
 submit login [--tid 比赛编号] | submit logout
 submit 文件 [-p 题号] [-l 语言] [--tid 比赛编号]
@@ -26,8 +27,8 @@ submit info | submit status [--tid 比赛编号]
 submit install [--server 比赛站点地址] [--dir 安装目录]`
 
 type options struct {
-	action, file, problem, lang, tid, server, dir, receipt, browser string
-	kiosk                                                           bool
+	action, file, problem, lang, tid, server, dir, receipt, browser, siteID string
+	kiosk                                                                   bool
 }
 
 func parseArgs(args []string) (options, error) {
@@ -50,7 +51,7 @@ func parseArgs(args []string) (options, error) {
 		o.action = "version"
 		return o, nil
 	}
-	flags := map[string]*string{"-p": &o.problem, "-l": &o.lang, "--tid": &o.tid, "--dir": &o.dir, "--server": &o.server, "--browser": &o.browser}
+	flags := map[string]*string{"-p": &o.problem, "-l": &o.lang, "--tid": &o.tid, "--dir": &o.dir, "--server": &o.server, "--browser": &o.browser, "--site-id": &o.siteID}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--kiosk" {
@@ -79,8 +80,11 @@ func parseArgs(args []string) (options, error) {
 	if (o.problem != "" || o.lang != "") && o.action != "submit" || o.dir != "" && o.action != "install" || o.tid != "" && (o.action == "info" || o.action == "install") {
 		return o, errors.New(usage)
 	}
-	if o.browser != "" && o.action != "room" && o.action != "doctor" {
+	if (o.browser != "" || o.siteID != "") && o.action != "room" && o.action != "doctor" {
 		return o, errors.New(usage)
+	}
+	if o.siteID != "" && !roomSitePattern.MatchString(o.siteID) {
+		return o, errors.New("考点编号无效，请核对考点安装包")
 	}
 	if o.action == "print-status" {
 		if o.tid != "" || !printReceiptPattern.MatchString(o.file) {

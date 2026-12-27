@@ -8,14 +8,16 @@
   {% if done %}
   <div class="section__body">
     <p><strong>{{ title }}</strong> · {{ account }}</p>
+    {% if location %}<p>{{ location }}</p>{% endif %}
     <p>身份已确认。{% if embedded %}正在返回，请核对队伍和机位。{% else %}请回到 HCB CC 核对队伍和机位，再确认入场。{% endif %}</p>
   </div>
   {% else %}
   <form method="post">
     <div class="section__body">
       <p><strong>{{ title }}</strong> · {{ account }}</p>
+      {% if location %}<p>{{ location }}</p>{% endif %}
       {% if not embedded %}
-      <p>本场请使用 HCB CC 读题和提交。打开选手端，粘贴下方比赛地址，按提示连接。</p>
+      <p>请使用 HCB CC 读题和提交。打开选手端，粘贴下方比赛地址，按提示连接。</p>
       <p>安装后可在确认入场前点「赛前自测」。{% if contact %}断网求助：{{ contact }}{% endif %}</p>
       <p><a href="https://github.com/Albert-Li-Sz/HCB/releases" rel="noopener noreferrer" target="_blank">查看 HCB CC 发行包</a> · 请使用主办方指定的版本。</p>
       <input id="hcb-cc-address" class="textbox" readonly aria-label="比赛地址" value="{{ address }}">

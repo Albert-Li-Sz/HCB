@@ -2,11 +2,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { ContestModel, type Context, DocumentModel, Handler, ObjectId, PERM, PRIV, RecordModel, type Tdoc } from 'hydrooj';
 import { canEditContest, checkContestPatch, verifyProblemList } from './contest-schedule';
 import { unfreezeAt } from './auto-unfreeze';
-import { copyTemplate, copyDigest, newSchedule } from './contest-copy';
+import { copyTemplate, copyDigest, newSchedule, requiresSiteTemplate, sameRuleHelp, siteCopyHelp } from './contest-copy';
 import { entryOf, type Participation } from './contest-entry';
 import { profileOf } from './contest-features';
 import { contestHistory, RevisionConflict } from './contest-ops';
-import type { BoardSettings } from './settings';
+import { isPointsRule, supportedRule } from './contest-sites';
+import { defaultSettings, type BoardSettings } from './settings';
 import { emptyVenue, venueKey } from './workstations';
 
 declare module 'hydrooj' {
@@ -15,8 +16,9 @@ declare module 'hydrooj' {
     }
 }
 
-const schedule = ({ title, beginAt, endAt, docId, pids }: Tdoc) => ({
+const schedule = ({ title, rule, beginAt, endAt, docId, pids }: Tdoc) => ({
     title,
+    rule,
     beginAt,
     endAt,
     id: String(docId),
@@ -42,6 +44,7 @@ const revision = (doc?: { revision?: number } | null) => doc?.revision ?? { $exi
 
 export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promise<BoardSettings>) {
     const requests = ctx.db.collection('hcb.copy.requests');
+    const sites = ctx.db.collection('hcb.sites');
     const venues = ctx.db.collection('hcb.venues');
     const boards = ctx.db.collection('xcpcio.enhanced.settings');
     const balloons = ctx.db.collection('xcpcio.balloon.settings' as never) as any;
@@ -51,8 +54,17 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
         await requests.createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
     });
 
-    async function empty(t: Tdoc) {
-        if (t.rule !== 'acm' || t.attend || +t.beginAt <= Date.now() || entryOf(t).locked)
+    // Either the Hydro marker or a site record is enough, including while activation is in progress.
+    async function hasSites(t: Tdoc) {
+        return requiresSiteTemplate(t) || !!await sites.findOne(
+            { _id: venueKey(t.domainId, String(t.docId)) }, { projection: { _id: 1 } },
+        );
+    }
+
+    async function empty(t: Tdoc, rule: string) {
+        if (await hasSites(t)) throw new RevisionConflict('目标比赛已启用分区参赛，请在「考点与分区」套用考点模板。');
+        if (t.rule !== rule) throw new RevisionConflict(sameRuleHelp);
+        if (t.attend || +t.beginAt <= Date.now() || entryOf(t).locked)
             throw new RevisionConflict('目标必须是同域未开赛的空比赛');
         const domainId = t.domainId,
             contestId = String(t.docId);
@@ -84,8 +96,11 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
 
     class CopyHandler extends Handler {
         source!: Tdoc;
+        domainManager() {
+            return this.user.role === 'root' || this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM) || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+        }
         canEdit(t: Tdoc) {
-            return canEditContest(this.user, t);
+            return this.domainManager() || canEditContest(this.user, t);
         }
         async prepare() {
             this.response.addHeader('Cache-Control', 'private, no-store');
@@ -93,11 +108,9 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
             const tid = String(this.request.params.tid);
             if (!/^[a-f0-9]{24}$/.test(tid)) this.fail(400, '比赛编号无效');
             this.source = await ContestModel.get(this.domain._id, new ObjectId(tid));
-            if (
-                this.source.rule !== 'acm' ||
-                !(this.user.own(this.source) || this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST))
-            )
+            if (!this.user.own(this.source) && !this.domainManager())
                 this.fail(403, '仅比赛管理员可复制本场配置');
+            if (!supportedRule(this.source.rule)) this.fail(409, '复制比赛仅支持 ACM、IOI 和严格 IOI。');
         }
         fail(status: number, message: string): never {
             throw Object.assign(Error(message), { status });
@@ -112,7 +125,11 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
             return super.onerror(error);
         }
         async get() {
-            const all = this.user.role === 'root' || this.user.hasPerm(PERM.PERM_EDIT_CONTEST);
+            if (await hasSites(this.source)) {
+                this.response.body = { source: schedule(this.source), blocked: siteCopyHelp, canCreate: false, targets: [], next: '' };
+                return;
+            }
+            const all = this.domainManager();
             const cursor = this.request.query?.after;
             const after = typeof cursor === 'string' && /^(\d{1,16})-([a-f0-9]{24})$/.exec(cursor);
             if (cursor && (!after || !Number.isFinite(+new Date(Number(after[1]))))) this.fail(400, '无效的目标比赛分页位置');
@@ -121,11 +138,13 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
             // id to break ties and don't load problem statements or contest descriptions.
             const start = after ? new Date(Number(after[1])) : null;
             const targets = await ContestModel.getMulti(this.domain._id, {
-                rule: 'acm',
+                rule: this.source.rule,
                 docId: { $ne: this.source.docId },
                 attend: 0,
                 beginAt: { $gt: new Date() },
                 'hcbEntry.locked': { $ne: true },
+                hcbSitesRequired: { $ne: true },
+                'xcpcioProfile.kind': { $ne: 'mixed' },
                 ...(after && start
                     ? {
                           $and: [
@@ -135,35 +154,39 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
                     : {}),
                 ...(!all ? { $or: [{ owner: this.user._id }, { maintainer: this.user._id }] } : {}),
             })
-                .project<Tdoc>({ docId: 1, title: 1, owner: 1, maintainer: 1, pids: 1, beginAt: 1, endAt: 1 })
+                .project<Tdoc>({ docId: 1, title: 1, rule: 1, owner: 1, maintainer: 1, pids: 1, beginAt: 1, endAt: 1 })
                 .sort({ beginAt: 1, docId: 1 })
                 .limit(size + 1)
                 .toArray();
             const last = targets[size - 1];
+            const keyOf = (t: Tdoc) => venueKey(this.domain._id, String(t.docId));
+            const reserved = new Set(await sites.distinct('_id', { _id: { $in: targets.map(keyOf) } }));
             this.response.body = {
                 canCreate: this.user.hasPerm(PERM.PERM_CREATE_CONTEST),
                 source: schedule(this.source),
                 targets: targets
                     .slice(0, size)
-                    .filter((t) => this.canEdit(t))
+                    .filter((t) => this.canEdit(t) && !reserved.has(keyOf(t)))
                     .map(schedule),
                 next: targets.length > size ? +last.beginAt + '-' + last.docId : '',
             };
         }
         async post() {
+            if (await hasSites(this.source)) this.fail(409, siteCopyHelp);
             const input = this.request.body;
             if (!['preview', 'apply'].includes(input.action)) this.fail(400, '请先预览复制范围');
             const source = this.source,
                 domain = source.domainId,
                 origin = String(source.docId);
             const key = venueKey(domain, origin);
+            const points = isPointsRule(source.rule);
             let target: Tdoc | undefined;
             if (input.mode === 'existing') {
                 if (typeof input.target !== 'string' || !/^[a-f0-9]{24}$/.test(input.target) || input.target === origin)
                     this.fail(400, '请选择另一场比赛');
                 target = await ContestModel.get(domain, new ObjectId(input.target));
                 if (!this.canEdit(target)) this.fail(403, '没有目标比赛的编辑权限');
-                await empty(target);
+                await empty(target, source.rule);
             } else if (input.mode === 'create') this.checkPerm(PERM.PERM_CREATE_CONTEST);
             else this.fail(400, '请选择目标比赛');
             let when;
@@ -183,14 +206,16 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
                 }
             }
             const [settings, venue, delivery, old] = await Promise.all([
-                loadSettings(source),
-                venues.findOne({ _id: key }),
-                balloons.findOne({ _id: key }),
+                points ? defaultSettings : loadSettings(source),
+                points ? null : venues.findOne({ _id: key }),
+                points ? null : balloons.findOne({ _id: key }),
                 target ? previous(target) : null,
             ]);
             let template;
             try {
                 template = copyTemplate(source, settings, venue || emptyVenue(domain, origin), delivery?.settings || {}, {
+                    rule: source.rule,
+                    allowTeam: target?.allowTeam,
                     ...when,
                     pids,
                 });
@@ -202,7 +227,7 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
                 ...when,
                 existing: !!target,
                 visible: !target && input.visible === true,
-                replacesRules: !!old?.board,
+                replacesRules: !points && !!old?.board,
                 problems: pids.length,
                 reused: input.problems === true,
             };
@@ -246,7 +271,7 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
             try {
                 if (!target) {
                     const draft = 'HCB-待开放-' + randomUUID().slice(0, 12);
-                    const tid = await ContestModel.add(domain, when.title, '', uid, 'acm', when.beginAt, when.endAt, [], false, {
+                    const tid = await ContestModel.add(domain, when.title, '', uid, source.rule, when.beginAt, when.endAt, [], false, {
                         assign: [draft],
                     });
                     destination = await ContestModel.get(domain, tid);
@@ -298,25 +323,33 @@ export function applyContestCopy(ctx: Context, loadSettings: (t: Tdoc) => Promis
                 const patch = edits as Partial<Tdoc>;
                 // Follow Hydro's edit lifecycle but keep the final write conditional on the preview.
                 await checkContestPatch(ctx, destination, patch);
-                const freeze = unfreezeAt(
-                    { ...destination, lockAt: config.lockAt ?? undefined, unlocked: false },
-                    board.autoUnfreezeMinutes,
-                );
-                await write(boards, before.board, { settings: board, unlockCheckAt: freeze });
-                await write(venues, before.venue, { ...(before.venue || emptyVenue(domain, tid)), layout });
-                const token = () => randomBytes(24).toString('base64url');
-                await write(balloons, before.balloon, {
-                    ...(before.balloon || { token: token(), tokenAt: now, seed: token(), seq: 0 }),
-                    settings: balloon,
-                });
-                await empty(destination);
+                if (!points) {
+                    const freeze = unfreezeAt(
+                        { ...destination, lockAt: config.lockAt ?? undefined, unlocked: false },
+                        board.autoUnfreezeMinutes,
+                    );
+                    await write(boards, before.board, { settings: board, unlockCheckAt: freeze });
+                    await write(venues, before.venue, { ...(before.venue || emptyVenue(domain, tid)), layout });
+                    const token = () => randomBytes(24).toString('base64url');
+                    await write(balloons, before.balloon, {
+                        ...(before.balloon || { token: token(), tokenAt: now, seed: token(), seq: 0 }),
+                        settings: balloon,
+                    });
+                }
+                await empty(destination, source.rule);
+                const current = await ContestModel.get(domain, source.docId);
+                if (!this.user.own(current) && !this.domainManager()) this.fail(403, '来源比赛的编辑权限已变化');
+                if (current.rule !== source.rule) this.fail(409, '来源赛制已变化，请重新预览');
+                if (await hasSites(current)) this.fail(409, siteCopyHelp);
                 const applied = await docs.findOneAndUpdate(
                     {
                         domainId: domain,
                         docType: DocumentModel.TYPE_CONTEST,
                         docId: destination.docId,
                         attend: 0,
-                        rule: 'acm',
+                        rule: source.rule,
+                        hcbSitesRequired: { $ne: true },
+                        'xcpcioProfile.kind': { $ne: 'mixed' },
                         beginAt: destination.beginAt,
                         endAt: destination.endAt,
                         pids: destination.pids,

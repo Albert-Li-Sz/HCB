@@ -13,6 +13,12 @@ export interface LabLegacyLabel {
 
 export interface LabData {
   revision: number
+  managedAreas?: boolean
+  needsRepublish?: boolean
+  agentAreas?: string[]
+  siteId?: string
+  siteRevision?: number
+  siteName?: string
   enabled: boolean
   mode: 'web' | 'cc'
   previousSeats: number
@@ -40,9 +46,9 @@ export const boundDevices = (data: Partial<LabData>) =>
   (data.devices ?? []).filter(device => !!device.seat && device.state !== 'revoked' && device.state !== 'ended')
 
 export function confirmLab(d: Desk, revision: number, title: string, message: string, update: () => void) {
-  const owner = d.owner()
+  const owner = d.owner(), siteId = d.data().siteId, siteRevision = d.data().siteRevision
   d.question(title, message, () => {
-    if (d.owner() !== owner || d.data().revision !== revision) {
+    if (d.owner() !== owner || d.data().siteId !== siteId || d.data().siteRevision !== siteRevision || d.data().revision !== revision) {
       d.error.set('比赛或机房草稿已更新，请重新核对。')
       return
     }

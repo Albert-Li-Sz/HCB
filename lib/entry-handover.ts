@@ -6,6 +6,8 @@ import { contestHistory } from './contest-ops';
 import { canEditContest } from './contest-schedule';
 import { SubmitError } from './submit';
 import { venueKey } from './workstations';
+import { siteVenueKey, supportedRule } from './contest-sites';
+import { readSitePlan } from './site-store';
 
 const label = (p: Participation) => p.mode === 'cc' ? 'HCB CC' : '浏览器';
 const summary = (p: Participation) => ({
@@ -17,22 +19,34 @@ const summary = (p: Participation) => ({
 export async function incidentStatus(ctx: Context, t: Tdoc, showTeams: boolean) {
     const entry = entryOf(t), scope = { domain: t.domainId, tid: String(t.docId) };
     const now = new Date(), key = venueKey(scope.domain, scope.tid);
-    const [pending, received, seats, grants] = await Promise.all([
+    const plan = await readSitePlan(ctx, t);
+    const ccSites = plan?.sites.filter(s => s.sections.some(r => r.policy === 'cc'));
+    const hasCC = ccSites ? ccSites.length > 0 : entry.mode === 'cc';
+    const sections = new Set(ccSites?.flatMap(s => s.sections.filter(r => r.policy === 'cc').map(r => s.id + '/' + r.code)));
+    const active = new Map(plan?.assignments.filter(a => !a.lease && sections.has(a.siteId + '/' + a.section)).map(a => [a.uid, a]));
+    const [pending, received, machines, grants] = await Promise.all([
         ctx.db.collection('hcb.cc.receipts').countDocuments({ ...scope, state: 'pending' }),
         ctx.db.collection('hcb.cc.receipts').countDocuments({ ...scope, state: 'received' }),
-        entry.mode === 'cc' ? ctx.db.collection('hcb.machines').find({ key, ...currentEpoch(t), device: { $ne: '' } },
-            { projection: { device: 1, revision: 1, team: 1 } }).toArray() : [],
-        entry.mode === 'cc' ? ctx.db.collection('hcb.cc.grants').find({
+        hasCC ? ctx.db.collection('hcb.machines').find({
+            key: ccSites ? { $in: ccSites.map(s => siteVenueKey(scope.domain, scope.tid, s.id)) } : key,
+            ...currentEpoch(t), device: { $ne: '' } },
+            { projection: { device: 1, revision: 1, team: 1, key: 1, siteVersion: 1 } }).toArray() : [],
+        hasCC ? ctx.db.collection('hcb.cc.grants').find({
             ...scope, version: entry.revision, machine: { $exists: true }, expires: { $gt: now },
-        }, { projection: { machine: 1, lastSeen: 1, clockEcho: 1, team: 1 } }).toArray() : [],
+        }, { projection: { machine: 1, lastSeen: 1, clockEcho: 1, team: 1, siteId: 1, siteVersion: 1 } }).toArray() : [],
     ]);
+    const seats = plan ? machines.filter(m => {
+        const row = active.get(m.team);
+        return row && m.key === siteVenueKey(scope.domain, scope.tid, row.siteId) && m.siteVersion === row.version;
+    }) : machines;
     const byDevice = new Map(grants.map(g => [g._id, g]));
     const attention: { team: number; seen?: number; offline: boolean }[] = [];
     const window = contestClock(t);
     let offline = 0, synced = 0;
     for (const seat of seats) {
         const g = byDevice.get(seat.device);
-        const valid = g?.team === seat.team && g.machine === seat.revision;
+        const valid = g?.team === seat.team && g.machine === seat.revision &&
+            (!plan || g.siteVersion === seat.siteVersion && g.siteId === active.get(seat.team)?.siteId);
         const seen = valid && g.lastSeen ? +g.lastSeen : undefined;
         const missing = !seen || +now - seen > 45000;
         if (missing) offline++;
@@ -42,7 +56,7 @@ export async function incidentStatus(ctx: Context, t: Tdoc, showTeams: boolean) 
     attention.sort((a,b) => Number(b.offline) - Number(a.offline) || a.team - b.team);
     return {
         contest: scope.tid, at: +now, begin: +t.beginAt, end: +t.endAt, lock: t.lockAt && !t.unlocked ? +t.lockAt : null, mode: entry.mode,
-        pending, received, stations: seats.length, offline, synced, waiting: seats.length - synced - offline,
+        ...(plan ? { bySite: true, hasCC } : {}), pending, received, stations: seats.length, offline, synced, waiting: seats.length - synced - offline,
         attention: showTeams ? attention : null,
     };
 }
@@ -54,7 +68,7 @@ export async function handover(ctx: Context, t: Tdoc, user: Handler['user'], inp
     reason: string, camera?: Pick<CCCamera, 'close'>) {
     if (!canEditContest(user, t)) throw new SubmitError('请联系有本场编辑权限的主办方切换入口', 403);
     const before = entryOf(t);
-    if (t.rule !== 'acm' || stagedContest(t) || Date.now() >= +t.endAt || before.revision !== input.revision)
+    if (!supportedRule(t.rule) || stagedContest(t) || Date.now() >= +t.endAt || before.revision !== input.revision)
         throw new SubmitError('赛程或参赛入口已变化，请重新核对', 409);
     const next = emergencyEntry(before, input.mode, input);
     const scope = { domain: t.domainId, tid: String(t.docId) };
@@ -82,7 +96,7 @@ export async function handover(ctx: Context, t: Tdoc, user: Handler['user'], inp
         throw new SubmitError('预览已过期或影响范围有变化，请重新预览后确认', 409);
     const history = contestHistory(ctx);
     const result = await ctx.db.collection('document').updateOne({
-        domainId: t.domainId, docType: DocumentModel.TYPE_CONTEST, docId: t.docId, rule: 'acm',
+        domainId: t.domainId, docType: DocumentModel.TYPE_CONTEST, docId: t.docId, rule: t.rule, hcbSitesRequired: { $ne: true },
         beginAt: t.beginAt, endAt: { $eq: t.endAt, $gt: new Date() }, lockAt: t.lockAt ?? null,
         'hcbEntry.locked': true, 'hcbEntry.mode': before.mode, 'hcbEntry.revision': before.revision,
     }, { $set: { hcbEntry: next } });
