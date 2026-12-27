@@ -36,18 +36,20 @@ jobs:
   database:
     name: Contest workflows & CCS (MongoDB)
     runs-on: ubuntu-latest
-    services:
-      mongo:
-        # These are the same Docker Official Images, pinned by manifest digest.
-        image: public.ecr.aws/docker/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
-        ports: ['27017:27017']
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'"
-          --health-interval 5s --health-timeout 5s --health-retries 15
     env:
       CCS_TEST_MONGO_URI: mongodb://127.0.0.1:27017
     steps:
       - uses: actions/checkout@v4
+      - name: Start isolated MongoDB
+        run: |
+          image="$(bash .github/scripts/ci-image.sh mongo)"
+          docker run -d --rm --name hcb-mongo -p 127.0.0.1:27017:27017 "$image"
+          for _ in {1..15}; do
+            if docker exec hcb-mongo mongosh --quiet --eval 'db.runCommand({ping:1})'; then exit 0; fi
+            sleep 5
+          done
+          docker logs hcb-mongo
+          exit 1
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -415,8 +417,9 @@ jobs:
       - name: Fedora 43 RPM install, native window and removal
         if: matrix.app == 'Desktop' && runner.os == 'Linux'
         run: |
+          image="$(bash .github/scripts/ci-image.sh fedora)"
           docker run --rm --shm-size=1g -v "$PWD/dist/desktop:/packages:ro" -v "$PWD/desktop/scripts:/checks:ro" \
-            -e HCB_LINUX_ARCH public.ecr.aws/docker/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 bash -ec '
+            -e HCB_LINUX_ARCH "$image" bash -ec '
               dnf -y --setopt=install_weak_deps=False install /packages/*/*-linux-"$HCB_LINUX_ARCH".rpm \
                 xorg-x11-server-Xvfb xorg-x11-xauth openbox xdotool xwininfo findutils procps-ng shadow-utils
               rpm -V hcb-desktop
@@ -427,8 +430,9 @@ jobs:
       - name: Debian 13 clean installation
         if: matrix.app == 'Desktop' && runner.os == 'Linux'
         run: |
+          image="$(bash .github/scripts/ci-image.sh debian)"
           docker run --rm --shm-size=1g -v "$PWD/dist/desktop:/packages:ro" -v "$PWD/desktop/scripts:/checks:ro" \
-            -e HCB_LINUX_ARCH -e DEBIAN_FRONTEND=noninteractive public.ecr.aws/docker/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 bash -ec '
+            -e HCB_LINUX_ARCH -e DEBIAN_FRONTEND=noninteractive "$image" bash -ec '
               apt-get update
               apt-get install --no-install-recommends -y /packages/*/*-linux-"$HCB_LINUX_ARCH".deb xvfb xauth dbus-x11 xdotool x11-utils openbox sway jq grim python3-minimal
               useradd -m -s /bin/bash hcbtrial
@@ -521,6 +525,8 @@ jobs:
           cache-dependency-path: video-relay/go.sum
       - name: WebRTC, recording grants, race detector and image
         run: |
+          golang="$(bash .github/scripts/ci-image.sh golang)"
+          alpine="$(bash .github/scripts/ci-image.sh alpine)"
           cd video-relay
           go mod verify
           go vet ./...
@@ -528,8 +534,8 @@ jobs:
           go build -mod=readonly -trimpath -o "$RUNNER_TEMP/hcb-relay" .
           # Override only the registry used on shared runners. Keep local builds unchanged.
           docker build \
-            --build-context golang:1.25-alpine=docker-image://public.ecr.aws/docker/library/golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 \
-            --build-context alpine:3.22=docker-image://public.ecr.aws/docker/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
+            --build-context golang:1.25-alpine=docker-image://"$golang" \
+            --build-context alpine:3.22=docker-image://"$alpine" \
             -t hcb-relay:ci .
       - name: Test HTTPS, Compose registration and one-time tokens
         run: python3 -B scripts/check-relay-install.py

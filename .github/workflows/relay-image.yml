@@ -42,12 +42,19 @@ jobs:
             type=ref,event=tag
             type=sha
             type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease && !contains(github.ref_name, '-') }}
+      - name: Resolve pinned Relay base images
+        id: bases
+        run: |
+          golang="$(bash .github/scripts/ci-image.sh golang)"
+          alpine="$(bash .github/scripts/ci-image.sh alpine)"
+          echo "golang=$golang" >> "$GITHUB_OUTPUT"
+          echo "alpine=$alpine" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: video-relay
           build-contexts: |
-            golang:1.25-alpine=docker-image://public.ecr.aws/docker/library/golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59
-            alpine:3.22=docker-image://public.ecr.aws/docker/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+            golang:1.25-alpine=docker-image://${{ steps.bases.outputs.golang }}
+            alpine:3.22=docker-image://${{ steps.bases.outputs.alpine }}
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'release' }}
           tags: ${{ steps.meta.outputs.tags }}
