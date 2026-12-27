@@ -24,6 +24,9 @@ if [[ ${HCB_CC_TRACE_GTK:-0} == 1 ]]; then
 fi
 openbox > window-manager.log 2>&1 &
 wm=$!
+# GTK can leave its first window unmapped if Openbox takes over X11 mid-launch.
+trap 'kill "$wm" 2>/dev/null || true; cat window-manager.log >&2' EXIT
+timeout 15 bash -ec 'until xdotool get_desktop >/dev/null 2>&1; do kill -0 "$1"; sleep .1; done' openbox "$wm"
 "${launch[@]}" > client.log 2>&1 &
 pid=$!
 cleanup() {
