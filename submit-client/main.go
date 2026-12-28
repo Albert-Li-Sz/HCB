@@ -134,7 +134,7 @@ func agentDefaultAction(platform string, cfg config) string {
 
 func runCommand(executable string, args []string, out io.Writer) error {
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(executable)), ".exe")
-	if name == "print" || name == "hcb-print" {
+	if name == "print" || name == "printfile" || name == "hcb-print" {
 		if len(args) == 0 {
 			args = []string{"help"}
 		} else {

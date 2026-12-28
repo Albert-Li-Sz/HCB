@@ -216,7 +216,7 @@ func TestLabFileTicketsAndPermissions(t *testing.T) {
 		t.Fatal("could not export published labels", got.Error)
 	}
 	printed, err := os.ReadFile(labels)
-	if err != nil || !bytes.Contains(printed, []byte("A-01")) || !bytes.Contains(printed, []byte("&lt;script&gt;")) || bytes.Contains(printed, []byte("ZgotmplZ")) {
+	if err != nil || !bytes.Contains(printed, []byte(">A1</b>")) || !bytes.Contains(printed, []byte("&lt;script&gt;")) || bytes.Contains(printed, []byte("ZgotmplZ")) {
 		t.Fatal("invalid printable label", err)
 	}
 	latest.PublishedVersion = 3

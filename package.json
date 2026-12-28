@@ -88,6 +88,7 @@
     "install-relay.sh",
     "scripts/install-relay.py",
     "scripts/install-contest-agent.py",
+    "scripts/contest-image.yaml",
     "docs/contest-image.md",
     "video-relay/playback.go",
     "video-relay/playback_test.go",

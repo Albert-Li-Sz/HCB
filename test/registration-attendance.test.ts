@@ -5,7 +5,8 @@ import { createLabRoster } from '../lib/lab-roster';
 import { incompleteParticipants } from '../lib/registration-attendance';
 
 const mocks = vi.hoisted(() => ({
-    load: vi.fn(), getVuserById: vi.fn(), readSitePlan: vi.fn(), reserveSite: vi.fn(), releaseSite: vi.fn(),
+    load: vi.fn(), getVuserById: vi.fn(), readSitePlan: vi.fn(), recoverSiteReservations: vi.fn(), registrationSites: vi.fn(),
+    reserveSite: vi.fn(), releaseSite: vi.fn(),
 }));
 vi.mock('../lib/registration-service', () => ({ registrationFor: () => ({ load: mocks.load }) }));
 vi.mock('../lib/site-store', () => mocks);
@@ -59,12 +60,30 @@ function fixture(rule = 'acm') {
 describe('contest registration profiles', () => {
     beforeEach(() => {
         vi.resetAllMocks();
+        mocks.readSitePlan.mockResolvedValue({ sites: [] });
+        mocks.recoverSiteReservations.mockImplementation(async (_ctx, _t, plan) => plan);
+        mocks.registrationSites.mockResolvedValue(null);
         mocks.reserveSite.mockResolvedValue(null);
         mocks.getVuserById.mockResolvedValue(team);
         mocks.load.mockResolvedValue(new Map([[21, complete], [22, partial]]));
     });
 
-    it.each(['acm', 'oi'])('checks only own teams without sites and rechecks on submit (%s)', async rule => {
+    it.each(['acm', 'oi'])('leaves ordinary contests to Hydro, including team and manager registration (%s)', async rule => {
+        mocks.readSitePlan.mockResolvedValue(null);
+        const { h, read, postAttend, postAddUser } = fixture(rule);
+        await read();
+        expect(h.UiContext.hcbSiteRegistration).toBeUndefined();
+        const teamArgs = { vuid: -8 };
+        const adminArgs = { uids: [21, 22] };
+        await h.postAttend(teamArgs);
+        await h.postAddUser(adminArgs);
+        expect(postAttend).toHaveBeenCalledWith(teamArgs);
+        expect(postAddUser).toHaveBeenCalledWith(adminArgs);
+        expect(mocks.load).not.toHaveBeenCalled();
+        expect(mocks.reserveSite).not.toHaveBeenCalled();
+    });
+
+    it.each(['acm', 'ioi', 'strictioi'])('checks only own teams for managed contests and rechecks on submit (%s)', async rule => {
         const { h, read, postAttend } = fixture(rule);
         await read();
         expect(mocks.load).toHaveBeenCalledWith('school', [21, 22]);

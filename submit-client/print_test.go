@@ -47,7 +47,7 @@ func TestPrintCommandAndReceiptWithHTTP(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string
-	}{{"print", []string{file}}, {"hcb-print.exe", []string{file}}, {"submit", []string{"print", file}}} {
+	}{{"print", []string{file}}, {"printfile", []string{file}}, {"hcb-print.exe", []string{file}}, {"submit", []string{"print", file}}} {
 		var out bytes.Buffer
 		if err := runCommand(tc.name, append(tc.args, "--server", srv.URL), &out); err != nil {
 			t.Fatal(tc.name, err)

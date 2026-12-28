@@ -26,6 +26,7 @@ jobs:
         run: |
           shellcheck install.sh install-relay.sh
           node scripts/check-releases.mjs
+          python3 test/contest_image_test.py
           node --test desktop/scripts/*.test.mjs
       - name: Lint client isolation and pinned sources
         run: pnpm lint
@@ -67,6 +68,11 @@ jobs:
           export CHROME_PATH
           export HCB_UI_CAPTURE_DIR="$RUNNER_TEMP/workstation-ui" HCB_PROFILE_SAMPLE=1
           HCB_RELAY_TEST_BIN="$RUNNER_TEMP/hcb-relay" pnpm exec vitest run test/contest-mongo.test.ts test/admission.test.ts --reporter=verbose
+      - name: Exercise the downloaded Linux Agent with Hydro in Chrome
+        run: |
+          pnpm build:submit-client && pnpm build
+          export CHROME_PATH="$(command -v google-chrome)"
+          HCB_ROOM_E2E=1 pnpm exec vitest run test/contest-mongo.test.ts -t 'runs managed lab enrollment' --reporter=verbose
       - name: Register, complete profiles and check optional CP OAuth on Hydro
         run: |
           export CHROME_PATH="$(command -v google-chrome)"

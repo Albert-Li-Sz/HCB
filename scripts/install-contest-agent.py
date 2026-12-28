@@ -1,5 +1,6 @@
 """Stage a Linux Agent package into an offline Ubuntu target. Never edits installation media."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -8,10 +9,14 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
 
-def stage(package: Path, target: Path, user: str):
-    target = target.resolve(strict=True)
-    if target == Path("/") or not target.is_dir():
-        raise ValueError("Use an offline target directory, not the running OS")
+# Only replace the exact tools on the ICPC 2026 20261019 image.
+STOCK = {
+    "submit": "9dddeea4a7647d17ac1eedb7b7c0459869da0c36f14fd6a1327f8273212c3b6a",
+    "printfile": "de0c05e79e982d10ab5ef33b37e7390566cb0064edafdaae8ef8e6dc3863866c",
+}
+
+
+def inspect_package(package: Path, user: str):
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", user) or user == "root":
         raise ValueError("Expected an unprivileged contestant account name")
     config = json.loads((package / "submit-server.json").read_text(encoding="utf-8"))
@@ -22,7 +27,7 @@ def stage(package: Path, target: Path, user: str):
         raise ValueError("Expected an HTTP(S) Hydro domain URL")
     if url.port == 0:
         raise ValueError("Invalid server port")
-    if not re.fullmatch(r"[0-9a-f]{24}", config["tid"]):
+    if not re.fullmatch(r"[0-9a-f]{24}", config["tid"]) or config["tid"] == "0" * 24:
         raise ValueError("Expected a 24-character contest id")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", config["siteId"]):
         raise ValueError("Expected a site id from the contest")
@@ -31,6 +36,15 @@ def stage(package: Path, target: Path, user: str):
     if agent[:6] != b"\x7fELF\x02\x01" or agent[18:20] != b"\x3e\x00":
         raise ValueError("Expected the Linux x86-64 hcb-agent")
     config = dict(server=server, tid=config["tid"], siteId=config["siteId"], room=True, printCommands=True)
+
+    return config, agent, contest
+
+
+def stage(package: Path, target: Path, user: str, autologin=False):
+    target = target.resolve(strict=True)
+    if target == Path("/") or not target.is_dir():
+        raise ValueError("Use an offline target directory, not the running OS")
+    config, agent, contest = inspect_package(package, user)
 
     def path(name):
         result = target / name
@@ -51,11 +65,12 @@ def stage(package: Path, target: Path, user: str):
     # Avoid changing unrelated tools, including any pre-existing /usr/bin/print.
     links = {}
     path("usr/local/bin").mkdir(parents=True, exist_ok=True)
-    for name in ("hcb-agent", "submit", "print", "hcb-print"):
+    for name in ("hcb-agent", "submit", "print", "hcb-print", "printfile"):
         link = target / "usr/local/bin" / name
         if link.is_symlink() and os.readlink(link) == "/opt/hcb/hcb-agent":
             continue
-        if link.exists() or link.is_symlink():
+        if link.is_symlink() or (link.exists() and (
+                name not in STOCK or not link.is_file() or hashlib.sha256(link.read_bytes()).hexdigest() != STOCK[name])):
             raise ValueError(f"Existing command needs review: {link}")
         links[name] = link
 
@@ -65,9 +80,23 @@ def stage(package: Path, target: Path, user: str):
     policies = doc.setdefault("policies", {})
     bookmarks = policies.get("Bookmarks", [])
     title = "HCB 比赛入口"
-    policies["Bookmarks"] = [b for b in bookmarks if b.get("Title") != title] + [
-        dict(Title=title, URL=contest, Placement="toolbar")
+    stock = "https://domjudge/"
+    policies["Bookmarks"] = [dict(Title=title, URL=contest, Placement="toolbar")] + [
+        b for b in bookmarks if b.get("Title") != title and b.get("URL") != stock
     ]
+    homepage = policies.get("Homepage", {})
+    if homepage.get("URL") == stock:
+        homepage["URL"] = contest
+    allow = policies.get("Permissions", {}).get("Notifications", {}).get("Allow", [])
+    if stock in allow:
+        allow.remove(stock)
+    if autologin:
+        gdm = "etc/gdm3/custom.conf"
+        settings = path(gdm).read_text(encoding="utf-8")
+        if settings.count("[daemon]") != 1:
+            raise ValueError("Expected one GDM daemon section")
+        settings = re.sub(r"(?m)^[ \t]*AutomaticLogin(?:Enable)?[ \t]*=.*\n?", "", settings)
+        write(gdm, settings.replace("[daemon]", f"[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin={user}"))
     policies["DisplayBookmarksToolbar"] = "always"
     write("opt/hcb/hcb-agent", agent, 0o755)
     write("opt/hcb/submit-server.json", config)
@@ -86,6 +115,10 @@ X-GNOME-Autostart-enabled=true
 """)
     write(policies_file, doc)
     for link in links.values():
+        if link.exists():
+            # Checked above. Retain an offline copy for the venue operator.
+            write("opt/hcb/original/" + link.name, link.read_bytes())
+            link.unlink()
         link.symlink_to("/opt/hcb/hcb-agent")
     print(f"{user} / {config['siteId']} / {contest}")
 
@@ -93,7 +126,13 @@ X-GNOME-Autostart-enabled=true
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
-    parser.add_argument("--target", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--target", type=Path)
+    mode.add_argument("--check", action="store_true", help="Validate media before starting disk setup")
+    parser.add_argument("--autologin", action="store_true")
     parser.add_argument("--user", required=True)
     args = parser.parse_args()
-    stage(args.package, args.target, args.user)
+    if args.check:
+        inspect_package(args.package, args.user)
+    else:
+        stage(args.package, args.target, args.user, args.autologin)

@@ -16,10 +16,14 @@ module.exports = async function labRoomBrowser({ ctx, tid, host, read, change, g
     const root = global.addons['hydro-scoreboard-xcpcio-plus'];
     const profile = process.env.HOME;
     const shim = join(profile, 'lab-browser');
-    const platform = process.platform + '-' + (process.arch === 'x64' ? 'amd64' : process.arch);
-    const zip = await fetch(host + '/d/trial/contest/' + tid + '/submit-client/' + platform, {
+    // The launch shim uses POSIX paths. Non-Linux hosts still check the actual Linux package.
+    const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+    const platform = 'linux-' + arch;
+    const download = name => fetch(host + '/d/trial/contest/' + tid + '/submit-client/' + name, {
         redirect: 'manual', headers: { ...staffSession, Referer: host + '/d/trial/contest/' + tid },
     });
+    assert.equal((await download('darwin-' + arch)).status, 404);
+    const zip = await download(platform);
     assert.equal(zip.status, 200, 'contest-specific installer download');
     assert.match(zip.headers.get('content-type') || '', /^application\/zip/);
     const { readZip } = require(join(root, 'lib/ccs/zip.ts'));
@@ -29,6 +33,7 @@ module.exports = async function labRoomBrowser({ ctx, tid, host, read, change, g
     assert.deepEqual(JSON.parse(config.toString()), { server: host + '/d/trial', tid: String(tid), room: true });
     const exe = entries.find(f => f.name === 'hcb-agent').data;
     assert.ok(exe.equals(await readFile(join(root, 'public/hydro-submit-client/hydro-submit-' + platform))));
+    if (process.platform !== 'linux') return;
     const bin = join(profile, 'room-tools');
     await mkdir(bin);
     const env = { PATH: bin + ':' + process.env.PATH, HOME: profile, TMPDIR: profile };
@@ -77,17 +82,18 @@ module.exports = async function labRoomBrowser({ ctx, tid, host, read, change, g
         await page.getByText('等待工作人员批准本机', { exact: true }).waitFor();
         assert.equal(new URL(page.url()).hash, '');
         const device = await wait(async () => (await read()).devices.find(d => d.state === 'pending'), 'Device not registered');
-        await group('approve', [device.id]);
-        await page.locator('#seat').fill('A-01');
+        await page.locator('#seat').fill('A1');
         await page.locator('#seat').press('Enter');
-        await page.getByText('座位 A-01 · 星河队', { exact: true }).waitFor();
-        await page.getByText('Seat A-01 · Star River', { exact: true }).waitFor();
+        await page.getByText('座位已暂存，本机获批后自动绑定。修改可取消。', { exact: true }).waitFor();
+        await group('approve', [device.id]);
+        await page.getByText('座位 A1 · 星河队', { exact: true }).waitFor();
+        await page.getByText('Seat A1 · Star River', { exact: true }).waitFor();
         assert.ok(!(await admission()));
         for (const [seat, name] of [['AA-01', '镜湖队'], ['A-01', '星河队']]) {
             await page.locator('#correct').click();
             await page.locator('#seat').fill(seat);
             await page.locator('#seat').press('Enter');
-            await page.getByText('座位 ' + seat + ' · ' + name, { exact: true }).waitFor();
+            await page.getByText('座位 ' + seat.replace('-0', '') + ' · ' + name, { exact: true }).waitFor();
         }
         await change('pairing', { minutes: 0 });
         await page.locator('#correct').waitFor({ state: 'hidden' });

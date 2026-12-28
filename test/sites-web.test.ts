@@ -832,7 +832,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         await button('网络考点').click();
         expect(await page.getByText('管理本考点机位').count()).toBe(0);
         await button('选择线上资格组').click();
-        await page.getByLabel('远程组').first().check();
+        await page.locator('#hs-eligibility').getByLabel('远程组').check();
         expect(await page.locator('#hs-warning').isVisible()).toBe(false);
     });
 

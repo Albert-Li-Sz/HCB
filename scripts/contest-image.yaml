@@ -1,0 +1,33 @@
+# ICPC 2026 Ubuntu 24.04.5 amd64. Automated Install replaces the target disk.
+version: 1
+source:
+  id: icpc-ubuntu-desktop
+  search_drivers: false
+apt:
+  fallback: offline-install
+  geoip: false
+locale: en_US.UTF-8
+keyboard:
+  layout: us
+timezone: Asia/Shanghai
+early-commands:
+  - [python3, /cdrom/hcb/install-contest-agent.py, --package, /cdrom/hcb, --check, --user, contestant]
+storage:
+  swap:
+    size: 0
+  layout:
+    name: direct
+    sizing-policy: all
+user-data:
+  hostname: hcb-seat
+  preserve_hostname: false
+  users: []
+late-commands:
+  # GDM needs an unlocked account. Discard a random per-machine password.
+  - |
+    curtin in-target --target=/target -- bash -ec '
+      useradd -m -s /bin/bash -G audio,video,plugdev contestant
+      password="$(openssl rand -hex 32)"
+      printf "contestant:%s\n" "$password" | chpasswd
+    '
+  - [python3, /cdrom/hcb/install-contest-agent.py, --package, /cdrom/hcb, --target, /target, --user, contestant, --autologin]
