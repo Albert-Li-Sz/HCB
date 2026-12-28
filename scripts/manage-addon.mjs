@@ -153,6 +153,7 @@ export function checkPackage(directory) {
     for (const [source, name] of [['print-client', 'hydro-print-client'], ['submit-client', 'hydro-submit']]) {
         if (!pkg.files?.includes(`${source}/go.mod`)) continue;
         for (const platform of ['windows-amd64.exe', 'windows-arm64.exe', 'darwin-amd64', 'darwin-arm64', 'linux-amd64', 'linux-arm64']) {
+            if (source === 'submit-client' && platform.startsWith('darwin-')) continue;
             const file = `public/hydro-${source}/${name}-${platform}`;
             if (!fs.statSync(path.join(directory, file), { throwIfNoEntry: false })?.size) throw new Error(`安装包缺少有效的 ${file}，请重新打包`);
             files.push(file);

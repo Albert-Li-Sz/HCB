@@ -53,8 +53,6 @@ func deviceKey(base string) string {
 
 func startWindow(url string) error {
 	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("open", url).Start()
 	case "windows":
 		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 	default:
@@ -263,10 +261,6 @@ func runAgent(c *apiClient, o options, out io.Writer) error {
 func captureRuntime() string {
 	var candidates []string
 	switch runtime.GOOS {
-	case "darwin":
-		for _, name := range []string{"Google Chrome", "Microsoft Edge", "Chromium"} {
-			candidates = append(candidates, filepath.Join("/Applications", name+".app", "Contents", "MacOS", name))
-		}
 	case "windows":
 		for _, key := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
 			if root := os.Getenv(key); root != "" {
@@ -275,7 +269,7 @@ func captureRuntime() string {
 			}
 		}
 	default:
-		candidates = []string{"google-chrome", "chromium", "chromium-browser", "microsoft-edge"}
+		candidates = []string{"google-chrome", "chromium", "chromium-browser", "microsoft-edge", "firefox-esr", "firefox"}
 	}
 	for _, candidate := range candidates {
 		if path, err := exec.LookPath(candidate); err == nil && filepath.IsAbs(path) {
@@ -304,7 +298,12 @@ func (c *apiClient) captureWindowContext(ctx context.Context, proof, tid string,
 		}
 		dir, err := makeRoomBrowserProfile(exe)
 		if err == nil {
-			cmd := exec.Command(exe, "--user-data-dir="+dir, "--no-first-run", "--no-default-browser-check", "--window-size=660,820", "--app="+c.base+"/hcb-agent/capture#"+state.Ticket)
+			target := c.base + "/hcb-agent/capture#" + state.Ticket
+			args := []string{"--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check", "--window-size=660,820", "--app=" + target}
+			if roomFirefox(exe) {
+				args = firefoxArgs(dir, target, false)
+			}
+			cmd := exec.Command(exe, args...)
 			if err = cmd.Start(); err == nil {
 				fmt.Fprintln(out, "请在 HCB Agent 采集窗口确认共享，关闭窗口即可停止。")
 				done := make(chan struct{})

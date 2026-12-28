@@ -746,7 +746,7 @@ Hydro 的系统管理员（`PRIV_EDIT_SYSTEM`）可在控制面板（`/manage`�
 
 ### 选手命令行 submit
 
-需要终端交题或打印的分区选择 Web + Agent。沿用全场网页入口的比赛可按需部署独立 HCB Agent。比赛题目页可下载 Windows、Linux 和 macOS 的 x64 或 ARM64 安装包。Agent 提供 `submit` 和 `print`，权限按本场设置核对。请看[选手安装说明和命令](workstations.md#安装-hcb-agent)。使用 HCB CC 的队伍在客户端页面提交与打印。
+需要终端交题或打印的分区选择 Web + Agent。沿用全场网页入口的比赛可按需部署独立 HCB Agent。比赛题目页可下载 Windows 和 Linux 的 x64 或 ARM64 安装包。Agent 提供 `submit` 和 `print`，权限按本场设置核对。请看[选手安装说明和命令](workstations.md#安装-hcb-agent)。使用 HCB CC 的队伍在客户端页面提交与打印。
 
 ### 打印服务器管理
 

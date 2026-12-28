@@ -4,55 +4,45 @@
 <link rel="stylesheet" href="{{ codeBase }}/hcb-sites.css">
 <div class="row"><div class="columns">
   <div id="hcb-sites" data-base="{{ base }}" aria-busy="true">
+    <div class="row hs-layout">
+    <div class="medium-9 columns">
     <section class="section visible">
       <div class="section__header hs-row hs-between">
         <h1 class="section__title">考点与分区</h1>
-        <a id="hs-return" href="{{ base }}">返回比赛</a>
+        <div class="section__tools"><a id="hs-return" class="compact rounded button" href="{{ base }}{% if siteDemo %}/control{% endif %}">返回比赛</a></div>
       </div>
       <div class="section__body">
         <div class="hs-row hs-between">
           <strong>{{ tdoc.title }}</strong>
           <span id="hs-role" class="hs-label"></span>
         </div>
-        <p>选手报名时选择考点，工作人员安排分区。同一考点的所有分区共用一种参赛方式，名额用完即停止报名。</p>
+        {% if siteDemo %}<p>本地演示 · 保存只影响本次预览，重启后恢复。可切换体育馆和网络考点，对比参赛方式与录像设置。 <a href="{{ base }}/sites/room" target="_blank" rel="noopener">试用 Agent 候赛页</a></p>
+        {% else %}<p>选手报名时选择考点，工作人员安排分区。各考点可分别设置参赛方式和录像范围。</p>{% endif %}
         <div class="hs-row hs-between">
           <span id="hs-summary"></span>
-          <button type="button" class="hs-link" id="hs-jump" hidden>查看报名名单</button>
+          <button type="button" class="compact rounded button hs-link" id="hs-jump" hidden>查看报名名单</button>
         </div>
-        <div id="hs-team-registration" class="hs-row" hidden>
-          <strong id="hs-team-state"></strong>
-          <button id="hs-enable-team" type="button" hidden>开启团队报名</button>
-          <span id="hs-team-note" class="hs-sub"></span>
-        </div>
-        <div id="hs-services" class="hs-row"></div>
       </div>
     </section>
     <section class="section visible hs-status">
       <div class="section__body hs-row">
         <span id="hs-status" role="status" aria-live="polite">正在读取考点…</span>
         <div class="hs-row">
-          <button id="hs-undo" type="button" hidden>撤销修改</button>
-          <button id="hs-review" type="button" hidden>核对最新名单</button>
-          <button id="hs-reload" type="button" hidden>重新读取</button>
-          <button id="hs-save" type="button" class="hs-primary" hidden>保存设置</button>
+          <button class="compact rounded button" id="hs-undo" type="button" hidden>撤销修改</button>
+          <button class="compact rounded button" id="hs-review" type="button" hidden>核对最新名单</button>
+          <button class="compact rounded button" id="hs-reload" type="button" hidden>重新读取</button>
+          <button id="hs-save" type="button" class="primary rounded button hs-primary" hidden>保存设置</button>
         </div>
       </div>
     </section>
     <noscript>请启用 JavaScript 后配置考点及分区。</noscript>
     <div id="hs-editor" hidden>
-      <section id="hs-general" class="section visible" hidden>
-        <div class="section__header hs-row hs-between">
-          <h2 class="section__title">全场设置</h2>
-          <div id="hs-presets" class="hs-row"></div>
-        </div>
-        <div class="section__body" id="hs-access"></div>
-      </section>
       <section class="section visible">
         <div class="section__header hs-row hs-between">
           <h2 class="section__title">考点设置</h2>
           <div class="hs-row">
-            <button type="button" id="hs-add-site" hidden>添加考点</button>
-            <button type="button" id="hs-add-section">添加分区</button>
+            <button class="compact rounded button" type="button" id="hs-add-site" hidden>添加考点</button>
+            <button class="compact rounded button" type="button" id="hs-add-section">添加分区</button>
           </div>
         </div>
         <div class="section__body">
@@ -61,6 +51,13 @@
           <div id="hs-sections"></div>
           <div class="hs-row hs-between" id="hs-site-actions"></div>
         </div>
+      </section>
+      <section id="hs-general" class="section visible" hidden>
+        <div class="section__header hs-row hs-between">
+          <h2 class="section__title">全场设置</h2>
+          <div id="hs-presets" class="hs-row"></div>
+        </div>
+        <div class="section__body" id="hs-access"></div>
       </section>
     </div>
     <section id="hs-registry" class="section visible" hidden>
@@ -75,19 +72,38 @@
         <div id="hs-pages" class="hs-row"></div>
       </div>
     </section>
+    </div>
+    <aside class="medium-3 columns" id="hs-sidebar">
+      <section class="section visible">
+        <div class="section__header"><h2 class="section__title">比赛报名</h2></div>
+        <div class="section__body">
+        <div id="hs-team-registration" class="hs-row" hidden>
+          <strong id="hs-team-state"></strong>
+          <button class="compact rounded button" id="hs-enable-team" type="button" hidden>开启团队报名</button>
+          <span id="hs-team-note" class="hs-sub"></span>
+        </div>
+          <div id="hs-registration"></div>
+        </div>
+      </section>
+      <section class="section visible" id="hs-service-panel">
+        <div class="section__header"><h2 class="section__title">比赛服务</h2></div>
+        <div class="section__body no-padding"><div id="hs-services" class="menu"></div></div>
+      </section>
+    </aside>
+    </div>
     <template id="hs-transfer-template">
       <dialog id="hs-transfer" aria-labelledby="hs-transfer-heading">
         <h2 id="hs-transfer-heading" class="section__title">应急调区</h2>
         <strong id="hs-transfer-team"></strong>
         <p class="hs-sub" id="hs-transfer-from"></p>
-        <label>目标分区<select id="hs-transfer-zone" required autofocus></select></label>
-        <label>调区原因<input id="hs-transfer-reason" type="text" required maxlength="160" placeholder="填写原因，最多 160 字，记入操作记录"></label>
+        <label>目标分区<select class="select" id="hs-transfer-zone" required autofocus></select></label>
+        <label>调区原因<input class="textbox" id="hs-transfer-reason" type="text" required maxlength="160" placeholder="填写原因，最多 160 字，记入操作记录"></label>
         <div id="hs-transfer-impact" class="hs-preview" tabindex="-1" hidden></div>
         <p id="hs-transfer-note" role="status" aria-live="polite"></p>
         <div class="hs-row hs-between">
-          <button type="button" id="hs-transfer-cancel">取消</button>
-          <button type="button" id="hs-transfer-preview" class="hs-primary" disabled>预览影响</button>
-          <button type="button" id="hs-transfer-confirm" hidden>确认调区并撤销原授权</button>
+          <button class="compact rounded button" type="button" id="hs-transfer-cancel">取消</button>
+          <button type="button" id="hs-transfer-preview" class="primary rounded button hs-primary" disabled>预览影响</button>
+          <button class="compact rounded button" type="button" id="hs-transfer-confirm" hidden>确认调区并撤销原授权</button>
         </div>
       </dialog>
     </template>

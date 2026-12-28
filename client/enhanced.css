@@ -211,9 +211,10 @@
   scrollbar-width: thin; scrollbar-color: var(--xp-border) transparent;
   border: 1px solid var(--xp-border); border-radius: 6px; isolation: isolate;
 }
-/* The board table draws its own frame. */
+/* Scope board rules to the scroll wrapper installed by board-ui.js.
+   XCPCIO also uses table.standings inside its own team dialogs. */
 #xcpcio-plus #app .xp-table-scroll:has(> table.standings) { border: 0; border-radius: 0; }
-#xcpcio-plus #app table.standings {
+#xcpcio-plus #app .xp-table-scroll > table.standings {
   --xp-row-height: 68px;
   --xp-rank-width: 58px; --xp-school-width: 0px; --xp-team-width: calc(var(--xp-logo-box) + var(--xp-team-content, clamp(140px, 12vw, 200px)) + 8px);
   /* Each row starts with the school logo, as tall as the row (less a small inset). */
@@ -231,103 +232,108 @@
   font-family: inherit; color: var(--xp-text); font-variant-numeric: tabular-nums;
 }
 /* Rendered rows and upstream virtual placeholders need identical heights. */
-#xcpcio-plus #app table.standings tbody > tr.h-10 { height: var(--xp-row-height); }
-#xcpcio-plus #app table.standings.xp-legend-table { min-width: 0; table-layout: auto; }
+#xcpcio-plus #app .xp-table-scroll > table.standings tbody > tr.h-10 { height: var(--xp-row-height); }
+#xcpcio-plus #app .xp-table-scroll > table.standings.xp-legend-table { min-width: 0; table-layout: auto; }
 #xcpcio-plus #app .xp-legend-table td { text-align: left; }
-#xcpcio-plus #app table.standings thead { position: sticky; top: 0; z-index: 4; }
+#xcpcio-plus #app .xp-table-scroll > table.standings thead { position: sticky; top: 0; z-index: 4; }
 /* Header tooltips sit in narrow columns: hidden ones would wrap into a very tall box and
    leave blank space under the last row, so they take no room until shown. */
-#xcpcio-plus #app table.standings th [role=tooltip] { width: max-content; max-width: 240px; white-space: normal; }
-#xcpcio-plus #app table.standings th [role=tooltip].invisible { display: none; }
-#xcpcio-plus #app table.standings :is(th, td) {
+#xcpcio-plus #app .xp-table-scroll > table.standings th [role=tooltip] { width: max-content; max-width: 240px; white-space: normal; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th [role=tooltip].invisible { display: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings :is(th, td) {
   box-sizing: border-box !important; padding: 7px 8px !important; font-size: 14px; line-height: 1.45;
   border: 0; border-right: 1px solid color-mix(in srgb, var(--xp-border) 35%, var(--xp-bg)); border-bottom: 1px solid var(--xp-border); font-weight: 400;
   overflow-wrap: anywhere;
 }
-#xcpcio-plus #app table.standings :is(th, td):last-child { border-right: 0; }
-#xcpcio-plus #app table.standings th { background: var(--xp-subtle); color: var(--xp-muted); font-size: 12px; font-weight: 500; width: var(--xp-problem-width) !important; height: 48px; }
+#xcpcio-plus #app .xp-table-scroll > table.standings :is(th, td):last-child { border-right: 0; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th { background: var(--xp-subtle); color: var(--xp-muted); font-size: 12px; font-weight: 500; width: var(--xp-problem-width) !important; height: 48px; }
 /* Problem headers are filled with the contest's Hydro balloon colour (inline, with a matching
    text colour from the engine); problems without one look like the other headers. */
 /* Identity and score columns keep fixed widths; each problem gets an equal share of what is
    left in the board's frame (100cqw: a length, so the fixed table layout honours it), within
    its limits; the team column, sized auto, takes any remainder. The table's min-width keeps
    every column at its minimum, with a horizontal scroll when the page is too narrow. */
-#xcpcio-plus #app table.standings th.xp-col-problem {
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-problem {
   width: clamp(var(--xp-problem-width), calc((100cqw - var(--xp-fixed-width) - 2px) / max(var(--xp-problems, 3), 1)), var(--xp-problem-max)) !important;
 }
-#xcpcio-plus #app table.standings th:nth-last-child(-n+2) { width: var(--xp-stat-width) !important; }
-#xcpcio-plus #app table.standings th.xp-col-problem.xp-problem-plain { background: var(--xp-subtle) !important; color: var(--xp-text) !important; }
-#xcpcio-plus #app table.standings th.xp-col-problem.xp-problem-hidden > * { visibility: hidden; pointer-events: none; }
-#xcpcio-plus #app table.standings th.xp-col-problem.xp-problem-hidden { pointer-events: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th:nth-last-child(-n+2) { width: var(--xp-stat-width) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-problem.xp-problem-plain { background: var(--xp-subtle) !important; color: var(--xp-text) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-problem.xp-problem-hidden > * { visibility: hidden; pointer-events: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-problem.xp-problem-hidden { pointer-events: none; }
 #xcpcio-plus #app .xp-col-problem > [cursor-pointer] > div:first-child { color: inherit; font-size: 14px; font-weight: 600; }
 #xcpcio-plus #app .xp-col-problem > [cursor-pointer] > div:last-child { color: inherit; opacity: .78; font-size: 11px; }
 #xcpcio-plus #app tr.xp-team-row { --xp-row-bg: var(--xp-bg); }
 #xcpcio-plus #app tr.xp-team-row:nth-child(even) { --xp-row-bg: var(--xp-subtle); }
 #xcpcio-plus #app tr.xp-team-row:hover { --xp-row-bg: var(--xp-hover); }
 #xcpcio-plus #app tr.xp-team-row td.stnd:not(:is(.first-solve, .correct, .incorrect, .pending, .frost)) { background: var(--xp-row-bg); }
-#xcpcio-plus #app table.standings td.xp-col-solved { font-weight: 600; color: var(--xp-heading); }
-#xcpcio-plus #app table.standings td.xp-col-penalty { font-size: 13px; color: var(--xp-muted); }
-#xcpcio-plus #app table.standings :is(tr.statistics-0, tr.statistics-1) { display: none; }
-#xcpcio-plus #app table.standings.xp-statistics-open :is(tr.statistics-0, tr.statistics-1) { display: table-row; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-solved { font-weight: 600; color: var(--xp-heading); }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-penalty { font-size: 13px; color: var(--xp-muted); }
+#xcpcio-plus #app .xp-table-scroll > table.standings :is(tr.statistics-0, tr.statistics-1) { display: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings.xp-statistics-open :is(tr.statistics-0, tr.statistics-1) { display: table-row; }
 #xcpcio-plus #app .xp-table-tools { display: flex; justify-content: flex-end; padding-top: 8px; }
 #xcpcio-plus #app .xp-statistics-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 5px 0 5px 12px; border: 0; background: none; color: var(--xp-muted); cursor: pointer; font-size: 12px; }
 #xcpcio-plus #app .xp-statistics-toggle:hover { color: var(--xp-primary); }
 #xcpcio-plus #app .xp-statistics-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; transition: transform .15s; }
 #xcpcio-plus #app .xp-statistics-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
-#xcpcio-plus #app table.standings th.xp-col-rank { width: var(--xp-rank-width) !important; }
-#xcpcio-plus #app table.standings th.xp-col-school { width: var(--xp-school-width) !important; }
-#xcpcio-plus #app table.standings th.xp-col-team { width: auto !important; }
-#xcpcio-plus #app table.standings th.xp-col-solved { width: var(--xp-solved-width) !important; }
-#xcpcio-plus #app table.standings th.xp-col-penalty { width: var(--xp-penalty-width) !important; }
-#xcpcio-plus #app table.standings .xp-col-rank { position: sticky; left: 0; z-index: 2; background: var(--xp-bg); }
-#xcpcio-plus #app table.standings th.xp-col-rank { background: var(--xp-subtle); }
-#xcpcio-plus #app table.standings .xp-col-school { position: sticky; left: var(--xp-rank-width); z-index: 2; background: var(--xp-bg); }
-#xcpcio-plus #app table.standings .xp-col-team { position: sticky; left: calc(var(--xp-rank-width) + var(--xp-school-width)); z-index: 2; background: var(--xp-bg); }
-#xcpcio-plus #app table.standings :is(th.xp-col-school, th.xp-col-team) { background: var(--xp-subtle); }
-#xcpcio-plus #app table.standings td.xp-col-team { text-align: left; font-weight: 600; }
-#xcpcio-plus #app table.standings td.xp-col-team [line-clamp-2] { font-weight: 700; font-size: 15px; color: var(--xp-heading); }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-rank { width: var(--xp-rank-width) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-school { width: var(--xp-school-width) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-team { width: auto !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-solved { width: var(--xp-solved-width) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-penalty { width: var(--xp-penalty-width) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings .xp-col-rank { position: sticky; left: 0; z-index: 2; background: var(--xp-bg); }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-rank { background: var(--xp-subtle); }
+#xcpcio-plus #app .xp-table-scroll > table.standings .xp-col-school { position: sticky; left: var(--xp-rank-width); z-index: 2; background: var(--xp-bg); }
+#xcpcio-plus #app .xp-table-scroll > table.standings .xp-col-team { position: sticky; left: calc(var(--xp-rank-width) + var(--xp-school-width)); z-index: 2; background: var(--xp-bg); }
+#xcpcio-plus #app .xp-table-scroll > table.standings :is(th.xp-col-school, th.xp-col-team) { background: var(--xp-subtle); }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team { text-align: left; font-weight: 600; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team [line-clamp-2] { font-weight: 700; font-size: 15px; color: var(--xp-heading); }
 /* A halo in the row colour keeps name and school legible over the logo underneath. */
-#xcpcio-plus #app table.standings td.xp-col-school [float-left] { display: none; }
-#xcpcio-plus #app table.standings th:is(.xp-col-rank, .xp-col-school, .xp-col-solved, .xp-col-penalty, :nth-last-child(-n+2)) { text-align: center; }
-#xcpcio-plus #app table.standings th.xp-col-team { text-align: left; }
-#xcpcio-plus #app table.standings th.xp-col-team, #xcpcio-plus #app table.standings th.xp-col-team * { text-align: left !important; justify-content: flex-start !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-school [float-left] { display: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th:is(.xp-col-rank, .xp-col-school, .xp-col-solved, .xp-col-penalty, :nth-last-child(-n+2)) { text-align: center; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-team { text-align: left; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-team, #xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-team * { text-align: left !important; justify-content: flex-start !important; }
 /* No participant avatars: the upstream badge slot stays empty and hidden. */
-#xcpcio-plus #app table.standings td.xp-col-team > .absolute.w-12 { display: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team > .absolute.w-12 { display: none; }
 /* The school is shown under the name in the same cell (see .xp-mobile-school), so the
    separate school column is folded away at every width. */
-#xcpcio-plus #app table.standings .xp-col-school { display: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings .xp-col-school { display: none; }
 /* School logo at the front of each row, followed by name and school. The space is kept for
    rows without a known logo too, so all names line up. */
-#xcpcio-plus #app table.standings:not(.xp-no-school) :is(th, td).xp-col-team { padding-left: var(--xp-logo-box) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings:not(.xp-no-school) :is(th, td).xp-col-team { padding-left: var(--xp-logo-box) !important; }
 #xcpcio-plus #app tr.xp-team-row.xp-has-logo td.xp-col-team::before {
   content: ''; position: absolute; left: 6px; top: 50%; width: var(--xp-logo-size); height: var(--xp-logo-size);
   transform: translateY(-50%); background: var(--xp-logo) center / contain no-repeat; pointer-events: none;
 }
-#xcpcio-plus #app table.standings td.xp-col-team [class~="i-line-md:star-alt-filled"] { margin-left: 4px; color: var(--xp-muted); font-size: 12px; flex-shrink: 0; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team [class~="i-line-md:star-alt-filled"] { margin-left: 4px; color: var(--xp-muted); font-size: 12px; flex-shrink: 0; }
 /* With a school line the star moves after the school. */
-#xcpcio-plus #app table.standings td.xp-col-team:has(.xp-mobile-school) [class~="i-line-md:star-alt-filled"] { display: none; }
-#xcpcio-plus #app table.standings td.xp-col-team [line-clamp-2] { -webkit-line-clamp: 1; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team:has(.xp-mobile-school) [class~="i-line-md:star-alt-filled"] { display: none; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team [line-clamp-2] { -webkit-line-clamp: 1; }
 #xcpcio-plus #app .xp-mobile-school { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; border: 0; padding: 3px 0 0; background: none; text-align: left; color: var(--xp-muted); font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 400; width: 100%; cursor: pointer; }
 #xcpcio-plus #app .xp-mobile-school .xp-star { margin-left: 4px; color: var(--xp-gold); }
-#xcpcio-plus #app table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) > [cursor-pointer] > div:first-child { font-weight: 600; font-size: 15px; line-height: 1.2; }
-#xcpcio-plus #app table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) > [cursor-pointer] > div:nth-child(2) { font-size: 12px; line-height: 1.5; }
-#xcpcio-plus #app table.standings td.xp-col-team > [flex] { justify-content: flex-start; align-items: flex-start; }
-#xcpcio-plus #app table.standings td.xp-col-team [line-clamp-2] { word-break: normal; overflow-wrap: anywhere; }
-#xcpcio-plus #app td.gold { background: var(--xp-medal-gold) !important; color: var(--xp-medal-gold-ink); box-shadow: inset 4px 0 var(--xp-medal-gold-bar); font-weight: 700; }
-#xcpcio-plus #app td.silver { background: var(--xp-medal-silver) !important; color: var(--xp-medal-silver-ink); box-shadow: inset 4px 0 var(--xp-medal-silver-bar); font-weight: 700; }
-#xcpcio-plus #app td.bronze { background: var(--xp-medal-bronze) !important; color: var(--xp-medal-bronze-ink); box-shadow: inset 4px 0 var(--xp-medal-bronze-bar); font-weight: 700; }
-#xcpcio-plus #app :is(td.gold, td.silver, td.bronze)::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 2px; }
-#xcpcio-plus #app td.correct { background: var(--xp-cell-ac); color: var(--xp-cell-ink); }
-#xcpcio-plus #app td.incorrect { background: var(--xp-cell-wa); color: var(--xp-cell-ink); }
-#xcpcio-plus #app td.frost { background: var(--xp-cell-frozen); color: var(--xp-cell-ink); }
-#xcpcio-plus #app td.pending { background: var(--xp-cell-pending); color: var(--xp-cell-ink); }
-#xcpcio-plus #app td.first-solve { background: var(--xp-cell-first); color: var(--xp-cell-first-ink); box-shadow: inset 0 0 0 2px color-mix(in srgb, #25ad40 70%, #fff); }
+#xcpcio-plus #app .xp-table-scroll > table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) > [cursor-pointer] > div:first-child { font-weight: 600; font-size: 15px; line-height: 1.2; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) > [cursor-pointer] > div:nth-child(2) { font-size: 12px; line-height: 1.5; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team > [flex] { justify-content: flex-start; align-items: flex-start; }
+#xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team [line-clamp-2] { word-break: normal; overflow-wrap: anywhere; }
+#xcpcio-plus #app .xp-table-scroll td.gold { background: var(--xp-medal-gold) !important; color: var(--xp-medal-gold-ink); box-shadow: inset 4px 0 var(--xp-medal-gold-bar); font-weight: 700; }
+#xcpcio-plus #app .xp-table-scroll td.silver { background: var(--xp-medal-silver) !important; color: var(--xp-medal-silver-ink); box-shadow: inset 4px 0 var(--xp-medal-silver-bar); font-weight: 700; }
+#xcpcio-plus #app .xp-table-scroll td.bronze { background: var(--xp-medal-bronze) !important; color: var(--xp-medal-bronze-ink); box-shadow: inset 4px 0 var(--xp-medal-bronze-bar); font-weight: 700; }
+#xcpcio-plus #app .xp-table-scroll :is(td.gold, td.silver, td.bronze)::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 2px; }
+#xcpcio-plus #app .xp-table-scroll td.correct { background: var(--xp-cell-ac); color: var(--xp-cell-ink); }
+#xcpcio-plus #app .xp-table-scroll td.incorrect { background: var(--xp-cell-wa); color: var(--xp-cell-ink); }
+#xcpcio-plus #app .xp-table-scroll td.frost { background: var(--xp-cell-frozen); color: var(--xp-cell-ink); }
+#xcpcio-plus #app .xp-table-scroll td.pending { background: var(--xp-cell-pending); color: var(--xp-cell-ink); }
+#xcpcio-plus #app .xp-table-scroll td.first-solve { background: var(--xp-cell-first); color: var(--xp-cell-first-ink); box-shadow: inset 0 0 0 2px color-mix(in srgb, #25ad40 70%, #fff); }
 /* Cells sit edge to edge; a hairline in the row colour keeps neighbouring results apart. */
-#xcpcio-plus #app table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) { border-color: var(--xp-row-bg, var(--xp-bg)) !important; }
-#xcpcio-plus #app table.standings th.success { background: var(--xp-cell-ac); color: var(--xp-cell-ink); }
-#xcpcio-plus #app table.standings th.tried { background: var(--xp-cell-wa); color: var(--xp-cell-ink); }
+#xcpcio-plus #app .xp-table-scroll > table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) { border-color: var(--xp-row-bg, var(--xp-bg)) !important; }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.success { background: var(--xp-cell-ac); color: var(--xp-cell-ink); }
+#xcpcio-plus #app .xp-table-scroll > table.standings th.tried { background: var(--xp-cell-wa); color: var(--xp-cell-ink); }
 /* Keep the upstream dialog above sticky cells, without restyling its controls. */
 #xcpcio-plus #app .xp-overlays { position: relative; z-index: 3000; }
+/* Undo Hydro's document-wide table reset. Leave XCPCIO's own cell rules
+   more specific, including the colours for each problem and verdict. */
+:where(#app .xp-overlays) table.standings { border-collapse: revert; border-spacing: revert; }
+:where(#app .xp-overlays table.standings) :is(th, td) { padding: revert; }
+:where(#app .xp-overlays table.standings) th { font-weight: revert; text-align: revert; }
 
 /* The board's fixed layer only sets inset at md. Keep it anchored after
    moving the portal outside the horizontally scrolling table on phones. */
@@ -400,7 +406,7 @@
 
 @media (max-width: 1023px) {
   /* Tablets and phones: school and score move under the name, leaving the width to the problems. */
-  #xcpcio-plus #app table.standings { --xp-row-height: 80px; --xp-rank-width: 44px; --xp-school-width: 0px; --xp-team-width: 226px; --xp-solved-width: 0px; --xp-penalty-width: 0px; --xp-problem-width: 54px; --xp-stat-width: 56px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings { --xp-row-height: 80px; --xp-rank-width: 44px; --xp-school-width: 0px; --xp-team-width: 226px; --xp-solved-width: 0px; --xp-penalty-width: 0px; --xp-problem-width: 54px; --xp-stat-width: 56px; }
   .xp-filter-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .xp-filter-row .xp-filter-values, .xp-filter-row .xp-filter-text { grid-column: 1 / -1; grid-row: 2; }
   .xp-filter-row > .xp-delete { grid-column: 3; grid-row: 1; padding-left: 12px; padding-right: 12px; }
@@ -438,15 +444,15 @@
   #xcpcio-plus #app .xp-view-menu, #xcpcio-plus #app .xp-view-menu .xp-menu-items { width: 100%; }
   #xcpcio-plus #app .xp-view-menu .xp-menu-items { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; overflow: visible; }
   #xcpcio-plus #app .xp-view-menu .second-level-menu-item { text-align: center; }
-  #xcpcio-plus #app table.standings { --xp-row-height: 80px; --xp-rank-width: 36px; --xp-school-width: 0px; --xp-team-width: 158px; --xp-solved-width: 0px; --xp-penalty-width: 0px; --xp-problem-width: 48px; --xp-stat-width: 52px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings { --xp-row-height: 80px; --xp-rank-width: 36px; --xp-school-width: 0px; --xp-team-width: 158px; --xp-solved-width: 0px; --xp-penalty-width: 0px; --xp-problem-width: 48px; --xp-stat-width: 52px; }
   /* One-line names keep rows short; the full name is in the title and the detail dialog. */
-  #xcpcio-plus #app table.standings td.xp-col-team [line-clamp-2] { -webkit-line-clamp: 1; }
-  #xcpcio-plus #app table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) > [cursor-pointer] > div:nth-child(2) { font-size: 11px; }
-  #xcpcio-plus #app table.standings :is(th, td) { padding: 7px 5px !important; font-size: 13px; }
-  #xcpcio-plus #app table.standings th { font-size: 12px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team [line-clamp-2] { -webkit-line-clamp: 1; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings td:is(.correct, .first-solve, .incorrect, .pending, .frost) > [cursor-pointer] > div:nth-child(2) { font-size: 11px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings :is(th, td) { padding: 7px 5px !important; font-size: 13px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings th { font-size: 12px; }
   #xcpcio-plus #app .xp-statistics-toggle { min-height: 44px; }
-  #xcpcio-plus #app table.standings :is(.xp-col-school, .xp-col-solved, .xp-col-penalty) { display: none; }
-  #xcpcio-plus #app table.standings th.xp-col-team { background: var(--xp-subtle); }
+  #xcpcio-plus #app .xp-table-scroll > table.standings :is(.xp-col-school, .xp-col-solved, .xp-col-penalty) { display: none; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings th.xp-col-team { background: var(--xp-subtle); }
   /* Nearly full height: once scrolled into view the table fills the screen, so page and table scrolling rarely compete. */
   #xcpcio-plus #app .xp-table-scroll { max-height: 90vh; max-height: calc(100dvh - 24px); }
   .xp-page .xp-checks { gap: 14px; }
@@ -472,7 +478,7 @@
   .xp-board-page .button, #xcpcio-plus #app .second-level-menu-item, #xcpcio-plus #app .ui.selection.dropdown { min-height: 44px; }
   .xp-board-page :is(input.textbox, select.select) { min-height: 44px; font-size: 16px; }
 }
-#xcpcio-plus #app table.standings.xp-no-school { --xp-school-width: 0px; --xp-logo-box: 8px; }
+#xcpcio-plus #app .xp-table-scroll > table.standings.xp-no-school { --xp-school-width: 0px; --xp-logo-box: 8px; }
 #xcpcio-plus #app .xp-mobile-result { display: none; }
 #xcpcio-plus #app .xp-data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 #xcpcio-plus #app .xp-data-table :is(th, td) { padding: 10px; border-bottom: 1px solid var(--xp-border); }
@@ -488,17 +494,17 @@
 .theme--dark #xcpcio-plus #app .xp-data-table td.xp-st-wait { color: #f2c46b; }
 #xcpcio-plus #app :is(tr.statistics-0, tr.statistics-1) { background: var(--xp-subtle); }
 @media (max-width: 1023px) {
-  #xcpcio-plus #app table.standings :is(.xp-col-school, .xp-col-solved, .xp-col-penalty) { display: none; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings :is(.xp-col-school, .xp-col-solved, .xp-col-penalty) { display: none; }
   #xcpcio-plus #app .xp-mobile-school { font-size: 11px; line-height: 14px; padding-top: 2px; }
-  #xcpcio-plus #app table.standings td.xp-col-team [line-clamp-2] { font-size: 14px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings td.xp-col-team [line-clamp-2] { font-size: 14px; }
   /* A row-high logo would leave no room for the name here; keep it compact. */
-  #xcpcio-plus #app table.standings { --xp-logo-size: 40px; --xp-logo-box: 50px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings { --xp-logo-size: 40px; --xp-logo-box: 50px; }
   #xcpcio-plus #app tr.xp-team-row.xp-has-logo td.xp-col-team::before { left: 4px; }
   #xcpcio-plus #app .xp-mobile-result { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; margin-top: 2px; font-size: 11px; line-height: 14px; color: var(--xp-muted); font-weight: 400; }
   #xcpcio-plus #app .xp-mobile-result strong { color: var(--xp-heading); font-weight: 600; }
 }
 @media (max-width: 359px) {
-  #xcpcio-plus #app table.standings { --xp-team-width: 146px; --xp-problem-width: 46px; }
+  #xcpcio-plus #app .xp-table-scroll > table.standings { --xp-team-width: 146px; --xp-problem-width: 46px; }
   #xcpcio-plus #app .xp-mobile-result { column-gap: 5px; }
 }
 .xp-page .xp-medal-rule .xp-field { max-width: 260px; }

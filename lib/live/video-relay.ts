@@ -58,11 +58,24 @@ export function relayEnabled() {
 export function relayTransport(pinned = false) {
     return relayEnabled() ? 'relay' : pinned ? 'missing' : 'direct';
 }
+// Manual deployments in an isolated venue may expose the media port on an RFC 1918 IP.
+// Token pairing and administrative panels continue to require TLS.
+function mediaEndpoint(raw: string) {
+    let url: URL;
+    try { url = new URL(raw); } catch { return false; }
+    if (url.username || url.password || url.search || url.hash) return false;
+    if (url.protocol === 'https:') return true;
+    if (url.protocol !== 'http:') return false;
+    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]') return true;
+    return process.env.HCB_RELAY_ALLOW_LAN_HTTP === '1'
+        && /^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$/.test(url.hostname);
+}
+
 function config(node = primaryRelay) {
     const target = node === primaryRelay ? connection ?? environment() : connection?.nodes?.[node];
     if (!target || target.disabled) throw new RecordingError('本场指定的中转节点不可用', 503);
     const { key, url, backend } = target;
-    if (key.length < 32 || !/^https:\/\/|^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/.test(url)
+    if (key.length < 32 || !mediaEndpoint(url)
         || !/^https?:\/\//.test(backend)) throw new RecordingError('中转配置不完整，请检查地址和服务密钥', 503);
     return { key, url, backend };
 }

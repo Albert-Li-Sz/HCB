@@ -55,7 +55,7 @@ Linux 工作站请先在演练环境按[系统和架构选包](../desktop/README
 
 ## 选手电脑和换机
 
-启用座位号配机的比赛由技术组输入桌签全号，例如 `A-01`。选手发现队名不符时，按候赛页显示的本机编号请技术组核对。比赛中换机在 Desktop「机房管理 → 配机和放行」选择备用机并确认。下面的 IP、机位码和旧授权流程适用于尚未发布受管座位表的场次。
+启用座位号配机的比赛由技术组输入座位号，例如 `A1` 或 `A-01`。选手发现队名不符时，按候赛页显示的本机编号请技术组核对。比赛中换机在 Desktop「机房管理 → 配机和放行」选择备用机并确认。下面的 IP、机位码和旧授权流程适用于尚未发布受管座位表的场次。
 
 **几种号码**用途不同。Desktop 登录时点「复制授权码」，回到 Hydro 核对账号后粘贴并确认。选手登录 Agent 时粘贴本机终端显示的授权码。替换电脑时，管理员在机位页核对 UID，生成并复制一次性机位码，交给对应选手。大屏配对码在大屏待连接画面上复制。浏览器未开放剪贴板权限时可手动输入，粘贴本身不会提交授权。
 
@@ -86,7 +86,7 @@ UID,机房,座区,座位,IP,计算机名,登录方式
 
 ## 安装 HCB Agent
 
-多考点比赛先在 Desktop 选对考点。在「配机和放行」下载对应的 Windows 或 Ubuntu 包，也可以从本场网页下载 Windows、macOS 或 Linux 的 x64 或 ARM64 包。解压后保留程序旁的 `submit-server.json`。在终端执行 `./hcb-agent install`，Windows 用 `.\hcb-agent.exe install`。安装器提供 `hcb-agent`、`submit`、`print` 和 `hcb-print`。遇到同名系统命令时请用 `hcb-print`。
+多考点比赛先在 Desktop 选对考点。在「配机和放行」下载对应的 Windows 或 Ubuntu 包，也可以从本场网页下载 Windows 或 Linux 的 x64 或 ARM64 包。解压后保留程序旁的 `submit-server.json`。在终端执行 `./hcb-agent install`，Windows 用 `.\hcb-agent.exe install`。安装器提供 `hcb-agent`、`submit`、`print` 和 `hcb-print`。遇到同名系统命令时请用 `hcb-print`。
 
 | 命令 | 适用情况 |
 | --- | --- |
@@ -98,7 +98,7 @@ UID,机房,座区,座位,IP,计算机名,登录方式
 | `print A.cpp`、`print status <回执号>` | 申请打印和查询打印回执，兼容 `submit print A.cpp` |
 | `submit logout` | 结束本机 Agent 授权并清除本机凭据 |
 
-独立采集窗口复用本机 Chrome、Edge 或 Chromium 的媒体能力。没有可用运行环境时，打开比赛的浏览器采集页。屏幕、摄像头和声音仍需选手明确授权。关闭采集窗口即可停止共享。停止 Agent 心跳用 Ctrl+C。
+独立采集窗口复用本机 Firefox ESR、Chrome、Edge 或 Chromium 的媒体能力。没有可用运行环境时，打开比赛的浏览器采集页。屏幕、摄像头和声音仍需选手明确授权。关闭采集窗口即可停止共享。停止 Agent 心跳用 Ctrl+C。
 
 ## 现场打印和故障
 

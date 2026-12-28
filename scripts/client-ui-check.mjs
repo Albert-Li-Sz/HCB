@@ -18,6 +18,15 @@ export async function checkBoardDialogs(browser, base) {
         page.on('pageerror', error => errors.push(error.message));
         page.setDefaultTimeout(10000);
         try {
+            // Real profile values can be identical to the upstream legend strings.
+            await page.route(url => url.pathname.endsWith('/xcpcio-public') && url.searchParams.has('json'), async route => {
+                const response = await route.fetch();
+                const json = await response.json();
+                Object.assign(json.teams.find(t => t.name === '破晓队'), {
+                    name: 'Gold', coaches: ['Silver'], members: ['Bronze'], location: 'Honorable',
+                });
+                await route.fulfill({ response, json });
+            });
             await page.goto(base + '/contest/demo/xcpcio-public?fixture=team&theme=' + theme);
             const app = page.locator('#app');
             const button = (root, name) => root.getByRole('button', { name, exact: true });
@@ -36,8 +45,8 @@ export async function checkBoardDialogs(browser, base) {
             await button(legend, '关闭弹窗').click();
             await legend.waitFor({ state: 'hidden' });
 
-            await app.getByTitle(/^破晓队\s+队员/).click();
-            const team = page.getByRole('dialog', { name: '破晓队' });
+            await app.getByTitle(/^Gold\s+队员/).click();
+            const team = page.getByRole('dialog', { name: 'Gold' });
             await team.getByText('南京晓庄学院', { exact: true }).first().waitFor();
             const tabs = team.getByRole('group').first();
             const metrics = await button(tabs, '简介').evaluate(el => {
@@ -54,6 +63,13 @@ export async function checkBoardDialogs(browser, base) {
                 'HCB styles on XCPCIO submission details');
             await button(tabs, '简介').click();
             await team.getByText('南京晓庄学院', { exact: true }).first().waitFor();
+            await team.getByRole('cell', { name: '队伍', exact: true }).waitFor();
+            const profile = await team.locator('table:not(.standings) tr').evaluateAll(rows =>
+                Object.fromEntries(rows.map(row => [...row.cells].map(cell => cell.innerText.trim()))));
+            assert.deepEqual([profile.队伍, profile.教练, profile.队员, profile.位置], ['Gold', 'Silver', 'Bronze', 'Honorable']);
+            const layout = table => table.evaluate(el => getComputedStyle(el).tableLayout);
+            assert.equal(await layout(team.locator('table.standings')), 'auto', 'main board layout leaked into team dialog');
+            assert.equal(await layout(app.locator('.xp-table-scroll > table.standings').first()), 'fixed');
             assert.equal(await team.locator(hostControls).count(), 0, 'Hydro classes in XCPCIO team dialog');
             const close = button(team, '关闭弹窗');
             const box = await close.boundingBox();

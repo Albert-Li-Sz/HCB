@@ -126,6 +126,11 @@ async function nativeStatus(ctx: Context, t: Tdoc, uid: number) {
         .project<Registration>({ uid: 1, members: 1 }).next();
 }
 
+const closedMessage = '报名已截止，受邀队伍可切换到团队报名。';
+function registrationClosed(plan: SitePlan, uid: number) {
+    return !!plan.registrationDeadline && Date.now() >= plan.registrationDeadline && !plan.invitedTeams?.includes(uid);
+}
+
 export async function registrationSites(ctx: Context, t: Tdoc, registration: Registration, snapshot?: SitePlan | null) {
     const plan = snapshot === undefined ? await readSitePlan(ctx, t) : snapshot;
     if (!plan) return null;
@@ -136,6 +141,7 @@ export async function registrationSites(ctx: Context, t: Tdoc, registration: Reg
         return { sites: [], message: row.lease ? '正在确认报名，请稍后刷新。' : '已报名，请刷新查看安排。',
             current: { name: site?.name || '', section: e?.section || '', mode: e?.entry.mode ?? '' as const } };
     }
+    if (registrationClosed(plan, registration.uid)) return { sites: [], message: closedMessage };
     const groups = await memberships(ctx, plan, registration);
     const { sites, message } = siteAvailability(await withLegacyDesks(ctx, plan), groups, membership(registration));
     return { sites: sites.map(({ id, name, remaining }) => ({ id, name, remaining })), message };
@@ -188,6 +194,7 @@ export async function reserveSite(ctx: Context, t: Tdoc, input: Registration & {
     const original = await readSitePlan(ctx, t);
     if (!original) return null;
     const plan = await recoverSiteReservations(ctx, t, original);
+    if (registrationClosed(plan, input.uid)) throw new SiteError(closedMessage, 403);
     const memberIds = membership(input);
     const physical = await withLegacyDesks(ctx, plan);
     const { sites: options, message } = siteAvailability(physical, await memberships(ctx, plan, input), memberIds);
@@ -201,7 +208,10 @@ export async function reserveSite(ctx: Context, t: Tdoc, input: Registration & {
         .filter(section => section.kind === selected.kind).reduce((n, section) => n + sectionCapacity(section), 0);
     // One atomic write reserves the slot and every team member. Concurrent registrations
     // need not contend on a contest-wide revision, but an administrator's edit invalidates the pick.
+    if (registrationClosed(plan, input.uid)) throw new SiteError(closedMessage, 403);
     const update = await ctx.db.collection('hcb.sites').updateOne({
+        registrationDeadline: plan.registrationDeadline ?? { $exists: false },
+        invitedTeams: plan.invitedTeams ?? { $exists: false },
         _id: plan._id, sites: plan.sites, onlineGroups: plan.onlineGroups,
         onlineUids: plan.onlineUids ?? { $exists: false },
         'assignments.uid': { $nin: [...memberIds, input.uid] }, 'assignments.members': { $nin: memberIds },

@@ -46,10 +46,21 @@ function readDesks(value: unknown) {
     return { start, count, reserved: positions(raw.reserved), disabled: positions(raw.disabled) };
 }
 
+export function ordinaryDesks(desks: NonNullable<SiteSection['desks']>) {
+    return desks.count - desks.reserved.length - desks.disabled.length;
+}
+
 export function sectionCapacity(section: SiteSection): number {
     const { desks, capacity } = section;
     if (!desks || section.kind === 'online') return capacity;
-    return Math.max(0, Math.min(capacity, desks.count - desks.reserved.length - desks.disabled.length));
+    return Math.max(0, Math.min(capacity, ordinaryDesks(desks)));
+}
+
+/** Older layouts only stored the configured capacity. A value distinct
+ * from the ordinary desk count also covers already overbooked legacy rooms. */
+export function manualLimit(section: SiteSection) {
+    if (section.capacityLimit !== undefined) return section.capacityLimit;
+    if (section.desks && section.capacity !== ordinaryDesks(section.desks)) return section.capacity;
 }
 
 function readCC(value: unknown): SiteCCOptions {
@@ -89,13 +100,23 @@ function readSite(value: unknown, previous: Map<string, ContestSite>): ContestSi
     if (sections.some(s => s.kind !== kind || s.policy !== policy))
         return fail('同一考点的所有机房须统一线上或线下类别和参赛方式，请先统一设置或拆分考点');
     const old = previous.get(id);
+    const previousSections = new Map(old?.sections.map(s => [s.code, s]));
     for (const section of sections) {
+        const orig = previousSections.get(section.code);
+        // A settings round trip must not turn a temporarily clipped quota into
+        // a new limit. Only the persisted section can supply this value.
+        if (section.desks && orig && section.capacity === sectionCapacity(orig)) {
+            const limit = manualLimit(orig);
+            if (limit !== undefined && limit >= ordinaryDesks(section.desks)) section.capacityLimit = limit;
+        }
         if (section.capacity <= sectionCapacity(section)) continue;
-        const orig = old?.sections.find(s => s.code === section.code);
         if (!orig || orig.capacity !== section.capacity || sectionCapacity(orig) !== sectionCapacity(section))
             return fail('机房 ' + section.code + ' 的报名上限不能超过扣除备用和停用后的可用机位数');
     }
     if (input.printEnabled !== undefined && typeof input.printEnabled !== 'boolean') return fail('请核对考点打印设置');
+    const recording = input.recording === undefined ? old?.recording : input.recording;
+    if (recording !== undefined && recording !== 'off' && recording !== 'accepted' && recording !== 'archive'
+        && recording !== 'both' && recording !== 'inherit') return fail('请核对考点录像范围');
     const printEnabled = input.printEnabled ?? old?.printEnabled;
     const cc = input.cc === undefined ? old?.cc : readCC(input.cc);
     const physical = sections.filter(s => s.kind === 'onsite');
@@ -104,6 +125,7 @@ function readSite(value: unknown, previous: Map<string, ContestSite>): ContestSi
     if (physical.some(s => s.name.includes(','))) return fail('机房名称请使用中文逗号，避免与机位表分隔符冲突');
     return { id, name: siteText(input.name, '考点名称'), admins: admins(input.admins ?? []),
         groups: groups(input.groups ?? []), sections,
+        ...(recording && recording !== 'inherit' ? { recording } : {}),
         ...(kind === 'onsite' && printEnabled !== undefined ? { printEnabled } : {}),
         ...(policy === 'cc' && cc && Object.keys(cc).length ? { cc } : {}) };
 }
@@ -183,11 +205,23 @@ function saveConfiguration(previous: SitePlan, scope: SiteScope, input: Extract<
             const old = previous.sites.find(s => s.id === site.id);
             if (!scope.siteIds.includes(site.id) || !old || site.admins.join(',') !== old.admins.join(',')) return forbidden();
         }
+        if (input.registrationDeadline !== undefined || input.invitedTeams !== undefined) return forbidden();
         if (input.ccDefaults !== undefined || input.admins?.length || input.onlineGroups?.length || input.onlineUids?.length) return forbidden();
         sites = previous.sites.map(site => changed.get(site.id) || site);
     }
     if (new Set(sites.map(s => s.name.toLowerCase())).size !== sites.length) return fail('考点名称不能重复');
+    const { registrationDeadline } = input;
+    if (registrationDeadline !== undefined && (!Number.isSafeInteger(registrationDeadline) || registrationDeadline < 0))
+        return fail('报名截止时间无效');
+    const invitedTeams = input.invitedTeams === undefined ? undefined : list(input.invitedTeams, '邀请队伍', 500, id => {
+        if (!Number.isSafeInteger(id) || Number(id) >= 0) return fail('请填写 Hydro 队伍的负数 ID');
+        return Number(id);
+    });
     const ccDefaults = input.ccDefaults === undefined ? previous.ccDefaults : readCC(input.ccDefaults);
+    for (const site of sites) {
+        if (site.recording !== prior.get(site.id)?.recording && previous.assignments.some(row =>
+            row.siteId === site.id && (row.entered || row.lease))) return fail('已有队伍入场或正在报名，不能更改该考点录像范围');
+    }
     const ccChanged = new Set(sites.filter(site => {
         const old = prior.get(site.id);
         if (!old) return false;
@@ -216,6 +250,8 @@ function saveConfiguration(previous: SitePlan, scope: SiteScope, input: Extract<
         return { ...row, version: previous.revision + 1 };
     });
     return { ...previous, sites, assignments, ...(ccDefaults !== undefined ? { ccDefaults } : {}),
+        ...(registrationDeadline !== undefined ? { registrationDeadline } : {}),
+        ...(invitedTeams !== undefined ? { invitedTeams } : {}),
         admins: scope.contest && input.admins !== undefined ? admins(input.admins) : previous.admins,
         ...(scope.contest && input.onlineUids !== undefined ? { onlineUids: onlineUids(input.onlineUids) } : {}),
         onlineGroups: scope.contest && input.onlineGroups !== undefined ? groups(input.onlineGroups) : previous.onlineGroups };

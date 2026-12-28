@@ -8,7 +8,7 @@ import {
 } from './lab-devices-model'
 import { LabWaitingPreview } from './lab-devices-preview'
 import { LabDeviceSettingsPanel } from './lab-devices-settings'
-import { areaName, confirmLab, labPath, teamLabel } from './lab-model'
+import { shortSeat, areaName, confirmLab, labPath, teamLabel } from './lab-model'
 import { Field, Line, Note, Pager, type Props } from './parts'
 import { clock } from './workspace'
 
@@ -406,7 +406,7 @@ export function LabDevices(p: Props) {
           </If>
           <Each of={visible()} key={device => device.id}>
             {item => (
-              <Line title={[item().seat, deviceName(item()), teamLabelFor(item())].filter(Boolean).join(' · ')}
+              <Line title={[shortSeat(item().seat), deviceName(item()), teamLabelFor(item())].filter(Boolean).join(' · ')}
                 hint={[item().id.slice(0, 8), item().os, item().ip, item().pairArea ? '仅限 ' + item().pairArea + ' 区' : '', status(item())].filter(Boolean).join(' · ')}
                 warn={!item().online && activeDevice(item())}>
                 <View style={{ ...row, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 1, maxWidth: 185 }}>

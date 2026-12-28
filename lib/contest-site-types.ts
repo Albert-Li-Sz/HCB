@@ -6,6 +6,8 @@ export interface SiteSection {
     kind: SiteKind;
     policy: SitePolicy;
     capacity: number;
+    /** Server-owned manual quota while the physical layout masks it. */
+    capacityLimit?: number;
     rear?: boolean;
     /** Physical sequence numbers only. A copied section can use a different code. */
     desks?: { start: number; count: number; reserved: number[]; disabled: number[] };
@@ -14,7 +16,9 @@ export interface SiteCCOptions {
     warmup?: number;
     retention?: string;
 }
+export type SiteRecording = 'inherit' | 'off' | 'accepted' | 'archive' | 'both';
 export interface ContestSite {
+    recording?: SiteRecording;
     cc?: SiteCCOptions;
     printEnabled?: boolean;
     id: string;
@@ -34,7 +38,11 @@ export interface SiteAssignment {
     lease?: string;
     expires?: number;
 }
-export interface SitePlan {
+export interface RegistrationWindow {
+    registrationDeadline?: number;
+    invitedTeams?: number[];
+}
+export interface SitePlan extends RegistrationWindow {
     _id: string;
     domain: string;
     tid: string;
@@ -89,7 +97,7 @@ export interface SiteTransferPreview {
     version: string;
 }
 /** GET sites/data and the response to every successful POST sites. */
-export interface SiteData {
+export interface SiteData extends RegistrationWindow {
     canViewProfiles?: boolean;
     transfer?: SiteTransferPreview;
     warning?: string;
@@ -113,7 +121,7 @@ export interface SiteData {
 export type SiteAction = {
     revision: number;
 } & (
-    | { action: 'save'; sites: ContestSite[]; ccDefaults?: SiteCCOptions; admins?: number[]; onlineGroups?: string[]; onlineUids?: number[] }
+    | (RegistrationWindow & { action: 'save'; sites: ContestSite[]; ccDefaults?: SiteCCOptions; admins?: number[]; onlineGroups?: string[]; onlineUids?: number[] })
     | { action: 'assign'; uids: number[]; siteId: string; section: string }
     | { action: 'preview-transfer'; uid: number; siteId: string; section: string }
     | { action: 'transfer'; uid: number; siteId: string; section: string; reason: string; expires: number; version: string; confirm: true }

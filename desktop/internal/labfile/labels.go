@@ -44,7 +44,15 @@ func points(text string, limit, height int) int {
 	return 6
 }
 
-var labelTemplate = template.Must(template.New("labels").Funcs(template.FuncMap{"pt": points}).Parse(`<!doctype html>
+func shortSeat(key string) string {
+	area, n, ok := strings.Cut(key, "-")
+	if !ok || strings.IndexFunc(area, unicode.IsDigit) >= 0 {
+		return key
+	}
+	return area + strings.TrimPrefix(n, "0")
+}
+
+var labelTemplate = template.Must(template.New("labels").Funcs(template.FuncMap{"pt": points, "shortSeat": shortSeat}).Parse(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -67,7 +75,7 @@ small {font-size:9pt;flex:none}
 {{range .Rows}}<article>
 <header><strong style="font-size:{{pt $.Title 18 30}}pt">{{$.Title}}</strong>
 {{if $.English}}<div lang="en" style="font-size:{{pt $.English 13 28}}pt">{{$.English}}</div>{{end}}</header>
-<main><b style="font-size:{{pt .Seat 86 106}}pt">{{.Seat}}</b>
+<main><b style="font-size:{{pt .Seat 86 106}}pt">{{shortSeat .Seat}}</b>
 {{if .Name}}<strong style="font-size:{{pt .Name 34 56}}pt">{{.Name}}</strong>{{end}}
 {{if .English}}<div lang="en" style="font-size:{{pt .English 21 42}}pt">{{.English}}</div>{{end}}</main>
 <footer><span style="font-size:{{pt .School 16 28}}pt">{{.School}}</span>{{if $.SiteName}}<strong style="font-size:{{pt $.SiteName 14 20}}pt">{{$.SiteName}}</strong>{{end}}<small>座位表 · 第 {{$.Version}} 版</small></footer>

@@ -1,7 +1,7 @@
 import { computed, Image, signal, Text, View } from 'nsh'
 import { Btn, fill, H2, Panel, row, Small } from './kit'
 import { bySeat, logoDataURL, previewNames, releaseAt, type LabDeviceLogo, type LabDeviceSettings } from './lab-devices-model'
-import { teamLabel, type LabDraft, type LabTeam } from './lab-model'
+import { shortSeat, teamLabel, type LabDraft, type LabTeam } from './lab-model'
 import { Field, Note, Pager } from './parts'
 import { clock } from './workspace'
 
@@ -66,8 +66,8 @@ function WaitingScreen(p: {
           </Text>
         </View>
         <View style={{ gap: 3 }}>
-          <PreviewName value={p.team.seat + '   ' + (names()[2] || '—')} primary />
-          <PreviewName value={p.team.seat + '   ' + (names()[3] || '—')} />
+          <PreviewName value={shortSeat(p.team.seat) + '   ' + (names()[2] || '—')} primary />
+          <PreviewName value={shortSeat(p.team.seat) + '   ' + (names()[3] || '—')} />
         </View>
       </View>
       <If when={names().some(name => !name)}>
@@ -123,7 +123,7 @@ export function LabWaitingPreview(p: {
           <Each of={visible()} key={item => item.id}>
             {item => (
               <View style={{ ...row, justifyContent: 'space-between' }}>
-                <View style={fill}><Small>{item().seat + ' · ' + teamLabel(item())}</Small></View>
+                <View style={fill}><Small>{shortSeat(item().seat) + ' · ' + teamLabel(item())}</Small></View>
                 <Btn id={'lab-preview-select-' + item().id} label={p.teamId === item().id ? '正在预览' : '预览'}
                   disabled={p.teamId === item().id} press={() => p.select(item().id)} />
               </View>

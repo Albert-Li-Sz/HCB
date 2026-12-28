@@ -1,7 +1,7 @@
 import { computed, signal, View } from 'nsh'
 import { Btn, row, Small } from './kit'
 import {
-  completeSeat, confirmLab, labData, labPath, seatLabel, teamLabel,
+  shortSeat, completeSeat, confirmLab, labData, labPath, seatLabel, teamLabel,
   type LabArea, type LabDraft, type LabLegacyLabel, type LabTeam,
 } from './lab-model'
 import { Head, Line, Note, Table, type Props } from './parts'
@@ -9,7 +9,7 @@ import { Head, Line, Note, Table, type Props } from './parts'
 const compareTeam = (team: LabTeam) => JSON.stringify([
   team.area, team.seat, team.fixed, team.name, team.english, team.school, team.uid, team.team, team.username, team.members, team.coach, team.emblem,
 ])
-const position = (team: LabTeam) => team.seat || (team.area ? team.area + ' · 待排座' : '待分区')
+const position = (team: LabTeam) => shortSeat(team.seat) || (team.area ? team.area + ' · 待排座' : '待分区')
 const seatOrder = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
 function legacySuggestions(label: string, areas: LabArea[]) {
@@ -91,7 +91,7 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
           : ''
       return {
         id: team.id, team, change,
-        search: [teamLabel(team), team.english, team.school, team.area, team.seat].join(' '),
+        search: [teamLabel(team), team.english, team.school, team.area, team.seat, shortSeat(team.seat)].join(' '),
       }
     }).sort((a, b) => Number(!a.team.seat) - Number(!b.team.seat)
       || seatOrder(a.team.seat, b.team.seat) || teamLabel(a.team).localeCompare(teamLabel(b.team)))

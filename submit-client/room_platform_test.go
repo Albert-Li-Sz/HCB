@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+func TestFirefoxRoomBrowser(t *testing.T) {
+	profile := t.TempDir()
+	for _, waiting := range []bool{true, false} {
+		mode := "--new-window"
+		if waiting {
+			mode = "--kiosk"
+		}
+		spec := roomBrowserSpec{Executable: "/usr/bin/firefox-esr", App: waiting, URL: "http://127.0.0.1:31234/", ProfileDir: profile}
+		got, err := roomBrowserArgs(spec)
+		if err != nil || !reflect.DeepEqual(got, []string{"--no-remote", "--profile", profile, mode, spec.URL}) {
+			t.Fatalf("Firefox launch %v %v", got, err)
+		}
+	}
+}
+
 func TestRoomBrowserArgs(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "independent profile")
 	waitingURL := "http://127.0.0.1:31234/"

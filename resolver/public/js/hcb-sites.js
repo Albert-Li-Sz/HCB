@@ -26,6 +26,12 @@ let page = 0, query = '', filterSite = '', filterState = '';
 
 function el(tag, attrs, ...children) {
     const node = Object.assign(document.createElement(tag), attrs);
+    if (tag === 'button') {
+        node.classList.add('button', 'rounded', 'compact');
+        if (node.classList.contains('hs-primary')) node.classList.add('primary');
+    }
+    if (tag === 'select') node.classList.add('select');
+    if (tag === 'textarea' || tag === 'input' && node.type !== 'checkbox') node.classList.add('textbox');
     node.append(...children.filter(child => child !== undefined && child !== null && child !== false));
     return node;
 }
@@ -102,6 +108,7 @@ function renderServices(sections) {
         }
         const action = services[key] ? configure : setup;
         const link = el('a', { href: root.dataset.base + '/control?setup=' + key + '#' + section }, action);
+        link.className = 'menu__link';
         link.dataset.service = key;
         link.title = label + (services[key] ? '已开启，可调整配置' : '未开启，可在这里配置');
         link.dataset.noInstant = '';
@@ -130,7 +137,7 @@ function renderServices(sections) {
     if (policies.has('cc') || policies.has('agent')) offer('capture', '监考', '配置监考', '监考设置', 'media');
     offer('print', '打印', '启用打印', '打印设置', 'venue');
     if (missing.length) row.append(sub(missing.join('、') + '未开启。如需使用，请联系比赛管理员。'));
-    else if (row.childElementCount) row.prepend(el('span', { className: 'hs-sub' }, '全场服务'));
+    $('service-panel').hidden = !row.childElementCount;
 }
 
 function summary() {
@@ -274,7 +281,32 @@ function ccSettings(site) {
         box('hs-fields', label(prefix + '赛前自测题编号', warmup), label(prefix + '录像保留期限说明', retention)));
 }
 
+function localMinute(timestamp) {
+    if (!timestamp) return '';
+    const date = new Date(timestamp);
+    return new Date(timestamp - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function registrationControls() {
+    const form = $('registration');
+    form.replaceChildren();
+    if (!saved.scope.contest || $('editor').hidden) return;
+    const deadline = field(draft.deadline, value => { draft.deadline = value; },
+        { type: 'datetime-local', name: 'registrationDeadline' });
+    form.append(label('报名截止时间', deadline, '使用本地时间，留空不限。'));
+    if (saved.allowTeam) {
+        const teams = el('textarea', { name: 'invitedTeams', rows: 2, placeholder: '例如 -102, -108',
+            value: draft.invites, oninput() {
+                teams.removeAttribute('aria-invalid');
+                draft.invites = teams.value;
+                changed();
+            } });
+        form.append(label('邀请队伍', teams, '填 Hydro 队伍的负数 ID，用逗号分隔。截止后仍可报名，名额和资格限制不变。'));
+    }
+}
+
 function renderGeneral() {
+    registrationControls();
     $('general').hidden = !saved.scope.contest;
     $('access').replaceChildren();
     $('presets').replaceChildren();
@@ -337,6 +369,7 @@ function addSite(copy) {
     const site = {
         id: draft.sites.length ? siteId() : 'main',
         name: uniqueName(copy ? copy.name + ' 副本' : '新考点'), admins: [], groups: [],
+        ...(copy?.recording && { recording: copy.recording }),
         ...(copy?.cc && { cc: structuredClone(copy.cc) }),
         ...(copy?.printEnabled === false && { printEnabled: false }),
         sections: copy ? structuredClone(copy.sections) : [{ code: 'A', name: 'A 机房', kind: 'onsite', policy: 'web', capacity: 50 }],
@@ -431,6 +464,15 @@ function renderSite(id) {
         label('考点名称', field(site.name, name => { site.name = name; renderTabs(); }, { name: 'site', maxLength: 80 })),
         saved.scope.contest && admins('考点管理员 UID', site),
         groups('限制报名组', site.groups, '留空时所有符合本场资格的队伍均可选择这个考点。')), siteMode(site));
+    const recording = options([['inherit', '沿用全场设置'], ['off', '不录像'], ['accepted', '仅通过片段'],
+        ['archive', '仅全程录像'], ['both', '全程录像和通过片段']], site.recording || 'inherit', value => {
+        site.recording = value;
+        changed();
+    });
+    recording.name = 'recording';
+    recording.disabled = saved.roster.some(row => row.siteId === site.id && row.entered);
+    $('site').append(box('hs-fields hs-recording', label('本考点录像范围', recording),
+        sub(recording.disabled ? '已有队伍入场，录像范围已锁定。' : '需在全场开启相应录像功能并接入 Relay。关闭录像后仍可实时监考。')));
     renderQuota(site);
     printNote(site);
     $('sections').replaceChildren(...site.sections.map(section => renderSection(site, section)));
@@ -583,6 +625,19 @@ function saveSettings() {
     }
     try {
         if (saved.scope.contest) {
+            if (draft.deadline !== localMinute(saved.registrationDeadline)) {
+                target = 'registrationDeadline';
+                change.registrationDeadline = draft.deadline ? new Date(draft.deadline).getTime() : 0;
+                if (!Number.isSafeInteger(change.registrationDeadline)) throw new Error('报名截止时间无效。');
+            }
+            if (saved.allowTeam && draft.invites !== (saved.invitedTeams || []).join(', ')) {
+                target = 'invitedTeams';
+                const ids = splitIds(draft.invites);
+                if (ids.some(id => !/^-[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id))))
+                    throw new Error('请填写 Hydro 队伍的负数 ID。');
+                change.invitedTeams = [...new Set(ids.map(Number))];
+            }
+            target = 'admins';
             change.admins = cleanIds(draft.admins, '比赛管理员');
             change.onlineGroups = draft.onlineGroups;
             if (draft.ccDefaults) {
@@ -638,7 +693,7 @@ function saveSettings() {
     } catch (error) {
         // An invalid field may be in a different campus tab.
         if (targetSite && targetSite !== active) renderSite(targetSite);
-        const fields = !targetSite ? $('access') : targetIndex === undefined ? $('site') : $('sections').children[targetIndex];
+        const fields = !targetSite ? root : targetIndex === undefined ? $('site') : $('sections').children[targetIndex];
         const input = fields?.querySelector('[name="' + target + '"]');
         status(error.message, true);
         if (input) {
@@ -1035,7 +1090,7 @@ function display(data, review = false, teamUpdate = false) {
     if (teamUpdate && data.allowTeam !== true) throw new Error('未能确认团队报名状态，请重新读取。');
     // Registrations also bump revision. Keep a pending edit only when the
     // committed layout, eligibility and permissions are completely unchanged.
-    const changed = (review || teamUpdate) && ['enabled', 'locked', 'scope', 'sites', 'ccDefaults', 'onlineGroups', 'onlineUids', 'admins', 'groups'].some(
+    const changed = (review || teamUpdate) && ['enabled', 'locked', 'scope', 'sites', 'ccDefaults', 'onlineGroups', 'onlineUids', 'registrationDeadline', 'invitedTeams', 'admins', 'groups'].some(
         key => JSON.stringify(saved[key]) !== JSON.stringify(data[key]));
     if (review && changed) {
         conflict = true;
@@ -1050,11 +1105,13 @@ function display(data, review = false, teamUpdate = false) {
         if (gainedProfiles && saved.enabled && saved.roster.length) renderRows();
         $('reload').hidden = true;
         renderTeamRegistration(data);
+        registrationControls();
         summary();
         return;
     }
     if (!review) {
         draft = structuredClone({ sites: data.sites, ccDefaults: data.ccDefaults, onlineGroups: data.onlineGroups,
+            deadline: localMinute(data.registrationDeadline), invites: (data.invitedTeams || []).join(', '),
             online: { ids: data.onlineUids || [] }, admins: data.admins });
         for (const site of draft.sites) for (const section of site.sections) originalCodes.set(section, section.code);
     }

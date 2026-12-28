@@ -22,6 +22,7 @@ import { createResultsPreview } from '../preview/results';
 import { createJuryPreview } from '../preview/jury';
 import { applyJury } from '../lib/jury';
 import { createCcsPreview, previewCcsId } from '../preview/ccs';
+import { createSitePreview } from '../preview/sites';
 import { createSubmitPreview } from '../preview/submit';
 import { schoolLogos } from '../lib/school-logos';
 import { createManagePreview } from '../preview/manage';
@@ -89,6 +90,7 @@ const previewStart = Math.floor(Date.now() / 1000) + 3600;
 const publicUrl = `${base}/xcpcio-public`;
 const data = demoData();
 let venue: ReturnType<typeof venueData> | undefined;
+const sitePreview = createSitePreview(env, base, resolverCodeBase(pluginVersion));
 const submitPreview = await createSubmitPreview(env, data.contest.contest_name, process.env.XCPCIO_PREVIEW_SUBMIT_IP);
 const teams = demoRoster();
 const juryPreview = createJuryPreview(env, pluginVersion, data);
@@ -145,6 +147,7 @@ const server = http.createServer(async (request, response) => {
         };
         const fixtureQuery = ['dq', 'wide', 'team', 'venue'].includes(fixture || '') ? `&fixture=${fixture}` : '';
         const boardQuery = fixtureQuery + ['before', 'running', 'frozen'].filter((key) => url.searchParams.get(key) === '1').map((key) => `&${key}=1`).join('');
+        if (await sitePreview(request, response, url)) return;
         if (await submitPreview.handle(request, response, url)) return;
         if (await reactionsPreview.handle(request, response, url)) return;
         if (await ccsPreview.handle(request, response, url)) return;
@@ -259,6 +262,6 @@ const server = http.createServer(async (request, response) => {
 livePreview.attach(server, [printersPreview.upgrade]);
 server.on('close', () => { void ccsPreview.close(); });
 const port = Number(process.env.XCPCIO_PREVIEW_PORT || 18900);
-server.listen(port, '127.0.0.1', () => console.log(`Preview: http://127.0.0.1:${port}${boardUrl}\nSettings: http://127.0.0.1:${port}${settingsUrl}\nLive: http://127.0.0.1:${port}${base}/live`));
+server.listen(port, '127.0.0.1', () => console.log(`Preview: http://127.0.0.1:${port}${boardUrl}\nSettings: http://127.0.0.1:${port}${settingsUrl}\nSites: http://127.0.0.1:${port}${base}/sites\nLive: http://127.0.0.1:${port}${base}/live`));
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

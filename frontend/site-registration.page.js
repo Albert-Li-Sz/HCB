@@ -77,14 +77,19 @@ addPage(new NamedPage(['contest_detail', 'contest_print', 'discussion_node'], un
             setSite('');
             return;
         }
+        const deadline = view.registrationDeadline
+            ? (asTeam && view.invited?.includes(Number(team?.value)) ? '已受邀 · 不受报名截止限制'
+                : '报名截止 ' + new Date(view.registrationDeadline).toLocaleString()) : '';
         const sites = asTeam ? view.teams?.[team?.value] || [] : view.sites;
         if (sites.length < 2) {
             field.textContent = sites.length
                 ? '报名考点 · ' + sites[0].name
                 : (asTeam ? view.teamMessages?.[team?.value] : view.message) || '暂无可报名的考点，请联系比赛管理员核对资格或名额。';
+            if (sites.length && deadline) field.append(document.createElement('br'), deadline);
             setSite(sites[0]?.id);
             return;
         }
+        if (deadline) field.append(deadline);
         const label = document.createElement('label');
         label.textContent = '报名考点';
         const select = document.createElement('select');

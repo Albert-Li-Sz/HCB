@@ -105,8 +105,11 @@ export function setupArea(area: Area): Area {
     reserved: [...(area.reserved ?? [])].sort(), disabled: [...(area.disabled ?? [])].sort() }
 }
 
+export const manualSeat = (text: string) => text.trim().toUpperCase().replace(
+  /^([A-Z]{1,64})([1-9][0-9]{0,15})$/, (_, code, n) => code + '-' + n.padStart(2, '0'))
+
 export function seatIssue(team: RosterFields, areas: Map<string, Area>) {
-  const seat = team.seat.trim().toUpperCase()
+  const seat = manualSeat(team.seat)
   const value = /^([A-Z0-9]{1,64})-(0[1-9]|[1-9]\d{1,15})$/.exec(seat)
   if (seat && (!value || !Number.isSafeInteger(Number(value[2])))) return '请填写完整座位号，例如 A-01'
   const area = team.area.trim().toUpperCase() || value?.[1]

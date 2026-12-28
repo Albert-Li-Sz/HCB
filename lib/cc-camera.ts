@@ -11,7 +11,7 @@ import { enabled } from './contest-features';
 import { SubmitError } from './submit';
 import { toScriptJson } from './settings';
 import { captureProfile, isCaptureOnline, type CaptureDevice, type CaptureSettings } from './live/capture';
-import { CAMERA_GRANT_MS, CAMERA_HEARTBEAT_MS, cameraPolicy, signature } from './live/capture-policy';
+import { CAMERA_GRANT_MS, CAMERA_HEARTBEAT_MS, cameraPolicy, captureAtSite, signature } from './live/capture-policy';
 import { assertRecordingRelay } from './live/video-relay';
 
 type Slot = 'main' | 'rear';
@@ -62,7 +62,7 @@ export function ccCamera(ctx: Context, hooks: Helpers) {
         }
     }
     const policy = (t: Tdoc, settings: CaptureSettings & { relayMissing?: boolean }, site?: SiteEntry) =>
-        cameraPolicy(t, settings, (site?.entry ?? entryOf(t)).rear === true);
+        cameraPolicy(t, captureAtSite(settings, site?.recording), (site?.entry ?? entryOf(t)).rear === true);
     async function inspect(t: Tdoc, grant: string, active: boolean, site?: SiteEntry) {
         if (!enabled(t, 'capture')) return null;
         const settings = await hooks.loadSettings(hooks.key(t), t);

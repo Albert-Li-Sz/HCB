@@ -2,7 +2,7 @@ import { type ConnectionHandler, type Context, ForbiddenError, type Handler, PER
 import { entryEpoch, entryOf, sameEntry } from './contest-entry';
 import { desktopId, desktopSecret, isSecret } from './desktop-access';
 import { LabRosterError } from './lab-roster';
-import { LabSeatingError } from './lab-seating';
+import { LabSeatingError, seatKey } from './lab-seating';
 import { bindSeat, canCorrectSeat, canRecover, correctSeat, deviceIdentity, deviceState, roomGuard, type LabDevice, type LabState, unlockAt } from './lab-state';
 import { labLogo } from './lab-emblems';
 import { labActive, labClock, labConflict, labKey, type LabRoster, type LabSession } from './lab-store';
@@ -132,7 +132,7 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
         canBind: false, now: clock.now, beginAt: clock.beginAt };
     if (!isSecret(secret) || !ip) throw denied();
     const pairing = action === 'bind' || action === 'correct';
-    const label = pairing && typeof input.seat === 'string' ? input.seat.trim().toUpperCase() : undefined;
+    const label = pairing && typeof input.seat === 'string' ? seatKey(input.seat) : undefined;
     let { lab, device } = await snapshot(ctx, t, id, requestedSite, label);
     if (pairing && device?.status !== 'approved') throw denied();
     // The public site ID only selects the physical machine namespace. The authenticated
@@ -197,7 +197,7 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
     }
     if (pairing) {
         if (action === 'correct' && (!device.binding || input.bindingRevision !== desktopId(device.binding))) throw labConflict();
-        const next = action === 'correct' ? correctSeat(lab, device, input.seat, labClock(t)) : bindSeat(lab, device, input.seat, Date.now());
+        const next = action === 'correct' ? correctSeat(lab, device, label, labClock(t)) : bindSeat(lab, device, label, Date.now());
         if (site) {
             if (!occupant || bindingVersion === undefined || next.team !== occupant.team || next.uid !== occupant.uid) throw denied();
             next.siteVersion = bindingVersion;

@@ -1,3 +1,5 @@
+import type { SiteRecording } from '../contest-site-types';
+import { siteRecording } from '../recording';
 import type { Tdoc } from 'hydrooj';
 import { enabled as featureEnabled } from '../contest-features';
 import { desktopId } from '../desktop-access';
@@ -16,6 +18,10 @@ export function effective(settings: CaptureSettings, tdoc: Tdoc): CaptureSetting
             archive: { ...recording.archive, enabled: relayEnabled() && recording.archive.enabled && featureEnabled(tdoc, 'recording') },
             clips: { ...recording.clips, enabled: relayEnabled() && recording.clips.enabled && featureEnabled(tdoc, 'reactions') },
         } };
+}
+
+export function captureAtSite<T extends CaptureSettings>(settings: T, mode?: SiteRecording): T {
+    return { ...settings, recording: siteRecording(settings.recording, settings.monitorOnly ? 'off' : mode) };
 }
 
 export function cameraPolicy(t: Tdoc, settings: CaptureSettings & { relayMissing?: boolean }, rear: boolean) {

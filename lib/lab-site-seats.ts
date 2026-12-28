@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Context } from 'hydrooj';
 import { SiteError, siteVenueKey, type ContestSite, type SitePlan, type SiteSection } from './contest-sites';
-import { checkCapacity } from './site-planning';
+import { checkCapacity, manualLimit, ordinaryDesks } from './site-planning';
 import type { LabArea } from './lab-seating';
 import type { Venue } from './workstations';
 
@@ -9,8 +9,8 @@ const position = (label: string) => Number(label.slice(label.lastIndexOf('-') + 
 export const deskNumbers = ({ start, count, reserved, disabled }: LabArea) =>
     ({ start, count, reserved: reserved.map(position), disabled: disabled.map(position) });
 
-/** Legacy rooms stored their layout only in the venue. Resolve these read-only
- * for admission until the first area edit persists desks in the plan. */
+/** Legacy rooms stored their layout only in the venue. Resolve them read-only
+ * for admission and placement until a layout edit persists desks in the plan. */
 export async function withLegacyDesks(ctx: Context, plan: SitePlan): Promise<SitePlan> {
     const key = (id: string) => siteVenueKey(plan.domain, plan.tid, id);
     const missing = plan.sites.filter(site => site.sections.some(s => s.kind === 'onsite' && !s.desks));
@@ -58,26 +58,30 @@ export function saveSiteDesks(plan: SitePlan, site: ContestSite) {
     return async (ctx: Context, venue: Venue, areas: LabArea[]) => {
         const index = plan.sites.findIndex(s => s.id === site.id);
         if (index < 0 || venue._id !== siteVenueKey(plan.domain, plan.tid, site.id)) throw conflict();
+        const physical = await withLegacyDesks(ctx, plan);
         const byCode = new Map(areas.map(a => [a.code, a]));
         const changed = new Map<string, SiteSection>();
-        const sections = site.sections.map(section => {
+        const sections = site.sections.map((section, i) => {
             if (section.kind !== 'onsite') return section;
             const area = byCode.get(section.code);
             if (!area) throw conflict();
             if (section.desks && matchesDesks(section, area)) return section;
             const desks = deskNumbers(area);
-            const ordinary = desks.count - desks.disabled.length - desks.reserved.length;
-            const old = section.desks;
-            const limited = old && section.capacity < old.count - old.disabled.length - old.reserved.length;
-            const next = { ...section, desks, capacity: limited ? Math.min(section.capacity, ordinary) : ordinary };
+            const ordinary = ordinaryDesks(desks);
+            const limit = manualLimit(physical.sites[index].sections[i]);
+            const next = { ...section, desks, capacity: limit === undefined ? ordinary : Math.min(limit, ordinary) };
+            // At equality a manual limit (including zero) would otherwise look
+            // automatic on the next expansion or undo.
+            if (limit !== undefined && limit >= ordinary) next.capacityLimit = limit;
+            else delete next.capacityLimit;
             changed.set(section.code, next);
             return next;
         });
         if (!changed.size) return;
         protectSeats(venue, changed);
-        const sites = plan.sites.slice();
+        const sites = physical.sites.slice();
         sites[index] = { ...site, sections };
-        checkCapacity({ ...plan, sites }, plan);
+        checkCapacity({ ...physical, sites }, physical);
         const result = await ctx.db.collection('hcb.sites').updateOne({ _id: plan._id, revision: plan.revision,
             $or: [{ transferHold: { $exists: false } }, { $expr: { $lte: ['$transferHold.until', { $toLong: '$$NOW' }] } }] },
         { $set: { [`sites.${index}.sections`]: sections }, $inc: { revision: 1 } });

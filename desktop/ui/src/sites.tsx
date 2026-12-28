@@ -7,7 +7,7 @@ import { SettingsBody, Tabs } from './settings-form'
 import { EnableService } from './service-access'
 import { SiteRoster } from './site-roster'
 import {
-  applyTemplate, changeEntry, entryOptions, entryTitle, entryValue, newSite, ordinaryDesks, siteEntry, nextSection, parseOnlineUids, saveSites, siteCapacity, siteChanges, siteDraft,
+  applyTemplate, changeEntry, entryOptions, entryTitle, entryValue, newSite, ordinaryDesks, siteEntry, nextSection, parseOnlineUids, recordingOptions, saveSites, siteCapacity, siteChanges, siteDraft,
   type CCSettings, type ContestSite, type SiteAction, type SiteData, type SiteDraft, type SiteSection, type SiteTemplate,
 } from './sites-model'
 
@@ -202,6 +202,7 @@ export function Sites(p: Props) {
     if (source) {
       item.cc = source.cc
       item.printEnabled = source.printEnabled
+      item.recording = source.recording
     }
     change({ sites: [...sites(), item] })
     active.set(item.id)
@@ -361,6 +362,10 @@ export function Sites(p: Props) {
                     select={selectEntry} />
                 </View>
               </View>
+              <Small>考点录像范围 · 需先启用全场对应功能和 Relay，不影响实时监考</Small>
+              <LabSelect id="site-recording" label="考点录像范围" placeholder="沿用全场设置" items={recordingOptions}
+                value={site().recording || 'inherit'} disabled={busy() || entered()}
+                select={value => editSite({ recording: value as ContestSite['recording'] })} />
               <If when={!entry()}>
                 <Note warn text={'旧配置中各分区的参赛方式不同。' + site().sections.map(s => s.code + ' 区 ' + entryTitle(s)).join('，') +
                   (choices().length ? '。请明确选择统一方式，或拆为不同考点。' : '。已有队伍的入口冲突，请先在「报名分配」调整队伍。')} />
@@ -413,6 +418,14 @@ export function Sites(p: Props) {
           <Panel>
             <View style={card}>
               <H2>报名资格</H2>
+              <If when={full()}>
+                <Small>全场报名截止时间 · 本地时间，留空不限</Small>
+                <Field id="site-deadline" hint="YYYY-MM-DD HH:mm" value={current().deadline || ''} set={deadline => change({ deadline })} />
+                <If when={!!data().allowTeam}>
+                  <Small>邀请队伍 · 填负数队伍 ID，允许截止后报名，仍需满足资格和名额要求</Small>
+                  <Field id="site-invitations" hint="例如 -102, -108" value={current().invitations || ''} set={invitations => change({ invitations })} />
+                </If>
+              </If>
               <Groups id="site-groups" title="本考点可报名的用户组" hint="留空时不限制组别。队员都需符合考点要求。"
                 selected={site().groups} groups={data().groups} change={groups => editSite({ groups })} />
               <If when={onlineEligibility()}>

@@ -315,7 +315,7 @@ module.exports = async function sitesTrial(data) {
     assert.equal(pending.state, 'pending');
     await run('west', app, 'devices', { deviceAction: 'approve', ids: [pending.id], pairArea: 'A' });
     await agent('main', 'bind', 'A-01', 403);
-    const waiting = await agent('west', 'bind', 'A-01');
+    const waiting = await agent('west', 'bind', 'a1');
     assert.equal(waiting.siteName, '西校区');
     assert.equal(waiting.seat, 'A-01');
     assert.equal(waiting.state, 'waiting');
@@ -690,6 +690,41 @@ module.exports.points = async function pointsTrial(data) {
     console.log('OK points-rule registration, setup recovery and weekly compatibility');
 };
 
+module.exports.legacyDesks = async function legacyDesks(data) {
+    const { ctx, browser, request } = data;
+    const { ContestModel, domain, pid, future, end, setup, west } = await createCampus(data);
+    const { builtIn } = require(global.addons['hydro-scoreboard-xcpcio-plus'] + '/lib/contest-features.ts');
+    const tid = await ContestModel.add(domain, 'Legacy desks', 'Trial', 82, 'acm', future, end, [pid]);
+    await ContestModel.edit(domain, tid, { xcpcioProfile: { ...builtIn('onsite'), revision: 2 } });
+    const base = '/contest/' + tid, endpoint = base + '/sites';
+    const read = () => request(endpoint + '/data', browser);
+    const sections = ['A', 'B'].map(code => ({ code, name: code + ' 区', capacity: 2, kind: 'onsite', policy: 'agent' }));
+    await request(endpoint, browser, { action: 'save', revision: (await read()).revision, sites: [{ ...setup.sites[1], sections }] });
+    const key = domain + '/' + tid;
+    const plans = ctx.db.collection('hcb.sites');
+    await ctx.db.collection('hcb.venues').insertOne({
+        _id: key + '/site/west', domain, tid: String(tid), siteId: 'west', revision: 1, staff: [], seats: [],
+        lab: { draft: { teams: [], areas: [
+            { code: 'A', name: 'A 区', start: 1, count: 2, reserved: ['A-01'], disabled: ['A-02'] },
+            { code: 'B', name: 'B 区', start: 1, count: 2, reserved: [], disabled: [] },
+        ] } },
+    });
+    assert.equal((await request(base, west)).hcbSiteRegistration.sites[0].remaining, 2);
+    await request(base + '?hcbSite=west', west, { operation: 'attend' });
+    const state = await read();
+    assert.deepEqual(state.sites[0].sections.map(s => s.capacity), [0, 2]);
+    const placed = await request(endpoint, browser, { action: 'auto', siteId: 'west', revision: state.revision });
+    assert.equal(placed.roster[0].section, 'B');
+    const target = { revision: placed.revision, siteId: 'west', section: 'A' };
+    await request(endpoint, browser, { ...target, action: 'assign', uids: [904] }, 400);
+    assert.equal((await read()).roster[0].section, 'B');
+    const stored = await plans.findOne({ _id: key });
+    assert.deepEqual(stored.sites[0].sections, sections);
+    await plans.updateOne({ _id: key }, { $set: { 'assignments.0.entered': true } });
+    await request(endpoint, browser, { ...target, action: 'preview-transfer', uid: 904 }, 400);
+    assert.equal((await read()).revision, placed.revision);
+};
+
 module.exports.options = async function optionsTrial(data) {
     const { request, browser, first, ctx } = data;
     const { ContestModel, domain, pid, future, end, setup, remote, localCC, west, challenger } = await createCampus(data);
@@ -870,7 +905,16 @@ module.exports.profiles = async function profilesTrial(data) {
     await DomainModel.setUserInDomain(domain, 903, { displayName: student(903).displayName });
     await UserModel.setById(902, { studentId: student(902).studentId });
     assert.equal((await registration(captain)).profile, undefined);
+    const closed = await request(sites, browser, { ...setup, revision: configured.revision, registrationDeadline: Date.now() - 1000 });
+    assert.match((await registration(remote)).message, /已截止/);
+    await attend(captain, 'main', { vuid }, 403);
+    const invited = await request(sites, browser, { ...setup, revision: closed.revision, invitedTeams: [vuid] });
+    assert.deepEqual((await registration(captain)).invited, [vuid]);
+    assert.equal((await read(eastAdmin)).invitedTeams, undefined);
+    await attend(remote, 'net', {}, 403);
     await attend(captain, 'main', { vuid });
+    await request(sites, browser, { ...setup, revision: (await read()).revision, registrationDeadline: 0, invitedTeams: [] });
+    assert.deepEqual(invited.invitedTeams, [vuid]);
     await attend(remote, 'net');
     await attend(localCC, 'eastcc');
     for (const who of [manager, domainAdmin, first, eastAdmin]) {
@@ -909,16 +953,13 @@ module.exports.profiles = async function profilesTrial(data) {
     await profile(manager, 907, 403);
     await profile(domainAdmin, 907, 403);
 
-    // Losing a field later must not interrupt this registration. The same
-    // account still needs to complete its profile before joining another event.
+    // Ordinary events always retain native registration, even with an incomplete profile.
     await UserModel.setById(903, {}, { major: '' });
     assert.equal((await registration(remote)).current.mode, 'cc');
     const ordinary = await ContestModel.add(domain, 'Ordinary IOI', 'Trial', 82, 'ioi', future, end, [pid]);
     const plain = '/contest/' + ordinary;
     const detail = await request(plain, remote);
-    assert.match(detail.hcbSiteRegistration.profile.message, /专业/);
-    await request(plain, remote, { operation: 'attend' }, 403);
-    await UserModel.setById(903, { major: student(903).major });
+    assert.equal(detail.hcbSiteRegistration, undefined);
     await request(plain, remote, { operation: 'attend' });
     assert.equal((await request(plain, remote)).tsdoc.attend, 1);
 };

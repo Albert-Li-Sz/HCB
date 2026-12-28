@@ -25,6 +25,19 @@ type roomBrowserProcess struct {
 	done    chan struct{}
 }
 
+func roomFirefox(executable string) bool {
+	name := strings.ToLower(filepath.Base(executable))
+	return name == "firefox" || name == "firefox-esr"
+}
+
+func firefoxArgs(profile, target string, waiting bool) []string {
+	mode := "--new-window"
+	if waiting {
+		mode = "--kiosk"
+	}
+	return []string{"--no-remote", "--profile", profile, mode, target}
+}
+
 func roomBrowserArgs(spec roomBrowserSpec) ([]string, error) {
 	target, err := url.Parse(spec.URL)
 	if err != nil || target.Hostname() == "" || target.User != nil ||
@@ -36,6 +49,9 @@ func roomBrowserArgs(spec roomBrowserSpec) ([]string, error) {
 	}
 	if !filepath.IsAbs(spec.ProfileDir) {
 		return nil, errors.New("比赛浏览器需要独立配置目录的绝对路径")
+	}
+	if roomFirefox(spec.Executable) {
+		return firefoxArgs(spec.ProfileDir, spec.URL, spec.App), nil
 	}
 	args := []string{
 		"--user-data-dir=" + spec.ProfileDir,
@@ -90,7 +106,7 @@ func roomBrowserExecutable(executable string) (string, error) {
 	}
 	path, err := exec.LookPath(executable)
 	if err != nil || !filepath.IsAbs(path) {
-		return "", errors.New("找不到机房已安装的 Edge、Chromium 或 Chrome")
+		return "", errors.New("找不到机房已安装的 Firefox、Edge、Chromium 或 Chrome")
 	}
 	return path, nil
 }

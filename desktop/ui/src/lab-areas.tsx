@@ -1,7 +1,7 @@
 import { cleanup, computed, signal, View } from 'nsh'
 import { Btn, fill, H2, Panel, row, Small } from './kit'
 import {
-  areaName, available, boundDevices, confirmLab, labData, labPath, seatLabel, seatsIn, teamLabel, type LabArea,
+  shortSeat, areaName, available, boundDevices, confirmLab, labData, labPath, seatLabel, seatsIn, teamLabel, type LabArea,
 } from './lab-model'
 import { Field, Head, Line, Note, Table, type Props } from './parts'
 
@@ -195,11 +195,11 @@ export function LabAreas(p: Props & { onRoster: () => void }) {
               </View>
             </View>
             <If when={!!region()}>
-              <Note text={`${seatRows()[0]?.id} 至 ${seatRows().at(-1)?.id} · ${available(region()!)} 个可分配座位`} />
+              <Note text={`${shortSeat(seatRows()[0]?.id)} 至 ${shortSeat(seatRows().at(-1)?.id)} · ${available(region()!)} 个可分配座位`} />
               <Small>点座位按钮可切换可分配、备用和停用。</Small>
               <Table items={seatRows()} empty="没有座位" hint="搜索完整座位号">
                 {(item) => (
-                  <Line title={item().id}>
+                  <Line title={shortSeat(item().id)}>
                     <Btn id={'lab-area-seat-' + item().id} label={statusName[status()[sequence(item().id)] ?? 'available']}
                       disabled={d.busy() || stale() || !canManage()} press={() => cycle(item().id)} />
                   </Line>

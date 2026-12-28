@@ -1,0 +1,31 @@
+<footer style="color:#466074;line-height:1.6">
+    本地演示 · 模拟已获批的机位，输入 A1、A2 或 B1
+    <button type="button" id="demo-release" style="width:auto;min-height:2rem;padding:.25rem .75rem;margin-inline:.5rem" disabled>模拟放行</button>
+    <a href="./room">重新配机</a>
+</footer>
+<script>
+    const demoTeams = {
+        'A-01': ['星河队', 'Galaxy'], 'A-02': ['长风队', 'West Wind'], 'B-01': ['北斗队', 'Big Dipper'],
+    };
+    const release = document.getElementById('demo-release');
+    const demoView = { id: 'DEMO01', state: 'unbound', online: true, canBind: true, title: '大学生程序设计竞赛',
+        english: 'Collegiate Programming Contest', siteName: '体育馆', beginAt: Date.now() + 3600000 };
+    release.onclick = () => {
+        if (demoView.state !== 'waiting') return;
+        release.disabled = true;
+        demoView.state = 'released';
+        schedulePoll(0);
+    };
+    async function previewRequest(path, body) {
+        if (path === '/bind') {
+            const seat = body.seat;
+            if (!Object.hasOwn(demoTeams, seat)) return new Response(null, { status: 404 });
+            const [teamName, teamEnglish] = demoTeams[seat];
+            Object.assign(demoView, { state: 'waiting', canBind: false, canCorrect: true, seat, teamName, teamEnglish });
+            release.disabled = false;
+        } else if (path === '/enter') {
+            location.assign('/contest/demo/problems');
+        }
+        return new Response(JSON.stringify(demoView));
+    }
+</script>

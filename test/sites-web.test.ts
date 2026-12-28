@@ -51,6 +51,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         const roster = new Map(data.roster.map(r => [r.uid, [] as number[]]));
         let plan: SitePlan = {
             _id: 'demo', domain: 'school', tid: 'demo', revision: data.revision, sites: data.sites,
+            registrationDeadline: data.registrationDeadline, invitedTeams: data.invitedTeams,
             admins: data.admins, onlineGroups: data.onlineGroups, onlineUids: data.onlineUids, ccDefaults: data.ccDefaults,
             assignments: data.roster.filter(r => r.siteId).map(r => ({ ...r, version: 1, kind: r.kind! })),
         };
@@ -93,6 +94,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
             try {
                 plan = editSitePlan(plan, data.scope, body, roster);
                 Object.assign(data, { sites: plan.sites, admins: plan.admins, onlineGroups: plan.onlineGroups, onlineUids: plan.onlineUids,
+                    registrationDeadline: plan.registrationDeadline, invitedTeams: plan.invitedTeams,
                     revision: plan.revision, enabled: true, ccDefaults: plan.ccDefaults });
                 data.roster = data.roster.map(row => ({ ...row, ...plan.assignments.find(r => r.uid === row.uid) }));
                 return route.fulfill({ json: data });
@@ -358,6 +360,25 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         expect(await page.locator('#xcpcio-presence-entry a').getAttribute('href')).toBe(base + '/control?setup=presence#venue');
         expect(await page.locator('#xcpcio-monitor-entry a').getAttribute('href')).toBe(base + '/control?setup=monitor#jury');
         await button('返回原页').click();
+    });
+
+    it('saves an invitation, local deadline and independent site recording choices', async () => {
+        const data = initial();
+        data.allowTeam = true;
+        const posts = await open(data);
+        expect(await page.locator('[name=recording]').isDisabled()).toBe(true);
+        await page.fill('[name=registrationDeadline]', '2027-03-12T15:45');
+        await page.fill('[name=invitedTeams]', '-100，-101');
+        await page.locator('#hs-sites button').nth(2).click();
+        await page.selectOption('[name=recording]', 'accepted');
+        await page.click('#hs-save');
+        await status('已保存');
+        expect(posts[0]).toMatchObject({ invitedTeams: [-100, -101] });
+        expect(data.sites[2].recording).toBe('accepted');
+        expect(data.sites[0].recording).toBeUndefined();
+        expect(await page.inputValue('[name=registrationDeadline]')).toBe('2027-03-12T15:45');
+        await page.setViewportSize({ width: 360, height: 780 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
     });
 
     it('manages two A rooms, protects an entered section and forces online CC without changing the route', async () => {

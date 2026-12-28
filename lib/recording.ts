@@ -1,3 +1,5 @@
+import type { SiteRecording } from './contest-site-types';
+
 /** Recording policies shared by Hydro's capture, storage and reporting code. All times are epoch milliseconds. */
 export class RecordingError extends Error {
     constructor(message: string, public status = 400) { super(message); }
@@ -143,6 +145,17 @@ export function normalizeRecording(input: unknown, base: RecordingSettings, capt
 export function encoderSettings(settings: RecordingSettings) {
     return { clips: settings.clips, archive: settings.archive, autoDowngrade: settings.autoDowngrade };
 }
+// A site may reduce the contest policy, never enable a disabled encoder or expand its scope.
+export function siteRecording<T extends ReturnType<typeof encoderSettings>>(recording: T, mode?: SiteRecording): T {
+    if (!mode || mode === 'inherit') return recording;
+    const { clips, archive } = recording;
+    return { ...recording,
+        clips: { ...clips, enabled: clips.enabled && (mode === 'accepted' || mode === 'both'),
+            scope: clips.scope === 'all' ? 'accepted' : clips.scope },
+        archive: { ...archive, enabled: archive.enabled && (mode === 'archive' || mode === 'both') },
+    };
+}
+
 export const clipPriority = (status: number, first: boolean) => first && status === 1 ? 0 : status === 1 ? 1 : 2;
 export const inScope = (scope: RecordingSettings['clips']['scope'], priority: number) => priority <= ({ all: 2, accepted: 1, first: 0 })[scope];
 export function clipWindow(submittedAt: number, judgedAt: number, accepted: boolean, settings: RecordingSettings['clips']) {

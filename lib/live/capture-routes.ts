@@ -1,4 +1,5 @@
-import { effective } from './capture-policy';
+import { siteRecording, type encoderSettings } from '../recording';
+import { captureAtSite, effective } from './capture-policy';
 import { readCaptureCoverage, type CaptureEntry } from './capture-coverage';
 import { CaptureHeartbeat } from './capture-heartbeat';
 import { Admission, admissionSource, type Release, type Rule } from '../admission';
@@ -684,14 +685,10 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
 
         async start(tdoc: Tdoc, doc: CaptureDevice, expectedTeam?: number) {
             const contestKey = helpers.key(tdoc);
-            const settings = await loadSettings(contestKey);
+            let settings = await loadSettings(contestKey);
             if (this.closed) return;
             // The capture page shows the reason (the socket closes with it) and tries again later.
             if (settings.relayMissing) throw new CaptureError('本场必须经过视频中转，请联系管理员恢复配置', 503);
-            if (settings.recording.archive.enabled || settings.recording.clips.enabled) {
-                try { await assertRecordingRelay(settings.relayId); }
-                catch (e) { throw new CaptureError((e as Error).message, 503); }
-            }
             if (!settings.enabled) throw new CaptureError('本场比赛尚未启用画面采集，启用后会自动连接', 403);
             this.deviceId = doc._id;
             this.rear = doc.ccRearTeam != null;
@@ -703,6 +700,11 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 if (source === null || ((source?.entry || entryOf(tdoc)).mode === 'cc') !== this.ccSource)
                     throw new CaptureError('参赛分区已变更，请重新确认采集方式', 403);
                 this.location = source;
+            }
+            settings = captureAtSite(settings, this.rear ? 'off' : this.location?.recording);
+            if (settings.recording.archive.enabled || settings.recording.clips.enabled) {
+                try { await assertRecordingRelay(settings.relayId); }
+                catch (e) { throw new CaptureError((e as Error).message, 503); }
             }
             if (this.closed) return;
             const connection = `${relay.instance}/${randomUUID()}`;
@@ -722,6 +724,11 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 send: (message) => {
                     if (this.rear && ['test-start', 'clip-request', 'record-config'].includes(String(message.type))) return;
                     if (this.rear && message.type === 'config') return; // policy changes revoke this channel
+                    if (this.location?.recording && message.recording) {
+                        const limited = siteRecording(message.recording as ReturnType<typeof encoderSettings>, this.location.recording);
+                        if (message.type === 'test-start' && !limited.clips.enabled && !limited.archive.enabled) return;
+                        return this.send({ ...message, recording: limited });
+                    }
                     this.send(message);
                 },
                 close: (code, reason) => this.close(code, reason),
@@ -1001,10 +1008,13 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 value.catch(() => { if (promptCache.get(contestKey)?.value === value) promptCache.delete(contestKey); });
                 promptCache.set(contestKey, cached = { expires: now + 5000, value });
             }
-            const settings = await cached.value;
-            if (!settings.enabled || !settings.prompt) return;
-            const team=await participation(tdoc, handler.user._id);
-            if (team === null || await webSite(ctx, tdoc, team) === null) return;
+            const base = await cached.value;
+            if (!base.enabled || !base.prompt) return;
+            const team = await participation(tdoc, handler.user._id);
+            if (team === null) return;
+            const site = await webSite(ctx, tdoc, team);
+            if (site === null) return;
+            const settings = captureAtSite(base, site?.recording);
             const machine=await currentMachine(ctx,tdoc,team);
             const outside=machine?.agentSeen && +machine.agentSeen>Date.now()-45000;
             handler.UiContext.xcpcioCapture = {

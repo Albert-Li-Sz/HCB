@@ -45,43 +45,49 @@ try {
     const navScript = page.match(/src="(\/hydro-resolver\/[^"/]+\/js\/hydro-section-nav\.js)"/)?.[1];
     assert.ok(navScript, '命令行帮助页应载入当前插件版本的分类导航');
     assert.equal((await fetch(base + navScript)).status, 200);
-    assert.equal((page.match(/href="[^"]+\/submit-client\/(?:windows|darwin|linux)-/g) || []).length, 6);
-    const zipResponse = await fetch(base + downloadPage + '/' + platform);
-    assert.equal(zipResponse.status, 200, '请先运行 pnpm build:submit-client 和 pnpm build');
-    const archive = path.join(temp, 'client.zip'), bin = path.join(temp, 'bin');
-    await writeFile(archive, new Uint8Array(await zipResponse.arrayBuffer()));
-    await mkdir(bin);
-    // Standard-library Go helper exercises Unix executable bits and also works on Windows.
-    await writeFile(path.join(temp, 'extract.go'), `package main
+    assert.equal((page.match(/href="[^"]+\/submit-client\/(?:windows|linux)-/g) || []).length, 4);
+    assert.doesNotMatch(page, /submit-client\/darwin-/);
+    if (process.platform === 'darwin') {
+        assert.equal((await fetch(base + downloadPage + '/linux-amd64')).status, 200);
+        console.log('已检查四种 Agent 下载。请在 Linux 或 Windows 验证命令行。');
+    } else {
+        const zipResponse = await fetch(base + downloadPage + '/' + platform);
+        assert.equal(zipResponse.status, 200, '请先运行 pnpm build:submit-client 和 pnpm build');
+        const archive = path.join(temp, 'client.zip'), bin = path.join(temp, 'bin');
+        await writeFile(archive, new Uint8Array(await zipResponse.arrayBuffer()));
+        await mkdir(bin);
+        // Standard-library Go helper exercises Unix executable bits and also works on Windows.
+        await writeFile(path.join(temp, 'extract.go'), `package main
 import ("archive/zip"; "os"; "io"; "path/filepath")
 func main(){z,e:=zip.OpenReader(os.Args[1]);if e!=nil{panic(e)};defer z.Close();for _,f:=range z.File{r,e:=f.Open();if e!=nil{panic(e)};w,e:=os.OpenFile(filepath.Join(os.Args[2],f.Name),os.O_CREATE|os.O_WRONLY,f.Mode().Perm());if e!=nil{panic(e)};if _,e:=io.Copy(w,r);e!=nil{panic(e)};r.Close();w.Close()}}`);
-    await execute('go', ['run', path.join(temp, 'extract.go'), archive, temp], { cwd: temp });
-    // A private bin on PATH verifies the plain install command without touching the developer's shell.
-    const env = { ...process.env, PATH: bin };
-    delete env.HYDRO_SUBMIT_SERVER;
-    assert.equal(JSON.parse(await readFile(path.join(temp, 'submit-server.json'), 'utf8')).server, base + domain);
-    const options = { cwd: temp, env };
-    await execute(path.join(temp, binary.replace('submit','hcb-agent')), ['install'], options);
-    const cli = async (...args) => (await execute(path.join(bin, binary), args, options)).stdout;
-    const expected = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
-    assert.equal((await cli('--version')).trim(), expected, 'Agent 与插件版本不一致，请运行 pnpm build:submit-client 和 pnpm build');
-    assert.match(await cli('info'), /team01.*101/);
-    await writeFile(path.join(temp, 'B.cpp'), 'int main() { return 0; }');
-    const submit = await cli('B.cpp', '-l', 'cpp');
-    const rid = submit.match(/已提交 B ([a-f0-9]{24})/)?.[1]; assert.ok(rid, submit);
-    assert.match(await cli('status'), new RegExp(rid + '  B  cc.cc17o2  WAIT'));
-    assert.match(await cli('print', 'B.cpp'), /已加入打印队列：B.cpp/);
-    const print = async (name, ...args) => (await execute(path.join(bin, binary.replace('submit', name)), args, options)).stdout;
-    const printed = await print('print', 'B.cpp');
-    const receipt = printed.match(/打印回执：([a-f0-9]{24}-[a-f0-9]{32})/)?.[1];
-    assert.ok(receipt, printed);
-    assert.match(printed, /已加入打印队列：B\.cpp/);
-    assert.match(await print('hcb-print', 'status', receipt), /已入队，等待打印/);
-    const cookie = await fetch(base + domain + '/xcpcio-submit/info', { headers: { Cookie: 'sid=browser' } }); assert.equal(cookie.status, 403);
-    const wrongContest = await fetch(base + domain + '/xcpcio-submit/status?tid=aaaaaaaaaaaaaaaaaaaaaaaa'); assert.equal(wrongContest.status, 403);
-    const other = await start('192.0.2.5'); servers.push(other.proc);
-    await assert.rejects(cli('info', '--server', other.base + domain), /HTTP 403/);
-    console.log('submit E2E passed: download and preconfigured install, IP-only identity, submission receipt, team status, standalone print and receipt lookup, unbound host and cookie refusal.');
+        await execute('go', ['run', path.join(temp, 'extract.go'), archive, temp], { cwd: temp });
+        // A private bin on PATH verifies the plain install command without touching the developer's shell.
+        const env = { ...process.env, PATH: bin };
+        delete env.HYDRO_SUBMIT_SERVER;
+        assert.equal(JSON.parse(await readFile(path.join(temp, 'submit-server.json'), 'utf8')).server, base + domain);
+        const options = { cwd: temp, env };
+        await execute(path.join(temp, binary.replace('submit','hcb-agent')), ['install'], options);
+        const cli = async (...args) => (await execute(path.join(bin, binary), args, options)).stdout;
+        const expected = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
+        assert.equal((await cli('--version')).trim(), expected, 'Agent 与插件版本不一致，请运行 pnpm build:submit-client 和 pnpm build');
+        assert.match(await cli('info'), /team01.*101/);
+        await writeFile(path.join(temp, 'B.cpp'), 'int main() { return 0; }');
+        const submit = await cli('B.cpp', '-l', 'cpp');
+        const rid = submit.match(/已提交 B ([a-f0-9]{24})/)?.[1]; assert.ok(rid, submit);
+        assert.match(await cli('status'), new RegExp(rid + '  B  cc.cc17o2  WAIT'));
+        assert.match(await cli('print', 'B.cpp'), /已加入打印队列：B.cpp/);
+        const print = async (name, ...args) => (await execute(path.join(bin, binary.replace('submit', name)), args, options)).stdout;
+        const printed = await print('print', 'B.cpp');
+        const receipt = printed.match(/打印回执：([a-f0-9]{24}-[a-f0-9]{32})/)?.[1];
+        assert.ok(receipt, printed);
+        assert.match(printed, /已加入打印队列：B\.cpp/);
+        assert.match(await print('hcb-print', 'status', receipt), /已入队，等待打印/);
+        const cookie = await fetch(base + domain + '/xcpcio-submit/info', { headers: { Cookie: 'sid=browser' } }); assert.equal(cookie.status, 403);
+        const wrongContest = await fetch(base + domain + '/xcpcio-submit/status?tid=aaaaaaaaaaaaaaaaaaaaaaaa'); assert.equal(wrongContest.status, 403);
+        const other = await start('192.0.2.5'); servers.push(other.proc);
+        await assert.rejects(cli('info', '--server', other.base + domain), /HTTP 403/);
+        console.log('submit E2E passed: download and preconfigured install, IP-only identity, submission receipt, team status, standalone print and receipt lookup, unbound host and cookie refusal.');
+    }
 } finally {
     for (const server of servers) {
         if (server.exitCode === null) { const stopped = once(server, 'exit'); server.kill(); await stopped; }

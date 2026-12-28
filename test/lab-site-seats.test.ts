@@ -6,7 +6,7 @@ import { labSite, needsRepublish, restrictLab, siteDraft } from '../lib/lab-site
 import { labAccess, newLab } from '../lib/lab-state';
 import { changeLab, type LabRoster } from '../lib/lab-store';
 import { registrationSites, reserveSite } from '../lib/site-store';
-import { siteAvailability } from '../lib/site-planning';
+import { editSitePlan, siteAvailability } from '../lib/site-planning';
 import { emptyVenue } from '../lib/workstations';
 import { previewDatabase } from '../preview/resolver-memory-db';
 
@@ -70,6 +70,40 @@ describe('机房与考点共用实体机位', () => {
         expect((await read()).sites).toEqual(plan.sites);
         expect(await room()).not.toHaveProperty('labImport');
         expect((await room()).revision).toBe(2);
+    });
+
+    it.each([
+        { limit: 3, count: 4 }, { limit: 3, count: 3 }, { limit: 3, count: 2 }, { limit: 0, count: 0 },
+    ])('限报 $limit，普通机位变为 $count 后保存设置再撤销仍保留上限', async ({ limit, count }) => {
+        const { plan, change, read, ctx } = await setup();
+        const plans = ctx.db.collection('hcb.sites');
+        const section = plan.sites[1].sections[0];
+        section.capacity = limit;
+        section.desks = { start: 1, count: 6, reserved: [], disabled: [] };
+        plan.assignments = [];
+        await plans.updateOne({ _id: plan._id }, { $set: { sites: plan.sites, assignments: [] } });
+        await change({ areas: [{ ...area, start: 1, count: count || 1, reserved: count ? [] : ['A-01'], disabled: [] }] });
+        const reduced = await read();
+        expect(reduced.sites[1].sections[0].capacity).toBe(Math.min(limit, count));
+        const sites = structuredClone(reduced.sites);
+        sites[1].printEnabled = false;
+        sites[1].sections[0].capacityLimit = 100; // Client-supplied hidden limits are ignored.
+        const saved = editSitePlan(reduced, { contest: true, siteIds: [] }, { action: 'save', sites, revision: reduced.revision });
+        await plans.updateOne({ _id: plan._id }, { $set: { sites: saved.sites, revision: saved.revision } });
+        await change({ action: 'undo' }, saved);
+        const restored = await read();
+        expect(restored.sites[1].sections[0]).toEqual(section);
+        expect(siteAvailability(restored, [[]]).sites.find(s => s.id === 'west')?.remaining ?? 0).toBe(limit);
+    });
+
+    it('旧机房首次修改机位时保留低于普通机位数的报名上限', async () => {
+        const { plan, ctx, venue, change, read } = await setup();
+        const full = { ...area, count: 6, reserved: [], disabled: [] };
+        await ctx.db.collection('hcb.venues').updateOne({ _id: venue._id }, { $set: { 'lab.draft.areas': [full] } });
+        plan.sites[1].sections[0].capacity = 3;
+        await ctx.db.collection('hcb.sites').updateOne({ _id: plan._id }, { $set: { sites: plan.sites } });
+        await change({ areas: [{ ...full, count: 5 }] });
+        expect((await read()).sites[1].sections[0].capacity).toBe(3);
     });
 
     it('模板变更覆盖旧草稿、清除过期撤销，已发布快照保留并提示重新发布', async () => {

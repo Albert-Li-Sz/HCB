@@ -9,6 +9,7 @@ import {
     type SitePlan, type SiteScope, type SiteTransferPreview,
 } from './contest-sites';
 import { editSitePlan, siteText } from './site-planning';
+import { withLegacyDesks } from './lab-site-seats';
 import { memberships } from './site-store';
 
 type Transfer = Extract<SiteAction, { action: 'preview-transfer' | 'transfer' }>;
@@ -72,7 +73,8 @@ export async function siteTransfer(ctx: Context, t: Tdoc, previous: SitePlan, sc
     input: Transfer, roster: ReadonlyMap<number, number[]>, camera?: Pick<CCCamera, 'close'>)
     : Promise<{ plan: SitePlan; transfer?: SiteTransferPreview; warning?: string }> {
     if (stagedContest(t) || Date.now() >= +t.endAt) throw new SiteError('请核对比赛时间，当前不能调区', 409);
-    const next = planTransfer(previous, scope, input, roster);
+    const next = planTransfer(await withLegacyDesks(ctx, previous), scope, input, roster);
+    next.sites = previous.sites; // Moving a team must not migrate the venue layout.
     const { siteId, uid, section } = input;
     const base = entryOf(t);
     const before = resolveSiteEntry(previous, base, uid);

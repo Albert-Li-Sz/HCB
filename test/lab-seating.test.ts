@@ -21,6 +21,8 @@ function failure(operation: () => unknown) {
 describe('seat labels and draft validation', () => {
     it('requires a complete label and generates canonical serials across two and three digits', () => {
         expect(labSeat(' lab2-01 ')).toBe('LAB2-01');
+        expect(labSeat(' a1 ')).toBe('A-01');
+        expect(labSeat('AA20')).toBe('AA-20');
         expect(labSeat('23-15')).toBe('23-15');
         expect(labSeat('A-100')).toBe('A-100');
         for (const label of ['01', 'A01', 'A-', 'A-1', 'A-00', 'A-001', 'A-010', 'A- 01', 'A--01', 'AＡ-01',

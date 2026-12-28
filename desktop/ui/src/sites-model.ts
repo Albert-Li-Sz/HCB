@@ -106,7 +106,21 @@ export function parseOnlineUids(text: string) {
   return { uids: [...found], duplicates: error ? 0 : values.length - found.size, error }
 }
 
+export const recordingOptions = [
+  { value: 'inherit', title: '沿用全场设置' }, { value: 'off', title: '不录像' },
+  { value: 'accepted', title: '仅通过片段' }, { value: 'archive', title: '仅全程录像' },
+  { value: 'both', title: '全程录像和通过片段' },
+]
+
+function localTime(ms?: number) {
+  if (!ms) return ''
+  const time = new Date(ms)
+  return new Date(ms - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ')
+}
+
 export type SiteDraft = {
+  deadline?: string
+  invitations?: string
   revision: number
   admins: string
   localAdmins: Record<string, string>
@@ -117,6 +131,7 @@ export type SiteDraft = {
 }
 export function siteDraft(data: SiteData): SiteDraft {
   return {
+    deadline: localTime(data.registrationDeadline), invitations: (data.invitedTeams || []).join(', '),
     revision: data.revision, ccDefaults: data.ccDefaults, admins: data.admins.join(', '), onlineGroups: data.onlineGroups,
     sites: data.sites, localAdmins: Object.fromEntries(data.sites.map(site => [site.id, site.admins.join(', ')])),
   }
@@ -176,7 +191,19 @@ export function saveSites(draft: SiteDraft, data: SiteData): Extract<SiteAction,
       (current.policy === 'cc' && !equalCC(effectiveCC(old, data.ccDefaults), effectiveCC(next, ccDefaults))))
       throw Error('「' + next.name + '」已有队伍入场，不能修改其参赛方式、后置机位或生效的 CC 设置。')
   }
-  return { action: 'save', revision: data.revision, sites,
+  const registration: Pick<SiteData, 'registrationDeadline' | 'invitedTeams'> = {}
+  if (data.scope.contest && draft.deadline !== undefined && draft.deadline.trim() !== localTime(data.registrationDeadline)) {
+    const text = draft.deadline.trim()
+    const time = text ? new Date(text.replace(' ', 'T')).getTime() : 0
+    if (!Number.isSafeInteger(time) || time < 0 || localTime(time) !== text) throw Error('请按 YYYY-MM-DD HH:mm 填写本地截止时间。')
+    registration.registrationDeadline = time
+  }
+  if (data.scope.contest && data.allowTeam && draft.invitations !== undefined && draft.invitations !== (data.invitedTeams || []).join(', ')) {
+    const values = draft.invitations.split(/[\s,，、;；]+/).filter(Boolean)
+    if (values.some(s => !/^-[1-9][0-9]*$/.test(s) || !Number.isSafeInteger(Number(s)))) throw Error('请填写 Hydro 队伍的负数 ID。')
+    registration.invitedTeams = [...new Set(values.map(Number))]
+  }
+  return { action: 'save', revision: data.revision, sites, ...registration,
     ...(data.scope.contest ? {
       ...(ccDefaults && !equalCC(ccDefaults, data.ccDefaults) ? { ccDefaults } : {}),
       admins: adminIds(draft.admins), onlineGroups: draft.onlineGroups, onlineUids: online?.uids ?? data.onlineUids,
@@ -191,6 +218,8 @@ export function siteChanges(next: ReturnType<typeof saveSites>, data: SiteData) 
     if (added.length) details.push(label + ' · 新增 UID ' + added.join('、'))
     if (removed.length) details.push(label + ' · 移除 UID ' + removed.join('、'))
   }
+  if (next.registrationDeadline !== undefined) details.push('报名截止 · ' + (localTime(next.registrationDeadline) || '已取消'))
+  if (next.invitedTeams) members('受邀队伍', data.invitedTeams || [], next.invitedTeams)
   if (next.admins) members('比赛管理员', data.admins, next.admins)
   if (next.onlineGroups && JSON.stringify(next.onlineGroups) !== JSON.stringify(data.onlineGroups))
     details.push('线上用户组 · ' + (next.onlineGroups.join('、') || '已清空'))
@@ -207,6 +236,8 @@ export function siteChanges(next: ReturnType<typeof saveSites>, data: SiteData) 
   for (const site of next.sites) {
     const old = previous.get(site.id)
     previous.delete(site.id)
+    if ((old?.recording || 'inherit') !== (site.recording || 'inherit'))
+      details.push(site.name + ' · ' + recordingOptions.find(item => item.value === (site.recording || 'inherit'))?.title)
     if (site.sections[0].kind === 'onsite' && (old?.printEnabled === false) !== (site.printEnabled === false))
       details.push(site.name + (site.printEnabled === false ? ' · 关闭打印' : ' · 开启打印'))
     if (!equalCC(old?.cc, site.cc)) details.push(site.name + (site.cc?.warmup || site.cc?.retention ? ' · 修改 CC 设置' : ' · 清除 CC 覆盖设置'))

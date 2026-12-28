@@ -30,7 +30,7 @@ async function registrationView(ctx: Context, h: NativeContest, t: Tdoc) {
     const attended = !!h.tsdoc?.attend;
     if (!attended && (!h.user.hasPerm(PERM.PERM_ATTEND_CONTEST) || ContestModel.isDone(t))) return;
     const original = supportedRule(t.rule) && await readSitePlan(ctx, t, attended ? h.team ?? uid : undefined);
-    if (!original && (attended || !registrationFor(ctx))) return;
+    if (!original) return;
     // Hydro's discussion sidebar only checks individual attendance. Avoid
     // offering a second registration to an already enrolled team member.
     if (h.response.body.vnode === t && t.allowTeam && await ContestModel.getTeamVid(t.domainId, t.docId, uid)) {
@@ -51,7 +51,6 @@ async function registrationView(ctx: Context, h: NativeContest, t: Tdoc) {
             return reason ? [[v._id, reason]] : [];
         })),
     } } : undefined;
-    if (!original) return profile;
     // Reconcile before displaying capacity. An interrupted reservation could
     // have taken the last slot, leaving no visible button to retry a POST.
     const plan = await recoverSiteReservations(ctx, t, original);
@@ -66,7 +65,9 @@ async function registrationView(ctx: Context, h: NativeContest, t: Tdoc) {
         if (options?.message) teamMessages[v._id] = options.message;
         return [v._id, options?.sites || []] as const;
     }));
-    return { ...profile, sites: own.sites, teams: Object.fromEntries(choices), ...(own.message ? { message: own.message } : {}),
+    const invited = eligible.filter(v => plan.invitedTeams?.includes(v._id)).map(v => v._id);
+    return { ...profile, ...(plan.registrationDeadline ? { registrationDeadline: plan.registrationDeadline, invited } : {}),
+        sites: own.sites, teams: Object.fromEntries(choices), ...(own.message ? { message: own.message } : {}),
         ...(Object.keys(teamMessages).length ? { teamMessages } : {}) };
 }
 
@@ -96,9 +97,10 @@ export function applySiteRegistration(ctx: Context) {
     ctx.on('handler/before-operation/ContestDetail', (handler: Handler) => {
         const h = handler as NativeContest;
         const t = h.tdoc;
-        if (!t || t.rule === 'homework' || (!supportedRule(t.rule) && !registrationFor(ctx)) || typeof h.postAttend !== 'function') return;
+        if (!t || t.rule === 'homework' || !supportedRule(t.rule) || typeof h.postAttend !== 'function') return;
         const attend = h.postAttend.bind(h);
         h.postAttend = async args => {
+            if (!await readSitePlan(ctx, t, 0).catch(asValidation)) return attend(args);
             h.checkPerm(PERM.PERM_ATTEND_CONTEST);
             if (args.vuid != null && typeof args.vuid !== 'number' && typeof args.vuid !== 'string')
                 throw new ValidationError('vuid');
@@ -142,6 +144,7 @@ export function applySiteRegistration(ctx: Context) {
         if (registrationFor(ctx) && typeof h.postAddUser === 'function') {
             const add = h.postAddUser.bind(h);
             h.postAddUser = async args => {
+                if (!supportedRule(t.rule) || !await readSitePlan(ctx, t, 0).catch(asValidation)) return add(args);
                 // Hydro's NumericArray accepts one ID, comma-separated IDs or an array.
                 const raw = args.uids;
                 const ids = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [raw]).map(Number);

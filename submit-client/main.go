@@ -245,6 +245,10 @@ func runCommand(executable string, args []string, out io.Writer) error {
 }
 
 func main() {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		fmt.Fprintln(os.Stderr, "HCB Agent 仅支持 Linux 和 Windows")
+		os.Exit(1)
+	}
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

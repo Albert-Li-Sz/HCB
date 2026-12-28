@@ -54,7 +54,7 @@ test('lab seating previews each draw, can undo it, and publishes the saved draft
   await app.press('id:do-action')
   await app.waitFor('id:lab-preview-draft')
   expect(app.shows('random-area · 抽签 1')).toBe(true)
-  expect(app.shows('A-03 · 星河')).toBe(true)
+  expect(app.shows('A3 · 星河')).toBe(true)
 
   await app.press('id:lab-seat-view-teams')
   await app.press('id:lab-random-all')
@@ -64,11 +64,11 @@ test('lab seating previews each draw, can undo it, and publishes the saved draft
   await app.press('id:do-action')
   await app.waitFor('id:lab-preview-draft')
   expect(app.shows('random-all · 抽签 2')).toBe(true)
-  expect(app.shows('A-01 · 星河')).toBe(true)
+  expect(app.shows('A1 · 星河')).toBe(true)
 
   await app.press('id:lab-seats-undo')
   await app.press('id:do-action')
-  await app.waitFor('A-03 · 星河')
+  await app.waitFor('A3 · 星河')
   expect(app.enabled('id:lab-seats-publish')).toBe(false)
   expect(app.enabled('id:lab-seats-labels')).toBe(false)
   await app.press('id:lab-enable')

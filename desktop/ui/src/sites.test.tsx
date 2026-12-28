@@ -15,6 +15,21 @@ const scoped: SiteData = {
   roster: [{ name: 'East', siteId: 'main', uid: -100, section: '', kind: 'onsite' }],
 }
 
+test('keeps local deadlines, invited teams and site recordings separate from the online roster', () => {
+  const data = { ...scoped, allowTeam: true, scope: { ...scoped.scope, contest: true }, onlineUids: [41] }
+  const draft = siteDraft(data)
+  const deadline = '2027-05-20 14:45'
+  const saved = saveSites({ ...draft, deadline, invitations: '-31，-32 -31',
+    sites: draft.sites.map(site => ({ ...site, recording: 'accepted' })) }, data)
+  expect(saved.invitedTeams?.join()).toBe('-31,-32')
+  expect(saved.onlineUids?.join()).toBe('41')
+  expect(saved.sites[0].recording).toBe('accepted')
+  expect(siteDraft({ ...data, ...saved }).deadline).toBe(deadline)
+  const limited = saveSites({ ...siteDraft(scoped), deadline, invitations: '-33' }, scoped)
+  expect(limited.registrationDeadline).toBe(undefined)
+  expect(limited.invitedTeams).toBe(undefined)
+})
+
 test('local operators can change a section without promoting themselves or crossing sites', () => {
   const saved = saveSites({ ...siteDraft(scoped), admins: '4, 5', onlineUidText: '123', localAdmins: { main: '20' } }, scoped)
   if (saved.action !== 'save') throw Error('wrong settings request')

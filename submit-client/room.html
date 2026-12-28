@@ -71,7 +71,7 @@
         .identity p[lang="en"] { font-size: clamp(1.25rem, 3vw, 2.55rem); font-weight: 400; line-height: 1.2; }
         .identity p.long { font-size: clamp(1.05rem, 3.15vw, 2.4rem); }
         .identity p.long[lang="en"] { font-size: clamp(1.05rem, 2.6vw, 2.05rem); }
-        .bind { width: min(100%, 27rem); display: grid; gap: .85rem; }
+        .bind { width: min(100%, 34rem); display: grid; gap: .85rem; }
         #correct, #cancel-correction { width: auto; min-height: 2.2rem; padding: .35rem .8rem; font-size: .95rem; }
         .bind-label { font-weight: 600; }
         .bind-label [lang="en"] { font-weight: 400; }
@@ -87,8 +87,16 @@
             padding: .65rem .9rem;
         }
         input { text-align: center; font-size: 1.25rem; font-weight: 650; }
-        input::placeholder { color: #000; opacity: 1; }
-        input:focus-visible, button:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+        input::placeholder { color: #8192a5; opacity: 1; }
+        .bind-actions input { border-color: #91a6ba; font-size: clamp(1.45rem, 3vw, 2.25rem); letter-spacing: .04em; }
+        .bind-actions button { background: #186da8; border-color: #186da8; color: white; padding-inline: 1.5rem; }
+        .bind-actions button:hover:enabled { background: #105582; }
+        .bind-actions button:disabled { background: #526e87; }
+        .bind-actions input[aria-invalid="true"] { border-color: #ad241a; }
+        .bind-error { color: #982118; }
+        .bind-label [lang="en"] { color: #526270; }
+        .bind-actions input, .bind-actions button { min-height: 4.4rem; }
+        input:focus-visible, button:focus-visible { outline: 2px solid #186da8; outline-offset: 3px; }
         button { cursor: pointer; font-weight: 650; }
         button:disabled { border-style: dashed; cursor: default; }
         .bind-error { line-height: 1.35; }
@@ -122,11 +130,11 @@
             <button type="button" id="correct" hidden>更正座位 <span lang="en">Correct seat</span></button>
             <form id="bind" class="bind" novalidate hidden>
                 <label class="bind-label" for="seat">
-                    <span>请输入完整座位号，例如 A-01</span>
-                    <span lang="en">Enter the full seat number, e.g. A-01</span>
+                    <span>请输入座位号，例如 A1 或 A-01</span>
+                    <span lang="en">Enter your seat number, e.g. A1 or A-01</span>
                 </label>
                 <div class="bind-actions">
-                    <input id="seat" name="seat" type="text" placeholder="A-01" maxlength="81" autocomplete="off"
+                    <input id="seat" name="seat" type="text" placeholder="A1" maxlength="81" autocomplete="off"
                            autocapitalize="characters" spellcheck="false" required aria-describedby="bind-error">
                     <button id="bind-submit" type="submit">绑定 <span lang="en">Bind</span></button>
                 </div>
@@ -167,6 +175,7 @@
         let timer;
         let polling = false;
         let binding = false;
+        let queued = null;
         let correcting = '';
         let setupView = null;
         let allowedArea = '';
@@ -198,7 +207,9 @@
         }
 
         function seatNumber(value) {
-            const match = seatPattern.exec(text(value, 82));
+            const canonical = text(value, 82).replace(/^([a-zA-Z]{1,64})([1-9][0-9]{0,15})$/,
+                (_, area, n) => area + '-' + n.padStart(2, '0'));
+            const match = seatPattern.exec(canonical);
             return match && Number.isSafeInteger(Number(match[2])) ? match[0].toUpperCase() : '';
         }
 
@@ -263,8 +274,9 @@
             }
             const seat = identityStates.has(state) ? seatNumber(data.seat) : '';
             const names = seat ? [text(data.teamName), text(data.teamEnglish)] : ['', ''];
-            label(teamZh, seat ? ['座位 ' + seat, names[0]].filter(Boolean).join(' · ') : '', 24);
-            label(teamEn, seat ? ['Seat ' + seat, names[1]].filter(Boolean).join(' · ') : '', 55);
+            const displaySeat = seat.replace(/^([A-Z]+)-0?([1-9][0-9]*)$/, '$1$2');
+            label(teamZh, seat ? ['座位 ' + displaySeat, names[0]].filter(Boolean).join(' · ') : '', 24);
+            label(teamEn, seat ? ['Seat ' + displaySeat, names[1]].filter(Boolean).join(' · ') : '', 55);
             element('identity').hidden = !seat;
             showEmblem(seat ? data : null, seat);
             showSchedule(identityStates.has(state) ? data : {}, state);
@@ -304,7 +316,9 @@
             const lostCorrection = correcting && (!mayCorrect || correcting !== seat);
             if (lostCorrection) correcting = '';
             allowedArea = online && /^[A-Z0-9]{1,64}$/.test(data.pairArea || '') ? data.pairArea : '';
-            const allowBind = (state === 'unbound' && !data.needsKiosk && data.canBind === true) || !!correcting;
+            const pending = state === 'pending' && !data.needsKiosk && !!data.id;
+            const allowBind = pending || (state === 'unbound' && !data.needsKiosk && data.canBind === true) || !!correcting;
+            if (online && (!allowBind || queued?.device !== data.id || data.replacementOnly)) queued = null;
             if (lostCorrection || online && !allowBind) {
                 seatInput.value = '';
                 bindFeedback(null);
@@ -323,7 +337,9 @@
             ]);
             const previous = !form.hidden;
             form.hidden = !allowBind;
-            seatInput.disabled = submit.disabled = binding;
+            seatInput.disabled = binding;
+            submit.disabled = binding || !!queued;
+            if (queued && pending) setPair('help', ['座位已暂存，本机获批后自动绑定。修改可取消。', 'Will bind after approval. Edit to cancel.']);
             if (allowBind && !previous) seatInput.focus();
             return { state, seat };
         }
@@ -372,6 +388,11 @@
                 initializationFailed = false;
                 const data = await reply.json();
                 const { state, seat } = show(data);
+                if (queued && state === 'unbound' && data.canBind && !binding) {
+                    queued = null;
+                    submit.disabled = false;
+                    form.requestSubmit();
+                }
                 if (['revoked', 'unbound', 'ended'].includes(state) || seat && launchedSeat && seat !== launchedSeat) {
                     launchedSeat = '';
                     retryEntryAt = 0;
@@ -392,7 +413,13 @@
             setPair('bind-error', lines);
         }
 
-        seatInput.addEventListener('input', () => bindFeedback(null));
+        seatInput.addEventListener('input', () => {
+            if (queued) {
+                queued = null;
+                show(setupView);
+            }
+            bindFeedback(null);
+        });
         element('correct').addEventListener('click', () => {
             if (binding || !setupView?.canCorrect || !setupView.seat) return;
             correcting = setupView.seat;
@@ -414,13 +441,18 @@
             if (!seat) {
                 bindFeedback(/^[a-zA-Z0-9]{1,64}-[1-9]$/.test(seatInput.value.trim())
                     ? ['请核对桌签上的完整座位号。', 'Check the full seat number on the desk label.']
-                    : ['请输入完整座位号，例如 A-01。', 'Enter the full seat number, e.g. A-01.']);
+                    : ['请输入座位号，例如 A1 或 A-01。', 'Enter your seat number, e.g. A1 or A-01.']);
                 seatInput.focus();
                 return;
             }
             if (allowedArea && !seat.startsWith(allowedArea + '-')) {
                 bindFeedback(['本机只可绑定 ' + allowedArea + ' 区座位。', 'Only seats in area ' + allowedArea + ' are allowed.']);
                 seatInput.focus();
+                return;
+            }
+            if (setupView?.state === 'pending') {
+                queued = { device: setupView.id };
+                show(setupView);
                 return;
             }
             if (seat === correcting) {

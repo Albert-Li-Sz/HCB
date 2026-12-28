@@ -91,9 +91,6 @@ func TestAgentDefaultAction(t *testing.T) {
 			t.Errorf("%s personal agent changed behavior", platform)
 		}
 	}
-	if agentDefaultAction("darwin", roomPackage) != "start" {
-		t.Error("changed macOS startup")
-	}
 }
 
 func TestReplacementRequiresAuthorization(t *testing.T) {

@@ -80,13 +80,21 @@ try {
     await change({ ...contest, state: 'pending' }, '等待工作人员批准本机');
     assert.equal(initializations, 1);
     assert.equal(new URL(page.url()).hash, '');
-    assert.equal(await page.locator('#bind').isVisible(), false);
+    assert.equal(await page.locator('#bind').isVisible(), true);
+    await page.fill('#seat', 'B20');
+    await page.press('#seat', 'Enter');
+    await see('座位已暂存，本机获批后自动绑定。修改可取消。');
+    assert.deepEqual(bindAttempts, []);
     await change({ ...contest, state: 'unbound', canBind: true }, '工作人员配机');
+    await see('座位已占用或配机状态有变化，请核对后重试。');
+    assert.deepEqual(bindAttempts.splice(0), ['B-20']);
+    await page.fill('#seat', '');
+    if (process.env.HCB_ROOM_SCREENSHOTS) await page.screenshot({ path: join(process.env.HCB_ROOM_SCREENSHOTS, 'room-seat.png') });
     assert.equal(await page.locator('#seat').evaluate(node => node === document.activeElement), true);
     const seat = page.locator('#seat');
     await seat.fill('01');
     await seat.press('Enter');
-    await see('请输入完整座位号，例如 A-01。');
+    await see('请输入座位号，例如 A1 或 A-01。');
     assert.deepEqual(bindAttempts, []);
     await seat.fill('A-1');
     await seat.press('Enter');
@@ -98,10 +106,10 @@ try {
     await see('座位已占用或配机状态有变化，请核对后重试。');
     assert.equal(await seat.inputValue(), 'B-01');
     assert.deepEqual(bindAttempts, ['B-01']);
-    await seat.fill('A-01');
+    await seat.fill('A1');
     await seat.press('Enter');
-    await see('座位 A-01 · 星河队');
-    await see('Seat A-01 · Team Galaxy');
+    await see('座位 A1 · 星河队');
+    await see('Seat A1 · Team Galaxy');
     await see('Desktop opens at 08:45 · Contest starts at 09:00');
     await page.locator('#emblem img').waitFor({ timeout: 5000 });
     assert.equal(await page.locator('img').count(), 1);
@@ -121,7 +129,7 @@ try {
     await seat.press('Enter');
     await see('座位已占用或配机状态有变化，请核对后重试。');
     assert.equal(await seat.inputValue(), 'A-02');
-    await see('座位 A-01 · 星河队');
+    await see('座位 A1 · 星河队');
 
     await change({ ...contest, ...team, state: 'waiting', override: 'hold' }, '本机暂缓放行，请等候工作人员通知');
     assert.equal(await seat.isVisible(), false);
@@ -137,7 +145,7 @@ try {
         ...contest, ...team, state: 'waiting', seat: 'B-01', teamName: '<img src=invalid> 新队',
         teamEnglish: 'Replacement Team', school: '备用学校', logo: 'https://invalid.example/logo',
     };
-    await change(replacement, '座位 B-01 · <img src=invalid> 新队');
+    await change(replacement, '座位 B1 · <img src=invalid> 新队');
     await see('备用学校');
     assert.equal(await page.locator('img').count(), 0);
     logoAvailable = false;
@@ -177,7 +185,7 @@ try {
     if (process.env.HCB_ROOM_SCREENSHOTS) await page.screenshot({ path: join(process.env.HCB_ROOM_SCREENSHOTS, 'room-spare-narrow.png'), fullPage: true });
     await seat.fill('a-01');
     await seat.press('Enter');
-    await see('座位 A-01 · 星河队');
+    await see('座位 A1 · 星河队');
     assert.deepEqual(bindAttempts.slice(attempts), ['A-02', 'A-01']);
     assert.equal(enters, 1);
     await change({ ...contest, ...team, state: 'released', manualLogin: true }, '请使用本队账号登录。');
@@ -192,7 +200,7 @@ try {
     await page.locator('#identity').waitFor({ timeout: 5000 });
     await page.locator('#emblem img').waitFor({ timeout: 5000 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
-    assert.equal(await page.locator('#team-zh').textContent(), '座位 A-01 · ' + view.teamName);
+    assert.equal(await page.locator('#team-zh').textContent(), '座位 A1 · ' + view.teamName);
     assert.deepEqual(unexpectedRequests, []);
     assert.deepEqual(scriptErrors, []);
     if (process.env.HCB_ROOM_SCREENSHOTS) await page.screenshot({ path: join(process.env.HCB_ROOM_SCREENSHOTS, 'room-narrow.png'), fullPage: true });

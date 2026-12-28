@@ -186,6 +186,9 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     it('applies per-site CC defaults, printing and physical seat limits on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').options);`, undefined, 55000);
     }, 60000);
+    it('uses venue-only layouts for registration, management, allocation and emergency transfers', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').legacyDesks);`);
+    }, 40000);
     it('previews an emergency section move, protects receipts and retires only the previous team credentials', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs').transfer);`, undefined, 55000);
     }, 60000);

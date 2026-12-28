@@ -33,6 +33,25 @@ function uniform(...assignments: SiteAssignment[]) {
 }
 
 describe('site qualification and allocation', () => {
+    it('protects invitations and deadlines while allowing different recording policies by site', () => {
+        const plan = uniform(row(-10, 'A'));
+        const sites = structuredClone(plan.sites);
+        sites[0].recording = 'accepted';
+        sites[2].recording = 'off';
+        const input = { action: 'save', revision: 7, sites, registrationDeadline: 123456789, invitedTeams: [-11] } as const;
+        const result = editSitePlan(plan, manager, { ...input, invitedTeams: [-11] });
+        expect(resolveSiteEntry(result, entry, -10)?.recording).toBe('accepted');
+        expect(result.sites[2].recording).toBe('off');
+        const legacy = editSitePlan(result, manager, { action: 'save', revision: 8, sites: plan.sites });
+        expect(legacy.sites[0].recording).toBe('accepted');
+        expect(legacy.invitedTeams).toEqual([-11]);
+        expect(legacy.registrationDeadline).toBe(123456789);
+        expect(() => editSitePlan(plan, east, { ...input, invitedTeams: [], sites: sites.slice(0, 1) })).toThrow('授权');
+        expect(() => editSitePlan(plan, manager, { ...input, invitedTeams: [12] })).toThrow('负数');
+        expect(() => editSitePlan(plan, manager, { ...input, invitedTeams: [], registrationDeadline: -1 })).toThrow('截止');
+        plan.assignments[0].entered = true;
+        expect(() => editSitePlan(plan, manager, { ...input, invitedTeams: [] })).toThrow('入场');
+    });
     it('handles an admitted Hydro team separately, retaining its category, members and all other admissions', () => {
         const plan = contest(row(-3, 'B', { entered: true, members: [22, 23] }), row(8, 'B', { entered: true }));
         const roster = new Map([[-3, [23, 22]]]);

@@ -131,12 +131,13 @@ if (clients.length) {
     console.log(`Print client ready: ${clients.length} platforms`);
 }
 
-// Release archives keep these binaries; a source build supplies all six together.
+// Release archives keep these binaries; a source build supplies all four together.
 const submitSource = path.join(root, 'submit-client/dist');
 const submitTarget = path.join(root, 'public/hydro-submit-client');
-const submitBinaries = (await readdir(submitSource).catch(() => [])).filter(file => /^hydro-submit-(?:windows-(?:amd64|arm64)\.exe|(?:darwin|linux)-(?:amd64|arm64))$/.test(file));
+const submitBinaries = (await readdir(submitSource).catch(() => [])).filter(file => /^hydro-submit-(?:windows-(?:amd64|arm64)\.exe|linux-(?:amd64|arm64))$/.test(file));
+for (const arch of ['amd64', 'arm64']) await rm(path.join(submitTarget, 'hydro-submit-darwin-' + arch), { force: true });
 if (submitBinaries.length) {
-    if (submitBinaries.length !== 6) throw new Error('请先运行 pnpm build:submit-client 以生成六个平台');
+    if (submitBinaries.length !== 4) throw new Error('请先运行 pnpm build:submit-client 以生成四个平台');
     await mkdir(submitTarget, { recursive: true });
     await Promise.all(submitBinaries.map(async file => {
         const target = path.join(submitTarget, file);

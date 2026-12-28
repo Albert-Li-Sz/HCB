@@ -11,8 +11,8 @@ export class SubmitError extends Error {
 
 export const SUBMIT_CLIENT_PREFIX = 'hydro-submit-';
 export const submitPlatforms: Record<string, string> = {
-    'windows-amd64.exe': 'Windows（x64）', 'windows-arm64.exe': 'Windows（ARM64）', 'darwin-arm64': 'macOS（Apple 芯片）',
-    'darwin-amd64': 'macOS（Intel）', 'linux-amd64': 'Linux（x64）', 'linux-arm64': 'Linux（ARM64）',
+    'windows-amd64.exe': 'Windows（x64）', 'windows-arm64.exe': 'Windows（ARM64）',
+    'linux-amd64': 'Linux（x64）', 'linux-arm64': 'Linux（ARM64）',
 };
 
 /** Hydro's problem labels (@hydrooj/utils getAlphabeticId): A…Z, AA…AZ, BA…ZZ, then onwards. */

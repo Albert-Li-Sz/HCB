@@ -1,3 +1,4 @@
+import { captureAtSite } from './live/capture-policy';
 import { supportedRule, type SiteEntry } from './contest-sites';
 import { readSitePlan, siteEntry } from './site-store';
 import { captureLocation, hasRearCamera, readObservation, sameCaptureLocation, webSite, type ObservationScope } from './presence-scope';
@@ -74,14 +75,16 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         if (!r?.contest || r.rejudged || !r.domainId || !id24.test(String(r._id)) || !((r.status >= 1 && r.status <= 11) || (r.status >= 30 && r.status <= 33))) return;
         const judgedAt = Date.now();
         const contestKey = `${r.domainId}/${r.contest}`;
-        const settings = await hooks.loadSettings(contestKey);
-        if (!settings.enabled || !settings.recording.clips.enabled) return;
+        const base = await hooks.loadSettings(contestKey);
+        if (!base.enabled || !base.recording.clips.enabled) return;
         const tdoc = await ContestModel.get(r.domainId, r.contest);
         const submittedAt = parseInt(String(r._id).slice(0, 8), 16) * 1000;
         if (!tdoc || !supportedRule(tdoc.rule) || !tdoc.pids.includes(r.pid) || submittedAt < +tdoc.beginAt || submittedAt >= +tdoc.endAt) return;
         const uid = (tdoc as any).allowTeam ? (await ContestModel.getMultiStatus(r.domainId, { docId: tdoc.docId, members: r.uid }).project({ uid: 1 }).limit(1).toArray())[0]?.uid ?? r.uid : r.uid;
         const site = await siteEntry(ctx, tdoc, uid);
         if (site === null) return;
+        const settings = captureAtSite(base, site?.recording);
+        if (!settings.recording.clips.enabled) return;
         const first = tdoc.rule === 'acm' && r.status === 1 && !await RecordModel.coll.findOne({ domainId: r.domainId, contest: r.contest, pid: r.pid, status: 1, _id: { $gte: dateObjectId(tdoc.beginAt), $lt: r._id } }, { projection: { _id: 1 } });
         const priority = clipPriority(r.status, first);
         if (!inScope(settings.recording.clips.scope, priority)) return;
@@ -111,6 +114,7 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
             const pending = store.clips.find({ contestKey, teamUid: uid, ...sameRecordingOrigin(origin),
                 windowEnd: { $gt: now - 600000 }, state: { $ne: 'ready' }, reason: { $nin: ['deleted', 'evicted'] } }).sort({ priority: 1 });
             for await (const clip of pending as AsyncIterable<Clip>) {
+                if (!inScope(settings.recording.clips.scope, clip.priority)) continue;
                 await store.clips.updateOne({ _id: clip._id }, { $set: { device: doc._id, state: 'requested' } });
                 request(clip, doc._id);
             }
@@ -135,10 +139,10 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
     }
     async function message(tdoc: Tdoc, doc: CaptureDevice, socketUid: number | null, msg: Record<string, any>, site?: SiteEntry) {
         const uid = socketUid, contestKey = hooks.key(tdoc);
-        const settings = await hooks.loadSettings(contestKey);
+        const settings = captureAtSite(await hooks.loadSettings(contestKey), site?.recording);
         if (!settings.enabled) return;
         if (msg.type === 'test-request') {
-            if (settings.monitorOnly) throw new RecordingError('仅监考模式不允许录像自检', 403);
+            if (settings.monitorOnly || site?.recording === 'off') throw new RecordingError('仅监考模式不允许录像自检', 403);
             // Prevent a contestant retaining unlimited reports by repeatedly starting self-tests.
             if (await store.tests.findOne({ contestKey, initiator: doc._id, startedAt: { $gt: Date.now() - 60000 } })) throw new RecordingError('请稍后再试');
             await tests.start(contestKey, { kind: 'device', deviceIds: [doc._id] }, deviceRecording(settings), [doc._id], doc._id);
@@ -175,13 +179,14 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
         noCheckPermView = true;
         notUsage = true;
         async upload(tdoc: Tdoc, device: CaptureDevice & RecordingOrigin, teamUid: number | null) {
-            const a = this.args, settings = await hooks.loadSettings(hooks.key(tdoc));
+            const a = this.args, base = await hooks.loadSettings(hooks.key(tdoc));
             // An unassigned desk may write to its own active test only. It cannot create team footage.
             const matchesTeam = teamUid === null ? a.kind === 'test' && (a.teamUid == null || a.teamUid === '') : Number(a.teamUid) === teamUid;
-            if (!matchesTeam || a.deviceId !== device._id || !settings.enabled) throw new RecordingError('设备的参赛队伍或采集状态已改变', 403);
+            if (!matchesTeam || a.deviceId !== device._id || !base.enabled) throw new RecordingError('设备的参赛队伍或采集状态已改变', 403);
             const site = teamUid === null ? undefined : await siteEntry(ctx, tdoc, teamUid);
             if (site === null || !sameCaptureLocation(site, device))
                 throw new RecordingError('参赛分区已变化，请重新确认采集', 403);
+            const settings = captureAtSite(base, site?.recording);
             await this.limitRate('xcpcio_recording_device_upload', 60, 180, device._id);
             const s = a.stream, kind = a.kind, startAt = Number(a.startMs), endAt = Number(a.endMs), now = Date.now(), contestKey = hooks.key(tdoc);
             if (!stream(s) || !['clip', 'archive', 'test'].includes(kind) || !Number.isSafeInteger(startAt) || !Number.isSafeInteger(endAt) || startAt >= endAt || endAt > now + 60000 || endAt - startAt > 180000) throw new RecordingError('录像类型、轨道或时间无效');
@@ -191,12 +196,14 @@ export function applyRecording(ctx: Context, hooks: Hooks) {
                 if (!settings.recording.clips.enabled || !id24.test(String(a.rid))) throw new RecordingError('片段请求无效', 403);
                 clip = await store.clips.findOne({ contestKey, rid: a.rid, device: device._id, teamUid, ...sameRecordingOrigin(captureLocation(site)),
                     windowEnd: { $gt: startAt }, windowStart: { $lt: endAt }, reason: { $ne: 'deleted' } });
-                if (!clip?.streams[s]) throw new RecordingError('该录像段不属于本队收到的请求', 403);
+                if (!clip?.streams[s] || !inScope(settings.recording.clips.scope, clip.priority)) throw new RecordingError('该录像段不属于本队收到的请求', 403);
             } else if (kind === 'archive') {
                 if (!settings.recording.archive.enabled || (s === 'webcam' && !(settings.webcam && settings.recording.archive.webcam))) throw new RecordingError('本场未开启该路留档', 403);
                 if (endAt < +tdoc.beginAt || startAt >= +tdoc.endAt) throw new RecordingError('留档不在比赛时间内');
             } else {
                 if (typeof a.testId !== 'string' || !['clip', 'archive'].includes(a.sourceKind)) throw new RecordingError('测试参数无效');
+                if (site?.recording && !(a.sourceKind === 'clip' ? settings.recording.clips.enabled : settings.recording.archive.enabled))
+                    throw new RecordingError('本考点未开启该录像测试', 403);
                 const t = await store.tests.findOne({ _id: a.testId, contestKey, targets: device._id, endedAt: null, deadline: { $gte: now } });
                 if (!t || startAt < t.startedAt - 15000) throw new RecordingError('测试未启动或已结束', 410);
                 extra.testId = a.testId; extra.sourceKind = a.sourceKind;

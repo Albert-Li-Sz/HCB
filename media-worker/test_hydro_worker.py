@@ -39,6 +39,17 @@ def connection_code(base, **changes):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_site_queue_preserves_priority_and_legacy_jobs(self):
+        tasks = [
+            {"runId": "1", "siteId": "west", "priority": 2},
+            {"runId": "2", "siteId": "main", "priority": 1},
+            {"runId": "3", "siteId": "west", "priority": 0},
+            {"runId": "4", "priority": 1},
+        ]
+        self.assertEqual(worker.selected_jobs(tasks, 1, 0, "west"), [tasks[2], tasks[0]])
+        self.assertEqual(len(worker.selected_jobs(tasks, 1, 0)), 4)
+        self.assertEqual(worker.selected_jobs(tasks, 1, 0, "other"), [])
+
     def test_desktop_control_is_private_and_eof_stops_the_worker(self):
         read_end, write_end = os.pipe()
         stop = threading.Event()

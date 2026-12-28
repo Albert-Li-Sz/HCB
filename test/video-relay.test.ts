@@ -13,6 +13,21 @@ afterEach(() => {
 describe('视频中转凭证', () => {
     const identity = ['domain/contest', 'desk', 3, 'archive', 'screen', 1, 101, '', '', ''];
     const mime = 'video/mp4';
+    it('limits explicit venue HTTP media links to private addresses', () => {
+        const link = () => mediaLink({ path: 'relay/' + 'a'.repeat(32), mime, bytes: 20 });
+        vi.stubEnv('HCB_RELAY_URL', 'http://192.168.6.2:8189');
+        vi.stubEnv('HCB_RELAY_ALLOW_LAN_HTTP', '');
+        expect(link).toThrow();
+        vi.stubEnv('HCB_RELAY_ALLOW_LAN_HTTP', '1');
+        for (const ip of ['192.168.6.2', '10.4.3.2', '172.31.1.3']) {
+            vi.stubEnv('HCB_RELAY_URL', 'http://' + ip + ':8189');
+            expect(link()).toContain('http://' + ip + ':8189/');
+        }
+        for (const host of ['10.1.2.3.example.org', '172.32.1.1', '192.169.1.1', 'user@10.1.2.3']) {
+            vi.stubEnv('HCB_RELAY_URL', 'http://' + host);
+            expect(link).toThrow();
+        }
+    });
     beforeEach(() => {
         vi.stubEnv('HCB_RELAY_KEY', 'x'.repeat(64));
         vi.stubEnv('HCB_RELAY_URL', 'https://media.example.test/');

@@ -35,6 +35,7 @@ export interface LabData {
 export const labPath = 'workstations/lab'
 export const labData = (desk: Desk) => desk.data() as Partial<LabData>
 export const completeSeat = /^[A-Z0-9]{1,64}-(?:0[1-9]|[1-9][0-9]{1,15})$/
+export const shortSeat = (seat = '') => seat.replace(/^([A-Z]+)-0?([1-9][0-9]*)$/, '$1$2')
 export const seatLabel = (code: string, number: number) => code + '-' + String(number).padStart(2, '0')
 export const seatsIn = (area: LabArea) =>
   Array.from({ length: area.count }, (_, index) => seatLabel(area.code, area.start + index))

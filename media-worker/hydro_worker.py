@@ -86,6 +86,18 @@ def request(method, url, *, source=None, attempts=4, secret="", lease="", **kwar
         time.sleep(2**index)
 
 
+def selected_jobs(tasks, total_workers, worker_id, site_id=""):
+    return sorted(
+        (
+            job
+            for job in tasks
+            if (not site_id or job.get("siteId") == site_id)
+            and partition(str(job["runId"]), total_workers) == worker_id
+        ),
+        key=lambda job: job["priority"],
+    )
+
+
 def process_partition(
     base,
     out,
@@ -96,6 +108,7 @@ def process_partition(
     once=False,
     with_sound=True,
     shutdown=None,
+    site_id="",
 ):
     if not (total_workers > 0 and 0 <= worker_id < total_workers and poll > 0):
         raise ValueError("Invalid partition or poll interval")
@@ -166,12 +179,7 @@ def process_partition(
                 layouts = {
                     str(v.get("id", v.get("_id"))): v for v in catalog["layouts"]
                 }
-                jobs = [
-                    j
-                    for j in catalog["tasks"]
-                    if partition(str(j["runId"]), total_workers) == worker_id
-                ]
-                jobs.sort(key=lambda j: j["priority"])
+                jobs = selected_jobs(catalog["tasks"], total_workers, worker_id, site_id)
                 active_keys = set()
                 state["queue"] = len(jobs)
                 report("idle", queue=len(jobs))
@@ -468,6 +476,7 @@ def desktop():
         1,
         encoder="auto",
         shutdown=stop,
+        site_id=cfg.get("siteId") or os.environ.get("HCB_RENDER_SITE", "").strip(),
     )
 
 

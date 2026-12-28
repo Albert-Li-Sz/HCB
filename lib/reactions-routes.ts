@@ -535,6 +535,7 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
                             $project: {
                                 _id: 0,
                                 runId: '$rid',
+                                siteId: 1,
                                 layoutId: 1,
                                 generation: 1,
                                 revision: '$layoutRevision',

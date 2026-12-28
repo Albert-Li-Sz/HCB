@@ -30,9 +30,14 @@ function areaCode(input: unknown): string {
     return value.toUpperCase();
 }
 
-/** Preserve the desk label's sequence exactly. An incomplete label is never padded. */
+// Alphabetic areas accept the short desk label. Keep the persisted key unambiguous for areas like A1.
+export function seatKey(label: string) {
+    return label.trim().toUpperCase().replace(/^([A-Z]{1,64})([1-9][0-9]{0,15})$/,
+        (_, area, n) => area + '-' + n.padStart(2, '0'));
+}
+
 export function labSeat(input: unknown): string {
-    const value = typeof input === 'string' ? input.trim() : '';
+    const value = typeof input === 'string' ? seatKey(input) : '';
     const match = seatPattern.exec(value);
     if (!match || !Number.isSafeInteger(Number(match[2]))) throw new LabSeatingError('请输入完整座位号，例如 A-01');
     return value.toUpperCase();

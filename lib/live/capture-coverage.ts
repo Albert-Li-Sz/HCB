@@ -7,7 +7,7 @@ import { observationScope, observedTeam, type ObservationScope, type ObservedDev
 import { readSitePlan } from '../site-store';
 import type { TeamEntry } from '../teams';
 import { isCaptureOnline, readCaptureSettings, type CaptureDevice, type CaptureSettings, type CaptureStream } from './capture';
-import { CAMERA_GRANT_MS, CAMERA_HEARTBEAT_MS, effective, cameraPolicy, signature } from './capture-policy';
+import { CAMERA_GRANT_MS, CAMERA_HEARTBEAT_MS, effective, cameraPolicy, captureAtSite, signature } from './capture-policy';
 import { relayAvailable, relayTransport } from './video-relay';
 
 export type RequiredFeed = CaptureStream | 'rear';
@@ -78,7 +78,14 @@ export async function readCaptureCoverage(ctx: Context, t: Tdoc, now: number, sn
             && g.siteId === row?.siteId && g.section === row?.section && g.siteVersion === row?.version;
     }).map(g => [g.team, g]));
     const paired = new Map(cameras.map(c => [c._id, c]));
-    const consent = [false, true].map(rear => signature(cameraPolicy(t, settings, rear)));
+    const policies = new Map(scope.plan?.sites.map(s => [s.id, s.recording]));
+    const consents = new Map<string, string>();
+    function consent(siteId: string, rear: boolean) {
+        const mode = policies.get(siteId);
+        const key = String(mode) + '/' + rear;
+        if (!consents.has(key)) consents.set(key, signature(cameraPolicy(t, captureAtSite(settings, mode), rear)));
+        return consents.get(key);
+    }
     const sources = new Map<number, Device[]>();
     for (const d of devices) {
         if (blocked || !isCaptureOnline(d, now)) continue;
@@ -111,7 +118,7 @@ export async function readCaptureCoverage(ctx: Context, t: Tdoc, now: number, sn
             const slot = back ? 'rear' : 'main';
             const c = cc && grant && member(grant.uid) ? paired.get(grant._id + '/' + slot) : undefined;
             if (cc && (!c || c.team !== uid || c.grant !== grant?._id || c.slot !== slot || c.device !== d._id
-                || c.consent !== consent[Number(rear)])) continue;
+                || c.consent !== consent(row?.siteId || '', rear))) continue;
             if (!back) connected = true;
             for (const kind of d.streams || []) {
                 if (c && (!c.streams?.includes(kind) || c.health?.[kind] === 'stalled')) continue;

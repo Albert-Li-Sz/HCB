@@ -24,6 +24,7 @@ interface LayoutDoc {
     effectiveAt: number;
 }
 interface VideoDoc {
+    siteId?: string;
     _id: string;
     contestKey: string;
     rid: string;
@@ -216,6 +217,7 @@ export function createReactionStore(ctx: Context, deps: ReactionDependencies) {
                     layoutId: layout.id,
                     layoutRevision: layout.revision,
                     rid: clip.rid,
+                    ...(clip.siteId ? { siteId: clip.siteId } : {}),
                     teamUid: clip.teamUid,
                     pid: clip.pid,
                     team: team.name,

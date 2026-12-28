@@ -153,8 +153,11 @@ func TestPrintableDeskLabels(t *testing.T) {
 		{Area: "A", Seat: "A-01", Name: "甲队", English: "<script>alert(1)</script>"},
 		{Area: "AA", Seat: "AA-01", Name: "乙队", School: "A & B"},
 	}}
+	if shortSeat("A-20") != "A20" || shortSeat("A1-01") != "A1-01" {
+		t.Fatal("ambiguous seat prefix")
+	}
 	raw, err := ExportLabels(plan)
-	if err != nil || bytes.Count(raw, []byte("<article>")) != 2 || bytes.Contains(raw, []byte("<script>")) ||
+	if err != nil || !bytes.Contains(raw, []byte(">A1</b>")) || bytes.Count(raw, []byte("<article>")) != 2 || bytes.Contains(raw, []byte("<script>")) ||
 		!bytes.Contains(raw, []byte("A &amp; B")) || !bytes.Contains(raw, []byte("第 1 版")) || bytes.Contains(raw, []byte("ZgotmplZ")) {
 		t.Fatal("wrong label count, title or escaping", err)
 	}

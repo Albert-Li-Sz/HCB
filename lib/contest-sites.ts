@@ -12,6 +12,7 @@ export interface SiteEntry {
     entry: Participation;
     entered: boolean;
     printEnabled?: boolean;
+    recording?: ContestSite['recording'];
 }
 
 export class SiteError extends Error {
@@ -55,6 +56,7 @@ export function resolveSiteEntry(plan: SitePlan | null, base: Participation, tea
     const { warmup: _warmup, retention: _retention, ...common } = base;
     return {
         siteId: site.id, siteName: site.name, section: section.code,
+        ...(site.recording ? { recording: site.recording } : {}),
         printEnabled: section.kind === 'onsite' && site.printEnabled !== false,
         kind: section.kind, policy: section.policy, entered: !!row.entered,
         entry: { ...common, ...(cc ? siteCCOptions(plan, site, base) : {}),

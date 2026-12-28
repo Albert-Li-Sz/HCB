@@ -5,7 +5,7 @@ import type { Context, Handler } from 'hydrooj';
 import { describe, expect, it, vi } from 'vitest';
 import {
     clipPriority, clipWindow, defaultRecordingSettings, estimateRecording, gradeTest, inScope, MIN_TEAM_STORAGE_BYTES, missingIntervals, normalizeRecording, presets, readRange,
-    teamStorageLimit, uploadedRecordingQuality,
+    teamStorageLimit, uploadedRecordingQuality, siteRecording,
 } from '../lib/recording';
 import { type Clip, inspectSegment, RecordingStore, segmentId, serveRecordingMedia } from '../lib/recording-store';
 import { defaultCaptureSettings, normalizeCaptureSettings, readCaptureSettings } from '../lib/live/capture';
@@ -58,6 +58,22 @@ it('预览与比赛端复用同队相邻提交的分片，清理后逐路核对�
 });
 
 describe('recording settings and match planning', () => {
+    it('limits each site to live only, accepted clips, continuous archive or both within the global policy', () => {
+        const all = defaultRecordingSettings();
+        all.clips.enabled = all.archive.enabled = true;
+        all.clips.scope = 'all';
+        const clips = siteRecording(all, 'accepted');
+        expect(clips.archive.enabled).toBe(false);
+        expect(inScope(clips.clips.scope, clipPriority(1, false))).toBe(true);
+        expect(inScope(clips.clips.scope, clipPriority(2, false))).toBe(false);
+        expect(siteRecording(all, 'off')).toMatchObject({ archive: { enabled: false }, clips: { enabled: false } });
+        expect(siteRecording(all, 'archive')).toMatchObject({ archive: { enabled: true }, clips: { enabled: false } });
+        expect(siteRecording(all, 'both')).toMatchObject({ archive: { enabled: true }, clips: { enabled: true, scope: 'accepted' } });
+        expect(siteRecording(all).clips.scope).toBe('all');
+        all.clips.scope = 'first';
+        all.archive.enabled = false;
+        expect(siteRecording(all, 'both')).toMatchObject({ archive: { enabled: false }, clips: { scope: 'first' } });
+    });
     it('keeps the recording revision stable across an unrelated first save', () => {
         const initial = defaultCaptureSettings();
         const saved = normalizeCaptureSettings({ screenFps: 10 }, initial);

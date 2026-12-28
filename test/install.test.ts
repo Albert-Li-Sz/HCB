@@ -272,6 +272,7 @@ describe('安装脚本', () => {
             write(file, JSON.stringify(metadata));
             write(path.join(source, client, 'go.mod'), 'module test');
             const programs = ['windows-amd64.exe', 'windows-arm64.exe', 'darwin-amd64', 'darwin-arm64', 'linux-amd64', 'linux-arm64']
+                .filter(platform => client !== 'submit-client' || !platform.startsWith('darwin-'))
                 .map(platform => path.join(source, 'public', 'hydro-' + client, prefix + '-' + platform));
             for (const program of programs.slice(1)) write(program, 'program');
             expect(invoke('install').stderr).toContain(path.basename(programs[0]));

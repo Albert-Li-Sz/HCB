@@ -7,7 +7,8 @@ import { entryOf, entryMatch } from './contest-entry';
 import type { CCCamera } from './cc-camera';
 import { enabled } from './contest-features';
 import { contestHistory } from './contest-ops';
-import { siteCCOptions, supportedRule, type SiteAction, type SiteData, SiteError, SiteNotInitialized, type SitePlan, type SiteScope } from './contest-sites';
+import { siteCCOptions, supportedRule, type SiteAction, type SiteData, SiteError, SiteNotInitialized, type SitePlan, type SiteScope,
+    type SiteSection } from './contest-sites';
 import { editSitePlan, sectionCapacity, siteText } from './site-planning';
 import { bindSiteHost, defaultSitePlan, readSitePlan, recoverSiteReservations, siteScope } from './site-store';
 import { siteTransfer } from './site-transfer';
@@ -45,20 +46,28 @@ async function participants(t: Tdoc, plan: SitePlan, scope: SiteScope) {
         .project<{ uid: number; members?: number[]; displayName?: string }>({ uid: 1, members: 1, displayName: 1 }).toArray();
 }
 
+function visibleSection(section: SiteSection) {
+    const { capacityLimit, ...visible } = section;
+    return { ...visible, capacity: sectionCapacity(section) };
+}
+
 async function data(ctx: Context, t: Tdoc, plan: SitePlan | null, scope: SiteScope, actor: Handler['user']): Promise<SiteData> {
     const current = plan || defaultSitePlan(t);
-    const [groups, templates, entrants] = await Promise.all([
+    const [groups, templates, entrants, physical] = await Promise.all([
         ctx.db.collection('user.group').find({ domainId: t.domainId }).project<{ name: string }>({ name: 1 }).sort({ name: 1 }).toArray(),
         scope.contest ? ctx.db.collection('hcb.site.templates').find({ domain: t.domainId })
             .sort({ name: 1 }).toArray() : [],
         participants(t, current, scope),
+        withLegacyDesks(ctx, current),
     ]);
     const names = await UserModel.getList(t.domainId, entrants.filter(r => !r.displayName).map(r => r.uid));
     const byUid = new Map(current.assignments.map(a => [a.uid, a]));
-    const sites = current.sites.filter(s => scope.contest || scope.siteIds.includes(s.id));
+    const sites = physical.sites.filter(s => scope.contest || scope.siteIds.includes(s.id))
+        .map(site => ({ ...site, sections: site.sections.map(visibleSection) }));
     return {
         title: t.title, rule: t.rule, revision: current.revision, scope, sites, enabled: !!plan,
         ...(registrationFor(ctx) && (scope.contest || scope.siteIds.length) ? { canViewProfiles: true } : {}),
+        ...(scope.contest ? { registrationDeadline: current.registrationDeadline || 0, invitedTeams: current.invitedTeams || [] } : {}),
         ccDefaults: siteCCOptions(current, {}, entryOf(t)),
         locked: locked(t, plan), allowTeam: !!t.allowTeam, groups: groups.map(g => g.name),
         services: { presence: enabled(t, 'presence'), submit: enabled(t, 'submit'), capture: enabled(t, 'capture'),
@@ -81,11 +90,20 @@ async function data(ctx: Context, t: Tdoc, plan: SitePlan | null, scope: SiteSco
 async function templateSites(ctx: Context, plan: SitePlan) {
     const physical = await withLegacyDesks(ctx, plan);
     return physical.sites.map(({ name, sections }) => ({
-        name, sections: sections.map(section => ({ ...section, capacity: sectionCapacity(section) })),
+        name, sections: sections.map(visibleSection),
     }));
 }
 
 async function validateChanges(ctx: Context, t: Tdoc, before: SitePlan, next: SitePlan, scope: SiteScope) {
+    if (scope.contest && next.registrationDeadline && next.registrationDeadline > t.endAt.getTime())
+        throw new SiteError('报名截止时间不能晚于比赛结束');
+    if (scope.contest && next.invitedTeams?.length) {
+        if (!t.allowTeam) throw new SiteError('请先开启团队报名');
+        for (const id of next.invitedTeams) {
+            if (!before.invitedTeams?.includes(id) && !(await UserModel.getVuserById(id))?.members?.length)
+                throw new SiteError('找不到该队伍或队伍没有成员 ' + id);
+        }
+    }
     const warmups = new Set<number>();
     if (scope.contest && next.ccDefaults?.warmup) warmups.add(next.ccDefaults.warmup);
     for (const site of next.sites) {
@@ -278,14 +296,23 @@ export function applySites(ctx: Context, camera?: Pick<CCCamera, 'close'>) {
             } else {
                 if (!this.plan && input.action !== 'save') throw new SiteError('请先保存考点设置');
                 const roster = input.action === 'assign' ? await participants(t, previous, this.scope) : [];
-                const next = editSitePlan(previous, this.scope, input, new Map(roster.map(r => [r.uid, r.members || []])), entryOf(t));
+                const physical = await withLegacyDesks(ctx, previous);
+                const next = editSitePlan(physical, this.scope, input, new Map(roster.map(r => [r.uid, r.members || []])), entryOf(t));
                 if (input.action === 'save') {
+                    // A scoped save must leave other sites' legacy layouts untouched.
+                    if (!this.scope.contest) next.sites = next.sites.map((site, i) =>
+                        site === physical.sites[i] ? previous.sites[i] : site);
                     await validateChanges(ctx, t, previous, next, this.scope);
                     await checkSiteSeats(ctx, previous, next, () => commit(ctx, t, previous, next));
-                } else await commit(ctx, t, previous, next);
+                } else {
+                    next.sites = previous.sites;
+                    await commit(ctx, t, previous, next);
+                }
                 await history.write(t, this.user._id, actions[input.action], '考点与分区',
-                    { revision: previous.revision, 考点数量: previous.sites.length, 已排区: previous.assignments.filter(a => a.section).length },
-                    { revision: next.revision, 考点数量: next.sites.length, 已排区: next.assignments.filter(a => a.section).length });
+                    { revision: previous.revision, 考点数量: previous.sites.length, 报名截止: previous.registrationDeadline || 0,
+                        受邀队伍: previous.invitedTeams || [], 已排区: previous.assignments.filter(a => a.section).length },
+                    { revision: next.revision, 考点数量: next.sites.length, 报名截止: next.registrationDeadline || 0,
+                        受邀队伍: next.invitedTeams || [], 已排区: next.assignments.filter(a => a.section).length });
                 this.plan = next;
                 this.scope = await siteScope(ctx, t, this.user, next);
                 if (!this.scope.contest && !this.scope.siteIds.length) {

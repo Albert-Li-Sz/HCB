@@ -1,6 +1,7 @@
 import { cleanup, computed, signal, View } from 'nsh'
 import { Btn, H2, Panel, row, Small } from './kit'
-import { areaName, boundDevices, completeSeat, confirmLab, labData, labPath, seatsIn, teamLabel, type LabTeam } from './lab-model'
+import { manualSeat } from './lab-roster-model'
+import { shortSeat, areaName, boundDevices, completeSeat, confirmLab, labData, labPath, seatsIn, teamLabel, type LabTeam } from './lab-model'
 import { LabSeatPreview } from './lab-seats-preview'
 import { LabRandom } from './lab-seats-random'
 import { Field, Head, Line, Note, Pager, Pick, Table, type Props } from './parts'
@@ -8,7 +9,6 @@ import { Field, Head, Line, Note, Pager, Pick, Table, type Props } from './parts
 const views = [['teams', '队伍列表'], ['map', '机位图'], ['preview', '预览发布']] as const
 type SeatView = typeof views[number][0]
 type Manual = { id: string; seat: string; fixed: boolean; revision: number }
-const manualSeat = (text: string) => text.trim().toUpperCase()
 
 export function LabSeats(p: Props & { onDevices: () => void }) {
   const d = p.s.d
@@ -36,13 +36,13 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
   const manualTeam = () => byId().get(manual()?.id ?? '')
   const areaChoices = () => areas().map(area => ({ id: area.code, name: areaName(area), search: areaName(area) }))
   const teamChoices = computed(() => teams().map(team => ({
-    id: team.id, name: teamLabel(team) + (team.seat ? ' · ' + team.seat : ''),
-    search: [teamLabel(team), team.username, team.english, team.school, team.seat].join(' '),
+    id: team.id, name: teamLabel(team) + (team.seat ? ' · ' + shortSeat(team.seat) : ''),
+    search: [teamLabel(team), team.username, team.english, team.school, team.seat, shortSeat(team.seat)].join(' '),
   })))
   const teamRows = computed(() => teams()
     .filter(team => !area() || (area() === '@unassigned' ? !team.area : team.area === area()))
     .map(team => ({
-      id: team.id, team, search: [teamLabel(team), team.english, team.school, team.area, team.seat, team.username].join(' '),
+      id: team.id, team, search: [teamLabel(team), team.english, team.school, team.area, team.seat, shortSeat(team.seat), team.username].join(' '),
     })))
   const map = computed(() => {
     const list = areas().flatMap(region => {
@@ -62,7 +62,7 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
   })
   const visibleSeats = computed(() => {
     const needle = filter().trim().toUpperCase()
-    return map().list.filter(seat => (!area() || area() === seat.area) && seat.id.includes(needle))
+    return map().list.filter(seat => (!area() || area() === seat.area) && (seat.id.includes(needle) || shortSeat(seat.id).includes(needle)))
   })
   const page = () => Math.min(at(), Math.max(1, Math.ceil(visibleSeats().length / 24)))
   const manualTarget = () => map().bySeat.get(manualSeat(manual()?.seat ?? ''))
@@ -237,7 +237,7 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
                 <View style={{ padding: 14, gap: 10 }}>
                   <H2>{'手动指定 · ' + (manualTeam() ? teamLabel(manualTeam()!) : manual()?.id)}</H2>
                   <View style={{ ...row, flexWrap: 'wrap' }}>
-                    <Field id="lab-manual-seat" hint="完整座位号，例如 A-01" value={manual()?.seat ?? ''}
+                    <Field id="lab-manual-seat" hint="座位号，例如 A1 或 A-01" value={manual()?.seat ?? ''}
                       set={seat => edit({ seat })} submit={saveManual} />
                     <Btn id="lab-manual-fixed" label={manual()?.fixed ? '已固定' : '未固定'}
                       primary={manual()?.fixed} disabled={stale() || d.busy()}
@@ -284,7 +284,7 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
         <Table items={teamRows()} empty="这个范围没有队伍，请核对区域筛选或队伍名单。" hint="搜索队伍、学校或完整座位号">
           {(item) => (
             <Line title={teamLabel(item().team)}
-              hint={[item().team.area || '待分区', item().team.seat || '待排座', item().team.fixed ? '固定座位' : '',
+              hint={[item().team.area || '待分区', shortSeat(item().team.seat) || '待排座', item().team.fixed ? '固定座位' : '',
                 locked().has(item().team.seat) ? '已配机' : ''].filter(Boolean).join(' · ')}>
               <If when={manage()}>
                 <View style={{ ...row, flexWrap: 'wrap' }}>
@@ -311,7 +311,7 @@ export function LabSeats(p: Props & { onDevices: () => void }) {
           <Each of={visibleSeats().slice((page() - 1) * 24, page() * 24)} key={seat => seat.id}>
             {(item) => (
               <View class="bg-card border border-border" style={{ width: 155, borderRadius: 8, padding: 9, gap: 5 }}>
-                <Btn id={'lab-map-' + item().id} label={item().id} primary={manualTarget()?.id === item().id}
+                <Btn id={'lab-map-' + item().id} label={shortSeat(item().id)} primary={manualTarget()?.id === item().id}
                   disabled={!manage() || d.busy() || !!item().unavailable || (!manual() && !item().team) ||
                     (!!data().managedAreas && !!manualTeam() && manualTeam()?.area !== item().area)}
                   press={() => {

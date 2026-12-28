@@ -47,6 +47,12 @@ if (app) {
     let overlays;
     let statisticsId = 0;
     const modalFocus = new Map();
+    function translateLabels(modal, selector, labels) {
+        for (const cell of modal.querySelectorAll(selector)) {
+            const text = cell.textContent.trim();
+            if (!cell.childElementCount && Object.hasOwn(labels, text) && labels[text] !== text) cell.textContent = labels[text];
+        }
+    }
     const hideSubmissions = !!app.closest('.xp-no-submissions');
     const isSubmissions = (element) => ['提交', 'Submissions'].includes(element.textContent.trim());
     // Built-in thumbnails live next to this script. Uploaded school logos use the same-origin image endpoint.
@@ -228,13 +234,16 @@ if (app) {
                 modal.classList.add('xp-modal'); modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
                 const title = modal.querySelector('h3');
                 if (title?.textContent.trim()) modal.setAttribute('aria-label', title.textContent.trim());
-                const legendLabels = { Gold: citationOf('gold'), Silver: citationOf('silver'), Bronze: citationOf('bronze'), Honorable: '优胜',
+                // XCPCIO uses single-cell legend rows and two-column profile rows.
+                // User values (including names like "Gold") are never labels.
+                translateLabels(modal, 'table[w-full] td.text-center:only-child', {
+                    Gold: citationOf('gold'), Silver: citationOf('silver'), Bronze: citationOf('bronze'), Honorable: '优胜',
                     'First to solve problem': '首次通过', 'Solved problem': '通过', 'Attempted problem': '未通过',
-                    'Pending judgement/Frozen': '待评测 / 封榜', 队名: teamMembers ? '队伍' : '选手', 组织: '学校', 组别: '所属榜单' };
-                for (const cell of modal.querySelectorAll('td')) {
-                    const label = legendLabels[cell.textContent.trim()];
-                    if (label && cell.childElementCount === 0) cell.textContent = label;
-                }
+                    'Pending judgement/Frozen': '待评测 / 封榜',
+                });
+                translateLabels(modal, 'table[w-full][text-left] td:first-child:nth-last-child(2)', {
+                    队名: teamMembers ? '队伍' : '选手', 组织: '学校', 组别: '所属榜单',
+                });
                 for (const button of modal.querySelectorAll('button[ml-auto]')) button.setAttribute('aria-label', '关闭弹窗');
                 if (hideSubmissions) {
                     for (const button of modal.querySelectorAll('[role="group"] button')) if (isSubmissions(button)) button.hidden = true;
