@@ -1,57 +1,57 @@
 {
   "id": "org.hcb.desktop",
-  "version": "0.9.0-rc.7",
-  "notes": "## 改进\n\n- V0.9.0-rc.7 配套 Plugin 和 Agent 2.8.0-rc.7、Desktop 构建 28、CC 构建 21 及 Relay 0.9.0-rc.7。稳定版仍为 V0.8.1。\n- 合并 NianWise 注册资料管理。可按简称搜索学校和专业，在用户管理中编辑、查重、锁定和查看修改记录，支持批量补录、审批、Excel 和 CSV 导出。CP OAuth 登录和绑定可选，默认关闭。\n- 比赛管理员可查看本场报名队员资料，考点管理员只能查看获授权考点的队员。退赛、调走或撤销授权后重新核验权限。\n- 机位上限扣除备用和停用座，满额时提示联系主办方。打印可按考点开启，机房专用打印机只接本机房，共用打印机负责其余机房。\n- 赛前检查可核对配置并独立试交。CC 自测题和录像保留说明可设全场默认值，各考点按需覆盖。赛中缺少必需画面时通知考点管理员，选手可继续答题。\n- CC 赛中重启或换机时优先核验该通道的开赛版本。选手可下载本人有权查看的已提交代码。ACM 滚榜可直接开始，按开始时的成绩播放。\n\n## 问题修复\n\n- 修复安装器读取 Agent 源码清单时中止安装和升级的问题。新包逐项列出源码，新安装器也能识别旧包的清单。\n- 修复备用机并发认领和旧机授权失效问题。技术组解绑后在已批准的备用机填写完整座位号，如 A-01，原队伍的提交和成绩保留。\n- 修复专用打印机离线时任务可能转交其他机房的问题。待打印任务留在原队列并提醒管理员，恢复后可继续处理。\n- 修复队员资料不全仍占用名额、考点切换后残留旧数据等问题。关闭服务后，管理员仍能在当前页面开启和配置，选手端隐藏不可用操作。\n\n## 破坏性变更\n\n- 注册增强默认全站开启。新用户需填写姓名、性别、学校、专业、年级和学号。普通队员须在报名前补齐，本场批量创建的比赛账号免填。老用户仍可登录，已报名队伍可继续参赛。\n- 原独立插件与 HCB 同时启用时，注册页和登录仍由独立插件提供。请先备份并迁移配置，再停用独立插件。旧资料、核验锁、申请和绑定沿用原数据。需继续使用 CP OAuth 的站点请单独开启并填写凭据。\n- 同一考点的机房统一参赛方式。原来混用多种方式的考点请在入场前统一或拆分。新办得分制比赛采用普通 IOI，每题取单次最高分，既有严格 IOI 比赛保留原规则。补时统一作用于全场。",
+  "version": "0.9.0-rc.8",
+  "notes": "## 改进\n\n- V0.9.0-rc.8 配套 Plugin 和 Agent 2.8.0-rc.8、Desktop 构建 29、CC 构建 22 和 Relay 0.9.0-rc.8。稳定版仍为 V0.8.1。\n- 普通比赛沿用 Hydro 原生报名。启用考点后，比赛管理员可在 Web 或 Desktop 设置报名截止时间，邀请指定 Hydro 队伍在截止后报名。队员、资格和名额继续校验。\n- 线下考点可用 Web 加 Agent，网络考点可用 CC。每个考点可独立选择不录像、仅通过片段、仅全程录像或同时保留两者。媒体工作站可以按考点领取渲染任务。\n- 机位图、桌签和候赛页支持 A1、A2 等短座位号。首次配机可以先填座位号，工作人员批准后自动绑定，放行时用一次性票据打开比赛。Linux Agent 可使用 Firefox ESR。\n- 提供 Ubuntu 离线安装脚本和操作手册。配置文件可同时指定比赛、考点和 Firefox 收藏栏入口。本次发行不附带选手机系统镜像。\n- 调整考点管理页的表单、侧栏和窄屏布局。封闭内网可显式允许私网 IPv4 的 HTTP 媒体地址，管理面板和 Token 配对仍需 HTTPS。\n\n## 问题修复\n\n- 修复机房缩容、撤销和编辑旧布局时可能丢失人工名额上限的问题。报名、排区和应急调区统一扣除备用和停用机位。\n- 修复队伍简介中与奖项同名的队名、教练和位置被错误翻译，以及小榜单复用主榜列宽导致表头断行的问题。\n\n## 破坏性变更\n\n- Agent 仅发布 Windows 和 Linux 的 x64、ARM64 包。Desktop、CC 和打印客户端的平台范围不变。\n- 未启用考点的比赛不再强制参赛者补齐 HCB 报名资料。全站账号注册设置不变。需要报名截止或资料检查时，请在开赛前启用考点。",
   "platforms": {
     "linux-aarch64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-aarch64.AppImage",
-      "sha256": "01e1972455abeb13de09e44e57008d2a2478e279009f2a546568d2681e66ee2d",
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-aarch64.AppImage",
+      "sha256": "eb22a85826dc52d0faba0bf55dcd58ae8b06c29070d5bc93bf2eb3f1823651da",
       "size": 174500360
     },
     "linux-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-aarch64.deb",
-      "sha256": "0bcc2d736f407255840b121480e47d7ceba96d13e647771d812a8ea6e58bf0df",
-      "size": 167606840
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-aarch64.deb",
+      "sha256": "11beb6b823b062929147590fbf1e4e9f06214ed6d3c06f70c689b3755722adaf",
+      "size": 167605260
     },
     "linux-aarch64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-aarch64.rpm",
-      "sha256": "15d9a7ecd4bf11a9d5386914413264edacc16dc59f317ecd66a7531fc08de642",
-      "size": 167509509
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-aarch64.rpm",
+      "sha256": "e5558109bdc50c8bdc1544c136dc8528d3ae86b559290015d627efc05ff2e4b4",
+      "size": 167507781
     },
     "linux-aarch64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-aarch64.tar.gz",
-      "sha256": "19573d796e58bc987518790ef8061cf0152d00808a4e0fbc28a2238aa1275c76",
-      "size": 173357421
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-aarch64.tar.gz",
+      "sha256": "9b9df94cbe4dc03994f4880069df0846ae4c723b167db02ed65ae5ea2ffa38d3",
+      "size": 173360879
     },
     "linux-x86_64-appimage": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-x86_64.AppImage",
-      "sha256": "2dcf7e00554dd84ceb4587c99286bee6b718ef3f5c1d3000f8c1143411592539",
-      "size": 184818168
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-x86_64.AppImage",
+      "sha256": "e40cdd0827a559f3bd5da46a0457bfdfa72c10b019bde418cc941d091bfc384b",
+      "size": 184822264
     },
     "linux-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-x86_64.deb",
-      "sha256": "6f02d5c20edf0a4d86ebf0c0fd8cff29049a0c9b4d496bf942f8400809e20b2a",
-      "size": 178767320
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-x86_64.deb",
+      "sha256": "284abb6c38769eb9674fe4d1549423155a80982201fb76120c0c900c792180f8",
+      "size": 178768336
     },
     "linux-x86_64-rpm": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-x86_64.rpm",
-      "sha256": "f5fb41d1403cd6d5ad8ca689c5ffbcf245f1b78cce4fb19246a9c983ade39280",
-      "size": 178708297
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-x86_64.rpm",
+      "sha256": "d21a8b0b39b349a293951eac245ac6e199d86e3bc3923f65bfda71059fc198c5",
+      "size": 178710525
     },
     "linux-x86_64-tar": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-linux-x86_64.tar.gz",
-      "sha256": "e6952a626b47efff36bc286afd1382fa247fc3d0bb709418f59c84b003c83b97",
-      "size": 183756959
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-linux-x86_64.tar.gz",
+      "sha256": "93b32f53148a6f1dbb67deb68fe5222261b6642d0e3425675b878e2bb9708d22",
+      "size": 183757504
     },
     "macos-aarch64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-macos-aarch64.tar.gz",
-      "sha256": "dff59aeef494ca679c9004a7dde52c79d3b9dd459fc0b859adfcea21d7e20cbd",
-      "size": 73469351
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-macos-aarch64.tar.gz",
+      "sha256": "057d030e9b5fad53fc96c583559e5baf6911f80c895dda8a90d82abaf6d3ec2c",
+      "size": 73470842
     },
     "windows-x86_64": {
-      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Desktop-0.9.0-rc.7-windows-x86_64.zip",
-      "sha256": "cd67302402a1e2136b9a0df293894d6f716d10ae25d729f2de362908edc706b7",
-      "size": 158493697
+      "url": "https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Desktop-0.9.0-rc.8-windows-x86_64.zip",
+      "sha256": "2439a5cedf85a63a3d4d040fd91e1ccf03417821506f67f61adc530d923e9708",
+      "size": 158488534
     }
   }
 }
