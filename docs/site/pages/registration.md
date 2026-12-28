@@ -1,6 +1,8 @@
 # 注册资料与组队报名
 
-RC7 默认对全站新用户开启六项必填。老用户照常登录，报名前再补齐。已经报名的队伍可以继续比赛。
+RC8 将账号注册和比赛报名分开。未启用考点的比赛沿用 Hydro 报名，个人和团队都无需为报名补填 HCB 资料。新账号注册仍按全站设置执行，默认六项必填。
+
+启用考点后，管理员可[设置截止时间或邀请队伍](rc8.md#设报名截止并邀请队伍)。已报名队伍可以继续比赛。
 
 ## 队长为什么报不上名
 
@@ -27,7 +29,7 @@ RC7 默认对全站新用户开启六项必填。老用户照常登录，报名�
 已有 NianWise Tools 1.7.4 的站点沿用原数据，无需重新导入账号。避开比赛时间，在测试站先走一次下面的步骤。
 
 1. 备份 Hydro 数据库和配置，记下独立插件的学号查重范围、隐私提示、补填策略和登录设置。
-2. [升级 HCB](maintenance.md#测试站升级到-rc7)。在 Hydro 的「配置管理」找到 `hydro-scoreboard-xcpcio-plus` 下的 `registration`，按原设置填写。使用 CP OAuth 的站点还需单独开启下方选项。
+2. [升级 HCB](maintenance.md#测试站升级到-rc8)。在 Hydro 的「配置管理」找到 `hydro-scoreboard-xcpcio-plus` 下的 `registration`，按原设置填写。使用 CP OAuth 的站点还需单独开启下方选项。
 3. 停用独立插件 `hydro-registration-profile` 并重载 Hydro。两者并存期间，注册页和登录仍由独立插件提供。
 4. 核对一个已锁定账号、一条待审批申请和一条已有绑定。再用普通队员和比赛专用账号各试一次报名。
 
@@ -35,4 +37,4 @@ RC7 默认对全站新用户开启六项必填。老用户照常登录，报名�
 
 只有同时开启 `registration.cpoauth.enabled` 并填好 `clientId` 和 `clientSecret`，才会出现登录和绑定入口。请在站点后台输入凭据。请将本站 HTTPS 地址填入 `server.url`，在服务方登记该地址下的 `/oauth/cpoauth/callback`。
 
-选手先用已有 Hydro 账号登录，在安全设置中绑定后才能用 CP OAuth 登录。停用入口会保留已有绑定。站点管理员可查看[完整配置示例](https://github.com/Albert-Li-Sz/HCB/blob/v0.9.0-rc.7/docs/registration.md#站点配置)。
+选手先用已有 Hydro 账号登录，在安全设置中绑定后才能用 CP OAuth 登录。停用入口会保留已有绑定。站点管理员可查看[完整配置示例](https://github.com/Albert-Li-Sz/HCB/blob/v0.9.0-rc.8/docs/registration.md#站点配置)。

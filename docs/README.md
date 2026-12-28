@@ -1,8 +1,8 @@
 # HCB 办赛手册
 
-**[V0.9.0-rc.7 预览版](releases/v0.9.0-rc.7.md)**　[RC7 试办指南](site/pages/rc7.md) · [注册、资料审核和独立插件迁移](registration.md) · [配置多考点、团队报名、混合赛和 IOI](contest-sites.md)
+**[V0.9.0-rc.8 预览版](releases/v0.9.0-rc.8.md)**　[RC8 试办指南](site/pages/rc8.md) · [Ubuntu 选手机](contest-image.md) · [注册、资料审核和独立插件迁移](registration.md) · [配置多考点、团队报名、混合赛和 IOI](contest-sites.md)
 
-预览版先安装 HCB Plugin 2.8.0-rc.7，Desktop、CC 和 Relay 按需使用 0.9.0-rc.7。稳定版 V0.8.1 配套插件 2.7.1。
+预览版先安装 HCB Plugin 2.8.0-rc.8，Desktop、CC 和 Relay 按需使用 0.9.0-rc.8。稳定版 V0.8.1 配套插件 2.7.1。
 
 [在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载稳定版](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
 

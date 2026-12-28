@@ -12,13 +12,13 @@ const dest = resolve(root, offline ? 'dist/pages-offline' : 'dist/pages');
 const indexFile = offline ? 'index.html' : '';
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
 const version = '0.8.1';
-const previewVersion = '0.9.0-rc.7';
+const previewVersion = '0.9.0-rc.8';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
 const groups = [
-    ['开始使用', ['intro', 'first-contest', 'rc7', 'registration', 'rc1', 'rc2', 'rc3', 'rc4', 'rc5', 'rc6']],
-    ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'agent-lab-platforms', 'relay', 'maintenance']],
+    ['开始使用', ['intro', 'first-contest', 'rc8', 'registration', 'rc7', 'rc1', 'rc2', 'rc3', 'rc4', 'rc5', 'rc6']],
+    ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'contest-image', 'agent-lab-platforms', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
     ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
     ['现场服务', ['printing', 'screens', 'broadcast', 'recording']],
@@ -66,8 +66,10 @@ const keywords = {
     relay: '视频服务器 中转服务器 视频中转 部署中转',
     maintenance: '更新插件 插件升级 降级 删除插件',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
-    rc1: '0.9.0-rc.7 插件安装 首次小赛 五种场景 XCPC 现场赛 网络赛 日常训练赛 普通周赛 小票 后摄 问裁判 交代码 补打 复办',
-    rc2: '0.9.0-rc.7 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
+    rc1: '0.9.0-rc.8 插件安装 首次小赛 五种场景 XCPC 现场赛 网络赛 日常训练赛 普通周赛 小票 后摄 问裁判 交代码 补打 复办',
+    rc2: '0.9.0-rc.8 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
+    rc8: '0.9.0-rc.8 2.8.0-rc.8 混合赛 组队报名 邀请 截止时间 考点 机房 打印 A1 仅通过片段 监考 Reaction',
+    'contest-image': 'Ubuntu 24.04.5 ICPC 2026 Linux 选手系统 机房 装机 ISO 自动安装 书签 Firefox ESR Agent submit print',
     rc7: '0.9.0-rc.7 2.8.0-rc.7 多考点 操作手册 组队报名 混合赛 分区 名额 换机 配机 网络赛 XCPC IOI 试交',
     registration: '注册 个人资料 学号 姓名 学校 专业 年级 组队报名 补齐资料 审批 CP OAuth CPOAuth NianWise 迁移',
     rc6: '0.9.0-rc.6 2.8.0-rc.6 组队报名 多考点 管理员 分区参赛 线上线下并行赛 混合赛 线上名单 现场 CC 机房模板 应急调区 交题回执 严格 IOI 子任务 得分制 并列 成绩 CSV',

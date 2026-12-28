@@ -1,6 +1,6 @@
 # HCB CC · Contest Center
 
-HCB CC 是给选手使用的比赛客户端。[RC7 预览版](../docs/releases/v0.9.0-rc.7.md)支持在同一场比赛中按考点安排网页、网页加 Agent、现场 CC 和网络 CC。分到 CC 的选手只需安装 CC，工作人员继续用 HCB Desktop。
+HCB CC 是给选手使用的比赛客户端。[RC8 预览版](../docs/releases/v0.9.0-rc.8.md)支持在同一场比赛中按考点安排网页、网页加 Agent、现场 CC 和网络 CC。分到 CC 的选手只需安装 CC，工作人员继续用 HCB Desktop。
 
 **稳定版 V0.8.1** 配套 HCB Plugin 2.7.1，按场选择参赛方式，第一队正式确认入场后锁定全场入口。请先在独立测试赛上核对账号、机位、评测和采集。
 
@@ -8,11 +8,11 @@ HCB CC 是给选手使用的比赛客户端。[RC7 预览版](../docs/releases/v
 
 使用稳定版请从 [V0.8.1 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 下载 CC 和对应架构的机房脚本。提交后未收到回执时，先点「核对回执」。重要公告由一名队员代表本队确认，内容更正后请重新阅读并确认。[管理员处置](../docs/operations.md#主备中转)
 
-## V0.9.0-rc.7 预览版
+## V0.9.0-rc.8 预览版
 
-[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.7)，配套 HCB Plugin 2.8.0-rc.7。交题和打印从 CC 页面办理，旧命令行入口已移除。误清空或替换未提交的打印内容时，可以撤销最近一次操作。
+[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8)，配套 HCB Plugin 2.8.0-rc.8。交题和打印从 CC 页面办理，旧命令行入口已移除。误清空或替换未提交的打印内容时，可以撤销最近一次操作。
 
-**分区参赛**　按[RC7 试办指南](../docs/site/pages/rc7.md)在 Hydro 报名时选择考点。混合赛中，现场 CC 属于线下，需要核对座位。网络 CC 属于线上，无需排座。若提示等待分区，请联系赛务在[考点与分区](../docs/contest-sites.md)核对分配。收到应急调区通知时，先保存草稿、核对未确认的提交回执，待管理员完成调区后按新分区要求重新入场。
+**分区参赛**　按[RC8 试办指南](../docs/site/pages/rc8.md)在 Hydro 报名时选择考点。混合赛中，现场 CC 属于线下，需要核对座位。网络 CC 属于线上，无需排座。若提示等待分区，请联系赛务在[考点与分区](../docs/contest-sites.md)核对分配。收到应急调区通知时，先保存草稿、核对未确认的提交回执，待管理员完成调区后按新分区要求重新入场。
 
 先看[两队试办指南](../docs/site/pages/rc1.md)，再按[监考赛彩排指南](../docs/site/pages/rc2.md)核对机位、交题、打印和录像。请在测试赛中演练[断线、换机与交接](../docs/site/pages/rc3.md)。使用较早预览版的选手请在重新入场前升级 CC。
 

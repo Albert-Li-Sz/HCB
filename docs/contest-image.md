@@ -1,46 +1,66 @@
 # 用 ICPC 2026 Ubuntu 部署 HCB 选手机
 
-本轮只读检查了 `ubuntu-24.04.5-icpc2026-amd64.iso`，没有制作新镜像或写盘。建议先用可写的 UEFI 安装 U 盘试一台空机。每个考点共用一份配置，座位与登录凭据在装机后生成。选手机只装 Agent，浏览器使用原装 Firefox ESR，不装 CC、Desktop 或 Docker。
+现场技术员请看[U 盘装机、配机和放行](site/pages/contest-image.md)。本文给制作安装介质的管理员使用。RC8 的 ISO 仅在本地保存。发行包中包含安装脚本与配置，镜像由赛事方另行提供。
 
-## 1. 准备比赛和文件
+## 原盘和改动范围
 
-1. 在 Hydro 启用考点，线下选 **Web ＋ Agent**。开启机位服务、命令行交题和需要的打印服务。在 Desktop 排座并发布，设置桌面开放时间。在配机和放行页面下载本站 **Linux x64** 机房包。
-2. 参照 [Hydro Contest OS 安装说明](https://contest.hydro.ac/zh/contest-os/install/)，将 ISO 全部内容（包括隐藏目录）解压到可写 FAT32 U 盘根目录。在根目录新建 `hcb/`，放入解压出的 `hcb-agent`、`submit-server.json` 和仓库的 [install-contest-agent.py](../scripts/install-contest-agent.py)。用项目自行构建时，将 `pnpm build:submit-client` 生成的 `submit-client/dist/hydro-submit-linux-amd64` 复制为 `hcb-agent`。
-3. 核对 `hcb/submit-server.json`。尽量使用下载包内生成的真实编号。同一比赛、同一考点换服务器只改 `server`，保留 Hydro 域路径。示例中的比赛编号仅作演示。
+以 `ubuntu-24.04.5-icpc2026-amd64.iso` 为底盘，SHA-256 为 `374394f68ba0fb595ed0f6277c99c70e92ed08bc6a308cc206524062466ed5ed`。先按 [Hydro Contest OS 安装说明](https://contest.hydro.ac/zh/contest-os/install/) 核对适用机型和介质。此版安装源为 `icpc-ubuntu-desktop`，包含 IDE。沿用原版引导、内核、SquashFS、编译器和 Firefox ESR。不升级软件，不安装 CC、Desktop 或 Docker，也不自动调整网卡。
+
+- [自动安装配置](../scripts/contest-image.yaml) 只用于原盘的 Automated Install 菜单。使用原来的标准安装源和整盘布局，去掉额外安装的 `hydro-machine-tools`，不沿用公开的默认管理账号。新建无 sudo 权限的 `contestant`，每台机生成独立随机密码，启用 GDM 自动登录。按学校规定另行配置运维账号和恢复方式。
+- [安装脚本](../scripts/install-contest-agent.py) 首先核对配置、比赛和考点编号格式以及 Agent 的平台。安装结束前按 [Ubuntu 的 late-commands 约定](https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html#late-commands) 写入离线目标 `/target`，拒绝操作运行中的系统根目录。用 SHA-256 确认本版自带的 `submit`、`printfile` 后先备份至 `/opt/hcb/original/`，再与 `hcb-agent`、`print`、`hcb-print` 一并链接到 Agent。遇到其他同名文件会停止。
+- 安装时保留现有 Firefox 策略和文档书签，将原 DOMjudge 首页及比赛书签指向 `<server>/contest/<tid>`。使用 [Bookmarks](https://firefox-admin-docs.mozilla.org/reference/policies/bookmarks/) 和 [DisplayBookmarksToolbar](https://firefox-admin-docs.mozilla.org/reference/policies/displaybookmarkstoolbar/) 显示「HCB 比赛入口」。未配置内网域名时直接使用该书签。
+
+## 制作可写 U 盘
+
+1. 完整解压原盘到 FAT32 U 盘根目录，保留隐藏文件和 `EFI`。下一步会替换 U 盘上的自动安装配置，请先备份。无需修改原 ISO。
+2. 在「考点与分区」选择线下 Web + Agent，设置本站、机房和机位服务。在 Desktop 发布座位，选择配机和放行，下载该考点的 Linux x64 机房包并解压。
+3. 在仓库根目录执行以下操作，将 `USB` 和 `SITE` 改成实际目录。使用已定制介质时，只需替换 `hcb/submit-server.json`。同一比赛、同一考点只更换服务器时，只改 `server`，保留域路径。
+
+```bash
+USB=/media/operator/ICPC
+SITE="$HOME/Downloads/venue-linux-amd64"
+mkdir -p "$USB/hcb"
+cp "$SITE/hcb-agent" "$SITE/submit-server.json" "$USB/hcb/"
+cp scripts/install-contest-agent.py "$USB/hcb/"
+cp scripts/contest-image.yaml "$USB/autoinstall/default.yaml"
+python3 "$USB/hcb/install-contest-agent.py" --package "$USB/hcb" --check --user contestant
+```
+
+也可以用 `pnpm build:submit-client` 生成的 `submit-client/dist/hydro-submit-linux-amd64` 替代 `hcb-agent`，复制时改名。每个考点一份配置，示例如下。
 
 ```json
 {
-  "server": "http://10.10.0.8/d/system",
+  "server": "https://hcb/d/system",
   "tid": "68ea00000000000000000000",
   "siteId": "main",
   "room": true
 }
 ```
 
-安装程序从这份配置生成 Agent 设置和 Firefox 收藏栏里的 **HCB 比赛入口**，链接为 `<server>/contest/<tid>`。已有的其他书签会保留。若希望输入 `https://hcb` 直达比赛，由赛场 DNS 把 `hcb` 指向网站，给网站配置包含 `hcb` 的证书并在系统和 Firefox 信任签发 CA。仅将站点根路径 `/` 重定向到该场比赛，保留 `/d/…` 路由。配置中相应使用 `https://hcb/d/system`。没有内网证书时可直接使用上面的内网地址和书签，不需要改选手机 IP。
+本地模板的比赛编号为 24 个零，会在分区前停止。预检查不会连服务器验证是否真的存在这场比赛。请确认编号、考点和 URL 完全匹配。需要输入 `https://hcb` 直达比赛时，用场内 DNS 解析 `hcb`，配置受信任且包含该名称的证书，只将根路径 `/` 重定向到比赛，保留 `/d/…` 等路径。
 
-## 2. 改 U 盘上的自动安装配置
+## 按需生成新的本地 ISO
 
-**先备份并确认目标盘。** 镜像里的 Automated Install 使用整盘布局，可能清空目标盘。先在空盘虚拟机验证。不要直接发放镜像中公开密码且免密 sudo 的 `icpc` 账号。
+在装有 xorriso 的 Linux 环境操作。当前目录放原 ISO 和上一步准备好的 `hcb/`、`autoinstall/default.yaml`。用新文件名输出。原盘把可编辑的自动安装配置排除在 `md5sum.txt` 之外，下面同样保留可修改的考点配置。每次替换程序或脚本后重新生成校验清单。
 
-- 实测镜像标识为 `20261019.80f5dd4`。保留 `autoinstall/default.yaml` 中的 `version: 1`、`source.id: icpc-ubuntu-desktop`（含 IDE）和原有离线安装配置。这份 ISO 的 `casper/install-sources.yaml` 只列出标准版和 `-minimal`，没有网页中提到的 `-full`。保留全部 squashfs 层，断开外网安装，不执行升级。
-- 从 `packages` 去掉 `hydro-machine-tools`。本镜像只列了这一项，可删掉该两行配置。检查过这个包的文件清单，含首次开机配置向导和探测服务。没有证据表明编译器、IDE 或所有旧交题命令都属于它，不批量卸载其他包。
-- 用赛站自有的维护账号替换默认账号及密码，另建非管理员 `contestant`，不要授予 sudo。若要通电直达候赛页，在安装配置里为该普通账号启用 GDM 自动登录。否则登录桌面后才会自动启动 Agent。
-- 在 YAML **顶层** 追加以下内容。若已有 `late-commands`，只合并列表项。保留原有结构，无需再包一层 `autoinstall:`。第一项在安装器中向离线目标部署文件。后两项仅供使用 GDM 的专用选手机自动登录，要求目标机已包含 `/etc/gdm3/custom.conf` 和 `[daemon]` 段。若已有同名设置请修改原值，避免重复。
-
-```yaml
-late-commands:
-  - [python3, /cdrom/hcb/install-contest-agent.py, --package, /cdrom/hcb, --target, /target, --user, contestant]
-  - [sed, -i, '/^\[daemon\]$/a AutomaticLoginEnable=true', /target/etc/gdm3/custom.conf]
-  - [sed, -i, '/^\[daemon\]$/a AutomaticLogin=contestant', /target/etc/gdm3/custom.conf]
+```bash
+set -eu
+base=ubuntu-24.04.5-icpc2026-amd64.iso
+out=hcb-local.iso
+test ! -e "$out"
+work=$(mktemp -d)
+xorriso -osirrox on -indev "$base" -extract /md5sum.txt "$work/base.md5" -end
+grep -vE '  \./(autoinstall/default.yaml|hcb/)' "$work/base.md5" > "$work/md5sum.txt"
+md5sum ./hcb/hcb-agent ./hcb/install-contest-agent.py >> "$work/md5sum.txt"
+xorriso -indev "$base" -outdev "$out" -overwrite on \
+  -map ./hcb /hcb -map ./autoinstall/default.yaml /autoinstall/default.yaml \
+  -map "$work/md5sum.txt" /md5sum.txt -boot_image any replay -commit -end
+xorriso -indev "$out" -report_el_torito plain -report_system_area plain -end
+sha256sum "$out" > "$out.sha256"
 ```
 
-安装器按 [Ubuntu 的 late-commands 约定](https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html#late-commands) 使用 `/target`。脚本只接受离线目录，拒绝把运行中的 `/` 当目标。它安装到 `/opt/hcb`，把 `submit`、`print`、`hcb-print` 和 `hcb-agent` 接到 `/usr/local/bin`，遇到该目录的其他同名程序会停止。Firefox 使用 [Bookmarks](https://firefox-admin-docs.mozilla.org/reference/policies/bookmarks/) 和 [DisplayBookmarksToolbar](https://firefox-admin-docs.mozilla.org/reference/policies/displaybookmarkstoolbar/) 策略。无需调整网卡、静态地址或 DNS 客户端设置。
+## 上场前验收
 
-## 3. 试装与验收
+**Automated Install 会清空目标磁盘。** 先备份并断开其他磁盘。用空白样机试装，核对 IDE、编译器及 Firefox 版本。使用 `type -a submit print printfile hcb-print` 和 `readlink -f /usr/local/bin/submit` 确认命令来源。检查 Firefox 的 `about:policies` 和收藏栏，在演练赛走一遍配机、登录、交题、打印和换机。
 
-1. 在 GRUB 选择 **Automated Install**。先对比样机与原镜像的编译器、IDE、Firefox 包版本。用 `type -a submit print hcb-print` 和 `readlink -f /usr/local/bin/submit` 确认优先走 Agent。打开 Firefox 的 `about:policies` 核对书签策略。
-2. Desktop 开配机窗口。新机器可先填写 `A1` 按回车，管理员批准该机后自动绑定。已经批准的机器可直接绑定。核对学校、队伍和座位。放行后，Agent 用绑定到该机来源 IP 的一次性票据打开比赛。若站点配置为手动登录，仍需登录。不要把已配机的用户目录或浏览器凭据克隆到其他机器。
-3. 在演练赛执行 `submit info`、`submit A.cpp -l cpp`、`print A.cpp`，核对回执和打印目的地。共享打印机绑定考点，专用打印机勾选它服务的机房。Windows 机房只需手动启动本站包内的 `hcb-agent.exe`，使用终端命令前执行一次 `hcb-agent.exe install`。
-
-普通全屏候赛只负责展示。要限制切换应用，须单独布置受管会话。本方案不会锁定操作系统。浏览器共享屏幕和摄像头仍需授权，并受[安全上下文限制](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security)，有视频采集需求时优先在内网部署受信任的 HTTPS。
+RC8 本地验证覆盖 BIOS / UEFI 到 GRUB、原盘安装层校验、离线目标配置、重复安装和 Linux amd64 命令启动。尚未进行实体机整盘安装。普通全屏候赛可以退出。需要限制切换应用时请单独部署[受管会话](site/pages/agent-lab-platforms.md)。浏览器采集仍受[安全上下文限制](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security)。

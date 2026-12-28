@@ -7,6 +7,19 @@ Relay 负责转发视频和保存录像，每台都要与 Hydro 配对。一个�
 
 主备中转和赛中接管见[办赛工作台](operations.md#处理节点故障)。
 
+## 内网手工配置
+
+RC8 的封闭赛场可以手工配置私网 IPv4 媒体地址。在 Hydro 进程设置以下两项，重启后检查中转连通性。
+
+```bash
+HCB_RELAY_ALLOW_LAN_HTTP=1
+HCB_RELAY_URL=http://10.10.0.9:8189
+```
+
+在 Hydro 和 Relay 分别保存同一个至少 32 字符的随机 `HCB_RELAY_KEY`。Relay 设置 `HCB_RELAY_ORIGIN` 为 Hydro 的协议、主机和端口，`HCB_RELAY_ADDR` 为内网监听地址。Relay 进程不要配置管理面板的 `HCB_RELAY_URL`。密钥仅放在服务器上。
+
+HTTP 流量未经 TLS 加密。此开关仅允许直接填写私网 IPv4。管理面板、Token 配对和跨网部署继续使用 HTTPS。浏览器的采集权限和混合内容限制仍然适用。
+
 ## 安装前准备
 
 准备 Python 3.9 以上、Docker Engine、支持 `up --wait` 的 Docker Compose、可持久化的磁盘和 HTTPS 域名。脚本只检查 Docker 环境。用计划运行安装器的账号检查依赖。

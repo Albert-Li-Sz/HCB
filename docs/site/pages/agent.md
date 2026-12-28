@@ -2,9 +2,11 @@
 
 Agent 用于学校管理的线下机房。选手可以用本地 IDE 写代码、在 Hydro 网页交题，也可以按本场权限使用 `submit` 和 `print`。只用网页的比赛和 CC 网络赛可以跳过本页。
 
+RC8 Agent 提供 Windows 和 Linux 的 x64、ARM64 包。现场统一装机可用[Ubuntu 竞赛系统](contest-image.md)。未绑定的电脑可以先填座位，待技术组核对并批准后自动绑定。
+
 ## 技术组按座位号配机
 
-[RC7 多考点比赛](rc7.md)请配套更新插件、Desktop 和 Agent。选择「线下 · Web + Agent」分区，在 Desktop [发布座位表并开始配机](seats.md#机房管理)。使用本考点安装包时直接运行 `hcb-agent room`。独立部署时按下例替换站点、比赛编号和考点编号。
+[RC8 多考点比赛](rc8.md)请配套更新插件、Desktop 和 Agent。选择「线下 · Web + Agent」分区，在 Desktop [发布座位表并开始配机](seats.md#机房管理)。使用本考点安装包时直接运行 `hcb-agent room`。独立部署时按下例替换站点、比赛编号和考点编号。
 
 ```bash
 hcb-agent room --server https://oj.example.edu/d/arena --tid 6740a0000000000000000001 --site-id east

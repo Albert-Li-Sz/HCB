@@ -2,18 +2,18 @@
 
 一队刚点完交题就掉线了。网络恢复后，选手能继续写题，可裁判怎么知道这份代码有没有收到？用两支测试队、两道题和一台备用机，把交题、监考和换机各查一遍。
 
-第一次办赛可先看[两队试办指南](rc1.md)。以下操作按 RC7 说明。要调整服务开关，见[在当前页面开启和配置功能](rc4.md)。XCPC 现场赛用浏览器、本地 IDE、Agent 和 Desktop，日常训练赛和普通周赛使用浏览器。网络赛使用 CC 页面并按要求打开共享。请在独立测试赛中演练断网和换机。
+第一次办赛可先看[两队试办指南](rc1.md)。以下操作按 RC8 说明。要调整服务开关，见[在当前页面开启和配置功能](rc4.md)。XCPC 现场赛用浏览器、本地 IDE、Agent 和 Desktop，日常训练赛和普通周赛使用浏览器。网络赛使用 CC 页面并按要求打开共享。请在独立测试赛中演练断网和换机。
 
 ## 先在测试站配好版本
 
-1. 备份数据库和原配置，在测试站安装同一构建的插件与所需客户端。参阅 [V0.9.0-rc.7 安装步骤](rc1.md#在测试站安装预览版)。
-2. 需要录像时，保存原节点配置和录像卷。按 [Relay 部署说明](relay.md#固定镜像版本)准备安装脚本，指定配套镜像。确认采集范围和录像授权后，先[试录并回放](recording.md#试录与回放)。以下是 RC7 的镜像示例。
+1. 备份数据库和原配置，在测试站安装同一构建的插件与所需客户端。参阅 [V0.9.0-rc.8 安装步骤](rc1.md#在测试站安装预览版)。
+2. 需要录像时，保存原节点配置和录像卷。按 [Relay 部署说明](relay.md#固定镜像版本)准备安装脚本，指定配套镜像。确认采集范围和录像授权后，先[试录并回放](recording.md#试录与回放)。以下是 RC8 的镜像示例。
 
 ```bash
-bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.7
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.8
 ```
 
-机房不方便联网时，可提前保存本构建的离线手册，打开 `index.html` 或直接打开 `rc3/index.html` 看本页。请另行保存 [RC7 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/HCB-Handbook-0.9.0-rc.7.zip)及其 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.7/SHA256SUMS)。CC 入场仍需通过官方更新源或比赛服务器核验版本。
+机房不方便联网时，可提前保存本构建的离线手册，打开 `index.html` 或直接打开 `rc3/index.html` 看本页。请另行保存 [RC8 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Handbook-0.9.0-rc.8.zip)及其 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/SHA256SUMS)。CC 入场仍需通过官方更新源或比赛服务器核验版本。
 
 ## 网络恢复后，还要再交一次吗
 
