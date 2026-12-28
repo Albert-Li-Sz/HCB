@@ -67,6 +67,15 @@ export async function checkBoardDialogs(browser, base) {
             const profile = await team.locator('table:not(.standings) tr').evaluateAll(rows =>
                 Object.fromEntries(rows.map(row => [...row.cells].map(cell => cell.innerText.trim()))));
             assert.deepEqual([profile.队伍, profile.教练, profile.队员, profile.位置], ['Gold', 'Silver', 'Bronze', 'Honorable']);
+            if (width <= 640) {
+                const wrapped = await team.locator('table:not(.standings) td:first-child:nth-last-child(2)').evaluateAll(cells =>
+                    cells.filter(cell => {
+                        const text = document.createRange();
+                        text.selectNodeContents(cell);
+                        return text.getClientRects().length > 1;
+                    }).map(cell => cell.innerText));
+                assert.deepEqual(wrapped, [], 'narrow team profile labels should fit on one line');
+            }
             const layout = table => table.evaluate(el => getComputedStyle(el).tableLayout);
             assert.equal(await layout(team.locator('table.standings')), 'auto', 'main board layout leaked into team dialog');
             assert.equal(await layout(app.locator('.xp-table-scroll > table.standings').first()), 'fixed');

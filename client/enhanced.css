@@ -339,6 +339,14 @@
    moving the portal outside the horizontally scrolling table on phones. */
 #xcpcio-plus #app .xp-overlays > .xp-modal { inset: 0; }
 
+/* The upstream profile uses a half-width table even on phones. Allow
+   field names to stay together while long member lists wrap. */
+@media (max-width: 640px) {
+  #xcpcio-plus #app .xp-overlays .xp-modal .w-1\/2:has(> table[w-full][text-lg][text-left]) { width: 100%; }
+  #xcpcio-plus #app .xp-overlays .xp-modal table[w-full][text-lg][text-left] td:first-child:nth-last-child(2) { width: 1%; white-space: nowrap; }
+  #xcpcio-plus #app .xp-overlays .xp-modal table[w-full][text-lg][text-left] td + td { overflow-wrap: anywhere; }
+}
+
 /* Settings and the member picker share Hydro form components. */
 .xp-page .xp-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 0 20px; }
 .xp-settings .xp-page-header .xp-muted:last-child { margin-bottom: 0; }
