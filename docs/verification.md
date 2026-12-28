@@ -2,6 +2,28 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-29 V0.9.0-rc.8 分考点办赛与选手机
+
+[下载 RC8](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8) · [办赛指南](https://albert-li-sz.github.io/HCB/rc8/) · [Ubuntu 装机](https://albert-li-sz.github.io/HCB/contest-image/) · [流水线](https://github.com/Albert-Li-Sz/HCB/actions/runs/52391499708) · [手册部署](https://github.com/Albert-Li-Sz/HCB/actions/runs/52391499679)
+
+使用 Hydro 5.1.5、临时 MongoDB 和解包的 HCB Plugin 2.8.0-rc.8 测试。注册模块 141 项、主测试 114 个文件的 1,152 项全部通过。完整页面回归检查 219 个视图。第三方客户端检查和 ICPC Live 重建通过。Desktop 构建 29 通过 134 项常规测试和 105 项原生界面测试，CC 构建 22 通过 47 项常规测试和 33 项原生界面测试。
+
+| 演练 | 核对结果 |
+| --- | --- |
+| 报名与打印 | 普通比赛保留 Hydro 个人和团队报名。启用考点后检查资料、截止时间、邀请例外、备用与停用机位、机房缩容撤销、打印路由。 |
+| 版本切换 | 从 V0.8.1、RC1 至 RC6 演练升级、回退和再次升级。RC7 已移除旧联系字段，单独调整测试用例后对其发行包做了同样的演练。核对已入场队伍、打印任务、交题与录像索引。另在隔离配置中试装、升级和卸载，使用模拟的 PM2 验证重启调用。 |
+| Agent | Linux CI 用下载包演练批准前输入 A1、批准后自动绑定、纠正座位、放行、浏览器登录、命令行交题、打印和撤销。Windows 和 Linux 各有两个架构的下载包。 |
+| 客户端 | 对照同版 XCPCIO 0.107.1 的桌面与窄屏队伍弹窗。与奖项重名的字段保留原值，390 像素下简介字段名不折行。 |
+| 监看与录像 | 早期构建中，强制终止并重启 Relay 后，两路播放有一次未在 5 秒内恢复。本机复测为 2.17 秒，最终 CI 为 3.98 秒。检查只监看、录像和故障回退。Linux 两种架构的 Relay 独立程序和容器均通过健康检查和正常关闭。媒体机打包测试 16 项通过，包含两路画面和官方模板。 |
+| 选手机介质 | 仅本地验证。18 个安装层文件校验通过，虚拟机 BIOS、UEFI 启动至 GRUB，离线试装、Firefox 策略和 GDM 配置通过。镜像内 Agent 与发布包的 Linux x64 二进制一致。未测试完整的自动分区装机流程和实体机安装。 |
+| 文档 | Pages 96 个文件与本地构建逐字节一致，含 34 页手册。在线和离线版本均测试 1360、390 像素宽度下的搜索、导航、复制、图片和布局。发布后检查了 82 个 GitHub 链接。 |
+
+### RC8 发布后检查
+
+- **下载与安装**　核对标签指向 [3a8f4c7](https://github.com/Albert-Li-Sz/HCB/commit/3a8f4c7a2021c614ef62c136944a10503b19b92d)。54 个附件的公开地址均可访问，大小和 GitHub 返回的 SHA-256 全部与本地一致。[总校验表](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/SHA256SUMS)覆盖其余 53 个文件。重新下载并比对两个安装脚本、离线手册和总校验表。在有和没有 Yarn 的临时环境中从公开地址安装、卸载插件，核对登记信息和 Agent 文件。未重启线上服务。
+- **更新**　核验[两个预览通道](https://github.com/Albert-Li-Sz/HCB/commit/73cc25e70697b20983bdcf6b73ceda662d2c03e8)的签名、下载地址、大小与摘要，覆盖 CC 的 12 个更新目标和 Desktop 的 10 个更新目标。发布后单独运行 CC 官方版本检查，确认当前版本为 0.9.0-rc.8。稳定版和两个稳定通道保留 V0.8.1。
+- **Relay**　[发布任务](https://github.com/Albert-Li-Sz/HCB/actions/runs/52399021923)完成后，从 `ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.8` 分别拉取 amd64 和 arm64 的镜像，核对架构和源提交，在隔离网络中检查健康接口与正常关闭。索引摘要为 `sha256:5a6455512042eaddfe273815756bf17e23564805915bc2b15b29c74b09eec18c`，稳定标签 `latest` 的摘要未变。
+
 ## 2026-12-28 V0.9.0-rc.7 注册资料与多考点办赛
 
 [下载 RC7](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.7) · [安装与迁移](registration.md#从独立插件迁移) · [从报名到开赛](https://albert-li-sz.github.io/HCB/rc7/) · [发行说明](releases/v0.9.0-rc.7.md)
