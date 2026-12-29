@@ -2,13 +2,13 @@
 
 在有线装机网中，用 PXE 把赛机启动到设备队列。工作人员核对硬盘、镜像、IP 和座位，在 Deploy 审批写盘，在 Desktop 接收并管理 Agent。安装后的选手机使用 Agent 和 Firefox。
 
-本目录随开发版源码提供。已发布的 RC8 不含这套部署工具。Ubuntu 竞赛 ISO 由主办方本地保管，构建脚本不会下载或发布镜像。
+[V0.9.0 发行包](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0)包含 Linux x86-64 装机工具和 Apple 芯片 Mac 本地演练包。Ubuntu 竞赛 ISO 由主办方本地保管，构建脚本不会下载或发布镜像。
 
 ![从一台样机登记开始，依次核对批次、授权、安装和首启验收](../docs/images/manual/guide-deploy-overview.png)
 
 ## 先在本机演练
 
-使用本地开发包时，Apple 芯片 Mac 可双击「演练 / 启动演练.command」。在打开的浏览器中粘贴终端里的临时口令，退出时按 `Ctrl+C`。这个入口只运行管理端的演练服务。赛机 Agent 仍只支持 Linux 和 Windows。
+解压 HCB-Deploy-0.9.0-macos-arm64-demo.zip 后，Apple 芯片 Mac 可双击「演练 / 启动演练.command」。在打开的浏览器中粘贴终端里的临时口令，退出时按 `Ctrl+C`。这个入口只运行管理端的演练服务。赛机 Agent 仍只支持 Linux 和 Windows。
 
 准备 Go 1.23 或更高版本，从仓库根目录运行。演示只在回环地址监听，使用内存中的模拟数据，无需网卡启动文件、管理员权限或真实镜像。
 
@@ -34,7 +34,7 @@ cp LICENSE dist/演练/
 
 ## 准备 Linux 工具包
 
-从仓库根目录运行。构建需要 Bash、Go 和 Python 3。示例目录须为空且可写，生成的是 Linux x86-64 程序。在目标 Linux 主机上复核摘要，保留整套文件的目录结构。
+预编译包的校验与解压见[批量装机手册](../docs/site/pages/deploy.md#在本机演练)。也可以从仓库根目录自行构建，需要 Bash、Go 和 Python 3。示例目录须为空且可写，生成的是 Linux x86-64 程序。在目标 Linux 主机上复核摘要，保留整套文件的目录结构。
 
 ```bash
 ./scripts/build-deploy.sh /srv/hcb
