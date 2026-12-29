@@ -13,6 +13,25 @@ import (
 // Keep range requests bounded so a timeout cannot force a full image retry.
 const maxRange = 32 << 20
 
+// A shared venue can give a healthy client only one 32 KiB turn every few
+// seconds. Time out silence, never the sum of waits for a 32 MiB range.
+// Five minutes covers a turn for 8192 receivers at 1 MiB/s.
+const httpIdle = 5 * time.Minute
+
+type progressReader struct {
+	body    io.Reader
+	timer   *time.Timer
+	timeout time.Duration
+}
+
+func (r progressReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.timeout)
+	}
+	return n, err
+}
+
 func (cfg *Receiver) httpPhase() string {
 	if cfg.Stream.Group == "" {
 		return "unicast"
@@ -78,14 +97,12 @@ func repair(ctx context.Context, dst *os.File, cfg Receiver, seen coverage, o *o
 // fetch returns the first unwritten byte, whether retrying is useful, and
 // any error. Never include server response bodies, URLs or tokens in errors.
 func fetch(ctx context.Context, client *http.Client, dst *os.File, cfg Receiver, o *observer, p *pacer, buf []byte, start, end int64) (int64, bool, error) {
-	timeout := 2 * time.Minute
-	if cfg.BytesPerSecond > 0 {
-		timeout += time.Duration((end - start) * int64(time.Second) / cfg.BytesPerSecond)
-	}
 	// A long pause can expire this request. The control callback uses the
 	// parent context so a resume still retries from the last saved offset.
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	timer := time.AfterFunc(httpIdle, cancel)
+	defer timer.Stop()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, cfg.URL, nil)
 	if err != nil {
 		return start, false, errors.New("invalid image request")
@@ -100,6 +117,7 @@ func fetch(ctx context.Context, client *http.Client, dst *os.File, cfg Receiver,
 		return start, true, errors.New("HTTP image request failed")
 	}
 	defer res.Body.Close()
+	body := progressReader{res.Body, timer, httpIdle}
 	switch res.StatusCode {
 	case http.StatusPartialContent:
 		want := fmt.Sprintf("bytes %d-%d/%d", start, end-1, o.Total)
@@ -125,7 +143,7 @@ func fetch(ctx context.Context, client *http.Client, dst *os.File, cfg Receiver,
 			return start, false, err
 		}
 		b := buf[:min(int64(len(buf)), end-start)]
-		if _, err := io.ReadFull(res.Body, b); err != nil {
+		if _, err := io.ReadFull(body, b); err != nil {
 			return start, true, errors.New("interrupted image body")
 		}
 		if err := p.charge(ctx, len(b)); err != nil {
@@ -139,7 +157,7 @@ func fetch(ctx context.Context, client *http.Client, dst *os.File, cfg Receiver,
 		o.Bytes += int64(len(b))
 	}
 	if res.ContentLength < 0 {
-		if _, err := io.ReadFull(res.Body, buf[:1]); err != io.EOF {
+		if _, err := io.ReadFull(body, buf[:1]); err != io.EOF {
 			return start, false, errors.New("image body exceeds requested range")
 		}
 	}

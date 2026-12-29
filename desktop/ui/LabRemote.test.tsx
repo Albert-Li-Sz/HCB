@@ -37,6 +37,13 @@ for (const [action, end] of [['harness-leave', 'leaving the panel'], ['harness-r
     await app.press('id:' + action)
     await app.waitFor('closed contest-a terminal-1')
     expect(app.shows('id:lab-terminal')).toBe(false)
+    if (action === 'harness-revoke') {
+      await app.waitFor('终端已关闭，请重新核对比赛、资产与岗位权限')
+      await app.press('id:harness-revoke')
+      await app.waitFor('撤销终端权限')
+      expect(app.shows('id:lab-terminal')).toBe(false)
+      expect(app.texts().filter(line => line === 'closed contest-a terminal-1').length).toBe(1)
+    }
   })
 }
 

@@ -2,7 +2,7 @@ import { expect, open, test } from 'nsh/test'
 import { permittedPage } from './navigation'
 import {
   applyTemplate, assignmentPlan, changeEntry, matchesTransfer, nextSection, parseOnlineUids,
-  saveSites, siteCapacity, siteChanges, siteDraft, transferTargets, validTransferReason, type SiteData,
+  saveSites, siteCapacity, siteChanges, siteDraft, staleSiteDraft, transferTargets, validTransferReason, type SiteData,
 } from './sites-model'
 import { scopedBody, scopedPath } from './site-scope'
 import { deliveryTitle, webPending } from './operations'
@@ -14,6 +14,23 @@ const scoped: SiteData = {
   sites: [{ id: 'main', name: '东校区', admins: [5], groups: [], sections: [nextSection([])] }],
   roster: [{ name: 'East', siteId: 'main', uid: -100, section: '', kind: 'onsite' }],
 }
+
+test('keeps a label draft through signups without silently refreshing sensitive edits', () => {
+  const data = { ...scoped, settingsKey: 'scope-one' }
+  const draft = siteDraft(data)
+  draft.sites = draft.sites.map(site => ({ ...site, name: '东区', sections: site.sections.map(s => ({ ...s, name: '大礼堂' })) }))
+  const enrolled = { ...data, revision: 3, roster: [...data.roster, { ...data.roster[0], uid: -101 }] }
+  expect(staleSiteDraft(draft, enrolled)).toBe(false)
+  const request = saveSites(draft, enrolled)
+  expect(request.revision).toBe(1)
+  expect(request.settingsKey).toBe('scope-one')
+  expect(request.sites[0].sections[0].name).toBe('大礼堂')
+  expect(siteChanges(request, enrolled)).toContain('考点名称 · 东校区 → 东区')
+  expect(staleSiteDraft(draft, { ...enrolled, settingsKey: 'changed' })).toBe(true)
+  expect(staleSiteDraft({ ...draft, admins: '7' }, enrolled)).toBe(true)
+  draft.sites[0].sections[0].capacity++
+  expect(staleSiteDraft(draft, enrolled)).toBe(true)
+})
 
 test('keeps local deadlines, invited teams and site recordings separate from the online roster', () => {
   const data = { ...scoped, allowTeam: true, scope: { ...scoped.scope, contest: true }, onlineUids: [41] }
@@ -28,6 +45,21 @@ test('keeps local deadlines, invited teams and site recordings separate from the
   const limited = saveSites({ ...siteDraft(scoped), deadline, invitations: '-33' }, scoped)
   expect(limited.registrationDeadline).toBe(undefined)
   expect(limited.invitedTeams).toBe(undefined)
+})
+
+test('only the matching late signup can redeem a reserved final place', () => {
+  const [site] = scoped.sites, section = { ...site.sections[0], capacity: 1 }
+  const target = { ...site, sections: [section] }
+  const team = { name: '邀请队', uid: -42, siteId: '', section: '' }
+  const data: SiteData = { ...scoped, sites: [target], scope: { ...scoped.scope, contest: true }, roster: [team],
+    reserved: [{ siteId: target.id, kind: 'onsite', count: 1 }],
+    reservations: [{ uid: team.uid, name: team.name, siteId: target.id, kind: 'onsite', id: 'hold', expires: Date.now() + 60000 }] }
+  expect(assignmentPlan(data, [team], target, section).uids[0]).toBe(-42)
+  let blocked = 0
+  for (const [candidate, destination] of [[{ ...team, uid: -43 }, target], [team, { ...target, id: 'other' }]] as const) {
+    try { assignmentPlan(data, [candidate], destination, section) } catch { blocked++ }
+  }
+  expect(blocked).toBe(2)
 })
 
 test('local operators can change a section without promoting themselves or crossing sites', () => {
@@ -240,12 +272,36 @@ test('a manager can paste online accounts, keep a draft through tabs and explici
   await app.waitFor('名单 4 人')
 })
 
+test('a contest manager verifies a team, reserves a place and enrolls it in Hydro', async () => {
+  const app = await open(fixture, { width: 820, height: 780, storage: { 'site-test-scenario': 'admission' } })
+  const click = async (id: string) => { await app.waitFor('id:' + id); await app.press('id:' + id) }
+  await click('sites-roster')
+  await click('admission-toggle')
+  await app.type('id:admission-uid', '-31')
+  await click('admission-preview')
+  await click('admission-reserve')
+  const date = new Date(Date.now() + 3600000)
+  await app.type('id:admission-until', new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' '))
+  await app.type('id:admission-reason', '赛务核对')
+  await click('admission-confirm')
+  await click('do-action')
+  await click('admission-use--31')
+  await app.waitFor('id:admission-reason')
+  expect(app.shows('id:admission-reserve')).toBe(false)
+  await app.type('id:admission-reason', '赛务核对')
+  await click('admission-confirm')
+  await click('do-action')
+  await app.waitFor('id:roster-choose--31')
+  expect(app.shows('id:admission-cancel--31')).toBe(false)
+})
+
 test('manual assignment, switching physical sites and reusing a shared template', async () => {
   const app = await open(fixture, { width: 820, height: 760 })
   const click = async (id: string) => { await app.waitFor('id:' + id); await app.press('id:' + id) }
   await click('sites-roster')
   await click('roster-choose--21')
   await click('assignment-section')
+  await app.waitFor('text:B 区 · 东楼 301 · 线下 · Web + Agent · 0/4')
   await app.press('text:B 区 · 东楼 301 · 线下 · Web + Agent · 0/4')
   await click('assignment-apply')
   await app.waitUntil(() => app.texts().some(text => text.includes('东校区 · B 区 · 东楼 301 · 线下 · Web + Agent')))
@@ -255,6 +311,7 @@ test('manual assignment, switching physical sites and reusing a shared template'
   await click('site-lab')
   await app.waitFor('id:lab-tab-devices')
   await click('active-site')
+  await app.waitFor('text:西校区')
   await app.press('text:西校区')
   await click('do-action')
   await app.waitFor('id:lab-area-edit-A')
@@ -263,6 +320,7 @@ test('manual assignment, switching physical sites and reusing a shared template'
   await click('page-copy')
   await click('copy-template')
   await click('template-select')
+  await app.waitFor('text:校级比赛')
   await app.press('text:校级比赛')
   await app.waitFor('id:template-apply')
   expect(app.shows('id:template-remove')).toBe(false)
@@ -300,6 +358,7 @@ async function emergency(scenario: string, local = false) {
   expect(app.shows('id:roster-choose-' + id)).toBe(false)
   await click('roster-emergency-' + id)
   await click('transfer-target')
+  await app.waitFor('text:西校区 · B 区 · 西楼 505 · 线下 · Web')
   await app.press('text:西校区 · B 区 · 西楼 505 · 线下 · Web')
   expect(app.enabled('id:transfer-preview')).toBe(false)
   await app.type('id:transfer-reason', '机房停电')
@@ -315,6 +374,7 @@ test('editing transfer reason or destination invalidates the previous approval',
   await click('transfer-preview')
   await app.waitFor('id:transfer-confirm')
   await click('transfer-target')
+  await app.waitFor('text:西校区 · A 区 · 西楼 503 · 线下 · Web')
   await app.press('text:西校区 · A 区 · 西楼 503 · 线下 · Web')
   await app.waitFor('id:transfer-confirm', { state: 'gone' })
 })
@@ -450,6 +510,7 @@ test('mixed legacy rooms require a deliberate choice preserving the entered team
   await app.waitFor('id:site-entry')
   expect(app.texts().some(t => t.includes('旧配置中各分区') && t.includes('B 区 线下 · CC'))).toBe(true)
   await app.press('id:site-entry')
+  await app.waitFor('text:线下 · Web + Agent')
   await app.press('text:线下 · Web + Agent')
   await app.waitFor('id:sites-save')
   expect(app.enabled('id:site-entry')).toBe(false)
@@ -465,7 +526,11 @@ test('new site selects its own CC entry, adds a matching room and keeps printing
   const app = await open(fixture, { width: 820, height: 720 })
   const click = async (id: string) => { await app.waitFor('id:' + id); await app.press('id:' + id) }
   await click('site-add')
+  // The same picker exists on the previous site. Wait for the new site
+  // and its native popover before selecting the entry policy.
+  await app.waitFor('text:考点 4')
   await click('site-entry')
+  await app.waitFor('text:线下 · CC')
   await app.press('text:线下 · CC')
   await click('section-add')
   await app.waitFor('id:section-rear-1')

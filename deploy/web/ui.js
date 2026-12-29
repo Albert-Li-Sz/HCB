@@ -77,6 +77,20 @@ export function bytes(value) {
     return `${Number((value / 1024 ** i).toFixed(1))} ${['B', 'KiB', 'MiB', 'GiB', 'TiB'][i]}`;
 }
 
+export function transferPlan(batch, now = serverTime()) {
+    const p = batch.httpPlan;
+    if (!p) return '';
+    const duration = p.seconds >= 60 ? Math.ceil(p.seconds / 60) + ' 分钟' : p.seconds + ' 秒';
+    const text = `${p.fallback ? '若剩余数据全走 HTTP' : 'HTTP 传输'}，${p.machines} 台还需 ${bytes(p.remainingBytes)}，按 ${bytes(p.bytesPerSecond)}/s 估算约 ${duration}。`;
+    const limit = `${batch.state === 'draft' ? '现在授权，预计最早' : '最早'}于 ${when(p.expiresAt)} 到期（安装授权或 Agent 邀请）。估算未计入校验、写盘和重启。`;
+    const risk = p.atRisk || batch.state !== 'draft' && now + p.seconds * 1000 >= p.expiresAt;
+    const suggestion = p.suggestedMachines
+        ? `按完整镜像估算，每批最多 ${p.suggestedMachines} 台，请分批并预留校验时间。`
+        : '窗口不足以传完一台完整镜像，请核对邀请和授权时长或提高带宽。';
+    if (risk) return warn(`<strong>可能超过授权期限。</strong> ${esc(text)} ${esc(limit)} ${esc(suggestion)}`);
+    return `<p class="help">${esc(text)} ${esc(limit)}</p>`;
+}
+
 const two = value => String(value).padStart(2, '0');
 export function when(timestamp, timeOnly = false) {
     if (!timestamp) return '—';

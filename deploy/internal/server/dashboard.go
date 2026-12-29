@@ -15,6 +15,12 @@ import (
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
+	// A paused transfer can cross its warning threshold even if nobody
+	// reports progress. Refresh only snapshots that contain a live plan.
+	now := s.now()
+	if s.cache.rev == s.db.revision && s.cache.refreshAt > 0 && now >= s.cache.refreshAt {
+		s.db.revision++
+	}
 	etag := fmt.Sprintf(`"%s-%d"`, s.epoch, s.db.revision)
 	w.Header().Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag {
@@ -25,7 +31,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	rev := s.db.revision
 	data := s.cache.body
 	if rev != s.cache.rev {
-		d := model.Dashboard{Summary: s.db.summary(nil), Revision: rev, Images: s.catalog, Pairings: []model.Pairing{}, Activity: []model.Activity{}, DeployURL: s.cfg.BaseURL, PXE: s.cfg.BootDir != "" || s.demo, Demo: s.demo, TrustedLAN: s.cfg.TrustedLAN}
+		d := model.Dashboard{Summary: s.summary(nil), Revision: rev, Images: s.catalog, Pairings: []model.Pairing{}, Activity: []model.Activity{}, DeployURL: s.cfg.BaseURL, PXE: s.cfg.BootDir != "" || s.demo, Demo: s.demo, TrustedLAN: s.cfg.TrustedLAN}
 		if d.Images == nil {
 			d.Images = []model.CatalogImage{}
 		}
@@ -35,6 +41,17 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		sort.Slice(d.Pairings, func(i, j int) bool { return d.Pairings[i].ExpiresAt > d.Pairings[j].ExpiresAt })
 		for i := len(s.db.activity) - 1; i >= 0; i-- {
 			d.Activity = append(d.Activity, s.db.activity[i])
+		}
+		var refreshAt int64
+		for _, b := range d.Batches {
+			if b.HTTPPlan != nil {
+				if refreshAt == 0 {
+					refreshAt = now + 15000
+				}
+				if b.ExpiresAt > now {
+					refreshAt = min(refreshAt, b.ExpiresAt)
+				}
+			}
 		}
 		s.mu.Unlock()
 		var err error
@@ -47,6 +64,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		if s.db.revision == rev {
 			s.cache.body = data
 			s.cache.rev = rev
+			s.cache.refreshAt = refreshAt
 		}
 	}
 	s.mu.Unlock()

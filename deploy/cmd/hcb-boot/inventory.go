@@ -58,7 +58,8 @@ func inventory(mac string) (model.Inventory, error) {
 	}
 	inv.UUID = read("/sys/class/dmi/id/product_uuid")
 	inv.Serial = read("/sys/class/dmi/id/product_serial")
-	inv.RAM, _ = memory(read("/proc/meminfo"))
+	total, available := memory(read("/proc/meminfo"))
+	inv.RAM, inv.AvailableRAM = total, &available
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		inv.Firmware = "UEFI"
 	}
@@ -119,7 +120,6 @@ func (c *controller) preflight(p model.Plan, inv model.Inventory, source pxe.Met
 	if !c.imageURL(img.URL) || img.JoinSeconds < 0 || img.JoinSeconds > 600 || img.BytesPerSecond < 0 || transfer.Validate(stream(img)) != nil {
 		return errors.New("invalid image source")
 	}
-	var reserve int64
 	switch img.Kind {
 	case "iso":
 		if p.Disk.Size < 32<<30 {
@@ -128,17 +128,16 @@ func (c *controller) preflight(p model.Plan, inv model.Inventory, source pxe.Met
 		if img.SHA256 != source.SHA256 || img.Size != source.Size {
 			return errors.New("ISO differs from this boot environment")
 		}
-		reserve = 3 << 30
 	case "clone":
 		if inv.Firmware != "UEFI" {
 			return errors.New("clone installation requires UEFI")
 		}
-		reserve = 1 << 30
 	default:
 		return errors.New("unsupported installation image")
 	}
-	if available < img.Size+reserve || img.Size > inv.RAM/10*9 {
-		return fmt.Errorf("insufficient RAM: need %d MiB available, have %d MiB", (img.Size+reserve+(1<<20)-1)>>20, available>>20)
+	inv.AvailableRAM = &available // recheck the local value, not the registration snapshot
+	if need, gap := inv.MemoryRequirements(img); gap > 0 {
+		return fmt.Errorf("insufficient RAM: need %d MiB available, have %d MiB, short %d MiB including physical limit", (need+(1<<20)-1)>>20, available>>20, (gap+(1<<20)-1)>>20)
 	}
 	return nil
 }

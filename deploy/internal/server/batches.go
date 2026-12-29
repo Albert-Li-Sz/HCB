@@ -46,6 +46,9 @@ func (s *Server) create(_ *http.Request, v model.BatchSpec) (any, error) {
 	if len(v.Pool.Exclude) > 65536 {
 		return nil, errors.New("排除地址过多")
 	}
+	if v.HTTPBytesPerSecond != 0 && !validHTTPRate(v.HTTPBytesPerSecond) {
+		return nil, errHTTPRate
+	}
 	if err := allocator.Validate(v); err != nil {
 		return nil, err
 	}
@@ -83,17 +86,15 @@ func checkTarget(m station, d model.Disk, r resource) error {
 	if !slices.Contains(m.Disks, d) || clone.ValidateDisk(d) != nil || d.Sector != 512 && d.Sector != 4096 {
 		return fmt.Errorf("%s 的硬盘与登记时不符或序列号、扇区不完整", m.MachineID)
 	}
-	overhead := int64(3 << 30)
 	if r.Kind == "clone" {
-		overhead = 1 << 30
 		if d.Size != r.DiskBytes || d.Sector != r.Sector || !strings.EqualFold(m.Firmware, "uefi") {
 			return fmt.Errorf("%s 需以 UEFI 启动，整盘容量和扇区大小必须与母盘一致", m.MachineID)
 		}
 	} else if d.Size < 32<<30 {
 		return fmt.Errorf("%s 的目标盘小于 32 GiB", m.MachineID)
 	}
-	if m.RAM < r.Size+overhead || r.Size > m.RAM/10*9 {
-		return fmt.Errorf("%s 的内存不足以容纳镜像和启动环境", m.MachineID)
+	if need, gap := m.MemoryRequirements(r.Image); gap > 0 {
+		return fmt.Errorf("%s 内存不足，需至少 %d MiB 可用且镜像不超过总内存的 90%%，还差 %d MiB", m.MachineID, (need+(1<<20)-1)>>20, (gap+(1<<20)-1)>>20)
 	}
 	return nil
 }

@@ -294,7 +294,8 @@ def install(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="HCB Relay · Docker Compose 安装")
+    parser = argparse.ArgumentParser(description="HCB Relay · Docker Compose 安装", allow_abbrev=False,
+                                     epilog="独立 install-relay.sh 支持 --version vX.Y.Z 指定发行版，也可搭配 --image 指定镜像。")
     parser.add_argument("--mode", choices=["same", "separate"])
     parser.add_argument("--dir", default="/opt/hcb-relay")
     parser.add_argument("--profile", default=str(Path.home() / ".hydro/profiles" / os.environ["HYDRO_PROFILE"]) if os.getenv("HYDRO_PROFILE") else "~/.hydro")

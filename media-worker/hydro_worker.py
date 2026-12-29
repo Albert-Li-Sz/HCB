@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 import requests
@@ -26,6 +27,7 @@ else:
     from hydro_render import render
 
 VERSION = "1.4.3"
+TASK_BATCH = 8
 SAFE_ID = re.compile(r"[a-zA-Z0-9_-]{1,100}")
 HERE = Path(__file__).resolve().parent
 
@@ -101,6 +103,73 @@ def selected_jobs(tasks, total_workers, worker_id, site_id=""):
     )
 
 
+class Retry(NamedTuple):
+    generation: int
+    deadline: float
+    attempts: int
+
+
+class LocalQueue:
+    def __init__(self, folder):
+        self.folder = folder
+        self.retries = {}
+        self.failed = set()
+
+    def begin_scan(self):
+        self.failed.clear()
+        # A page is not an inventory. Keep retries even when temporarily
+        # absent, but bound the lifetime of history for vanished tasks.
+        now = time.monotonic()
+        self.retries = {
+            key: retry
+            for key, retry in self.retries.items()
+            if now <= retry.deadline + 300
+        }
+
+    def runnable(self, jobs):
+        now = time.monotonic()
+        ready = []
+        for job in jobs:
+            rid, lid = str(job["runId"]), str(job["layoutId"])
+            if not SAFE_ID.fullmatch(rid) or not SAFE_ID.fullmatch(lid):
+                raise ValueError("Invalid task ID")
+            identity = (rid, lid)
+            generation = int(job["generation"])
+            key = f"{rid}-{lid}-{generation}"
+            if (self.folder / (key + ".sent")).exists():
+                self.retries.pop(identity, None)
+                continue
+            if (self.folder / (key + ".err.sent")).exists():
+                self.acknowledge_failure(identity)
+                continue
+            retry = self.retries.get(identity)
+            if retry and retry.generation != generation:
+                self.retries.pop(identity)
+            elif retry and retry.deadline > now:
+                continue
+            ready.append((job, key))
+        return ready
+
+    def defer(self, identity, generation, seconds=None):
+        retry = self.retries.get(identity)
+        attempts = retry.attempts + 1 if retry else 1
+        delay = seconds or min(300, 15 * (2 ** min(attempts - 1, 4)))
+        self.retries[identity] = Retry(generation, time.monotonic() + delay, attempts)
+
+    def acknowledge_failure(self, identity):
+        self.failed.add(identity)
+        self.retries.pop(identity, None)
+
+    def status(self, ready, cursor):
+        now = time.monotonic()
+        return {
+            "queue": ready,
+            "queueMore": bool(cursor),
+            "backoff": sum(retry.deadline > now for retry in self.retries.values()),
+            "failed": len(self.failed),
+        }
+
+
 def process_partition(
     base,
     out,
@@ -126,8 +195,12 @@ def process_partition(
         "version": VERSION,
         "template": "icpc-v1",
         "partition": f"{worker_id}/{total_workers}",
-        "queue": 0,
+        "siteId": site_id,
     }
+    query = {"partition": state["partition"], "siteId": site_id, "limit": TASK_BATCH}
+    cursor = None
+    queue = LocalQueue(folder)
+    counts = queue.status(0, cursor)
     shutdown = shutdown or threading.Event()
     stop = threading.Event()
     endpoint = base + "/reactions"
@@ -141,7 +214,7 @@ def process_partition(
         api(
             "POST",
             endpoint + "/worker",
-            json={**state, "current": current},
+            json={**state, **counts, "current": current},
             lease=lease,
             attempts=1,
         )
@@ -155,10 +228,8 @@ def process_partition(
 
     thread = threading.Thread(target=heartbeats, daemon=True)
     thread.start()
-    retry_after = {}
-    retry_counts = {}
 
-    def report_failure(endpoint, generation, lease, error, message):
+    def report_failure(endpoint, identity, generation, lease, error, message):
         # A local error is pending until the server acknowledges this generation.
         if not error.exists():
             error.write_text(message, encoding="utf-8")
@@ -173,36 +244,41 @@ def process_partition(
             print(safe_error(exc, connection), file=sys.stderr, flush=True)
             return False
         error.with_suffix(".err.sent").touch()
+        queue.acknowledge_failure(identity)
         return True
 
     try:
         while not shutdown.is_set():
             rediscover = False
             try:
-                catalog = api("GET", endpoint + "/layouts.json").json()
+                if not cursor:
+                    queue.begin_scan()
+                params = {**query, "cursor": cursor} if cursor else query
+                catalog = api("GET", endpoint + "/layouts.json", params=params).json()
+                if cursor and catalog.get("next") == cursor:
+                    raise ValueError("Repeated render queue cursor")
+                cursor = catalog.get("next")
                 layouts = {
                     str(v.get("id", v.get("_id"))): v for v in catalog["layouts"]
                 }
+                # Old servers ignore the query and return an unpaged contest feed.
                 jobs = selected_jobs(catalog["tasks"], total_workers, worker_id, site_id)
-                state["queue"] = len(jobs)
-                report("idle", queue=len(jobs))
+                ready = queue.runnable(jobs)
+                if not ready and cursor:
+                    continue
+                counts = queue.status(len(ready), cursor)
+                report("idle", **counts)
                 announce()
-                now_mono = time.monotonic()
-                for job in jobs:
+                succeeded = False
+                for index, (job, key) in enumerate(ready):
                     if shutdown.is_set():
                         return
                     rid, lid = str(job["runId"]), str(job["layoutId"])
-                    if not SAFE_ID.fullmatch(rid) or not SAFE_ID.fullmatch(lid):
-                        raise ValueError("Invalid task ID")
+                    identity = (rid, lid)
                     generation = int(job["generation"])
-                    key = f"{rid}-{lid}-{generation}"
                     error = folder / (key + ".err")
                     marker = folder / (key + ".ready")
                     done = folder / (key + ".sent")
-                    if error.with_suffix(".err.sent").exists() or done.exists():
-                        continue
-                    if not once and retry_after.get(key, 0) > now_mono:
-                        continue
                     current = {
                         "runId": rid,
                         "layoutId": lid,
@@ -212,15 +288,16 @@ def process_partition(
                     output = folder / (key + ".mp4")
                     succeeded = False
                     lease = ""
+                    counts = queue.status(len(ready) - index - 1, cursor)
 
                     def progress(stage):
-                        report("rendering", stage=stage, run=rid, queue=state["queue"])
+                        report("rendering", stage=stage, run=rid, **counts)
 
                     try:
                         claim = api(
                             "POST",
                             endpoint + "/worker",
-                            json={**state, "current": current, "claim": True},
+                            json={**state, **counts, "current": current, "claim": True},
                             attempts=1,
                         )
                         lease = claim.json().get("lease")
@@ -236,9 +313,9 @@ def process_partition(
                                 error.read_text(encoding="utf-8"), connection
                             )
                             if not report_failure(
-                                result, generation, lease, error, message
+                                result, identity, generation, lease, error, message
                             ):
-                                retry_after[key] = time.monotonic() + 60
+                                queue.defer(identity, generation, 60)
                             continue
                         if not (output.exists() and marker.exists()):
                             progress("downloading")
@@ -282,25 +359,23 @@ def process_partition(
                                 "codec": "h264",
                             },
                         )
-                        report("complete", run=rid, queue=state["queue"] - 1)
+                        report("complete", run=rid, **counts)
                         done.touch()
-                        retry_after.pop(key, None)
-                        retry_counts.pop(key, None)
+                        queue.retries.pop(identity, None)
                         if not once:
                             output.unlink(missing_ok=True)
                             marker.unlink(missing_ok=True)
                         succeeded = True
                     except requests.RequestException as exc:
+                        if not active and exc.response is not None and exc.response.status_code == 409:
+                            # A competing renderer won. This is not a local retry.
+                            continue
                         # The encoded file stays available for a retry after an upload/network interruption;
                         # back off per-job so one broken item cannot starve other queued renders.
                         print(safe_error(exc, connection), file=sys.stderr, flush=True)
                         if once:
                             raise
-                        count = retry_counts.get(key, 0) + 1
-                        retry_counts[key] = count
-                        retry_after[key] = time.monotonic() + min(
-                            300, 15 * (2 ** min(count - 1, 4))
-                        )
+                        queue.defer(identity, generation)
                     except OSError as exc:
                         message = safe_error(exc, connection)
                         print(message, file=sys.stderr, flush=True)
@@ -310,10 +385,10 @@ def process_partition(
                             exc.errno in (errno.ENOSPC, errno.EDQUOT)
                             or active
                             and not report_failure(
-                                result, generation, lease, error, message
+                                result, identity, generation, lease, error, message
                             )
                         ):
-                            retry_after[key] = time.monotonic() + 60
+                            queue.defer(identity, generation, 60)
                     except (
                         RuntimeError,
                         ValueError,
@@ -325,33 +400,32 @@ def process_partition(
                             raise
                         message = safe_error(exc, connection)
                         if not report_failure(
-                            result, generation, lease, error, message
+                            result, identity, generation, lease, error, message
                         ):
-                            retry_after[key] = time.monotonic() + 60
+                            queue.defer(identity, generation, 60)
                         if once:
                             raise
                     finally:
                         active = None
-                        state["queue"] = max(0, state["queue"] - 1)
+                        counts = queue.status(len(ready) - index - 1, cursor)
                     if succeeded and not once:
-                        rediscover = state["queue"] > 0
+                        rediscover = counts["queue"] > 0 or bool(cursor)
+                        cursor = None
                         break  # Rediscover priority after each completed render.
-                if retry_after:
-                    # A successful upload ends this pass early. Retain retry
-                    # deadlines for later jobs we have not reached yet.
-                    active_keys = {
-                        f"{j['runId']}-{j['layoutId']}-{int(j['generation'])}" for j in jobs
-                    }
-                    for stale in retry_after.keys() - active_keys:
-                        retry_after.pop(stale, None)
-                        retry_counts.pop(stale, None)
-                if once:
+                if cursor:
+                    continue
+                if ready and not rediscover:
+                    if not succeeded:
+                        report("idle", **counts)
                     announce()
+                if once:
                     return
             except (requests.RequestException, ValueError, OSError) as exc:
                 if once:
                     raise
-                report("retry", queue=0)
+                cursor = None
+                counts = queue.status(0, cursor)
+                report("retry", **counts)
                 print(safe_error(exc, connection), file=sys.stderr, flush=True)
             # Skip the idle poll delay only after a successful handoff when
             # more work is pending. Empty, busy and error queues still back off.

@@ -46,28 +46,33 @@ type pairing struct {
 // A change stores only modified rows. In particular, completion of a single
 // computer never rewrites all 800 hardware profiles in a venue.
 type change struct {
-	Stations      []station        `json:"machines,omitempty"`
-	Batches       []model.Batch    `json:"batches,omitempty"`
-	Keys          []pairing        `json:"keys,omitempty"`
-	Log           []model.Activity `json:"log,omitempty"`
-	RemoveStation string           `json:"removeMachine,omitempty"`
-	RemoveKey     string           `json:"removeKey,omitempty"`
-	Order         int64            `json:"order,omitempty"`
+	HTTPBytesPerSecond int64            `json:"httpBytesPerSecond,omitempty"`
+	Stations           []station        `json:"machines,omitempty"`
+	Batches            []model.Batch    `json:"batches,omitempty"`
+	Keys               []pairing        `json:"keys,omitempty"`
+	Log                []model.Activity `json:"log,omitempty"`
+	RemoveStation      string           `json:"removeMachine,omitempty"`
+	RemoveKey          string           `json:"removeKey,omitempty"`
+	Order              int64            `json:"order,omitempty"`
 }
 type state struct {
-	stations map[string]station
-	batches  map[string]model.Batch
-	keys     map[string]pairing
-	activity []model.Activity
-	order    int64
-	revision int64
+	httpBytesPerSecond int64
+	stations           map[string]station
+	batches            map[string]model.Batch
+	keys               map[string]pairing
+	activity           []model.Activity
+	order              int64
+	revision           int64
 }
 
 func newState() state {
-	return state{stations: map[string]station{}, batches: map[string]model.Batch{}, keys: map[string]pairing{}, revision: 1}
+	return state{stations: map[string]station{}, batches: map[string]model.Batch{}, keys: map[string]pairing{}, revision: 1, httpBytesPerSecond: 100 << 20}
 }
 
 func (s *state) apply(c change) {
+	if c.HTTPBytesPerSecond > 0 {
+		s.httpBytesPerSecond = c.HTTPBytesPerSecond
+	}
 	for _, m := range c.Stations {
 		s.stations[m.MachineID] = m
 		if m.Order > s.order {
@@ -96,7 +101,7 @@ func (s *state) apply(c change) {
 	s.revision++
 }
 func (s *state) snapshot() change {
-	c := change{Order: s.order, Log: s.activity}
+	c := change{Order: s.order, Log: s.activity, HTTPBytesPerSecond: s.httpBytesPerSecond}
 	for _, m := range s.stations {
 		c.Stations = append(c.Stations, m)
 	}
@@ -112,7 +117,7 @@ func (s *state) snapshot() change {
 // Only exported fields of model.Machine reach either dashboard. No device,
 // operator, enrollment or write credentials belong in the inventory response.
 func (s *state) summary(scope *model.Scope) model.Summary {
-	v := model.Summary{Machines: []model.Machine{}, Batches: []model.Batch{}}
+	v := model.Summary{Machines: []model.Machine{}, Batches: []model.Batch{}, HTTPBytesPerSecond: s.httpBytesPerSecond}
 	for _, m := range s.stations {
 		if scope == nil || s.batches[m.BatchID].Scope == *scope {
 			v.Machines = append(v.Machines, m.Machine)

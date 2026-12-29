@@ -2,6 +2,27 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-29 V0.10.0-rc.1 本地开发版
+
+[改动记录](releases/v0.10.0-rc.1.md) · [办赛中心](site/pages/center.md) · [复跑命令](README.md#开发与测试)
+
+本轮在隔离的 Hydro 5.1.5、MongoDB 8.0.12、Linux x86-64 和 Apple 芯片 Mac 上验收。Plugin 与 Agent 为 2.9.0-rc.1，Desktop 构建 31，CC 构建 24。线上正式版、更新通道与竞赛 ISO 均未改动。
+
+![系统管理员核对采样节点、容器配额、磁盘余量和发送速率。图中是演练数据](images/manual/guide-handover-host.png)
+
+| 范围 | 实测结果 |
+| --- | --- |
+| 办赛与权限 | 在真实 Hydro 路由中录入 400 条模拟报名，每队返回 7 项检查。一次请求耗时 65 毫秒，响应 259,724 字节。验证域内比赛筛选、比赛管理员与系统管理员的可见范围、撤权、CC 版本操作与审计。单次计时不能推算并发容量。 |
+| 资源采样 | Linux 实机读到 CPU、内存、磁盘、网络，以及 NVIDIA 与 AMD 显卡。用模拟文件验证容器配额、读数缺失、计数器重置和超时。浏览器在模拟比赛中持续 68 秒，获取 4 份完整数据、14 份单独的主机数据。切换节点会重置图表，隐藏页面暂停轮询。 |
+| 安装和迁移 | 注册资料 141 项、插件 122 个测试文件共 1,257 项通过。解包并实际注册、卸载插件。从 V0.8.1、V0.9.0 的 RC1 到 RC8 和 V0.9.0 正式版共 10 个起点分别执行升级、回退与再次升级。历史版本的迁移检查聚焦于后台接口和比赛数据。 |
+| 前端与手册 | 通过 `pnpm lint`、`pnpm typecheck`、`pnpm build`、`pnpm test:clients`、`pnpm test:ui` 和 `pnpm check:live`。覆盖 223 个页面视图与主要交互。在线构建和离线手册均有 39 页、328 条搜索索引和 214 张图片，核对了桌面与 320 像素窄屏。 |
+| Desktop 和 CC | Desktop 177 项通过。Mac 完整原生回归通过 124 项，含办赛中心 16 项和考点 30 项。另测撤权、远程窗口关闭和重复刷新通知。CC 51 项通过，另有 1 项依赖官方发布服务的检查跳过。CC 原生窗口 36 项通过。两端均核对 Mac 安装镜像、应用版本与更新包。 |
+| 装机与入场 | 两个独立构建环境分别核对了插件与 Deploy 中 Linux x86-64 Agent 的字节。Linux 装机包、Mac 演练包各完成 800 台设备的模拟演练，另用 3 台模拟设备联调 Desktop、Hydro、Deploy 和 Agent。核对交题回执、`printfile` 与两份 PDF。 |
+| 中转与录像 | 在同一台 Linux 主机的回环网络模拟 40 支队伍，每队两路，写入并逐份校验 80 个录像片段。4 路推流各接 1 个播放端，20 秒内收到 9,600 / 9,600 个测试数据包。另测中转进程重启后一推两播恢复、OBS 撤权、判题片段和摄像头故障下的屏幕录像。 |
+| 媒体渲染 | 媒体程序 28 项测试通过，Desktop 打包的渲染程序将两路受保护的素材合成为一份 1920 × 1080、30 帧每秒的 H.264 视频。 |
+
+**交付边界**　CC 在临时用户目录里核对了安装包和预填比赛网址。断外网换机使用已有签名清单演练，要求官方源已发布当前版本的联网检查留待发布时执行。Mac 应用使用本地临时签名，未公证。本轮未在真实场馆批量写盘、实际出纸或运行正式监考。
+
 ## 2026-12-29 V0.9.0 正式版
 
 [发行包](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0) · [总校验表](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS) · [办赛手册](https://albert-li-sz.github.io/HCB/) · [从旧版迁移](site/pages/maintenance.md)

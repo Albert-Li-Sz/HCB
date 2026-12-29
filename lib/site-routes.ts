@@ -7,11 +7,13 @@ import { entryOf, entryMatch } from './contest-entry';
 import type { CCCamera } from './cc-camera';
 import { enabled } from './contest-features';
 import { contestHistory } from './contest-ops';
-import { siteCCOptions, supportedRule, type SiteAction, type SiteData, SiteError, SiteNotInitialized, type SitePlan, type SiteScope,
-    type SiteSection } from './contest-sites';
-import { editSitePlan, sectionCapacity, siteText } from './site-planning';
+import { siteCCOptions, supportedRule, type SiteAction, type SiteData, SiteError, SiteNotInitialized, type SitePlan, type SiteScope } from './contest-sites';
+import { editSitePlan, siteText, visibleSection } from './site-planning';
+import { commitSiteNames, isSiteNameEdit, siteSettingsKey } from './site-name-edits';
 import { bindSiteHost, defaultSitePlan, readSitePlan, recoverSiteReservations, siteScope } from './site-store';
 import { siteTransfer } from './site-transfer';
+import { admissionActions, admissionUntil, siteAdmission } from './site-admission';
+import { reservationData } from './site-reservations';
 import { checkSiteSeats, withLegacyDesks } from './lab-site-seats';
 import { resolverCodeBase } from './resolver-data';
 import { deskGrant } from './workstations';
@@ -24,6 +26,7 @@ const noAccess = () => new SiteError('没有本场比赛或考点的管理权限
 const reference = (t: Tdoc) => ({ domainId: t.domainId, docType: DocumentModel.TYPE_CONTEST, docId: t.docId });
 const locked = (t: Tdoc, plan: SitePlan | null) => plan ? plan.assignments.some(a => a.entered) : !!entryOf(t).locked;
 const actions = { save: '考点与权限', assign: '安排分区', auto: '自动排区', enableTeam: '开启团队报名',
+    ...admissionActions,
     'preview-transfer': '预览应急调区', transfer: '应急调区',
     'save-template': '保存考点模板', 'remove-template': '移除考点模板' };
 
@@ -46,11 +49,6 @@ async function participants(t: Tdoc, plan: SitePlan, scope: SiteScope) {
         .project<{ uid: number; members?: number[]; displayName?: string }>({ uid: 1, members: 1, displayName: 1 }).toArray();
 }
 
-function visibleSection(section: SiteSection) {
-    const { capacityLimit, ...visible } = section;
-    return { ...visible, capacity: sectionCapacity(section) };
-}
-
 async function data(ctx: Context, t: Tdoc, plan: SitePlan | null, scope: SiteScope, actor: Handler['user']): Promise<SiteData> {
     const current = plan || defaultSitePlan(t);
     const [groups, templates, entrants, physical] = await Promise.all([
@@ -66,6 +64,9 @@ async function data(ctx: Context, t: Tdoc, plan: SitePlan | null, scope: SiteSco
         .map(site => ({ ...site, sections: site.sections.map(visibleSection) }));
     return {
         title: t.title, rule: t.rule, revision: current.revision, scope, sites, enabled: !!plan,
+        ...(plan ? { settingsKey: siteSettingsKey(physical, scope) } : {}),
+        ...reservationData(current, scope),
+        ...(scope.contest && plan && t.allowTeam ? { admissionUntil: admissionUntil(t) } : {}),
         ...(registrationFor(ctx) && (scope.contest || scope.siteIds.length) ? { canViewProfiles: true } : {}),
         ...(scope.contest ? { registrationDeadline: current.registrationDeadline || 0, invitedTeams: current.invitedTeams || [] } : {}),
         ccDefaults: siteCCOptions(current, {}, entryOf(t)),
@@ -257,9 +258,16 @@ export function applySites(ctx: Context, camera?: Pick<CCCamera, 'close'>) {
             if (!input || !Object.hasOwn(actions, input.action)) throw new SiteError('请核对本次考点操作');
             const t = this.t;
             const previous = this.plan || defaultSitePlan(t);
-            if (input.revision !== previous.revision) throw conflict();
+            if (input.revision !== previous.revision && input.action !== 'save') throw conflict();
             const grant = deskGrant(this);
             if (grant && !await grant.valid()) throw noAccess();
+            if (input.action === 'preview-admission' || input.action === 'reserve-team'
+                || input.action === 'admit-team' || input.action === 'cancel-reservation') {
+                if (!this.plan) throw new SiteError('请先保存考点设置');
+                const { plan, admission, warning } = await siteAdmission(ctx, t, this.plan, this.scope, this.user, input, grant?.valid);
+                this.response.body = { ...await data(ctx, t, plan, this.scope, this.user), admission, warning };
+                return;
+            }
             if (input.action === 'preview-transfer' || input.action === 'transfer') {
                 if (!this.plan) throw new SiteError('请先保存考点设置');
                 const roster = await participants(t, previous, this.scope);
@@ -297,22 +305,33 @@ export function applySites(ctx: Context, camera?: Pick<CCCamera, 'close'>) {
                 if (!this.plan && input.action !== 'save') throw new SiteError('请先保存考点设置');
                 const roster = input.action === 'assign' ? await participants(t, previous, this.scope) : [];
                 const physical = await withLegacyDesks(ctx, previous);
-                const next = editSitePlan(physical, this.scope, input, new Map(roster.map(r => [r.uid, r.members || []])), entryOf(t));
+                const namesOnly = isSiteNameEdit(physical, this.scope, input);
+                if (!namesOnly && input.revision !== previous.revision) throw conflict();
+                let next = editSitePlan(physical, this.scope, namesOnly ? { ...input, revision: previous.revision } : input,
+                    new Map(roster.map(r => [r.uid, r.members || []])), entryOf(t));
                 if (input.action === 'save') {
                     // A scoped save must leave other sites' legacy layouts untouched.
                     if (!this.scope.contest) next.sites = next.sites.map((site, i) =>
                         site === physical.sites[i] ? previous.sites[i] : site);
                     await validateChanges(ctx, t, previous, next, this.scope);
-                    await checkSiteSeats(ctx, previous, next, () => commit(ctx, t, previous, next));
+                    if (namesOnly) {
+                        const saved = await commitSiteNames(ctx, previous, next);
+                        if (!saved) throw conflict();
+                        next = saved.plan;
+                        await history.write(t, this.user._id, actions.save, '考点与分区', saved.before, saved.after);
+                    } else await checkSiteSeats(ctx, previous, next, () => commit(ctx, t, previous, next));
                 } else {
                     next.sites = previous.sites;
                     await commit(ctx, t, previous, next);
                 }
-                await history.write(t, this.user._id, actions[input.action], '考点与分区',
+                const redeemed = input.action === 'assign' && next.reservations !== previous.reservations
+                    ? previous.reservations?.map(item => item.uid).filter(uid => input.uids.includes(uid)) : undefined;
+                if (!namesOnly) await history.write(t, this.user._id, actions[input.action], '考点与分区',
                     { revision: previous.revision, 考点数量: previous.sites.length, 报名截止: previous.registrationDeadline || 0,
                         受邀队伍: previous.invitedTeams || [], 已排区: previous.assignments.filter(a => a.section).length },
                     { revision: next.revision, 考点数量: next.sites.length, 报名截止: next.registrationDeadline || 0,
-                        受邀队伍: next.invitedTeams || [], 已排区: next.assignments.filter(a => a.section).length });
+                        受邀队伍: next.invitedTeams || [], 已排区: next.assignments.filter(a => a.section).length,
+                        ...(redeemed?.length ? { 已兑现考点预留: redeemed } : {}) });
                 this.plan = next;
                 this.scope = await siteScope(ctx, t, this.user, next);
                 if (!this.scope.contest && !this.scope.siteIds.length) {

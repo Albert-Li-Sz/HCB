@@ -151,6 +151,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         ['0.9.0-rc.6', '2.8.0-rc.6', process.env.HCB_TEST_RC6_DIR],
         ['0.9.0-rc.7', '2.8.0-rc.7', process.env.HCB_TEST_RC7_DIR],
         ['0.9.0-rc.8', '2.8.0-rc.8', process.env.HCB_TEST_RC8_DIR],
+        ['0.9.0', '2.8.0', process.env.HCB_TEST_090_DIR],
     ] as const) {
         it.runIf(!!path)(`keeps a running ${release} contest through upgrade, rollback and re-upgrade`, async () => {
             for (const phase of ['prepare', 'upgrade', 'rollback', 'resume'] as const) {
@@ -191,6 +192,9 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     it('creates and switches five competition scenarios on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'scenario-hydro.cjs'));`);
     }, 40000);
+    it('serves the contest operations center, scopes hardware readings and audits scheduled CC version changes', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'ops-center-hydro.cjs'));`);
+    }, 45000);
     it('isolates sites, native registration, Web and CC entry on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'sites-hydro.cjs'));`, undefined, 55000);
     }, 60000);
@@ -713,6 +717,10 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
             expect(new URL(url).origin).toBe(service.url);
             // A switch can arrive between the direct upload and Hydro's commit.
             const admin = new routes.contest_xcpcio_live_capture();
+            // This direct call bypasses CaptureAdminHandler.prepare. Supply the
+            // same contest-wide scope as an administrator without site overrides.
+            const { observationScope } = await import('../lib/presence-scope');
+            admin.scope = observationScope(null, { contest: true, siteIds: [] }, false, undefined, undefined);
             admin.tdoc = { ...tdoc, endAt: new Date(Date.now() + 120000) };
             const switchToSpare = () => admin.postRelay('demo', JSON.stringify({ previous: 'default', id: node }));
             await switchToSpare();

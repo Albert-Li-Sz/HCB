@@ -1,5 +1,20 @@
 import { expect, open, test } from 'nsh/test'
-import { reactionState, renderStep } from './render-status'
+import { reactionState, renderQueueText, renderStatusText, renderStep } from './render-status'
+
+test('the desktop distinguishes a partial queue, active retries and acknowledged failures', () => {
+  expect(renderQueueText({ queue: 3 })).toBe('本机队列 3 项')
+  const idle = { status: 'idle', queue: 0, queueMore: false }
+  expect(renderQueueText(idle)).toBe('可领取 0 项')
+  expect(renderStatusText(idle)).toBe('等待新任务')
+  expect(renderStatusText({ ...idle, failed: 1 })).toBe('等待人工重试')
+  expect(renderQueueText({ ...idle, failed: 1 })).toBe('可领取 0 项  ·  本机失败待重试 1 项')
+  expect(renderStatusText({ ...idle, backoff: 1, failed: 1 })).toBe('等待自动重试')
+  expect(renderQueueText({ ...idle, queue: 3, queueMore: true, backoff: 2, failed: 1 }))
+    .toBe('本批可领取 3 项  ·  退避中 2 项  ·  本机失败待重试 1 项')
+  expect(renderStatusText({ ...idle, queue: 1 })).toBe('准备领取任务')
+  expect(renderStatusText({ ...idle, status: 'complete' })).toBe('已回传成片')
+  expect(renderQueueText({ ...idle, status: 'retry' })).toBe('')
+})
 
 test('worker progress accepts legacy, partial and complete updates without estimating percentages', () => {
   expect(renderStep({ status: 'rendering' })).toBe(-1)
@@ -22,6 +37,7 @@ test('rendering steps and clip actions are readable on the narrow desktop with r
   expect(app.accessibility('id:render-steps')?.role).toBe('progressbar')
   expect(app.accessibility('id:render-steps')?.value).toBe('第 2 步，合成画面')
   expect(app.shows('合成画面中')).toBe(true)
+  expect(app.shows('本批可领取 3 项  ·  退避中 2 项  ·  本机失败待重试 1 项')).toBe(true)
   expect(app.enabled('id:replay-r1')).toBe(false)
   expect(app.enabled('id:replay-r2')).toBe(true)
   expect(app.shows('已回传 · 12.5 秒')).toBe(true)

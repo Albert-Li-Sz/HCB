@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launch, output, contest, plan } from './fixture.mjs';
@@ -16,12 +16,15 @@ import { launch, output, contest, plan } from './fixture.mjs';
 const dir = await mkdtemp(join(tmpdir(), 'hcb-console-demo-'));
 const keyPath = join(dir, 'key');
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
-const exe = join(dir, process.platform === 'win32' ? 'hcb-deploy.exe' : 'hcb-deploy');
+// CI can exercise the actual release binary. It still has to start a private
+// demo on loopback. Never attach this test to an existing deployment.
+const packaged = process.env.HCB_DEPLOY_TEST_BIN;
+const exe = packaged ? resolve(packaged) : join(dir, process.platform === 'win32' ? 'hcb-deploy.exe' : 'hcb-deploy');
 let child;
 let browser;
 
 async function startDemo() {
-    execFileSync('go', ['build', '-o', exe, './cmd/hcb-deploy'], { cwd });
+    if (!packaged) execFileSync('go', ['build', '-o', exe, './cmd/hcb-deploy'], { cwd });
     const server = createServer();
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -88,6 +91,14 @@ async function run() {
     await page.click('#login button');
     await page.waitForSelector('#demo');
     await shot('queue');
+    await act('batches');
+    await act('httpBudget');
+    await title('全场 HTTP 限速');
+    assert.equal(await page.inputValue('dialog [name=httpRate]'), '100');
+    await set('httpRate', 80);
+    await submit();
+    assert.equal((await api('/v1/admin/state', key)).httpBytesPerSecond, 80 * 1024 ** 2);
+    await act('queue');
     await act('create');
     await set('name', '主场馆 A 区');
     await set('area', 'A');
@@ -96,6 +107,7 @@ async function run() {
         if (name !== 'exclude') await set(name, value);
     }
     await page.check('[name=multicast]');
+    await set('httpRate', 60);
     await set('group', '239.192.0.1:8091');
     await page.locator('.dialog-body').evaluate(node => node.scrollTop = 0);
     await shot('batch');
@@ -125,6 +137,11 @@ async function run() {
     await page.waitForFunction(() => document.querySelector('.review-row')?.innerText.includes('10.20.4.1/21'));
     await shot('preview');
     await submit();
+    await act('httpBudget');
+    await title('调整批次 HTTP 限速');
+    assert.equal(await page.inputValue('dialog [name=httpRate]'), '60');
+    await set('httpRate', 64);
+    await submit();
     await act('pair');
     await title('新建 Desktop 配对');
     await shot('pairing');
@@ -135,6 +152,10 @@ async function run() {
     await page.keyboard.press('Escape');
     const desk = await api('/v1/desk/machines?' + new URLSearchParams(contest), pairKey);
     assert.equal(desk.machines.length, 800);
+    assert.equal(desk.httpBytesPerSecond, 80 * 1024 ** 2);
+    assert.equal(desk.batches[0].httpBytesPerSecond, 64 * 1024 ** 2);
+    assert.ok(desk.batches[0].httpPlan.atRisk && desk.batches[0].httpPlan.fallback);
+    assert.ok(desk.machines.every(m => m.availableRam >= m.requiredRam && !m.ramShortfall));
     const staged = desk.batches[0];
     const receipt = await api('/v1/desk/enroll', pairKey, {
         ...contest, deployBatchId: staged.id, batchId: randomBytes(12).toString('hex'), pairArea: staged.area,
@@ -147,6 +168,7 @@ async function run() {
     await page.getByText('Agent 邀请 800 / 800', { exact: true }).waitFor();
     await act('start');
     await title('审核并授权安装');
+    await page.locator('dialog').getByText('可能超过授权期限。', { exact: true }).waitFor();
     await shot('review');
     await page.locator('.dialog-body').evaluate(node => node.scrollTop = node.scrollHeight);
     await shot('approval');

@@ -1,0 +1,21 @@
+import { expect, open, test } from 'nsh/test'
+
+test('unchanged polls neither extend nor revive a coverage notice, and a new roster starts clean', async () => {
+  const app = await open('./coverage-harness.tsx', { platform: 'macos', clock: {} })
+  const has = (text: string) => app.texts().some(line => line.includes(text))
+  await app.press('id:lost')
+  expect(has('新增缺失')).toBe(true)
+  await app.clock!.fastForward(12000)
+  await app.press('id:lost')
+  expect(has('新增缺失')).toBe(true)
+  await app.clock!.fastForward(9000)
+  expect(has('新增缺失')).toBe(false)
+  await app.press('id:lost')
+  expect(has('新增缺失')).toBe(false)
+  await app.press('id:back')
+  expect(has('已恢复')).toBe(true)
+  await app.press('id:clear')
+  await app.press('id:lost')
+  expect(has('已恢复')).toBe(false)
+  expect(has('新增缺失')).toBe(false)
+})

@@ -520,3 +520,23 @@ func TestBoundedRangeSplit(t *testing.T) {
 		t.Fatalf("bounded range request count %d: %v", calls.Load(), err)
 	}
 }
+
+func TestHTTPIdleWatchdog(t *testing.T) {
+	// A positive partial read must re-arm the deadline even before a
+	// complete write buffer has arrived. EOF must not re-arm it.
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	r := progressReader{body: strings.NewReader("x"), timer: timer, timeout: 10 * time.Millisecond}
+	var dst [2]byte
+	if n, err := io.ReadFull(r, dst[:]); n != 1 || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("unexpected partial response", n, err)
+	}
+	select {
+	case <-timer.C:
+	case <-time.After(time.Second):
+		t.Fatal("response did not reset watchdog to the inactivity timeout")
+	}
+	if _, err := r.Read(dst[:]); err != io.EOF || timer.Stop() {
+		t.Fatal("empty response incorrectly extended the timeout")
+	}
+}

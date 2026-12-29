@@ -1084,7 +1084,11 @@ function render() {
     header.append(incident.button);
     phase.dataset.key = key;
     phase.replaceChildren(header, incident.panel);
-    if (reopen) incident.toggle(true);
+    if (reopen || location.hash === '#incident') {
+        incident.toggle(true);
+        // Consume a deep link just once, so closing the panel survives refreshes.
+        if (location.hash === '#incident') history.replaceState(history.state, '', '#work');
+    }
     const { kinds, current: profile, scenarios } = data.services;
     $('control-draft').closest('a').hidden = !data.manager;
     showDraft();

@@ -1,4 +1,5 @@
 import { computed, reduceMotion, signal, Text, View } from 'nsh'
+import { capacityBytes, deploymentCapacity, deployMemory } from './deploy-capacity'
 import {
   batchLabel, batchStream, deployAgent, deployFilters, deployIP, deploymentBlock, deploymentFilter, deploymentRows, deployProgress,
   deployStage, type DeployFilter, type Deployment, type DeploymentRow,
@@ -18,11 +19,15 @@ const detail = { fontSize: 12, lineHeight: 18 } as const
 function MachineDetail(p: { item: DeploymentRow }) {
   const m = () => p.item.machine
   const disk = () => m().disk
-  const hardware = () => [m().mac, m().nic, m().cpu, m().ram && size(m().ram) + ' 内存', m().firmware, m().serial].filter(Boolean).join(' · ')
+  const hardware = () => [m().mac, m().nic, m().cpu, m().ram && capacityBytes(m().ram) + ' 内存', m().firmware, m().serial].filter(Boolean).join(' · ')
+  const memory = computed(() => deployMemory(m()))
   const storage = () => [disk().name, disk().model, disk().size && size(disk().size), disk().serial].filter(Boolean).join(' · ')
   return (
     <View class="bg-muted" style={{ gap: 5, padding: 11, borderRadius: 7 }}>
       <Text class="text-foreground" style={detail}>{'硬件 · ' + hardware()}</Text>
+      <If when={!!memory()}>
+        <Text class={m().ramShortfall ? 'text-destructive' : 'text-secondary-foreground'} style={detail}>{memory()}</Text>
+      </If>
       <Text class="text-foreground" style={detail}>{'目标盘 · ' + (storage() || '未选择')}</Text>
       <Text class="text-secondary-foreground" style={detail}>{[
         m().source && '启动地址 ' + m().source, '计划 ' + (m().network.address || m().network.mode), '装机回报 ' + (m().report.ip || '—'),
@@ -82,6 +87,9 @@ function MachineRow(p: {
       </If>
       <View style={wrapped}>
         <Text class="text-secondary-foreground" style={{ ...detail, color: p.item.agent?.online ? good() : undefined }}>{deployAgent(p.item)}</Text>
+        <If when={(m().ramShortfall ?? 0) > 0}>
+          <Chip label={'内存缺口 ' + capacityBytes(m().ramShortfall!)} amber />
+        </If>
         <If when={!!checks().length}><Chip label={'环境 ' + passed() + ' / ' + checks().length} amber={passed() < checks().length} ok={passed() === checks().length} /></If>
         <If when={!!p.item.warning}><Text class="text-destructive" style={detail}>{p.item.warning}</Text></If>
       </View>
@@ -104,6 +112,7 @@ export function DeployInventory(p: Props & {
   const options = computed(() => [{ value: '', title: '本考点全部批次' },
     ...p.snapshot.batches.map(b => ({ value: b.id, title: batchLabel(b) }))])
   const current = computed(() => p.snapshot.batches.find(b => b.id === batchID()))
+  const capacity = computed(() => deploymentCapacity(p.snapshot, current(), data().now || 0))
   const rows = computed(() => deploymentRows(p.snapshot, data()))
   const view = computed(() => deploymentFilter(rows(), batchID(), query(), filter()))
   const at = () => Math.min(page(), Math.max(1, Math.ceil(view().visible.length / count)))
@@ -142,9 +151,13 @@ export function DeployInventory(p: Props & {
     const body = command()
     const ids = body.targets.slice(0, 4).map(t => t.machineId).join('、') + (body.targets.length > 4 ? ' 等' : '')
     const expiry = Math.min(data().pairingUntil!, data().now! + body.minutes * 60_000)
+    const shortage = view().eligible.reduce((n, { machine: m }) =>
+      picked().has(m.machineId) && (m.ramShortfall ?? 0) > 0 ? n + 1 : n, 0)
     const summary = '向 ' + p.snapshot.origin + ' 的「' + b.name + '」批次转交 ' + body.targets.length + ' 份单机授权。'
       + ids + '，仅限「' + data().siteName + '」' + b.area + ' 区，最晚 ' + clock(expiry)
       + ' 到期。授权后须在 Deploy 单独确认写盘，启动后仍需在每台设备核对座位。'
+      + (shortage ? '所选设备中有 ' + shortage + ' 台内存不足，Deploy 将阻止写盘。' : '')
+      + capacity().warning
     confirmLab(d, revision, '确认批量授权 Agent', summary, async () => {
       if (disabled() || JSON.stringify(command()) !== JSON.stringify(body)) {
         d.error.set('装机范围或设备已变化，请重新核对。')
@@ -168,8 +181,24 @@ export function DeployInventory(p: Props & {
       </View>
       <If when={!!current()}>
         <Text class="text-secondary-foreground" style={detail}>{[
-          '批次 ' + current()?.id, '镜像 ' + current()?.imageId, batchStream(current()!), current()?.expiresAt && '截止 ' + clock(current()!.expiresAt),
+          '批次 ' + current()?.id, '镜像 ' + current()?.imageId, batchStream(current()!), current()?.expiresAt && '安装授权截止 ' + clock(current()!.expiresAt),
         ].filter(Boolean).join(' · ')}</Text>
+      </If>
+      <If when={!!capacity().budget || !!capacity().estimate}>
+        <View class="bg-muted" style={{ gap: 4, padding: 11, borderRadius: 7 }}>
+          <If when={!!capacity().budget}><Text class="text-foreground" style={detail}>{capacity().budget}</Text></If>
+          <If when={!!capacity().estimate}>
+            <Text class="text-secondary-foreground" style={detail}>{capacity().estimate}</Text>
+            <Text class="text-muted-foreground" style={detail}>{[
+              capacity().deadline && (current()?.state === 'draft' ? '若现在启动，' : '') + '最早授权到期 ' + clock(capacity().deadline),
+              capacity().remaining, '预计用时不含校验、写盘和重启',
+            ].filter(Boolean).join(' · ')}</Text>
+          </If>
+        </View>
+      </If>
+      <If when={!!capacity().warning || capacity().shortages > 0}>
+        <Note warn text={capacity().warning + (capacity().shortages
+          ? (current() ? '本批' : '本考点') + '有 ' + capacity().shortages + ' 台内存不足，写盘前须通过内存检查。可在「异常」中查看单机缺口。' : '')} />
       </If>
       <View style={wrapped}>
         <Each of={deployFilters} key={item => item[0]}>

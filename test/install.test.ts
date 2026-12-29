@@ -44,12 +44,13 @@ function makePackage(folder: string, version = '0.8.1', resolverAssetSuffix = ''
 function invoke(action: string, args: string[] = [], extraEnv: Record<string, string> = {}, packageDirectory = source) {
     return spawnSync('bash', [path.join(packageDirectory, 'install.sh'), action, ...args], {
         encoding: 'utf8', timeout: 15_000,
-        env: { ...process.env, PATH: `${binaries}${path.delimiter}${process.env.PATH}`, HYDRO_PROFILE: profile, ...extraEnv },
+        env: { ...process.env, PATH: `${binaries}${path.delimiter}${process.env.PATH}`, HYDRO_PROFILE: profile,
+            PM2_PID_FILE_PATH: path.join(binaries, 'pm2.pid'), ...extraEnv },
     });
 }
 
 function calls() {
-    const file = path.join(profile, 'commands.jsonl');
+    const file = path.join(binaries, 'commands.jsonl');
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
 }
 
@@ -68,11 +69,35 @@ beforeEach(() => {
     fs.mkdirSync(binaries);
     registry(['other-plugin']);
     write(path.join(profile, 'config.json'), '{"uri":"mongodb://localhost/hydro"}');
+    write(path.join(binaries, 'pm2.pid'), String(process.pid));
     write(path.join(binaries, 'node_modules/mongodb/index.js'), `
+const env = process.env;
+let checks = 0;
 exports.MongoClient = class {
-  async connect() { if (process.env.TEST_BACKUP_FAILURE) throw Error('offline'); }
+  async connect() { if (env.TEST_DRIVER_OFFLINE) throw Error('offline mongodb://secret:password@example.invalid'); }
   async close() {}
-  db() { return { collection() { return { find() { return [Buffer.from([5,0,0,0,0])]; } }; } }; }
+  db(database) {
+    const documents = env.TEST_DOCUMENTS || 'document';
+    if (database !== (env.TEST_DATABASE || 'hydro')) throw Error('wrong database');
+    return {
+      listCollections({ name }) { return { toArray: () => name === documents && !env.TEST_MISSING_DOCUMENTS ? [{ name }] : [] }; },
+      collection(name) { return { find(query, opts) {
+        if (opts.raw) {
+          if (env.TEST_BACKUP_FAILURE) throw Error('backup failed');
+          return [Buffer.from([5,0,0,0,0])];
+        }
+        if (name !== documents || query.docType !== 30 || query.rule.$ne !== 'homework' || !opts.projection.beginAt) throw Error('unexpected query');
+        if (env.TEST_CONTEST_ERROR) throw Error('bad collection');
+        const now = +query.$and[1].$or[0].endAt.$gt, until = +query.$and[0].$or[0].beginAt.$lte;
+        const rows = ++checks > 1 && env.TEST_LATE_CONTESTS || env.TEST_CONTESTS || '[]';
+        return JSON.parse(rows).map(([start, end, title], i) => ({
+          domainId: 'school-' + i, docId: 'contest-' + i, title,
+          beginAt: start == null ? null : new Date(now + start * 60000),
+          endAt: end == null ? null : new Date(now + end * 60000),
+        })).filter(row => (!row.beginAt || row.beginAt <= until) && (!row.endAt || row.endAt > now));
+      } }; }
+    };
+  }
 };`);
     makePackage(source);
     const fakeCommand = `#!${process.execPath}
@@ -81,7 +106,7 @@ const path = require('node:path');
 const args = process.argv.slice(2);
 const root = process.env.HYDRO_PROFILE;
 const name = path.basename(process.argv[1]);
-fs.appendFileSync(path.join(root, 'commands.jsonl'), JSON.stringify([name, ...args]) + '\\n');
+fs.appendFileSync(path.join(path.dirname(process.argv[1]), 'commands.jsonl'), JSON.stringify([name, ...args]) + '\\n');
 if (name === 'hydrooj') {
   const file = path.join(root, 'addon.json');
   let entries = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -90,7 +115,9 @@ if (name === 'hydrooj') {
   if (args[1] === 'remove' && !process.env.TEST_SILENT_REMOVE_FAILURE) entries = entries.filter(entry => entry !== args[2]);
   fs.writeFileSync(file, JSON.stringify(entries));
 } else if (args[0] === 'jlist') {
-  console.log(JSON.stringify(['hydrooj','hydro-contest'].map(name => ({name, pm2_env:{status:'online'}}))));
+  console.log(JSON.stringify(['hydrooj','hydro-contest'].map(name => ({name, pm2_env:{
+    HYDRO_PROFILE: process.env.TEST_PM2_PROFILE || root, status: process.env.TEST_PM2_STATUS || 'online'
+  }}))));
 } else if (args[0] === 'restart' && process.env.TEST_RESTART_FAILURE) {
   const marker = path.join(root, 'restart-failed-once');
   if (!fs.existsSync(marker)) {
@@ -124,6 +151,13 @@ describe('安装脚本', () => {
             'licenses/Resolver-Web-Apache-2.0.txt', 'licenses/Resolver-original-MIT.txt',
             'public/hydro-resolver/assets/font/ContestHeros-Regular.otf', 'licenses/GUST-FONT-LICENSE.txt',
             'licenses/ICPC-Software-License.txt',
+            'frontend/center.page.js', 'templates/hcb_center.html', 'templates/hcb_center_list.html',
+            'templates/partials/hcb_center_host.html', 'lib/ops-center-routes.ts', 'lib/ops-host.ts',
+            `public${resolverCodeBase(pkg.version)}/hcb-center.css`,
+            `public${resolverCodeBase(pkg.version)}/js/hcb-center.js`,
+            `public${resolverCodeBase(pkg.version)}/js/hcb-center-list.js`,
+            `public${resolverCodeBase(pkg.version)}/js/hcb-center-host.js`,
+            `public${resolverCodeBase(pkg.version)}/js/hcb-site-admission.js`,
             'templates/hcb_code_entry.html', 'docs/registration.md',
             'lib/registration/index.js', 'lib/registration/data/schools.json', 'lib/registration/data/majors.json',
             'locales/zh.yaml', 'locales/en.yaml', 'templates/hcb_registration/registration_profile.html',
@@ -247,12 +281,31 @@ describe('安装脚本', () => {
     });
 
     it('在手动安装目录内重复安装可以补齐注册且不重复添加', () => {
+        const realParent = path.join(directory, 'mounted addons');
+        fs.mkdirSync(realParent);
+        fs.symlinkSync(realParent, path.dirname(target), 'dir');
         makePackage(target);
+        write(path.join(target, 'local-file'), 'before');
         registry(['other-plugin', packageName, target]);
         const result = invoke('install', [], {}, target);
         expect(result.status, result.stderr).toBe(0);
         expect(registry()).toEqual(['other-plugin', target]);
         expect(fs.existsSync(path.join(target, 'index.ts'))).toBe(true);
+        expect(fs.readFileSync(path.join(target, 'local-file'), 'utf8')).toBe('before');
+        write(path.join(target, 'keep-me'), 'local');
+        const restored = invoke('rollback');
+        expect(restored.status, restored.stderr).toBe(0);
+        expect(registry()).toEqual(['other-plugin', packageName, target]);
+        expect(fs.readFileSync(path.join(target, 'keep-me'), 'utf8')).toBe('local');
+    });
+
+    it('升级检查识别路径别名指向解压目录内部，拒绝创建新目录', () => {
+        const alias = path.join(directory, 'alias');
+        fs.symlinkSync(source, alias, 'dir');
+        const result = invoke('preflight', ['--dir', path.join(alias, 'nested', 'plugin')]);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('当前解压目录之外');
+        expect(fs.existsSync(path.join(source, 'nested'))).toBe(false);
     });
 
     it('卸载归档文件及静态资源并保留其他插件和数据，可重复执行', () => {
@@ -338,6 +391,117 @@ fs.copyFileSync(path.join(process.env.TEST_RELEASE, path.basename(url.pathname))
         expect(registry()).toEqual(['other-plugin', target]);
         expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
     });
+    it('升级前检查使用站点数据库、前缀映射、自定义注册和服务，只读且不会下载目标包', () => {
+        target = path.join(directory, 'custom target');
+        makePackage(target, '0.7.8');
+        registry(['other-plugin', target]);
+        write(path.join(profile, 'config.json'), JSON.stringify({
+            uri: 'mongodb://admin:do-not-print@example.invalid/contest%20db?authSource=admin',
+            prefix: 'school', collectionMap: { 'school.document': 'native.documents' },
+        }));
+        const snapshot = () => fs.readdirSync(profile, { recursive: true, encoding: 'utf8' }).map(name => {
+            const file = path.join(profile, name);
+            return [name, fs.statSync(file).mtimeMs];
+        });
+        const previous = snapshot();
+        const result = invoke('preflight', ['--dir', target, '--service', 'hydro-contest', '--version', 'v0.10.0-rc.1'], {
+            TEST_DATABASE: 'contest db', TEST_DOCUMENTS: 'native.documents',
+            TEST_CONTESTS: JSON.stringify([[-10, 0, '刚结束'], [61, 90, '稍后开赛']]),
+        });
+        expect(result.status, result.stderr).toBe(0);
+        for (const label of ['v0.10.0-rc.1', '0.7.8', target, 'hydro-contest online', '备份计划', '重启', '未来 60 分钟内开赛 0 场']) {
+            expect(result.stdout).toContain(label);
+        }
+        expect(result.stdout + result.stderr).not.toMatch(/do-not-print|刚结束|稍后开赛/);
+        expect(snapshot()).toEqual(previous);
+        expect(backups()).toEqual([]);
+        expect(calls()).toEqual([['pm2', 'jlist']]);
+    });
+
+    it('所有域的进行中及临近比赛均阻止升级和覆盖安装，提前检查不能豁免风险', () => {
+        makePackage(target, '0.7.8');
+        registry([target]);
+        const env = { TEST_CONTESTS: JSON.stringify([[0, 30, '周赛'], [60, 100, '测试\n赛\u001b']]) };
+        for (const action of ['preflight', 'upgrade', 'install']) {
+            const result = invoke(action, action === 'preflight' ? ['--allow-contest-risk'] : [], env);
+            expect(result.status).toBe(1);
+            expect(result.stdout).toContain('进行中 1 场');
+            expect(result.stdout).toContain('school-0/contest-0 周赛');
+            expect(result.stdout).toContain('即将开始 school-1/contest-1 测试 赛');
+            expect(result.stderr).toContain('--allow-contest-risk');
+        }
+        expect(calls().every(([name, verb]) => name === 'pm2' && verb === 'jlist')).toBe(true);
+        expect(backups()).toEqual([]);
+        expect(fs.existsSync(path.join(profile, '.xcpcio-install.lock'))).toBe(false);
+        expect(registry()).toEqual([target]);
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
+    });
+
+    it('备份完毕再核对赛程，临时开赛不得切换目录、注册或重启', () => {
+        makePackage(target, '0.7.8');
+        registry([target]);
+        const result = invoke('upgrade', [], { TEST_LATE_CONTESTS: JSON.stringify([[-1, 30, '临时开赛']]) });
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain('临时开赛');
+        expect(fs.existsSync(path.join(backups()[0], 'data/manifest.json'))).toBe(true);
+        expect(fs.existsSync(path.join(backups()[0], 'complete'))).toBe(false);
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
+        expect(registry()).toEqual([target]);
+        expect(calls().some(([, action, verb]) => action === 'restart' || ['add', 'remove'].includes(verb))).toBe(false);
+    });
+
+    it('比赛查询失败、缺集合和坏赛程明确报错且不泄露数据库凭据', () => {
+        const failures: Record<string, string>[] = [{ TEST_DRIVER_OFFLINE: '1' }, { TEST_MISSING_DOCUMENTS: '1' },
+            { TEST_CONTEST_ERROR: '1' }, { TEST_CONTESTS: JSON.stringify([[null, 20, '缺少开始时间']]) }];
+        for (const env of failures) {
+            const result = invoke('upgrade', [], env);
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain('无法确认比赛状态');
+            expect(result.stderr + result.stdout).not.toMatch(/secret|password|example\.invalid/);
+        }
+        expect(backups()).toEqual([]);
+        expect(registry()).toEqual(['other-plugin']);
+    });
+
+    it('授权维护仍需通过备份和环境检查，保留服务名及原有包名和路径以便回滚', () => {
+        const previous = path.join(directory, 'legacy');
+        makePackage(previous, '0.7.8');
+        const old = [packageName, 'other-plugin', previous];
+        registry(old);
+        const service = ['--service', 'hydro-contest'];
+        const args = [...service, '--allow-contest-risk'];
+        const env = { TEST_CONTESTS: JSON.stringify([[-1, 60, '赛中维护']]) };
+        expect(invoke('upgrade', args, { ...env, TEST_PM2_STATUS: 'stopped' }).stderr).toContain('未上线');
+        expect(invoke('upgrade', args, { ...env, TEST_PM2_PROFILE: 'wrong' }).stderr).toContain('HYDRO_PROFILE');
+        expect(invoke('upgrade', args, { ...env, TEST_BACKUP_FAILURE: '1' }).stderr).toContain('数据备份失败');
+        expect(registry()).toEqual(old);
+        expect(calls().some(([, op]) => op === 'restart')).toBe(false);
+        const result = invoke('upgrade', args, env);
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain('--allow-contest-risk');
+        expect(registry()).toEqual(['other-plugin', target]);
+        expect(calls()).toContainEqual(['pm2', 'restart', 'hydro-contest']);
+        const backup = backups().find(dir => fs.existsSync(path.join(dir, 'complete')))!;
+        expect(JSON.parse(fs.readFileSync(path.join(backup, 'operation.json'), 'utf8'))).toMatchObject({
+            service: 'hydro-contest', allowContestRisk: true,
+        });
+        expect(invoke('rollback', service, { TEST_DRIVER_OFFLINE: '1' }).status).toBe(0);
+        expect(registry()).toEqual(old);
+        expect(fs.existsSync(target)).toBe(false);
+        expect(fs.readFileSync(path.join(previous, 'index.ts'), 'utf8')).toContain('0.7.8');
+    });
+
+    it('无法确认 PM2 守护进程时只读检查不启动它，也不修改正在使用的锁', () => {
+        const lock = path.join(profile, '.xcpcio-install.lock/pid');
+        write(lock, 'other');
+        fs.unlinkSync(path.join(binaries, 'pm2.pid'));
+        const result = invoke('preflight');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('只读检查不会启动 PM2');
+        expect(result.stderr).toContain('另一个安装操作持有锁');
+        expect(calls()).toEqual([]);
+        expect(fs.readFileSync(lock, 'utf8')).toBe('other');
+    });
     it('升级写入已校验的选择性备份，显式回滚保留新增的插件与成绩', () => {
         makePackage(target, '0.7.8');
         registry(['other-plugin', target]);
@@ -359,6 +523,23 @@ fs.copyFileSync(path.join(process.env.TEST_RELEASE, path.basename(url.pathname))
         registry(['other-plugin', target]);
         fs.rmSync(path.join(source, 'public/hydro-resolver/logos'), { recursive: true });
         expect(invoke('upgrade').status).toBe(1);
+        expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
+        expect(registry()).toEqual(['other-plugin', target]);
+        expect(calls().some(([command, operation]) => command === 'pm2' && operation === 'restart')).toBe(false);
+    });
+
+    it('办赛中心缺少服务器面板模板时不替换现有安装', () => {
+        makePackage(target, '0.7.8');
+        registry(['other-plugin', target]);
+        const file = path.join(source, 'package.json');
+        const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+        manifest.files.push('resolver/public/hcb-center.css');
+        write(file, JSON.stringify(manifest));
+        for (const name of ['resolver/public/hcb-center.css', 'frontend/center.page.js',
+            'templates/hcb_center.html', 'templates/hcb_center_list.html']) write(path.join(source, name), 'fixture');
+        const result = invoke('upgrade');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('templates/partials/hcb_center_host.html');
         expect(fs.readFileSync(path.join(target, 'index.ts'), 'utf8')).toContain('0.7.8');
         expect(registry()).toEqual(['other-plugin', target]);
         expect(calls().some(([command, operation]) => command === 'pm2' && operation === 'restart')).toBe(false);

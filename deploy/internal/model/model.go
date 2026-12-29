@@ -16,14 +16,34 @@ type Disk struct {
 // Inventory is posted to /v1/boot/register with a fresh client-generated
 // 32 random byte hex bearer token for this boot. Never persisted in the ISO.
 type Inventory struct {
-	MAC      string `json:"mac"`
-	UUID     string `json:"uuid,omitempty"`
-	Serial   string `json:"serial,omitempty"`
-	CPU      string `json:"cpu,omitempty"`
-	RAM      int64  `json:"ram"` // bytes
-	Firmware string `json:"firmware,omitempty"`
-	NIC      string `json:"nic,omitempty"`
-	Disks    []Disk `json:"disks"`
+	MAC          string `json:"mac"`
+	UUID         string `json:"uuid,omitempty"`
+	Serial       string `json:"serial,omitempty"`
+	CPU          string `json:"cpu,omitempty"`
+	RAM          int64  `json:"ram"`                    // bytes
+	AvailableRAM *int64 `json:"availableRam,omitempty"` // nil for legacy boots only
+	Firmware     string `json:"firmware,omitempty"`
+	NIC          string `json:"nic,omitempty"`
+	Disks        []Disk `json:"disks"`
+}
+
+// New boots use this header on registration and polls so controllers that
+// strictly decode the old inventory JSON can still accept the same boot.
+const AvailableRAMHeader = "X-HCB-Available-RAM"
+
+// MemoryRequirements returns required available bytes and the larger of
+// the available and physical memory deficits. The image may consume at most
+// RAM/10*9 bytes even when the OS reports plenty of reclaimable cache.
+func (inv Inventory) MemoryRequirements(img Image) (required, shortfall int64) {
+	required = img.Size + 3<<30
+	if img.Kind == "clone" {
+		required = img.Size + 1<<30
+	}
+	available := inv.RAM
+	if inv.AvailableRAM != nil {
+		available = *inv.AvailableRAM
+	}
+	return required, max(0, required-available, (img.Size+8)/9*10-inv.RAM)
 }
 
 type Network struct {

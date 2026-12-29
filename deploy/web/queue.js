@@ -1,6 +1,6 @@
 import {
     $, $$, esc, text, button, smallButton, icon, option, tag, dot, empty,
-    bytes, when, progress, meter, modes, stateTag, deviceStates, phases, streamStates,
+    bytes, when, transferPlan, progress, meter, modes, stateTag, deviceStates, phases, streamStates,
     networks, batchLabel, inactive, issue, validInvite, inviteState, findImage, serverTime, maxTargets,
 } from './ui.js';
 
@@ -12,7 +12,7 @@ const groupOf = { pending: 1, staged: 2, approved: 3, installing: 3, done: 4 };
 const details = {
     '': '全部状态', ...Object.fromEntries(Object.entries(deviceStates).map(([key, value]) => [key, value[0]])),
     stale: '超过 2 分钟无更新', issue: '自检未通过', nodisk: '无可选磁盘',
-    waiting: '等待确认 IP', missing: '缺少 Agent 邀请',
+    ram: '内存不足', waiting: '等待确认 IP', missing: '缺少 Agent 邀请',
 };
 const isTransfer = ({ state, report }) => state === 'approved' && report?.total > 0;
 const hasDisk = m => Boolean(m.disks?.some(d => d.serial && d.size > 0 && [512, 4096].includes(d.sector)));
@@ -21,6 +21,7 @@ function matchesDetail(m, key, now) {
     switch (key) {
     case 'stale': return inactive(m, now);
     case 'issue': return issue(m);
+    case 'ram': return m.ramShortfall > 0;
     case 'nodisk': return !hasDisk(m);
     case 'waiting': return Boolean(m.requestedIP);
     case 'missing': return m.state === 'staged' && !validInvite(m, now);
@@ -48,7 +49,9 @@ function stageStatus(batch, machines, now) {
     const needsKey = batch.pool.mode === 'seat-dynamic' && missing > 0;
     const expired = machines.some(m => m.enrollment === 'pending' && !validInvite(m, now));
     const stale = machines.some(m => inactive(m, now));
-    const reason = expired ? '存在过期邀请，请先在 Desktop 重新发送或撤回。'
+    const insufficient = machines.filter(m => m.ramShortfall > 0).length;
+    const reason = insufficient ? `${insufficient} 台内存不足，请按「内存不足」筛选并核对。`
+        : expired ? '存在过期邀请，请先在 Desktop 重新发送或撤回。'
         : needsKey ? '请在 Desktop 中为全部设备下发有效邀请后再授权。'
         : stale ? '有设备超过 2 分钟未更新，请先检查连接。' : '';
     return `<div class="row">
@@ -79,6 +82,7 @@ function selectedBatch(batch, machines, image, now) {
         ${button('batchInfo', '参数详情', { style: 'link', id: batch.id })}</div>
         <div class="row">
           ${button('batches', '全部批次', { style: 'link' })}
+          ${draft || paused || active ? button('httpBudget', '批次限速', { id: batch.id, write: true }) : ''}
           ${(draft || paused || active) ? button('cancel', '取消批次', { id: batch.id, style: 'link bad', write: true }) : ''}
         </div>
       </div>
@@ -95,12 +99,14 @@ function selectedBatch(batch, machines, image, now) {
           ${active && batch.group && batch.stream === 'waiting' && joined ? controls('send', '立即多播', 'broadcast') : ''}
         </div>
       </div>
+      ${transferPlan(batch, now)}
       ${batch.streamError ? `<p class="warn">${esc(batch.streamError)}</p>` : ''}
     </section>`;
 }
 
 function stateCell(m, batch) {
     const [label, tone] = deviceStates[m.state] || ['未知', ''];
+    if (m.state === 'staged' && m.ramShortfall > 0) return dot('内存不足', 'bad');
     if (m.state === 'pending' && !hasDisk(m)) return dot('无可选磁盘', 'warn');
     if (m.state === 'approved' && batch?.state === 'paused') return dot('已暂停', 'warn');
     if (m.state === 'approved' || m.state === 'installing') return dot(phases[m.report?.phase] || label, tone);
@@ -114,7 +120,7 @@ function rowStatic(m, batch, selectable, checked, now) {
         : m.network?.address || m.report?.ip ? networks[m.network?.mode] || '已安装' : 'PXE 临时地址';
     const serial = m.disk?.serial;
     const batchName = batch ? batch.name : m.disks?.length ? `${m.disks.length} 块磁盘` : '未分配';
-    const subtitle = m.seat || m.requestedSeat || serial || (batch ? `${batch.siteId} · ${batch.area} 区` : bytes(m.ram));
+    const subtitle = m.seat || m.requestedSeat || serial || (batch ? `${batch.siteId} · ${batch.area} 区` : m.availableRam == null ? `总内存 ${bytes(m.ram)}` : `可用 ${bytes(m.availableRam)}`);
     const agent = issue(m) ? dot('自检异常', 'bad')
         : m.report?.checks?.length ? dot('自检通过', 'good') : inviteState(m, now);
     return `<td class="select-col">
@@ -141,7 +147,7 @@ function rowStatic(m, batch, selectable, checked, now) {
 // The server intentionally does not increment machine revisions on every report.
 function populate(row, m, batch, selectable, checked, now) {
     const signature = JSON.stringify([m.machineId, m.revision, m.state, m.network?.address, m.seat, m.hostname,
-        m.requestedIP, m.requestedSeat, m.report?.phase, m.report?.ip, m.report?.checks?.length, issue(m),
+        bytes(m.availableRam), m.ramShortfall, m.requestedIP, m.requestedSeat, m.report?.phase, m.report?.ip, m.report?.checks?.length, issue(m),
         m.state === 'failed' && m.report?.message, m.enrollment, validInvite(m, now), batch?.state, selectable, isTransfer(m)]);
     if (row.signature !== signature) {
         row.el.dataset.machine = m.machineId;

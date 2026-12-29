@@ -197,9 +197,20 @@ module.exports = async function sitesTrial(data) {
     await attend(west, 'net', {}, 403);
     await attend(west, 'main', { vuid }, 403);
     await attend(captain, undefined, { vuid }, 403);
+    const verifyInvite = await change(await read(), { action: 'preview-admission', uid: vuid }, app);
+    const reserved = await change(verifyInvite, { action: 'reserve-team', uid: vuid, siteId: 'main', reason: '邀请赛预留',
+        version: verifyInvite.admission.version, confirm: true, expires: Date.now() + 60000 }, app);
+    assert.equal(reserved.roster.length, 0);
+    assert.equal(reserved.reservations[0].uid, vuid);
+    assert.equal((await read(first)).reservations, undefined);
+    assert.deepEqual((await read(first)).reserved, [{ siteId: 'main', kind: 'onsite', count: 1 }]);
+    assert.deepEqual((await choices(captain)).teams[vuid].map(s => s.id), ['main']);
+    assert.equal((await choices(localCC)).sites.find(s => s.id === 'main').remaining, 1);
     await attend(captain, 'main', { vuid, code: 'wrong' }, 403);
+    assert.equal((await choices(captain)).teams[vuid][0].reservedUntil, reserved.reservations[0].expires);
     assert.equal((await choices(captain)).teams[vuid].find(s => s.id === 'main').remaining, 2);
     await attend(captain, 'main', { vuid, section: 'R', mode: 'cc', siteId: 'net' });
+    assert.equal((await read()).reservations, undefined);
     assert.equal(await ContestModel.getTeamVid(domain, tid, 902), vuid);
     assert.equal((await choices(member)).current.name, '东校区一号楼');
     await attend(member, 'main', {}, 403);
@@ -230,6 +241,30 @@ module.exports = async function sitesTrial(data) {
     assert.equal(byUid(state, 903).kind, 'online');
     assert.equal(byUid(state, winner).siteId, 'west');
     const checks = () => request(path + '/control/checks?view=full', app);
+    const center = path + '/control/center';
+    const beforeAdmission = await request(center, app);
+    assert.equal(beforeAdmission.summary.total, 4);
+    assert.equal(beforeAdmission.teams.filter(t => t.mode === 'pending').length, 2);
+    assert.equal(beforeAdmission.systemAdmin, true);
+    assert.equal(beforeAdmission.host.platform, process.platform);
+    assert.ok(beforeAdmission.host.sampledAt > 0);
+    assert.equal((await request(center + '?view=host', app)).host.platform, process.platform);
+    assert.equal(beforeAdmission.cc.enabled, true);
+    assert.equal(beforeAdmission.cc.channels.length, 2);
+    const localOrganizer = await request(center, domainAdmin);
+    assert.equal(localOrganizer.systemAdmin, false);
+    assert.equal(localOrganizer.host, null);
+    assert.deepEqual(localOrganizer.labs, []);
+    assert.equal((await request(center + '?view=page', domainAdmin)).base, '/d/trial' + path);
+    assert.ok((await request(path + '/control', domainAdmin)).center.endsWith('/control/center?view=page'));
+    await request(center + '?view=host', domainAdmin, undefined, 403);
+    await request(center, first, undefined, 403);
+    await request(center, eastAdmin, undefined, 403);
+    await request(center, captain, undefined, 403);
+    await request(center, browser, { channel: 'preview', action: 'release', beginAt: +future }, 400);
+    await request(center, app, { channel: 'preview', action: 'freeze', beginAt: +future - 1 }, 409);
+    assert.ok((await request(path + '/control/history', browser)).entries.some(r => r.action === '赛前冻结 CC 版本' && r.failed));
+    assert.doesNotMatch(JSON.stringify(beforeAdmission), /"(?:token|password|ip|session|secret|digest|code|enrollment|ticket|credential)":/);
     const beforePlacement = await checks();
     assert.equal(beforePlacement.roster.count, 4);
     assert.equal(beforePlacement.roster.sites.pending, 2);
@@ -281,6 +316,8 @@ module.exports = async function sitesTrial(data) {
     assert.notEqual(westMap.layout, eastMap.layout);
     assert.equal(eastMap.positions.find(row => row.seat === 'A-01').uid, 902);
     assert.equal(westMap.positions.find(row => row.seat === 'A-01').uid, winner);
+    const awaitingDesk = await request(center, app);
+    assert.equal(awaitingDesk.teams.find(team => team.uid === 907).checks.find(c => c.topic === 'seat').state, 'blocked');
     const placed = await checks();
     assert.equal(placed.roster.missing, 1); // Only the local CC participant needs another desk.
     assert.equal(placed.report.items.find(item => item.title === '考点与分区').state, 'ok');
@@ -316,6 +353,18 @@ module.exports = async function sitesTrial(data) {
     await run('west', app, 'devices', { deviceAction: 'approve', ids: [pending.id], pairArea: 'A' });
     await agent('main', 'bind', 'A-01', 403);
     const waiting = await agent('west', 'bind', 'a1');
+    const deskStatus = await request(center, app);
+    const byTeam = uid => deskStatus.teams.find(team => team.uid === uid);
+    assert.equal(byTeam(winner).mode, 'agent');
+    assert.equal(byTeam(winner).seat, 'A-01');
+    assert.equal(byTeam(vuid).seat, 'A-01');
+    assert.equal(byTeam(winner).siteName, '西校区');
+    assert.equal(byTeam(winner).checks.find(c => c.topic === 'device').state, 'ok');
+    assert.equal(byTeam(vuid).checks.find(c => c.topic === 'device').state, 'off');
+    assert.equal(byTeam(903).checks.find(c => c.topic === 'seat').state, 'off');
+    assert.equal(byTeam(907).checks.find(c => c.topic === 'seat').state, 'ok');
+    assert.equal(byTeam(907).seat, 'B-01');
+    assert.equal(deskStatus.labs.find(lab => lab.siteId === 'west').operator, 82);
     assert.equal(waiting.siteName, '西校区');
     assert.equal(waiting.seat, 'A-01');
     assert.equal(waiting.state, 'waiting');
@@ -681,6 +730,28 @@ module.exports.points = async function pointsTrial(data) {
     const recovered = await request(recover + '/data', browser);
     assert.deepEqual(recovered.roster.map(r => r.uid).sort(), [vuid, 903].sort());
 
+    // A signup after opening the editor must survive a label edit. Keep
+    // stricter revision checks for quotas and for another operator's rename.
+    const labels = { action: 'save', revision: recovered.revision, settingsKey: recovered.settingsKey,
+        admins: recovered.admins, onlineGroups: recovered.onlineGroups, sites: structuredClone(recovered.sites) };
+    labels.sites[0].name = '新校区';
+    labels.sites[0].sections[0].name = '一号楼';
+    await request('/contest/' + repair, { cookie: 'sid=' + visitor }, { operation: 'attend' });
+    const enrolled = await plans.findOne(key);
+    assert.deepEqual(enrolled.assignments.map(row => row.uid).sort(), [903, 907]);
+    const quota = structuredClone(labels);
+    quota.sites[0].sections[0].capacity++;
+    await request(recover, browser, quota, 409);
+    await request(recover, browser, { ...labels, settingsKey: undefined }, 409);
+    const renamed = await request(recover, browser, labels);
+    assert.equal(renamed.sites[0].name, '新校区');
+    assert.equal(renamed.sites[0].sections[0].name, '一号楼');
+    assert.equal(renamed.revision, enrolled.revision + 1);
+    assert.deepEqual((await plans.findOne(key)).assignments, enrolled.assignments);
+    assert.notEqual(renamed.settingsKey, recovered.settingsKey);
+    labels.sites[0].name = '不同的名称';
+    await request(recover, browser, labels, 409);
+
     // No venue requirements should leak into a different contest.
     const weekly = await ContestModel.add(domain, '周赛', 'Trial', 82, 'acm', new Date(Date.now() - 1000), end, [pid]);
     const basic = '/contest/' + weekly;
@@ -891,6 +962,8 @@ module.exports.profiles = async function profilesTrial(data) {
     assert.match(team.profile.teamMessages[vuid], /有队员尚未补齐/);
     assert.doesNotMatch(JSON.stringify(team.profile), /测试学生|studentId|2024902|学号/);
     assert.match((await registration(member)).profile.message, /学号/);
+    const lookup = { action: 'preview-admission', uid: vuid };
+    await request(sites, browser, { ...lookup, revision: configured.revision }, 400);
     await attend(remote, 'net', {}, 403);
     await attend(captain, 'main', { vuid }, 403);
     await request(path + '/user', browser, { operation: 'add_user', uids: [907, 903] }, 403);
@@ -908,7 +981,26 @@ module.exports.profiles = async function profilesTrial(data) {
     const closed = await request(sites, browser, { ...setup, revision: configured.revision, registrationDeadline: Date.now() - 1000 });
     assert.match((await registration(remote)).message, /已截止/);
     await attend(captain, 'main', { vuid }, 403);
-    const invited = await request(sites, browser, { ...setup, revision: closed.revision, invitedTeams: [vuid] });
+    await request(sites, eastAdmin, { ...lookup, revision: closed.revision }, 403);
+    const checked = await request(sites, browser, { ...lookup, revision: closed.revision });
+    assert.equal(checked.admission.memberCount, 2);
+    assert.equal(checked.admission.members, undefined);
+    const supplement = { action: 'admit-team', uid: vuid, siteId: 'west', reason: '核实资料后补录', confirm: true };
+    const reserved = await request(sites, browser, { ...supplement, action: 'reserve-team', expires: Date.now() + 60000,
+        revision: checked.revision, version: checked.admission.version });
+    assert.equal((await registration(captain)).teams[vuid][0].id, 'west');
+    const cancelled = await request(sites, browser, { action: 'cancel-reservation', id: reserved.reservations[0].id,
+        revision: reserved.revision, confirm: true });
+    assert.deepEqual((await registration(captain)).teams[vuid], []);
+    const ready = await request(sites, browser, { ...lookup, revision: cancelled.revision });
+    const admitted = await request(sites, browser, { ...supplement, revision: ready.revision, version: ready.admission.version });
+    assert.equal(admitted.roster[0].siteId, 'west');
+    assert.equal(admitted.roster[0].section, 'A');
+    assert.equal(await ContestModel.getTeamVid(domain, tid, 902), vuid);
+    assert.deepEqual((await ContestModel.getStatus(domain, tid, vuid)).members, [901, 902]);
+    await request(sites, browser, { ...lookup, revision: admitted.revision }, 400);
+    await request(path + '/user', browser, { operation: 'remove_user', uid: vuid });
+    const invited = await request(sites, browser, { ...setup, revision: (await read()).revision, invitedTeams: [vuid] });
     assert.deepEqual((await registration(captain)).invited, [vuid]);
     assert.equal((await read(eastAdmin)).invitedTeams, undefined);
     await attend(remote, 'net', {}, 403);

@@ -1,0 +1,63 @@
+{% set page_name = 'hcb_center_list' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">
+<link rel="stylesheet" href="{{ codeBase }}/hcb-center.css">
+<div class="row xcpcio-workspace" id="hcb-center" data-url="{{ base }}/data{{ previewQuery }}" data-zone="{{ timeZone }}"
+     {% if systemAdmin %}data-host="{{ base }}/host{{ previewQuery }}"{% endif %}>
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <header class="section__header hc-line">
+        <h1 class="section__title">办赛中心</h1>
+        {% if createUrl %}<a class="compact rounded primary button hc-end" id="hc-create" href="{{ createUrl }}" data-no-instant>新建比赛</a>{% endif %}
+      </header>
+      <div class="section__body">
+        <span class="hc-note">仅列出你在当前域可管理的比赛。{% if centerDemo %}本地演练使用模拟数据。{% endif %}</span>
+        <noscript>请启用 JavaScript 查看办赛中心。</noscript>
+      </div>
+    </section>
+    <section class="section visible" id="contests" data-section-view="contests">
+      <header class="section__header hc-line">
+        <h2 class="section__title">我的比赛</h2>
+        <span class="hc-note hc-end" id="hc-updated" role="status">正在读取比赛…</span>
+        <button type="button" class="compact rounded button" id="hc-refresh">刷新</button>
+      </header>
+      <div class="section__body">
+        <form class="hc-line" id="hc-find" role="search">
+          <input class="textbox" type="search" id="hc-search" placeholder="搜索比赛名称" aria-label="搜索比赛名称" maxlength="80" autocomplete="off">
+          <button type="submit" class="compact rounded button">搜索</button>
+          <button type="button" class="compact rounded button" id="hc-clear" hidden>清空筛选</button>
+        </form>
+        <div class="hc-summary" id="hc-phases" role="group" aria-label="比赛阶段">
+          {% for key, label in [['all', '全部比赛'], ['running', '进行中'], ['upcoming', '即将开始'], ['ended', '已结束']] %}
+          <button type="button" data-phase="{{ key }}" aria-pressed="false"><span>{{ label }}</span><strong>—</strong></button>
+          {% endfor %}
+        </div>
+        <div id="hc-error" class="hc-error" role="alert"></div>
+      </div>
+      <table class="data-table" id="hc-contests" aria-label="可管理的比赛">
+        <thead><tr><th scope="col">比赛与赛程</th><th scope="col">报名与考点</th><th scope="col">操作</th></tr></thead>
+        <tbody id="hc-results"></tbody>
+      </table>
+      <footer class="section__footer hc-line" id="hc-pages" hidden>
+        <button type="button" class="compact rounded button" id="hc-prev">上一页</button>
+        <span class="hc-note" id="hc-page"></span>
+        <button type="button" class="compact rounded button" id="hc-next">下一页</button>
+      </footer>
+    </section>
+    {% if systemAdmin %}
+    {% include "partials/hcb_center_host.html" %}
+    {% endif %}
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" data-section-nav aria-label="办赛中心分类"><ul class="menu">
+      <li class="menu__item"><a class="menu__link" href="#contests">我的比赛</a></li>
+      {% if systemAdmin %}<li class="menu__item"><a class="menu__link" href="#host">服务器状态</a></li>{% endif %}
+      <li class="menu__seperator"></li>
+      <li class="menu__item"><a class="menu__link" href="{{ contestsUrl }}">浏览比赛</a></li>
+    </ul></nav>
+  </aside>
+</div>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="module" src="{{ codeBase }}/js/hcb-center-list.js"></script>
+{% endblock %}

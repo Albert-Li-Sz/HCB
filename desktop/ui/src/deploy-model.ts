@@ -1,5 +1,6 @@
 import { activeDevice, admissionLabel, type LabDevice, type LabDeviceData } from './lab-devices-model'
 import { shortSeat } from './lab-model'
+import { batchExpired, type DeployHTTPPlan } from './deploy-capacity'
 
 export interface DeploymentBatch {
   id: string
@@ -10,6 +11,8 @@ export interface DeploymentBatch {
   name: string
   state: string
   imageId: string
+  httpBytesPerSecond?: number
+  httpPlan?: DeployHTTPPlan
   stream?: string
   pool?: { mode: string }
   expiresAt: number
@@ -25,6 +28,9 @@ export interface DeploymentMachine {
   mac: string
   cpu: string
   ram: number
+  availableRam?: number
+  requiredRam?: number
+  ramShortfall?: number
   firmware: string
   serial?: string
   nic?: string
@@ -51,6 +57,7 @@ export interface DeploymentMachine {
 export interface Deployment {
   origin: string
   session: string
+  httpBytesPerSecond?: number
   batches: DeploymentBatch[]
   machines: DeploymentMachine[]
 }
@@ -61,6 +68,7 @@ export interface DeploymentRow {
   agent?: LabDevice
   eligible: boolean
   issue: boolean
+  expired: boolean
   warning: string
   verified: boolean
   search: string
@@ -96,7 +104,7 @@ export function deployment(value: Partial<Deployment>, server: string, tid: stri
       !Number.isSafeInteger(m.revision) || m.revision < 1) throw invalid()
     seen.add(m.machineId)
   }
-  return { origin, session: value.session, machines, batches }
+  return { origin, session: value.session, machines, batches, httpBytesPerSecond: value.httpBytesPerSecond }
 }
 
 export function deploymentRows(snapshot: Deployment, lab: Partial<LabDeviceData>) {
@@ -122,6 +130,7 @@ export function deploymentRows(snapshot: Deployment, lab: Partial<LabDeviceData>
     const planned = machine.network.address?.split('/')[0]
     const reported = machine.report.ip
     const pending = !!machine.enrollBatchId && machine.enrollmentExpires > now
+    const expired = !agent && !!machine.enrollBatchId && !pending
     const reportedProblem = machine.report.checks?.some(check => !check.ok)
     const warning = matched === null ? '同一机器有多条 Agent 记录，请核实'
       : agent?.pairArea && agent.pairArea !== batch.area ? 'Agent 分区与装机分区不同'
@@ -129,18 +138,19 @@ export function deploymentRows(snapshot: Deployment, lab: Partial<LabDeviceData>
       : agent?.seat && machine.seat && shortSeat(agent.seat) !== shortSeat(machine.seat) ? 'Agent 实际座位与装机计划不同'
       : planned && reported && planned !== reported ? '安装回报 IP 与计划不同'
       : machine.state === 'failed' || machine.report.phase === 'failed' ? '安装失败'
+      : machine.state === 'approved' && batchExpired(batch, now) ? '安装授权已过期，请核对装机批次'
       : machine.state === 'installing' && machine.seenAt > 0 && now - machine.seenAt >= 600_000 ? '安装超过 10 分钟无回报，请现场核对'
       : reportedProblem ? '环境检查未通过'
       : agent && !agent.online ? 'Agent 离线'
       : !agent && pending && !grants.has(machine.enrollBatchId) ? 'Hydro 未列出该授权，请核对批次'
-      : !agent && machine.enrollBatchId && !pending ? '配机授权已过期'
+      : expired ? '配机授权已过期'
       : machine.state === 'done' && !agent ? '安装完成，等待核验 Agent' : ''
     const eligible = windowsOpen && batch.siteId === lab.siteId && allowed.has(batch.area) && batch.state === 'draft'
       && !agents.has(machine.machineId) && machine.state === 'staged' && !pending
     const search = [machine.machineId, machine.mac, machine.hostname, planned, reported, machine.seat, batch.name, batch.area,
       machine.source, machine.requestedSeat, machine.requestedIP, machine.serial, machine.disk.serial,
       agent?.host, agent?.ip, agent?.seat, agent?.id].join(' ').toLowerCase()
-    return { machine, batch, agent, eligible, verified: !!agent, warning, issue: !!warning, search }
+    return { machine, batch, agent, eligible, expired, verified: !!agent, warning, issue: !!warning || (machine.ramShortfall ?? 0) > 0, search }
   })
 }
 
@@ -195,7 +205,8 @@ export function batchStream(b: DeploymentBatch) {
 
 export function deployStage(machine: DeploymentMachine) {
   const phase = machine.state === 'approved' || machine.state === 'installing' ? machine.report.phase : ''
-  return stages[phase] || stages[machine.state] || '未报告'
+  if (Object.hasOwn(stages, phase)) return stages[phase]
+  return Object.hasOwn(stages, machine.state) ? stages[machine.state] : '未报告'
 }
 
 export function deployProgress(machine: DeploymentMachine) {
@@ -211,6 +222,7 @@ export function deployIP(m: DeploymentMachine) {
 
 export function deployAgent(row: DeploymentRow) {
   if (row.agent) return ['Agent 已核验', shortSeat(row.agent.seat), admissionLabel(row.agent)].filter(Boolean).join(' · ')
+  if (row.expired) return row.eligible ? '可重新授权' : 'Agent 未核验'
   if (row.machine.enrollment === 'delivered') return '已交付凭据，等待 Agent 注册'
   if (row.machine.enrollment === 'pending') return '授权待领取'
   return row.eligible ? '可授权' : 'Agent 未核验'

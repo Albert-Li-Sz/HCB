@@ -20,7 +20,7 @@ type LabTab = typeof tabs[number][0]
 
 export function Lab(p: Props) {
   const s = p.s, d = s.d
-  const preferred = signal<LabTab>('areas')
+  const preferred = signal<LabTab>(tabs.find(([id]) => id === s.startTab())?.[0] || 'areas')
   const data = () => labData(d)
   const permissions = () => data().permissions
   const draft = () => data().draft

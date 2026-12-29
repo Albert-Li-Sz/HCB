@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { affected, backupData, noticeMinutes, readContests } from './backup-addon.mjs';
 
 const packageName = 'hydro-scoreboard-xcpcio-plus';
 const sourceDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,20 +14,25 @@ const hydroDirectory = profile
     : path.join(os.homedir(), '.hydro');
 const addonFile = path.join(hydroDirectory, 'addon.json');
 const staticNames = ['hydro-xcpcio', 'hydro-resolver', 'hydro-live', 'hydro-print-client', 'hydro-submit-client'];
+const lock = path.join(hydroDirectory, '.xcpcio-install.lock');
 
 function help() {
     console.log(`HCB · 原生 Hydro 插件管理
   bash install.sh                                交互安装或维护
+  bash install.sh preflight [--version vX.Y.Z]    只读检查升级环境和全站赛程
   bash install.sh install|upgrade [--version vX.Y.Z]
   bash install.sh status|rollback|uninstall
   --dir <目录>         自定义安装目录
   --service <名称>     PM2 进程名，默认 hydrooj
   --version <版本>     从 GitHub 下载指定 HCB 发行版
   --latest             强制使用 GitHub 最新正式版
+  --allow-contest-risk 已获授权在有比赛或赛程未知时继续安装或升级
   --help               显示帮助
 
 使用 Hydro 运行账号。解压包默认从本地安装，独立脚本默认从 GitHub 下载。
-明确指定操作即无人值守执行。升级会自动重启 Hydro，回滚保留数据库现状。`);
+明确指定操作即无人值守执行。升级会自动重启 Hydro，回滚保留数据库现状。
+遇到进行中、未来 ${noticeMinutes} 分钟内开赛的比赛或无法确认赛程，默认停止。
+风险授权不会跳过备份或重启检查。请另行保存可恢复的全库备份。`);
 }
 
 function options(args) {
@@ -34,16 +40,20 @@ function options(args) {
     while (args.length) {
         const arg = args.shift();
         if (arg === '--help' || arg === '-h') return null;
-        if (['install', 'upgrade', 'uninstall', 'status', 'rollback'].includes(arg) && !result.action) result.action = arg;
+        if (['install', 'upgrade', 'uninstall', 'status', 'rollback', 'preflight'].includes(arg) && !result.action) result.action = arg;
         else if (arg === '--no-restart') result.restart = false;
-        else if (arg === '--latest') result.version = 'latest';
-        else if (['--dir', '--service', '--version'].includes(arg)) {
+        else if (arg === '--allow-contest-risk') result.allowContestRisk = true;
+        else if (arg === '--latest') {
+            if (result.version) throw Error('只能指定一个发行版本');
+            result.version = 'latest';
+        } else if (['--dir', '--service', '--version'].includes(arg)) {
             const value = args.shift();
             if (!value || value.startsWith('-')) throw Error(arg + ' 缺少参数');
             if (arg === '--dir') result.target = path.resolve(value);
             if (arg === '--service') result.service = value;
             if (arg === '--version') {
-                if (!/^v?\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(value)) throw Error('请指定 HCB 版本，例如 v0.5.0 或 v0.6.0-rc.4');
+                if (result.version) throw Error('只能指定一个发行版本');
+                if (!/^v?\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(value)) throw Error('请指定 HCB 版本，例如 v0.9.0 或 v0.10.0-rc.1');
                 result.version = 'tags/v' + value.replace(/^v/, '');
             }
         } else throw Error('未知参数 ' + arg);
@@ -54,9 +64,9 @@ function options(args) {
 function interactive(target) {
     const installed = fs.existsSync(path.join(target, 'package.json')) ||
         (fs.existsSync(addonFile) && readAddons().some(entry => isPlugin(entry, target)));
-    const menu = installed ? ['upgrade', 'rollback', 'uninstall', 'status'] : ['install'];
+    const menu = installed ? ['upgrade', 'rollback', 'uninstall', 'status', 'preflight'] : ['install'];
     console.log('HCB · ' + (installed ? '插件维护' : '首次安装') + '\n目录 ' + target);
-    console.log(installed ? '1 升级    2 回滚    3 卸载    4 状态检查    0 退出' : '1 安装    0 退出');
+    console.log(installed ? '1 升级    2 回滚    3 卸载    4 状态检查    5 升级前检查    0 退出' : '1 安装    0 退出');
     console.log('修改操作将重启 Hydro，卸载保留比赛数据。');
     process.stdout.write('选择操作 [0] > ');
     const buf = Buffer.alloc(1);
@@ -90,6 +100,8 @@ async function fromRelease(version, dir) {
     const expected = fs.readFileSync(archive + '.sha256', 'utf8').trim().split(/\s+/);
     if (expected.length !== 2 || expected[1] !== name || expected[0] !== hash.digest('hex')) throw Error('安装包 SHA-256 校验失败');
     run('tar', ['-xzf', archive, '-C', dir]);
+    const pkg = readJson(path.join(dir, 'package/package.json'));
+    if (name !== `${packageName}-${pkg.version}.tgz`) throw Error('插件版本与发行包文件名不一致');
     return path.join(dir, 'package');
 }
 function readJson(file) {
@@ -102,10 +114,13 @@ function readAddons() {
     return addons;
 }
 
-function isPlugin(entry, target) {
-    if (entry === packageName || entry === target) return true;
+function isPluginDirectory(entry) {
     if (!path.isAbsolute(entry)) return false;
     try { return readJson(path.join(entry, 'package.json')).name === packageName; } catch { return false; }
+}
+
+function isPlugin(entry, target) {
+    return entry === packageName || entry === target || isPluginDirectory(entry);
 }
 
 function run(command, args, quiet = false) {
@@ -158,6 +173,16 @@ export function checkPackage(directory) {
             if (!fs.statSync(path.join(directory, file), { throwIfNoEntry: false })?.size) throw new Error(`安装包缺少有效的 ${file}，请重新打包`);
             files.push(file);
         }
+    }
+    // Earlier packages have no center. For a package that declares it, verify
+    // both the Hydro templates and the versioned assets before replacing an installation.
+    if (pkg.files?.includes('resolver/public/hcb-center.css')) {
+        files.push('frontend/center.page.js', 'templates/hcb_center.html', 'templates/hcb_center_list.html',
+            'templates/partials/hcb_center_host.html', 'lib/ops-center-routes.ts', 'lib/ops-center.ts',
+            'lib/ops-center-devices.ts', 'lib/ops-center-checks.ts', 'lib/ops-center-media.ts', 'lib/ops-host.ts',
+            'lib/site-admission.ts', 'lib/site-name-edits.ts', 'lib/site-reservations.ts',
+            `${resolver}/hcb-center.css`, `${resolver}/js/hcb-center.js`, `${resolver}/js/hcb-center-list.js`,
+            `${resolver}/js/hcb-center-host.js`, `${resolver}/js/hcb-site-admission.js`);
     }
     if (pkg.files?.includes('docs/registration.md')) {
         files.push('lib/registration-plugin.ts', 'lib/registration-service.ts', 'lib/registration-attendance.ts',
@@ -247,14 +272,160 @@ function changeRegistration(action, target, previous) {
     }
 }
 
-function pm2State(service) {
-    const result = spawnSync('pm2', ['jlist'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+function pm2State(service, readOnly = false) {
+    if (/^(?:all|\d+|\/.*\/)$/i.test(service)) throw Error('请指定唯一的 PM2 服务名，不能使用 all、进程编号或正则表达式');
+    if (readOnly) {
+        // Even a PM2 list command starts a daemon if none exists.
+        const pidFile = process.env.PM2_PID_FILE_PATH || path.join(process.env.PM2_HOME || path.join(os.homedir(), '.pm2'), 'pm2.pid');
+        try {
+            const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+            if (!Number.isSafeInteger(pid) || pid <= 0) throw Error();
+            process.kill(pid, 0);
+        } catch {
+            throw Error('未确认 PM2 守护进程正在运行，请核对运行账号和 PM2_HOME。只读检查不会启动 PM2');
+        }
+    }
+    const result = spawnSync('pm2', ['jlist'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 15000 });
     if (result.status !== 0) throw Error('PM2 不可用，请检查 Hydro 运行账号');
     let list;
     try { list = JSON.parse(result.stdout); } catch { throw Error('无法读取 PM2 进程状态'); }
     const matches = list.filter(item => item.name === service);
     if (!matches.length) throw Error('找不到 PM2 进程 ' + service);
+    for (const { pm2_env: env } of matches) {
+        const pmProfile = env?.HYDRO_PROFILE ?? env?.env?.HYDRO_PROFILE;
+        if (pmProfile !== undefined) {
+            const home = env.HOME || env.env?.HOME || os.homedir();
+            const dir = pmProfile ? path.resolve(home, '.hydro/profiles', pmProfile) : path.join(home, '.hydro');
+            if (dir !== hydroDirectory) throw Error('PM2 服务 ' + service + ' 的 HYDRO_PROFILE 与当前配置不一致');
+        }
+    }
     return matches.map(item => item.pm2_env?.status);
+}
+
+function targetState(target) {
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) return 'absent';
+    if (stat.isDirectory()) {
+        if (!fs.readdirSync(target).length) return 'empty';
+        if (isPluginDirectory(target)) return 'plugin';
+    }
+    throw Error(`安装目录已被其他文件占用 ${target}`);
+}
+
+function releaseSource({ version, action, target }) {
+    if (version) return version;
+    if (!fs.existsSync(path.join(sourceDirectory, 'install.sh')) ||
+        (action !== 'install' && fs.existsSync(target) && fs.realpathSync(target) === sourceDirectory)) return 'latest';
+    return null;
+}
+
+function backupDirectory(target) {
+    return path.join(path.dirname(target), '.hydro-addon-backups', packageName);
+}
+
+function existingAncestor(directory) {
+    while (!fs.existsSync(directory)) {
+        const parent = path.dirname(directory);
+        if (parent === directory) throw Error('无法访问目录 ' + directory);
+        directory = parent;
+    }
+    return directory;
+}
+
+function needsStaging(source, target) {
+    // Node resolves symlinks in the manager's filename, while --dir and
+    // HYDRO_PROFILE may still contain the user's alias for a parent directory.
+    const ancestor = existingAncestor(target);
+    const resolved = path.join(fs.realpathSync(ancestor), path.relative(ancestor, target));
+    const relative = path.relative(fs.realpathSync(source), resolved);
+    if (relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+        throw Error('安装目录应位于当前解压目录之外');
+    return !!relative;
+}
+
+function requireCommand(name) {
+    for (const dir of process.env.PATH.split(path.delimiter)) {
+        try {
+            const file = path.resolve(dir, name);
+            fs.accessSync(file, fs.constants.X_OK);
+            if (fs.statSync(file).isFile()) return file;
+        } catch { /* Search the next PATH entry. */ }
+    }
+    throw Error('找不到可执行命令 ' + name);
+}
+
+async function checkSchedule(allow) {
+    let schedule;
+    try { schedule = await readContests(hydroDirectory); }
+    catch {
+        // Driver errors and malformed JSON may include credentials.
+        console.error('无法确认比赛状态，请核对 Hydro 数据库配置、MongoDB 驱动、集合映射和读取权限。');
+    }
+    if (schedule) {
+        const { now, running, upcoming, unknown, examples } = schedule;
+        console.log(`全站赛程 ${now.toISOString()} · 进行中 ${running} 场 · 未来 ${noticeMinutes} 分钟内开赛 ${upcoming} 场`);
+        if (unknown) console.error(`有 ${unknown} 场比赛时间异常，无法确认比赛状态。`);
+        if (!running && !upcoming && !unknown) return;
+        for (const { domainId, docId, title, beginAt, endAt } of examples) {
+            const label = `${domainId}/${docId} ${title ?? ''}`.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 160);
+            console.log(beginAt <= now ? '进行中' : '即将开始', label, beginAt.toISOString(), '至', endAt.toISOString());
+        }
+        if (examples.length < running + upcoming) console.log('每类最多列出 5 场，请在 Hydro 核对全部比赛。');
+    }
+    if (!allow) throw Error('比赛可能受到影响，已停止。请避开比赛时段。已获授权的维护可在安装或升级命令中显式加 --allow-contest-risk。');
+    console.warn('已指定 --allow-contest-risk，将在存在赛时风险的情况下继续。');
+}
+
+async function preflight(config) {
+    const { target, service, restart, action } = config;
+    const backup = backupDirectory(target);
+    const release = releaseSource(config);
+    const problems = [];
+    const inspect = (fn) => {
+        try { fn(); } catch (error) { problems.push(error.message); }
+    };
+    console.log('Hydro 配置', hydroDirectory, '· Node.js', process.version);
+    console.log('目标目录', target);
+    inspect(() => {
+        console.log('Hydro 命令', requireCommand('hydrooj'));
+        const registered = fs.existsSync(addonFile) ? readAddons().filter(entry => isPlugin(entry, target)) : [];
+        const installed = registered.find(entry => path.isAbsolute(entry)) || target;
+        console.log('注册', registered.join(', ') || '未注册');
+        if (isPluginDirectory(installed)) console.log('当前插件', readJson(path.join(installed, 'package.json')).version);
+        if (registered.some(entry => entry !== target)) console.log('将改为唯一的目标目录注册，保留其他路径的旧文件。');
+        if (fs.existsSync(addonFile)) fs.accessSync(addonFile, fs.constants.W_OK);
+    });
+    inspect(() => {
+        if (release) {
+            console.log('计划从 GitHub 下载', release === 'latest' ? '最新正式版' : release.slice(5), '并校验 SHA-256');
+            requireCommand('curl');
+            requireCommand('tar');
+        } else {
+            needsStaging(sourceDirectory, target);
+            console.log('本地安装包', sourceDirectory, '· 插件', checkPackage(sourceDirectory).version);
+        }
+    });
+    console.log(`备份计划 ${backup} · addon.json、原插件目录及迁移涉及的 ${Object.keys(affected).length} 个集合中的记录。请另行备份全库。`);
+    inspect(() => {
+        targetState(target);
+        fs.accessSync(hydroDirectory, fs.constants.W_OK | fs.constants.X_OK);
+        const parent = existingAncestor(backup);
+        fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
+        const { bavail, bsize } = fs.statfsSync(parent);
+        console.log('备份分区可用空间', Math.floor(bavail * bsize / 1048576), 'MiB');
+        if (!bavail) throw Error('备份分区没有剩余空间');
+    });
+    if (fs.existsSync(lock)) problems.push('另一个安装操作持有锁 ' + lock);
+    if (restart) inspect(() => {
+        console.log('计划重启 PM2 服务', service);
+        const states = pm2State(service, true);
+        console.log(service, states.join(', '));
+        if (states.some(status => status !== 'online')) throw Error('部分 Hydro 实例未上线，请先检查 PM2 状态');
+    });
+    else console.log('当前操作不会自动重启 Hydro。');
+    try { await checkSchedule(action !== 'preflight' && config.allowContestRisk); }
+    catch (error) { problems.push(error.message); }
+    if (problems.length) throw Error(problems.join('\n'));
 }
 
 function verifyPm2Online(service, expected) {
@@ -274,6 +445,10 @@ function lastBackup(root, target) {
         if (!fs.existsSync(path.join(dir, 'complete')) || fs.existsSync(path.join(dir, 'restored'))) continue;
         const op = readJson(path.join(dir, 'operation.json'));
         if (op.target !== target || op.action === 'rollback') continue;
+        if (op.registrationOnly) {
+            if (targetState(target) !== 'plugin') throw Error('原地注册的插件目录已不存在');
+            return { dir, registrationOnly: true, previous: readJson(path.join(dir, 'addon.json')) };
+        }
         const plugin = path.join(dir, 'plugin');
         if (!fs.existsSync(plugin) && !op.previous.some(entry => isPlugin(entry, target))) continue;
         if (op.previous.includes(target) && !fs.existsSync(plugin)) throw Error('备份缺少插件文件');
@@ -294,8 +469,18 @@ async function install(config) {
         console.log(service, pm2State(service).join(', '));
         return;
     }
-    if (action === 'upgrade' && !restart) throw Error('升级会自动重启 Hydro，不支持 --no-restart');
-    const lock = path.join(hydroDirectory, '.xcpcio-install.lock');
+    if (['upgrade', 'preflight'].includes(action) && !restart) throw Error('升级会自动重启 Hydro，不支持 --no-restart');
+    if (action === 'preflight') {
+        await preflight(config);
+        console.log('升级前只读检查通过，未下载插件包、创建备份、修改注册或重启。');
+        return;
+    }
+    // A repeat install can replace the same files as an upgrade. Keep the
+    // initial, no-restart registration of an unconfigured container usable.
+    const protectedChange = action === 'upgrade' || (action === 'install' && (restart ||
+        fs.existsSync(path.join(target, 'package.json')) ||
+        (fs.existsSync(addonFile) && readAddons().some(entry => isPlugin(entry, target)))));
+    if (protectedChange) await preflight(config);
     try { fs.mkdirSync(lock, { mode: 0o700 }); } catch (error) {
         if (error.code === 'EEXIST') throw new Error(`另一个安装操作持有锁 ${lock}，请等它结束。若进程已异常退出，请核对备份后移除此锁目录。`);
         throw error;
@@ -318,63 +503,57 @@ async function install(config) {
         const previous = readAddons();
         const instances = restart ? pm2State(service).length : 0;
 
-        let targetInfo = fs.lstatSync(target, { throwIfNoEntry: false });
-        // An empty directory (for example made by the manual steps' mkdir) is free to use.
-        if (targetInfo?.isDirectory() && !targetInfo.isSymbolicLink() && fs.readdirSync(target).length === 0) {
-            fs.rmdirSync(target);
-            targetInfo = undefined;
-        }
-        const ownPackage = () => {
-            try { return readJson(path.join(target, 'package.json')).name === packageName; } catch { return false; }
-        };
-        if (targetInfo && (targetInfo.isSymbolicLink() || !targetInfo.isDirectory() || !ownPackage())) {
-            throw new Error(`安装目录已被其他文件占用 ${target}`);
-        }
+        const state = targetState(target);
+        const targetInfo = state === 'plugin';
         const cached = staticNames.map((name) => path.join(hydroDirectory, 'static', name)).filter((file) => fs.existsSync(file));
         if (action === 'uninstall' && !targetInfo && !previous.some((entry) => isPlugin(entry, target)) && !cached.length) {
             console.log('插件已经卸载。');
             return;
         }
-        const backupRoot = path.join(path.dirname(target), '.hydro-addon-backups', packageName);
+        const backupRoot = backupDirectory(target);
         fs.mkdirSync(backupRoot, { recursive: true, mode: 0o700 });
         const restore = action === 'rollback' ? lastBackup(backupRoot, target) : null;
         let pkg;
         if (restore) {
-            if (fs.existsSync(restore.plugin)) {
+            if (!restore.registrationOnly && fs.existsSync(restore.plugin)) {
                 if (readJson(path.join(restore.plugin, 'package.json')).name !== packageName) throw Error('插件备份无效');
                 staged = fs.mkdtempSync(path.join(path.dirname(target), '.hcb-rollback-'));
                 fs.cpSync(restore.plugin, staged, { recursive: true, verbatimSymlinks: true });
             }
         } else if (action !== 'uninstall') {
             let source = sourceDirectory;
-            if (config.version || !fs.existsSync(path.join(source, 'install.sh')) || (source === target && action === 'upgrade')) {
+            const release = releaseSource(config);
+            if (release) {
                 download = fs.mkdtempSync(path.join(os.tmpdir(), 'hcb-release-'));
-                source = await fromRelease(config.version || 'latest', download);
+                source = await fromRelease(release, download);
             }
             pkg = checkPackage(source);
-            const relative = path.relative(source, target);
-            if (relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-                throw Error('安装目录应位于当前解压目录之外');
-            if (source !== target) staged = stagePackage(target, pkg, source);
+            if (needsStaging(source, target)) staged = stagePackage(target, pkg, source);
         }
         const backup = fs.mkdtempSync(path.join(backupRoot, `${new Date().toISOString().replace(/[:.]/g, '-')}-`));
         fs.copyFileSync(addonFile, path.join(backup, 'addon.json'));
-        fs.writeFileSync(path.join(backup, 'operation.json'), JSON.stringify({ action, target, service, previous, version: pkg?.version }, null, 2));
+        fs.writeFileSync(path.join(backup, 'operation.json'), JSON.stringify({
+            action, target, service, previous, version: pkg?.version, allowContestRisk: config.allowContestRisk,
+            registrationOnly: action === 'install' && targetInfo && !staged,
+        }, null, 2));
         console.log(`备份目录 ${backup}`);
-        if (pkg && (action === 'upgrade' || targetInfo || previous.some(entry => isPlugin(entry, target)) || fs.existsSync(path.join(hydroDirectory, 'config.json')))) {
-            const { backupData } = await import('./backup-addon.mjs');
+        if (pkg && (protectedChange || targetInfo || previous.some(entry => isPlugin(entry, target)) || fs.existsSync(path.join(hydroDirectory, 'config.json')))) {
             await backupData(hydroDirectory, backup);
         }
+        // The download and backup may have taken minutes. A new contest can
+        // now be in the window, or staff may have edited the schedule.
+        if (protectedChange) await checkSchedule(config.allowContestRisk);
         let oldDirectoryMoved = false;
         let newDirectoryPlaced = false;
         let restartAttempted = false;
         const movedStatic = [];
         try {
-            if (targetInfo && (staged || restore || action === 'uninstall')) {
+            if (targetInfo && (staged || (restore && !restore.registrationOnly) || action === 'uninstall')) {
                 fs.renameSync(target, path.join(backup, 'plugin'));
                 oldDirectoryMoved = true;
             }
             if (staged) {
+                if (state === 'empty') fs.rmdirSync(target);
                 fs.renameSync(staged, target);
                 staged = undefined;
                 newDirectoryPlaced = true;

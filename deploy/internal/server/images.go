@@ -113,21 +113,22 @@ func (s *Server) checkResource(b model.Batch) (resource, error) {
 	return r, nil
 }
 
-func (s *Server) permitImage(r *http.Request) (resource, error) {
+func (s *Server) permitImage(r *http.Request) (resource, imageLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m, ok := s.db.stations[r.PathValue("id")]
 	if !ok || !authorized(m.BootHash, bearer(r)) {
-		return resource{}, errAuth
+		return resource{}, imageLease{}, errAuth
 	}
 	b := s.db.batches[m.BatchID]
 	if !s.approved(m, b) {
-		return resource{}, errors.New("下载已暂停或授权已失效")
+		return resource{}, imageLease{}, errors.New("下载已暂停或授权已失效")
 	}
-	return s.checkResource(b)
+	img, err := s.checkResource(b)
+	return img, imageLease{m.MachineID, m.BatchID, m.Challenge}, err
 }
 func (s *Server) image(w http.ResponseWriter, r *http.Request) {
-	img, err := s.permitImage(r)
+	img, lease, err := s.permitImage(r)
 	if err != nil {
 		fail(w, err)
 		return
@@ -142,5 +143,6 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", `"`+img.SHA256+`"`)
 	// Each receiver has its own seek cursor. The underlying descriptor stays
 	// pinned to the exact file that was inspected at service startup.
-	http.ServeContent(w, r, img.Name, img.stamp, io.NewSectionReader(img.file, 0, img.Size))
+	out := &pacedImageWriter{ResponseWriter: w, ctx: r.Context(), server: s, lease: lease}
+	http.ServeContent(out, r, img.Name, img.stamp, io.NewSectionReader(img.file, 0, img.Size))
 }

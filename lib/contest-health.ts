@@ -2,6 +2,8 @@ import { ContestModel, RecordModel, STATUS, type Context, type Tdoc } from 'hydr
 import { isCaptureOnline, type CaptureDevice } from './live/capture';
 import { primaryRelay, relayEnabled } from './live/video-relay';
 import { checkRelay, routeHealth, type RelayAssignment } from './live/relay-plan';
+import { needsRecording } from './live/capture-policy';
+import type { SitePlan } from './contest-sites';
 import { enabled } from './contest-features';
 import { relayFreeBytes } from './recording-store';
 import { estimateVenue } from './venue-capacity';
@@ -51,6 +53,25 @@ export function checkPrintCoverage(stats: number | PrintCoverage | null, multisi
     return result('ok', enabledRooms.length + ' 间机房均可打印 · ' + count + ' 台打印服务可用');
 }
 
+/** Evaluate the route that is actually in use. Live and recorded feeds
+ * have different health requirements, including when a site opts out. */
+export async function inspectRelay(doc: RelayAssignment, recording: boolean) {
+    const relay = !!(doc.relayRequired || doc.relayId || relayEnabled());
+    if (!relay) return { relay, online: false, standby: false, standbyOnline: false, warning: '', free: null, health: null };
+    const status = await checkRelay(doc.relayId || primaryRelay);
+    const health = await routeHealth(doc, status, recording);
+    return { relay, online: status.online, standby: !!health.standby, standbyOnline: health.standbyOnline,
+        warning: health.warning, free: relayFreeBytes(status), health };
+}
+
+export function recordingIntent(t: Tdoc, settings: CaptureSettings, plan: SitePlan | null) {
+    const options = { ...settings.recording,
+        archive: { ...settings.recording.archive, enabled: enabled(t, 'recording') && settings.recording.archive.enabled },
+        clips: { ...settings.recording.clips, enabled: enabled(t, 'reactions') && settings.recording.clips.enabled },
+    };
+    return { options, recording: enabled(t, 'capture') && needsRecording({ ...settings, recording: options }, plan) };
+}
+
 /** Read-only, contest-scoped aggregates. A failed probe must never become a green zero. */
 export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection) {
     const checkedAt = Date.now();
@@ -67,34 +88,30 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
     const assignment = enabled(tdoc, 'capture') && deps.capture ? probe(async (): Promise<RelayAssignment> =>
         (await raw('xcpcio.live.capture.config').findOne({ _id: contestKey },
             { projection: { relayId: 1, relayPlan: 1, relayRequired: 1, relayProbe: 1, relaySwitchedAt: 1 } })) || {}) : null;
-    // One status request supplies both capacity and the active route. A wave
-    // of workstations refreshing at the same time shares in-flight probes.
+    const sites = readSitePlan(ctx, tdoc);
+    const configRead = probe(async () => deps.capture ? await deps.capture.get(tdoc) : null);
     const inspectRoute = async () => {
-        const doc = await assignment;
-        if (!doc) return null;
-        const relay = !!(doc?.relayRequired || doc?.relayId || relayEnabled());
-        if (!relay) return {relay:false, online:false, standby:false, standbyOnline:false, warning:'', free:null};
-        const status = await checkRelay(doc?.relayId || primaryRelay);
-        const health = await routeHealth(doc, status.online);
-        return { relay, online:status.online, standby:!!health.standby, standbyOnline:health.standbyOnline,
-            warning:health.warning, free:relayFreeBytes(status) };
+        const [doc, config, plan] = await Promise.all([assignment, configRead, sites]);
+        if (!doc || !config) return null;
+        const intent = recordingIntent(tdoc, config, plan);
+        return { ...await inspectRelay(doc, intent.recording), ...intent };
     };
     const [roster, judges, printStats, capture, screens, recording, tests, review, snapshots, config, route, judgeTrial, captureCoverage] = await Promise.all([
         probe(async () => {
             const [registered, plan] = await Promise.all([
                 ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId, attend: 1 })
                     .project<TeamEntry & { attend?: number }>({ uid: 1, members: 1, attend: 1 }).toArray(),
-                readSitePlan(ctx, tdoc),
+                sites,
             ]);
             const entries = registered.filter(team => !!team.attend);
             const ids = entries.map(team => team.uid);
-            const sites = plan ? attendanceBySite(plan, ids) : undefined;
+            const breakdown = plan ? attendanceBySite(plan, ids) : undefined;
             const seats = await loadSeats(ctx.db, [...ids, ...memberIds(tdoc, entries)], tdoc, undefined, plan);
             const missing = entries.filter(team => (seats.locations ? seats.locations.get(team.uid)?.team === team.uid : entry.mode !== 'cc')
                 && !seatOf(seats, team.uid, isTeamEntry(team) ? team.members : [])).length;
             const missingWarmup = plan?.sites.filter(site => site.sections.some(room => room.policy === 'cc')
                 && !siteCCOptions(plan, site, entry).warmup).map(site => site.name) || [];
-            return { count: entries.length, missing, ...(sites ? { sites, missingWarmup } : {}) };
+            return { count: entries.length, missing, ...(breakdown ? { sites: breakdown, missingWarmup } : {}) };
         }),
         probe(async () => {
             const machines = await deps.machines(checkedAt);
@@ -140,7 +157,7 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
             const saved = await deps.snapshots(tdoc);
             return { total: saved.length, afterEnd: saved.filter(row => row.createdAt.getTime() >= tdoc.endAt.getTime()).length };
         }),
-        probe(async () => deps.capture ? await deps.capture.get(tdoc) : null),
+        configRead,
         probe(inspectRoute),
         probe(() => trialStatus(ctx, tdoc)),
         probe(async () => {
@@ -151,13 +168,11 @@ export async function inspectContest(ctx: Context, tdoc: Tdoc, deps: Inspection)
     const printers = typeof printStats === 'number' ? printStats : printStats?.available ?? null;
     const printCheck = checkPrintCoverage(printStats, roster ? !!roster.sites : undefined);
     const free = route?.free ?? null;
-    const options = config && {
-        ...config.recording,
-        archive: { ...config.recording.archive, enabled: enabled(tdoc,'recording') && config.recording.archive.enabled },
-        clips: { ...config.recording.clips, enabled: enabled(tdoc,'reactions') && config.recording.clips.enabled },
-    };
-    const policy = options && config && route && { enabled:config.enabled, recording:options.archive.enabled || options.clips.enabled,
-        relay:route.relay, online:route.online, warning:route.warning, standby:route.standby, standbyOnline:route.standbyOnline };
+    const options = route?.options;
+    const active = route?.health;
+    const policy = config && route && { enabled: config.enabled, recording: route.recording,
+        recordable: active ? (active.onStandby ? active.standbyRecordable : active.primaryRecordable) : undefined,
+        relay: route.relay, online: route.online, warning: route.warning, standby: route.standby, standbyOnline: route.standbyOnline };
     const budget = config?.enabled && options && policy && roster
         ? estimateVenue(options, { teams: roster.count, seconds: (tdoc.endAt.getTime() - tdoc.beginAt.getTime()) / 1000,
             problems: tdoc.pids.length }, { webcam: config.webcam, audio: config.webcamAudio, enabled: true,

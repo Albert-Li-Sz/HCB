@@ -94,6 +94,23 @@ test('narrow machine details and verified-agent drilldown do not retain an earli
   expect(app.texts()).toContain('已选 0 台 · 当前筛选 1 台')
 })
 
+test('capacity details show effective throughput and a per-device RAM deficit after an inventory refresh', async () => {
+  const app = await connected(420)
+  expect(app.texts().some(t => t.includes('HTTP 预算'))).toBe(false)
+  await app.press('id:fixture-limit')
+  await app.press('id:deploy-refresh')
+  expect(app.texts()).toContain('全场 HTTP 预算 100 MiB/s')
+  await app.press('id:deploy-batch')
+  await app.press('text:一楼机房 · A 区 · 草稿 · aaaaaa')
+  expect(app.texts().some(t => t.includes('本批上限 80 MiB/s'))).toBe(true)
+  expect(app.texts().some(t => t.includes('预计速率 32 MiB/s'))).toBe(true)
+  expect(app.texts().some(t => t.includes('建议每批最多 1 台'))).toBe(true)
+  await app.press('id:deploy-filter-issue')
+  expect(app.texts()).toContain('内存缺口 2 GiB')
+  await app.press('id:deploy-more-PC-001ABF000001')
+  expect(app.texts()).toContain('可用内存 4 GiB · 需要 6 GiB · 缺少 2 GiB')
+})
+
 test('stale device or venue revisions never carry an earlier confirmation', async () => {
   const app = await connected()
   await app.press('id:deploy-batch')
@@ -135,6 +152,19 @@ test('online revocation pins the session, and release staff cannot see Deploy cr
   await app.press('id:fixture-permission')
   expect(app.shows('id:deploy-toggle')).toBe(false)
   expect(app.shows('id:lab-device-release')).toBe(true)
+})
+
+test('leaving the lab retains a read-only installation status only while authorized', async () => {
+  const app = await connected()
+  await app.press('id:fixture-center')
+  expect(app.shows('id:deploy-batch')).toBe(false)
+  expect(app.texts()).toContain('安装完成')
+  for (const action of ['deploy-disconnect', 'fixture-permission']) {
+    const cleared = await connected()
+    await cleared.press('id:' + action)
+    await cleared.press('id:fixture-center')
+    expect(cleared.texts()).toContain('未知')
+  }
 })
 
 test('private HTTP needs a separate explicit operator decision', async () => {

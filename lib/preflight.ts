@@ -19,6 +19,7 @@ export interface CheckInputs {
         recording: boolean;
         relay: boolean;
         online: boolean;
+        recordable?: boolean;
         standby: boolean;
         standbyOnline: boolean;
         warning: string;
@@ -194,11 +195,12 @@ export function preflight(t: Tdoc, health: Checks, extra: CheckInputs) {
                 (venue.warnings[0] ? ' · ' + venue.warnings[0] : ''), short ? 'blocked' : venue.warnings.length ? 'attention' : 'ok');
         }
         if (policy.relay) {
+            const unavailable = !policy.online || (policy.recording && policy.recordable === false);
             add(
                 '当前中转',
                 'recording',
-                policy.online ? '当前线路在线' : policy.warning || '中转离线，禁止回退直连',
-                policy.online ? 'ok' : policy.enabled ? 'blocked' : 'attention',
+                unavailable ? policy.warning || (policy.online ? '当前线路在线，但无法录制' : '中转离线，禁止回退直连') : '当前线路在线',
+                unavailable ? policy.enabled ? 'blocked' : 'attention' : 'ok',
             );
             if (policy.standby)
                 add(

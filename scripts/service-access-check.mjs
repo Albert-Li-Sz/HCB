@@ -381,7 +381,11 @@ async function sidebar(page, base, turnOn) {
     await page.addScriptTag({ type: 'module', content: panel + '\n' + module +
         '\ninstallResolverEntry(location.pathname + "/resolver", { capture:true, openPanel:openManagementPanel, features:{balloons:false,desk:false} });' });
     await page.getByText('现场服务', { exact: true }).click();
-    assert.equal(await page.locator('li[id^="xcpcio-"][id$="-entry"]:not(#xcpcio-control-entry)').count(), 18);
+    const center = page.locator('#xcpcio-center-entry a');
+    assert.equal(await center.count(), 1);
+    assert.equal((await center.innerText()).trim(), '办赛中心');
+    assert.equal(new URL(await center.getAttribute('href'), detail).href, detail + '/control/center?view=page');
+    assert.equal(await page.locator('li[id^="xcpcio-"][id$="-entry"]:not(#xcpcio-control-entry, #xcpcio-center-entry)').count(), 18);
     await page.locator('#xcpcio-submit-settings-entry a').waitFor();
     const balloon = page.locator('#xcpcio-balloons-entry a');
     await balloon.getByText('未开启').waitFor();

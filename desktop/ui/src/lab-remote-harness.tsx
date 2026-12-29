@@ -56,7 +56,7 @@ function Harness() {
     <Scroll style={{ flex: 1 }} contentStyle={{ gap: 12, padding: 12 }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         <Btn id="harness-update" label="更新主机" press={() => assets.set(assets().map((asset) => asset.id === 'win-01' ? { ...asset, host: '192.0.2.20' } : asset))} />
-        <Btn id="harness-revoke" label="撤销终端权限" press={() => terminal.set(false)} />
+        <Btn id="harness-revoke" label={terminal() ? '撤销终端权限' : '恢复终端权限'} press={() => terminal.set(!terminal())} />
         <Btn id="harness-leave" label="离开远程工具" press={() => open.set(false)} />
         <Btn id="harness-manage" label="打开资产管理权限" press={() => manage.set(true)} />
         <Btn id="harness-revision" label="更新资产清单版本" press={() => revision.set(revision() + 1)} />

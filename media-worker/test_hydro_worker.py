@@ -1,5 +1,6 @@
 import base64
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -41,6 +42,164 @@ def connection_code(base, **changes):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_backoff_expires_and_a_new_generation_never_inherits_it(self):
+        job = {"runId": "abc", "layoutId": "portrait", "generation": 1}
+        identity = ("abc", "portrait")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker.time, "monotonic") as now:
+            now.return_value = 20
+            queue = worker.LocalQueue(Path(tmp))
+            queue.defer(identity, 1)
+            queue.begin_scan()
+            self.assertEqual(queue.runnable([job]), [])
+            self.assertEqual(queue.status(0, None)["backoff"], 1)
+            now.return_value = 35
+            self.assertEqual(len(queue.runnable([job])), 1)
+            self.assertEqual(queue.status(1, None)["backoff"], 0)
+            queue.defer(identity, 1)
+            now.return_value = 51
+            self.assertEqual(queue.runnable([job]), [])
+            self.assertEqual(len(queue.runnable([{**job, "generation": 2}])), 1)
+            self.assertEqual(queue.status(1, None)["backoff"], 0)
+
+    def test_reported_failure_and_completed_markers_are_not_claimable(self):
+        base = "https://example.invalid"
+        jobs = [
+            {"runId": rid, "layoutId": "portrait", "generation": 1, "priority": 1}
+            for rid in ("failed", "done", "elsewhere")
+        ]
+        jobs[-1]["siteId"] = "west"
+        jobs[0]["siteId"] = jobs[1]["siteId"] = "main"
+        beats = []
+
+        def request(method, url, **kwargs):
+            if url.endswith("/layouts.json"):
+                self.assertEqual(kwargs["params"]["siteId"], "main")
+                # An older server ignores the new filters.
+                return Mock(json=lambda: {"tasks": jobs, "layouts": []})
+            self.assertTrue(url.endswith("/worker"))
+            beats.append(kwargs["json"])
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(worker, "request", request),
+            patch.object(worker, "report") as reports,
+        ):
+            folder = Path(tmp) / hashlib.sha256(base.encode()).hexdigest()[:16]
+            folder.mkdir()
+            (folder / "failed-portrait-1.err.sent").touch()
+            (folder / "done-portrait-1.sent").touch()
+            worker.process_partition(worker.Connection(base), tmp, 0, 1, once=True, site_id="main")
+        counts = {"queue": 0, "queueMore": False, "backoff": 0, "failed": 1}
+        reports.assert_called_once_with("idle", **counts)
+        self.assertTrue(beats)
+        for beat in beats:
+            self.assertIsNone(beat["current"])
+            self.assertEqual({key: beat[key] for key in counts}, counts)
+
+    def test_acknowledgement_clears_the_current_job_before_the_next_poll(self):
+        stop = threading.Event()
+        job = {"runId": "abc", "layoutId": "portrait", "priority": 1, "generation": 1}
+        beats = []
+
+        def request(method, url, **kwargs):
+            reply = {}
+            if url.endswith("/layouts.json"):
+                reply = {"tasks": [job], "layouts": [{"id": "portrait"}], "next": None}
+            elif url.endswith("/worker"):
+                beat = kwargs["json"]
+                beats.append(beat)
+                if beat.get("claim"):
+                    reply = {"lease": "a" * 32}
+            elif url.endswith("/error"):
+                stop.set()
+            return Mock(json=lambda: reply)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(worker, "request", request),
+            patch.object(worker, "render", side_effect=RuntimeError("missing clip")),
+            patch.object(worker, "report") as reports,
+        ):
+            worker.process_partition(worker.Connection("https://example.invalid"), tmp, 0, 1, shutdown=stop)
+        self.assertEqual(beats[1]["queue"], 0)
+        self.assertEqual(beats[1]["current"]["runId"], "abc")
+        self.assertIsNone(beats[-1]["current"])
+        self.assertEqual((beats[-1]["queue"], beats[-1]["failed"]), (0, 1))
+        reports.assert_called_with("idle", queue=0, queueMore=False, backoff=0, failed=1)
+
+    def test_blocked_pages_do_not_starve_later_work_or_erase_backoff(self):
+        base = "https://example.invalid"
+        stop = threading.Event()
+        claimed, pages, completed, beats = [], [], [], []
+
+        def request(method, url, **kwargs):
+            reply = {}
+            if url.endswith("/layouts.json"):
+                params = kwargs["params"]
+                self.assertEqual(params["partition"], "0/1")
+                self.assertEqual(params["limit"], worker.TASK_BATCH)
+                cursor = params.get("cursor")
+                pages.append(cursor)
+                if len(pages) > 12:
+                    self.fail("queue did not advance")
+                ids, following = {
+                    None: (["failed", "busy"], "empty"),
+                    "empty": ([], "racing"),
+                    "racing": (["racing"], "available"),
+                    "available": (["a", "b"], None),
+                }[cursor]
+                reply = {
+                    "layouts": [{"id": "portrait"}],
+                    "tasks": [
+                        {"runId": rid, "layoutId": "portrait", "priority": 1, "generation": 1}
+                        for rid in ids if rid not in completed
+                    ],
+                    "next": following,
+                }
+            elif url.endswith("/worker"):
+                beat = kwargs["json"]
+                beats.append(beat)
+                if beat.get("claim"):
+                    rid = beat["current"]["runId"]
+                    claimed.append(rid)
+                    if rid == "busy":
+                        raise requests.ConnectionError("retry later")
+                    if rid == "racing":
+                        response = requests.Response()
+                        response.status_code = 409
+                        raise requests.HTTPError(response=response)
+                    reply = {"lease": "r" * 32}
+            elif method == "PUT":
+                completed.append(url.split("/")[-2])
+                if len(completed) == 2:
+                    stop.set()
+            return Mock(json=lambda: reply)
+
+        def render(_base, _task, _detail, _work, output, _encoder, **kwargs):
+            output.write_bytes(b"mock")
+            return 1000
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(worker, "request", request),
+            patch.object(worker, "report") as reports,
+            patch.object(worker, "render", render),
+            patch.object(worker.time, "monotonic", return_value=1000),
+            patch.object(stop, "wait", return_value=False),
+        ):
+            folder = Path(tmp) / hashlib.sha256(base.encode()).hexdigest()[:16]
+            folder.mkdir()
+            (folder / "failed-portrait-1.err.sent").touch()
+            worker.process_partition(worker.Connection(base), tmp, 0, 1, shutdown=stop)
+        self.assertEqual(pages, [None, "empty", "racing", "available"] * 2)
+        self.assertEqual(claimed, ["busy", "racing", "a", "racing", "b"])
+        self.assertEqual(completed, ["a", "b"])
+        self.assertTrue(beats[0]["queueMore"])
+        self.assertEqual(beats[0]["queue"], 1)
+        self.assertIsNone(beats[-1]["current"])
+        self.assertEqual((beats[-1]["queue"], beats[-1]["backoff"], beats[-1]["failed"]), (0, 1, 1))
+        reports.assert_any_call("complete", run="b", queue=0, queueMore=False, backoff=1, failed=1)
+
     def test_site_queue_preserves_priority_and_legacy_jobs(self):
         tasks = [
             {"runId": "1", "siteId": "west", "priority": 2},
@@ -724,7 +883,7 @@ class WorkerTests(unittest.TestCase):
                         return
                     data = (
                         {"layouts": [layout], "tasks": [task]}
-                        if self.path.endswith("layouts.json")
+                        if self.path.split("?", 1)[0].endswith("layouts.json")
                         else {
                             "judgedAtMs": 1250,
                             "team": {"displayName": "示例队伍", "organization": {}},

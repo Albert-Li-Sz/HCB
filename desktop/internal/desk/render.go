@@ -14,13 +14,16 @@ import (
 )
 
 type renderState struct {
-	Active  bool   `json:"active"`
-	Contest string `json:"contest"`
-	Status  string `json:"status"`
-	Stage   string `json:"stage,omitempty"`
-	Encoder string `json:"encoder"`
-	Run     string `json:"run"`
-	Queue   int    `json:"queue"`
+	Active    bool   `json:"active"`
+	Contest   string `json:"contest"`
+	Status    string `json:"status"`
+	Stage     string `json:"stage,omitempty"`
+	Encoder   string `json:"encoder"`
+	Run       string `json:"run"`
+	Queue     int    `json:"queue"`
+	QueueMore *bool  `json:"queueMore,omitempty"`
+	Backoff   int    `json:"backoff"`
+	Failed    int    `json:"failed"`
 }
 type renderer struct {
 	mu    sync.Mutex

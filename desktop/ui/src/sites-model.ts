@@ -112,7 +112,7 @@ export const recordingOptions = [
   { value: 'both', title: '全程录像和通过片段' },
 ]
 
-function localTime(ms?: number) {
+export function localTime(ms?: number) {
   if (!ms) return ''
   const time = new Date(ms)
   return new Date(ms - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ')
@@ -122,6 +122,7 @@ export type SiteDraft = {
   deadline?: string
   invitations?: string
   revision: number
+  settingsKey?: string
   admins: string
   localAdmins: Record<string, string>
   onlineGroups: string[]
@@ -132,13 +133,32 @@ export type SiteDraft = {
 export function siteDraft(data: SiteData): SiteDraft {
   return {
     deadline: localTime(data.registrationDeadline), invitations: (data.invitedTeams || []).join(', '),
-    revision: data.revision, ccDefaults: data.ccDefaults, admins: data.admins.join(', '), onlineGroups: data.onlineGroups,
+    revision: data.revision, settingsKey: data.settingsKey, ccDefaults: data.ccDefaults, admins: data.admins.join(', '), onlineGroups: data.onlineGroups,
     sites: data.sites, localAdmins: Object.fromEntries(data.sites.map(site => [site.id, site.admins.join(', ')])),
   }
 }
 
+// A background roster refresh can leave a name edit valid. Keep the original
+// revision on the request so the server makes the final decision.
+export function staleSiteDraft(draft: SiteDraft, data: SiteData) {
+  if (draft.revision === data.revision) return false
+  if (!draft.settingsKey || draft.settingsKey !== data.settingsKey || draft.revision > data.revision) return true
+  const original = siteDraft(data)
+  let renamed = false
+  const sites = original.sites.map((site, i) => {
+    const edited = draft.sites[i]
+    if (site.name !== edited?.name) renamed = true
+    return { ...site, name: edited?.name, sections: site.sections.map((section, j) => {
+      const name = edited?.sections[j]?.name
+      if (section.name !== name) renamed = true
+      return { ...section, name }
+    }) }
+  })
+  return !renamed || JSON.stringify({ ...original, sites, revision: draft.revision }) !== JSON.stringify(draft)
+}
+
 export function saveSites(draft: SiteDraft, data: SiteData): Extract<SiteAction, { action: 'save' }> {
-  if (draft.revision !== data.revision) throw Error('考点设置已变化，请还原并核对最新数据。')
+  if (staleSiteDraft(draft, data)) throw Error('考点设置已变化，请还原并核对最新数据。')
   if (!draft.sites.length) throw Error('至少保留一个考点。')
   // An untouched editor preserves the saved list. An explicit blank removes it.
   const online = data.scope.contest && draft.onlineUidText !== undefined ? parseOnlineUids(draft.onlineUidText) : null
@@ -203,7 +223,8 @@ export function saveSites(draft: SiteDraft, data: SiteData): Extract<SiteAction,
     if (values.some(s => !/^-[1-9][0-9]*$/.test(s) || !Number.isSafeInteger(Number(s)))) throw Error('请填写 Hydro 队伍的负数 ID。')
     registration.invitedTeams = [...new Set(values.map(Number))]
   }
-  return { action: 'save', revision: data.revision, sites, ...registration,
+  return { action: 'save', revision: draft.revision, sites, ...registration,
+    ...(draft.settingsKey ? { settingsKey: draft.settingsKey } : {}),
     ...(data.scope.contest ? {
       ...(ccDefaults && !equalCC(ccDefaults, data.ccDefaults) ? { ccDefaults } : {}),
       admins: adminIds(draft.admins), onlineGroups: draft.onlineGroups, onlineUids: online?.uids ?? data.onlineUids,
@@ -236,6 +257,7 @@ export function siteChanges(next: ReturnType<typeof saveSites>, data: SiteData) 
   for (const site of next.sites) {
     const old = previous.get(site.id)
     previous.delete(site.id)
+    if (old && old.name !== site.name) details.push('考点名称 · ' + old.name + ' → ' + site.name)
     if ((old?.recording || 'inherit') !== (site.recording || 'inherit'))
       details.push(site.name + ' · ' + recordingOptions.find(item => item.value === (site.recording || 'inherit'))?.title)
     if (site.sections[0].kind === 'onsite' && (old?.printEnabled === false) !== (site.printEnabled === false))
@@ -245,6 +267,7 @@ export function siteChanges(next: ReturnType<typeof saveSites>, data: SiteData) 
     const entries = new Map(old?.sections.map(s => [s.code, s]))
     for (const s of site.sections) {
       const last = entries.get(s.code)
+      if (last && last.name !== s.name) details.push(site.name + ' ' + s.code + ' 区 · ' + last.name + ' → ' + s.name)
       if (last && last.capacity !== s.capacity)
         details.push(site.name + ' ' + s.code + ' 区 · 名额 ' + last.capacity + ' → ' + (s.capacity || '停止报名'))
       if (last && (entryValue(s) !== entryValue(last) || !!last.rear !== !!s.rear))
@@ -267,10 +290,14 @@ export function assignmentPlan(data: SiteData, selected: SiteRosterRow[], site: 
   if (section) {
     if (selected.some(member => member.kind && member.kind !== section.kind))
       throw Error('所选队伍的参赛资格与目标分区不符。')
-    const taken = data.roster.filter(row => row.siteId === site.id && row.kind === section.kind).length
+    const reserved = data.reserved?.find(row => row.siteId === site.id && row.kind === section.kind)?.count || 0
+    const selectedIds = new Set(selected.map(row => row.uid))
+    const own = data.reservations?.filter(hold => selectedIds.has(hold.uid)) || []
+    if (own.some(row => row.siteId !== site.id || row.kind !== section.kind)) throw Error('请为该队选择预留考点或先取消预留。')
+    const taken = data.roster.filter(row => row.siteId === site.id && row.kind === section.kind).length + reserved - own.length
     const incoming = selected.filter(row => row.siteId !== site.id).length
     const capacity = site.sections.filter(s => s.kind === section.kind).reduce((n, s) => n + sectionCapacity(s), 0)
-    if (taken + incoming > capacity) throw Error('目标考点名额不足，待分区队伍也占用报名名额。')
+    if (taken + incoming > capacity) throw Error('目标考点名额不足，待分区和已预留队伍也占用报名名额。')
     const inSection = (member: SiteRosterRow) => member.siteId === site.id && member.section === section.code
     const count = data.roster.filter(inSection).length + selected.filter(member => !inSection(member)).length
     if (count > sectionCapacity(section)) throw Error('目标分区还差 ' + (count - sectionCapacity(section)) + ' 个名额。')
@@ -285,6 +312,7 @@ export function transferTargets(data: SiteData, uid: number) {
   const from = data.sites.find(site => site.id === team.siteId)?.sections.find(section => section.code === team.section)
   if (!from || from.kind !== team.kind) return []
   const used = new Map<string, number>()
+  for (const row of data.reserved || []) if (row.kind === team.kind) used.set(row.siteId, row.count)
   for (const row of data.roster) {
     if (row.kind !== team.kind) continue
     used.set(row.siteId, (used.get(row.siteId) ?? 0) + 1)

@@ -21,6 +21,7 @@ if (action === 'setup') {
   run('go', ['build', '-o', fixture, './tests/isolated'])
   process.env.HCB_DEV_WORKER = fixture
   nativeTest('Desktop.test.tsx')
+  nativeTest('src/center.test.tsx')
   nativeTest('src/sites.test.tsx')
   nativeTest('AlertsHover.test.tsx')
   nativeTest('App.tsx', {

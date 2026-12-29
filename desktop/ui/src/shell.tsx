@@ -141,7 +141,7 @@ function Tabs(props: { s: Store }) {
         press={() => {
           if (s.d.loading() || s.d.busy()) return
           void s.d.refresh()
-          void s.send(s.offline() ? 'restart' : 'refresh')
+          if (s.area() !== 'center') void s.send(s.offline() ? 'restart' : 'refresh')
         }}
       />
       </View>
@@ -250,7 +250,7 @@ export function Shell(props: { s: Store }) {
       'mod+r': () => {
         if (!s.modal() && !s.d.decision() && !s.d.loading() && !s.d.busy()) {
           void s.d.refresh()
-          refresh()
+          if (s.area() !== 'center') refresh()
         }
       },
       'mod+shift+r': refresh,

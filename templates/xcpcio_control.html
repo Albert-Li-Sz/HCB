@@ -9,7 +9,10 @@
     <section class="section visible">
       <div class="section__header control-heading">
         <h1 class="section__title">{{ tdoc.title }}</h1>
-        <a id="control-back">返回比赛</a>
+        <div class="control-links">
+          {% if center %}<a id="control-center" class="compact rounded primary button" href="{{ center }}" data-no-instant>办赛中心</a>{% endif %}
+          <a id="control-back">返回比赛</a>
+        </div>
       </div>
       <div class="section__body">
         <div id="control-phase"></div>

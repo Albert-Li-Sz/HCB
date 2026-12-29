@@ -17,7 +17,7 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         '2.7.1': ['0.8.1', 14], '2.8.0-rc.1': ['0.9.0-rc.1', 15], '2.8.0-rc.2': ['0.9.0-rc.2', 16],
         '2.8.0-rc.3': ['0.9.0-rc.3', 17], '2.8.0-rc.4': ['0.9.0-rc.4', 18], '2.8.0-rc.5': ['0.9.0-rc.5', 19],
         '2.8.0-rc.6': ['0.9.0-rc.6', 20],
-        '2.8.0-rc.7': ['0.9.0-rc.7', 21], '2.8.0-rc.8': ['0.9.0-rc.8', 22],
+        '2.8.0-rc.7': ['0.9.0-rc.7', 21], '2.8.0-rc.8': ['0.9.0-rc.8', 22], '2.8.0': ['0.9.0', 23],
     }[baseline];
     const supportsCliPrint = build >= 15 && build < 19;
     const { segmentId } = require(root + '/lib/recording-store');

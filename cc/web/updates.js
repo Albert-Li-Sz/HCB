@@ -37,7 +37,7 @@ export function updateDialog(s, { x, button, line }) {
       ) +
       '<p>此机安装了' +
       (current.includes('-') ? '预览版' : '稳定版') +
-      '。有开赛记录时须使用该通道的开赛版本，否则须使用最新版。切换下载通道不会改变入场要求。</p>' +
+      '。本场有赛前冻结或开赛记录时须使用该通道的固定版本，否则须使用最新版。切换下载通道不会改变入场要求。</p>' +
       (version
         ? '<h3>发现新版本 ' +
           x(version) +
@@ -49,6 +49,10 @@ export function updateDialog(s, { x, button, line }) {
       '<p role="status">' +
       x(message) +
       '</p>' +
+      (value.opening && Number.isSafeInteger(value.checkedAt) && Number.isSafeInteger(value.skewMs)
+        ? '<p>官方清单核验于 ' + x(new Date(value.checkedAt).toLocaleString('zh-CN', { hour12: false })) +
+          '<br>与比赛服务器时差约 ' + x((value.skewMs / 1000).toFixed(1)) + ' 秒</p>'
+        : '') +
       line(
         version
           ? act(
@@ -79,13 +83,14 @@ export function updateDialog(s, { x, button, line }) {
         await request('update', JSON.stringify({ op, version: value.version, address: checkedAddress })),
       )
       if (reply.error) {
-        if (reply.opening || (reply.channel && ['startup', 'check', 'stable', 'preview'].includes(op)))
-          value = { channel: reply.channel, opening: reply.opening }
+        if (reply.opening) value = reply
+        else if (reply.verificationFailed || (reply.channel && ['startup', 'check', 'stable', 'preview'].includes(op)))
+          value = { channel: reply.channel }
         throw Error(reply.error)
       }
       value = reply
       if (value.opening)
-        message = '本机符合本场开赛版本 ' + value.opening + '，无需更新。'
+        message = (value.frozenAt ? '本机符合赛前冻结版本 ' : '本机符合本场开赛版本 ') + value.opening + '，无需更新。'
       else if (value.current)
         message = (value.source === 'contest' ? '比赛服务器' : '官方更新源') + '已核验 · 当前为最新版'
       else if (['stable', 'preview', 'check'].includes(op) && !value.version)

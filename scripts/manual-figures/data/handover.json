@@ -1,0 +1,155 @@
+[
+  {
+    "id": "handover-list",
+    "title": "从比赛列表进入办赛中心",
+    "caption": "系统管理员演练 · 当前域有 26 场可管理的比赛，其中一场正在进行。",
+    "src": "handover-list-desktop.png",
+    "crop": [124,70,1190,529],
+    "layout": "bottom",
+    "steps": [
+      {"at":[465,335],"box":[432,318,68,64],"from":"right","label":"筛选比赛","detail":"输入比赛名，或点「进行中」缩小范围。"},
+      {"at":[719,485],"box":[678,466,82,35],"from":"top-right","label":"进入管理","detail":"核对赛程与考点数量，打开对应比赛的队伍状态。"},
+      {"at":[1090,147],"box":[1051,132,88,29],"from":"bottom-right","label":"查看服务器","detail":"仅系统管理员可见。无需先创建比赛。"}
+    ]
+  },
+  {
+    "id": "handover-teams",
+    "title": "从 24 支队伍里找到受阻的星河队",
+    "caption": "网页演练 · 东校区和网络考点共用一场比赛。先看全场，再缩小范围。",
+    "src": "handover-teams-desktop.png",
+    "crop": [126,70,1188,619],
+    "steps": [
+      {"at":[402,241],"box":[382,208,43,61],"from":"bottom","label":"查看受阻队伍","detail":"点「受阻」查看这两支队。全场统计会清除原筛选。"},
+      {"at":[550,460],"box":[457,443,178,36],"from":"top","label":"选东校区","detail":"再选「设备连接」或搜 A01，核对学校与 UID。"},
+      {"at":[172,569],"box":[148,555,49,27],"from":"right","label":"点星河队","detail":"队名右侧有设备和监考两类问题。进入详情看原因。"}
+    ]
+  },
+  {
+    "id": "handover-detail",
+    "title": "A01 换机后还在等确认",
+    "caption": "窄屏演练 · 星河队已报名且座位正确。先处理换机，再恢复监考。",
+    "src": "handover-detail-narrow.png",
+    "crop": [6,127,378,589],
+    "steps": [
+      {"at":[230,295],"box":[29,283,285,23],"from":"right","label":"核实设备","detail":"核对 A01 对应的设备 LAB-A01 和最后联系时间。"},
+      {"at":[155,366],"box":[125,350,67,32],"from":"right","label":"查看机房","detail":"核对接替设备与座位，再确认换机。保留原机待传资料。"},
+      {"at":[155,437],"box":[125,421,67,32],"from":"right","label":"检查监考","detail":"复查屏幕共享。回到办赛中心刷新，确认两项都已恢复。"}
+    ]
+  },
+  {
+    "id": "handover-channels",
+    "title": "CC 的两个通道分别核验",
+    "caption": "网页演练数据 · 图中预览版已冻结，正式版仍待核验。版本号仅作演示。",
+    "src": "handover-cc-desktop.png",
+    "crop": [6,270,888,462],
+    "steps": [
+      {"at":[138,353],"box":[28,340,212,27],"from":"top-right","label":"对照开赛时间","detail":"核对本场时间与时区。开赛前 24 小时内可办理。"},
+      {"at":[266,485],"box":[221,471,88,30],"from":"right","label":"提前冻结","detail":"服务器联网时，选本场通道，核对后确认。"},
+      {"at":[306,533],"box":[218,518,149,30],"from":"right","label":"核对冻结结果","detail":"检查版本和核验时间，按系统和架构准备同版安装包。"}
+    ]
+  },
+  {
+    "id": "handover-host",
+    "title": "核对服务器的资源范围和用量",
+    "caption": "系统管理员演练 · 本例显示容器可见的资源，读数来自模拟数据。",
+    "src": "handover-host-desktop.png",
+    "crop": [6,269,888,710],
+    "steps": [
+      {"at":[270,349],"box":[28,337,434,25],"from":"right","label":"核对采样范围","detail":"先核对节点名称，再看下方采样说明里的容器配额。"},
+      {"at":[195,618],"box":[27,605,218,28],"from":"right","label":"查硬盘余量","detail":"看 Hydro 工作目录所在的盘。录像盘另查。"},
+      {"at":[824,668],"box":[784,652,90,30],"from":"left","label":"区分速率与总量","detail":"当前发送 4.1 MiB/s，累计发送 79 GiB。"}
+    ]
+  },
+  {
+    "id": "handover-partial",
+    "title": "显卡和网络速率为什么显示横线",
+    "caption": "窄屏演练 · 缺少读数时先看说明，再等下一次采样。",
+    "src": "handover-partial-narrow.png",
+    "crop": [0,797,390,218],
+    "layout": "bottom",
+    "steps": [
+      {"at":[238,838],"box":[10,826,266,23],"from":"right","label":"查看显卡说明","detail":"驱动没有提供数据或当前环境无法访问显卡。"},
+      {"at":[105,920],"box":[10,908,175,25],"from":"right","label":"等待网络采样","detail":"已收到 142 GiB 是累计值。下一次采样后再查速率。"}
+    ]
+  },
+  {
+    "id": "handover-seat",
+    "title": "体育馆 A1 无法入场，先找出哪一步受阻",
+    "caption": "办赛中心 · 演练示例。另一考点也有 A1，请同时核对考点和队伍。",
+    "layout": "list",
+    "steps": [
+      {"icon":"team","label":"定位队伍","detail":"选择体育馆，搜 A1。查不到时清空筛选，改查队伍 UID。"},
+      {"icon":"file","label":"核对报名","detail":"查 Hydro 正式名单。已报名却缺考点或分区，先安排归属。"},
+      {"icon":"desktop","label":"核对机位","detail":"对照已发布的座位、设备编号和桌签。身份有误时暂缓放行。"},
+      {"icon":"check","label":"请选手确认","detail":"修复后刷新队伍详情，请选手读出屏幕上的队名和座位。"}
+    ]
+  },
+  {
+    "id": "handover-reserve",
+    "title": "体育馆还剩一个名额，怎样留给山海队",
+    "caption": "限时预留示例。假设其他队伍没有变动，预留期间不会重复扣减名额。",
+    "layout": "path",
+    "steps": [
+      {"icon":"team","label":"16:00 核对队伍","detail":"选体育馆和「仅预留名额」，填写原因。"},
+      {"icon":"clock","label":"预留至 18:00","detail":"确认后其他队可报名额为 0。通知队长按时完成报名。"},
+      {"icon":"check","label":"18:00 复查名单","detail":"已报名就核对分区。未使用的预留到期释放，余位恢复为 1。"}
+    ]
+  },
+  {
+    "id": "handover-cc",
+    "title": "开赛前练一次断外网换机",
+    "caption": "独立测试赛 · 比赛服务器和备用机都断开外网，两者之间保留内网。",
+    "layout": "list",
+    "steps": [
+      {"icon":"server","label":"联网冻结版本","detail":"开赛前 24 小时内，在线核验本场实际使用的 CC 通道。"},
+      {"icon":"package","label":"备好安装包","detail":"核对冻结版本、操作系统和架构，在备用机装好同版 CC。"},
+      {"icon":"network","label":"断开外网","detail":"填完整比赛链接，核对版本和时差。相差超过 90 秒先校时。"},
+      {"icon":"check","label":"验收换机","detail":"先查回执和草稿。接替后验证旧机离场，新机能交题。"}
+    ]
+  },
+  {
+    "id": "handover-relay",
+    "title": "主节点有画面，为什么录像断了",
+    "caption": "本场要求录像，已开启自动接管。实时画面正常时仍需检查写入。",
+    "layout": "path",
+    "steps": [
+      {"icon":"camera","label":"先查主节点","detail":"记录最后一段录像时间。核对录像盘余量和目录权限。"},
+      {"icon":"server","label":"再看备用节点","detail":"备用能录，主节点连续三次检查失败，才会自动接管。"},
+      {"icon":"eye","label":"核对新分片","detail":"查两路画面、试录和回放。记下缺段，保留旧节点和原盘。"}
+    ]
+  },
+  {
+    "id": "handover-budget",
+    "title": "安装授权还有两小时，能装完 100 台吗",
+    "caption": "估算示例 · 全部回退 HTTP，每台从零接收 7 GiB，整批独享 100 MiB/s。",
+    "layout": "list",
+    "steps": [
+      {"icon":"download","label":"算传输时间","detail":"100 份镜像共 700 GiB。传完要 119 分 28 秒。"},
+      {"icon":"clock","label":"查最早期限","detail":"安装授权还有 120 分钟，首份 Agent 邀请只剩 90 分钟。"},
+      {"icon":"network","label":"缩小批次","detail":"90 分钟最多传完 75 份。校验、写盘和重启还要占用时间。"},
+      {"icon":"check","label":"重新估算","detail":"小批试装，测到首启的用时，再定下一批台数和时限。"}
+    ]
+  },
+  {
+    "id": "handover-render",
+    "title": "媒体机掉线，先查任务归属",
+    "caption": "Reaction · 从提交编号和版式核对同一条任务。",
+    "layout": "path",
+    "steps": [
+      {"icon":"file","label":"看全场队列","detail":"网页查任务和成片。本机可领取数只反映当前检查结果。"},
+      {"icon":"clock","label":"等任务释放","detail":"失联后等 60 秒租约到期，核对同考点其他媒体机是否接手。"},
+      {"icon":"check","label":"复查处理结果","detail":"有成片就播放核对。仍失败且无人接手时，修复后再点重试。"}
+    ]
+  },
+  {
+    "id": "handover-preflight",
+    "title": "离开赛还有一小时，能升级吗",
+    "caption": "演练时刻为 08:00 UTC，另一个域的比赛 09:00 UTC 开赛。",
+    "layout": "path",
+    "steps": [
+      {"icon":"terminal","label":"只读检查","detail":"执行 `preflight`，核对目标目录和服务实例。"},
+      {"icon":"clock","label":"核对全站赛程","detail":"还有整整 60 分钟也会阻止升级。按域和比赛编号核实。"},
+      {"icon":"check","label":"另选维护时间","detail":"确认比赛结束，重跑检查。核实全库备份可恢复后再升级。"}
+    ]
+  }
+]

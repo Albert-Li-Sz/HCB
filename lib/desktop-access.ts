@@ -10,9 +10,9 @@ export const shiftTime = 8 * 3600_000;
 // A workstation is never a general Hydro login. No wildcard access to /manage,
 // user credentials, print-worker pairing, arbitrary contests or the public API.
 const reads =
-    /^(?:qualification|workstations\/(?:seats|map|staff|lab)|station|control\/(?:data|checks|history|divisions|copy|audit)|overview\/data|desktop-board|results(?:\/reconcile|\/bundle|\/export\/(?:standings|awards|cdp|code|bundle|reconcile))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
+    /^(?:qualification|workstations\/(?:seats|map|staff|lab)|station|control\/(?:data|checks|history|divisions|copy|audit|center)|overview\/data|desktop-board|results(?:\/reconcile|\/bundle|\/export\/(?:standings|awards|cdp|code|bundle|reconcile))?|resolver(?:\/sessions(?:\/[\w-]+(?:\/(?:playback|script))?)?)?|screens(?:\/devices)?|balloons\/data|presence\/data|monitor\/data|jury\/data|clarification-desk\/data|live(?:\/overlays|\/api\/admin\/(?:capture|workstation|scoreboard|queue|statistics|fullScreenClock|ticker|teamView|firstSolve)|\/capture\/(?:data|tests|recordings\/data))?|reactions\/manage\/data)$/;
 const writes =
-    /^(?:qualification|presence\/data|workstations\/(?:seats|map|staff|lab)|station|control|control\/(?:copy|checks)|results\/(?:bundle|reconcile)|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
+    /^(?:qualification|presence\/data|workstations\/(?:seats|map|staff|lab)|station|control|control\/(?:copy|checks|center)|results\/(?:bundle|reconcile)|screens|reactions\/manage|resolver\/(?:preview|sessions(?:\/[\w-]+\/(?:playback|delete|rename))?)|screens\/devices|balloons|clarification-desk\/data|jury|live\/(?:overlays|capture(?:\/(?:tests|recordings))?|api\/admin\/(?:(?:queue|statistics|fullScreenClock|ticker|firstSolve|scoreboard)\/(?:hide|show)|teamView\/(?:hide|SINGLE\/show_with_settings))))$/;
 export function desktopRoute(path: string, method: string, lens: boolean) {
     if (!lens && path === '/hcb-desktop/contests' && method === 'GET') return true;
     const match = /^\/contest\/([\da-f]{24})\/(.+)$/.exec(path);
@@ -56,7 +56,7 @@ const controlSettings = ['schedule', 'divisions', 'features', 'enable_feature', 
 // A settings request is authorized independently of operational jobs. A contest
 // owner can configure recording without gaining access to a camera or replay.
 export function desktopConfiguration(resource: string, method: string, body: Record<string, unknown>, view?: unknown) {
-    if (resource === 'sites/data' || resource === 'sites' || (resource === 'control/checks' && method === 'POST')) return true;
+    if (resource === 'control/center' || resource === 'sites/data' || resource === 'sites' || (resource === 'control/checks' && method === 'POST')) return true;
     if (resource === 'qualification' || resource === 'control/audit' || resource === 'control/copy' || resource === 'control/divisions' || resource === 'workstations/staff' || resource === 'workstations/seats' || (resource === 'workstations/map' && method === 'POST')) return true;
     if (method === 'GET') return resource === 'live/capture/tests' || (view === 'settings' &&
         ['control/data', 'live/capture/data', 'reactions/manage/data'].includes(resource));
@@ -66,6 +66,18 @@ export function desktopConfiguration(resource: string, method: string, body: Rec
         || (resource === 'live/capture/tests' && body.operation === 'start')
         || (resource === 'live/capture/recordings' && body.operation === 'estimate')
         || (resource === 'reactions/manage' && body.action === 'public');
+}
+
+// Both the browser form and the Desktop bridge must target the snapshot
+// displayed by the operator. A stale release cannot remove a newer freeze.
+export function validVersionChange(body: unknown): body is import('./cc-contest-version-types').CCVersionChange {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+    const input = body as Record<string, unknown>;
+    if (!Number.isSafeInteger(input.beginAt) || Number(input.beginAt) <= 0 || Number(input.beginAt) > 8_640_000_000_000_000
+        || (input.channel !== 'stable' && input.channel !== 'preview')) return false;
+    const release = input.action === 'release';
+    if (release ? !Number.isSafeInteger(input.frozenAt) : input.action !== 'freeze') return false;
+    return Object.keys(input).every(key => ['action', 'channel', 'beginAt'].includes(key) || release && key === 'frozenAt');
 }
 
 // The Hydro dispatcher invokes post<Operation> in addition to post().
@@ -80,6 +92,13 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
             case 'enableTeam': return true;
             case 'save': return Array.isArray(body.sites);
             case 'assign': return Array.isArray(body.uids) && typeof body.siteId === 'string' && typeof body.section === 'string';
+            case 'preview-admission': return Number.isSafeInteger(body.uid) && Number(body.uid) < 0;
+            case 'cancel-reservation': return typeof body.id === 'string' && !!body.id && body.confirm === true;
+            case 'reserve-team':
+            case 'admit-team':
+                return Number.isSafeInteger(body.uid) && Number(body.uid) < 0 && typeof body.siteId === 'string' && !!body.siteId
+                    && isSecret(body.version) && typeof body.reason === 'string' && body.confirm === true
+                    && (body.action === 'admit-team' || Number.isSafeInteger(body.expires));
             case 'preview-transfer':
             case 'transfer':
                 return Number.isSafeInteger(body.uid) && !!body.uid && typeof body.siteId === 'string' && typeof body.section === 'string'
@@ -142,6 +161,7 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
         && Number.isSafeInteger(body.revision) && Number.isSafeInteger(body.uid);
     if (resource === 'results/reconcile') return body.action === 'report' && op === undefined;
     if (resource === 'results/bundle') return body.action === 'preview' && typeof body.source === 'string';
+    if (resource === 'control/center') return validVersionChange(body);
     if (resource === 'control/checks') return Number.isSafeInteger(body.pid) && Number(body.pid) > 0 && Number(body.pid) <= 2147483647;
     if (resource === 'control/copy') return ['preview', 'apply'].includes(body.action as string);
     if (resource === 'workstations/staff') return Number.isSafeInteger(body.revision) && body.action === 'grant' && Number.isSafeInteger(body.uid) && Array.isArray(body.jobs);

@@ -6,6 +6,7 @@ import { buildContestInfo, buildRuns } from './live/model';
 import { rankOf, scoreboardRow } from './live/scoreboard';
 import type { RunInfo } from './live/types';
 import type { BoardSettings } from './settings';
+import { claimableVideos, workerPage, workerPartition } from './reactions-connection';
 import {
     canPublish,
     layoutHistory,
@@ -70,6 +71,10 @@ interface WorkerDoc {
     ip: string;
     current: { runId: string; layoutId: string; generation: number } | null;
     queue: number;
+    queueMore?: boolean;
+    backoff?: number;
+    failed?: number;
+    siteId?: string;
 }
 interface AssetDoc {
     _id: string;
@@ -302,6 +307,57 @@ export function createReactionStore(ctx: Context, deps: ReactionDependencies) {
     }
     type VideoFilter = NonNullable<Parameters<typeof videos.find>[0]>;
     type ListQuery = Record<string, unknown>;
+    async function workerTasks(key: string, query: ListQuery, templates: boolean, current: ReactionLayout[]) {
+        const page = workerPage(query);
+        const match: VideoFilter = {
+            contestKey: key,
+            ...claimableVideos(Date.now()),
+            ...(!templates ? { 'layout.template': { $exists: false } } : {}),
+            ...(page?.siteId ? { siteId: page.siteId } : {}),
+        };
+        if (page?.after) {
+            // An offset would skip unclaimed work when another worker removes rows ahead of us.
+            const { priority, createdAt, rid, layoutId } = page.after;
+            match.$and = [{ $or: [
+                { priority: { $gt: priority } },
+                { priority, createdAt: { $gt: createdAt } },
+                { priority, createdAt, _id: { $gt: videoKey(key, rid, layoutId) } },
+            ] }];
+        }
+        const revisions = current.map((l) => l.id + ':' + l.revision);
+        // MongoDB filters by contest/site. Read a bounded window for the SHA-256
+        // partition check, plus one lookahead row to avoid a redundant final poll.
+        const scan = page ? Math.min(256, page.limit * page.count) : 0;
+        const cursor = videos.find(match, {
+            projection: {
+                _id: 0, rid: 1, siteId: 1, layoutId: 1, layoutRevision: 1, generation: 1, priority: 1, createdAt: 1,
+                layout: {
+                    $cond: [
+                        { $in: [{ $concat: ['$layoutId', ':', { $toString: '$layoutRevision' }] }, revisions] },
+                        '$$REMOVE',
+                        '$layout',
+                    ],
+                },
+            },
+        }).sort({ priority: 1, createdAt: 1, _id: 1 });
+        if (page) cursor.limit(scan + 1);
+        const rows = await cursor.toArray();
+        const tasks = [];
+        let next: string | null = null;
+        for (const [i, row] of rows.entries()) {
+            if (page && (tasks.length === page.limit || i === scan)) {
+                const prev = rows[i - 1];
+                next = [prev.priority, prev.createdAt, prev.rid, prev.layoutId].join('.');
+                break;
+            }
+            if (page && workerPartition(row.rid, page.count) !== page.index) continue;
+            tasks.push({
+                runId: row.rid, siteId: row.siteId, layoutId: row.layoutId, generation: row.generation,
+                revision: row.layoutRevision, priority: row.priority, layout: row.layout,
+            });
+        }
+        return { tasks, ...(page ? { next } : {}) };
+    }
     const publicProjection = {
         _id: 0,
         rid: 1,
@@ -536,6 +592,7 @@ export function createReactionStore(ctx: Context, deps: ReactionDependencies) {
         latest,
         context,
         sync,
+        workerTasks,
         clipList,
         mediaSegments,
         publicVideos,

@@ -20,7 +20,7 @@ const origin = 'http://hydro.test';
 const endpoint = '/d/trial/contest/' + 'a'.repeat(24);
 const east = { id: 'east', name: '东校区', remaining: 3 };
 const west = { id: 'west', name: '西校区', remaining: 1 };
-const teams = { '-8': [east], '-9': [], '-10': [east, west] };
+const teams = { '-8': [east], '-9': [], '-10': [east, west], '-11': [{ ...west, reservedUntil: Date.now() + 3600000 }] };
 const profileUrl = '/d/trial/profile?tab=mine&from=contest';
 type Profile = { url: string; message?: string; teamMessages?: Record<string, string> };
 
@@ -38,7 +38,7 @@ describe.skipIf(!chrome)('Hydro attendance dialog', () => {
         expect(errors).toEqual([]);
     });
     async function open(width: number, allowTeam: boolean, sites: typeof east[] | null = [east, west], profile?: Profile,
-        current?: { name: string; section: string; mode: string }) {
+        current?: { name: string; section: string; mode: string; pending?: boolean }) {
         const tdoc = { docId: endpoint.slice(-24), allowTeam, _code: allowTeam ? 'invite' : '' };
         const team_vdocs = allowTeam ? Object.keys(teams).map(_id => ({ _id, displayName: '队伍' + _id })) : [];
         const form = nunjucks.renderString(nativeForm, {
@@ -105,7 +105,11 @@ describe.skipIf(!chrome)('Hydro attendance dialog', () => {
         const box = await choice.boundingBox();
         expect(box!.x).toBeGreaterThanOrEqual(0);
         expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+        await team.selectOption('-11');
+        expect(await page.locator('#hcb-registration-site').innerText()).toContain('已为本队预留名额至');
+        expect(await page.locator('form[data-contest-attend-form]').getAttribute('action')).toContain('hcbSite=west');
         await team.selectOption('-8');
+        expect(await page.locator('#hcb-registration-site').innerText()).not.toContain('预留名额');
         expect(await page.locator('#hcb-registration-site').innerText()).toContain('东校区');
         await page.locator('[name=contest_attend_code]').fill('invite');
         expect(await submit('[data-action=ok]', 'east')).toEqual({ operation: 'attend', vuid: '-8', code: 'invite' });
@@ -132,6 +136,14 @@ describe.skipIf(!chrome)('Hydro attendance dialog', () => {
         await open(320, false, null, { url: profileUrl, message: '请先填写个人资料。' },
             { name: east.name, section: 'A 区', mode: 'web' });
         expect(await page.locator('#hcb-registration-site').innerText()).toBe('东校区 · A 区 · 网页参赛');
+    }, 15000);
+    it.each([
+        { name: '', pending: false, text: '请勿重复报名' },
+        { name: east.name, pending: true, text: '正在确认考点，请稍后刷新' },
+        { name: east.name, pending: false, text: '等待分区' },
+    ])('explains the next step for $text', async ({ name, pending, text }) => {
+        await open(320, false, null, undefined, { name, section: '', mode: '', pending });
+        expect(await page.locator('#hcb-registration-site').innerText()).toContain(text);
     }, 15000);
     it.each([1280, 320])('allows a different team without sites at %ipx', async width => {
         const message = '请提醒队员 <img src=x> 完善资料。';

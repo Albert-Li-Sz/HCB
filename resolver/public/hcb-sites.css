@@ -65,6 +65,10 @@
 #hcb-sites #hs-registration textarea { height: 5rem; }
 #hcb-sites #hs-jump { padding-inline: .8rem; }
 #hcb-sites #hs-registration input { font-size: .84rem; padding-inline: .35rem; }
+#hcb-sites #hs-admission details { margin-bottom: .75rem; border-bottom: 1px solid var(--hs-line); padding-bottom: .6rem; }
+#hcb-sites #hs-admission :is(.hs-fields, .hs-hold) { margin-top: .6rem; }
+#hcb-sites #hs-admission .hs-hold { border-top: 1px solid var(--hs-line); padding-top: .6rem; }
+#hcb-sites #hs-admission p:empty { display: none; }
 #hcb-sites #hs-service-panel:has(#hs-services:empty) { display: none; }
 #hcb-sites #hs-services .hs-sub { margin: .75rem 1rem; }
 #hcb-sites :is(input:not([type=checkbox]), textarea, select) { display: block; width: 100%; margin-top: .24rem; }

@@ -160,7 +160,7 @@ func (s *storage) openPlayback(g grant, partial bool) *playback {
 		}
 		g.Hash = string(digest)
 	}
-	if partial && len(g.Hash) == 64 && g.Size > 0 && g.Size <= 20<<20 {
+	if partial && len(g.Hash) == 64 && g.Size > 0 && g.Size <= maxSegmentBytes {
 		item, invalid := s.seeks.acquire(g, info, file)
 		if item != nil {
 			file.Close()

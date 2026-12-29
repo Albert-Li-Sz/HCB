@@ -460,7 +460,8 @@ function TestApp() {
       if (action === 'desk.renderStop') rendering = false
       if (['desk.renderState', 'desk.renderStart', 'desk.renderStop'].includes(action)) {
         return JSON.stringify({ data: rendering
-          ? { status: 'rendering', stage: 'composing', contest: contest.id, active: true, encoder: 'apple', queue: 1, run: '0182' }
+          ? { status: 'rendering', stage: 'composing', contest: contest.id, active: true, encoder: 'apple',
+            queue: 3, queueMore: true, backoff: 2, failed: 1, run: '0182' }
           : { status: 'stopped', active: false } })
       }
       if (key.startsWith('/contest/' + 'b'.repeat(24))) {

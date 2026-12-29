@@ -26,12 +26,16 @@ function driver() {
     catch { throw new Error('无法加载 Hydro 的 MongoDB 驱动，请检查 hydrooj 命令路径'); }
 }
 
+function collectionName(config, name) {
+    const logical = config.prefix ? config.prefix + '.' + name : name;
+    return config.collectionMap?.[logical] || logical;
+}
+
 export async function dumpAffected(db, config, dest) {
     fs.mkdirSync(dest, { mode: 0o700 });
     const manifest = [];
     for (const [name, filter] of Object.entries(affected)) {
-        const logical = config.prefix ? config.prefix + '.' + name : name;
-        const collection = config.collectionMap?.[logical] || logical;
+        const collection = collectionName(config, name);
         const file = path.join(dest, name + '.bson');
         const fd = fs.openSync(file, 'wx', 0o600);
         const hash = createHash('sha256');
@@ -61,7 +65,7 @@ export async function dumpAffected(db, config, dest) {
     return manifest;
 }
 
-export async function backupData(profile, backup) {
+async function withDatabase(profile, work) {
     const config = JSON.parse(fs.readFileSync(path.join(profile, 'config.json'), 'utf8'));
     const auth = config.username ? encodeURIComponent(config.username) + ':' + encodeURIComponent(config.password ?? '') + '@' : '';
     if (!(config.url || config.uri || (config.host && config.port && config.name))) throw Error('Hydro 数据库配置不完整');
@@ -72,9 +76,51 @@ export async function backupData(profile, backup) {
         client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
         await client.connect();
         const database = uri.split('?')[0].split('/').slice(3).join('/') || 'hydro';
-        const list = await dumpAffected(client.db(decodeURIComponent(database)), config, path.join(backup, 'data'));
+        return await work(client.db(decodeURIComponent(database)), config);
+    } finally { await client?.close(); }
+}
+
+export const noticeMinutes = 60;
+
+// Hydro 5 stores all domains' contests in DocumentModel.TYPE_CONTEST (30).
+// Do not boot Hydro to inspect them: starting plugins could run migrations.
+export function readContests(profile) {
+    return withDatabase(profile, async (db, config) => {
+        const name = collectionName(config, 'document');
+        // A find against a missing database/collection silently yields an empty cursor.
+        const collections = db.listCollections({ name }, { nameOnly: true, authorizedCollections: true, maxTimeMS: 8000 });
+        if (!(await collections.toArray()).length) throw Error('未找到 Hydro 文档集合');
+        const now = new Date();
+        const until = new Date(+now + noticeMinutes * 60000);
+        const cursor = db.collection(name).find({
+            docType: 30, rule: { $ne: 'homework' },
+            $and: [
+                { $or: [{ beginAt: { $lte: until } }, { beginAt: { $not: { $type: 'date' } } }] },
+                { $or: [{ endAt: { $gt: now } }, { endAt: { $not: { $type: 'date' } } }] },
+            ],
+        }, {
+            projection: { _id: 0, domainId: 1, docId: 1, title: 1, beginAt: 1, endAt: 1 },
+            batchSize: 64, maxTimeMS: 8000,
+        });
+        const result = { now, running: 0, upcoming: 0, unknown: 0, examples: [] };
+        for await (const contest of cursor) {
+            const { beginAt, endAt } = contest;
+            if (!(beginAt instanceof Date && endAt instanceof Date && beginAt < endAt)) {
+                result.unknown++;
+                continue;
+            }
+            const running = beginAt <= now;
+            if (++result[running ? 'running' : 'upcoming'] <= 5) result.examples.push(contest);
+        }
+        return result;
+    });
+}
+
+export async function backupData(profile, backup) {
+    try {
+        const list = await withDatabase(profile, (db, config) => dumpAffected(db, config, path.join(backup, 'data')));
         console.log('已校验迁移前备份，共 ' + list.reduce((sum, item) => sum + item.count, 0) + ' 条记录');
     } catch (e) {
         throw Error('数据备份失败，升级已停止。请检查 Hydro 数据库连接、读取权限与备份空间。' + (e.code || ''));
-    } finally { await client?.close(); }
+    }
 }

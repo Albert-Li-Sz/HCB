@@ -25,7 +25,6 @@ import { currentMachine, type applyVenue } from './venue-routes';
 import { autoAccount, loginPolicy } from './workstations';
 import { loginVenue } from './agent-session';
 import { canPretest, ccPages, textLanguages } from './cc-pages';
-import { makeCCVersionSource } from './cc-version';
 import { attachment, ccServices, ccStatement } from './cc-services';
 import type { CCCamera } from './cc-camera';
 import pkg from '../package.json';
@@ -136,7 +135,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         return { status, team, venue: venue?.revision ?? 0, seat, site, entry };
     }
 
-    const latest = makeCCVersionSource();
+    const { latest } = applyCCContestVersion(ctx);
     class CCVersion extends Handler {
         noCheckPermView = true;
         notUsage = true;
@@ -152,7 +151,6 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
         }
     }
     ctx.Route('hcb_cc_version', '/hcb-cc/version/:channel', CCVersion);
-    applyCCContestVersion(ctx, latest);
 
     // Browser authorization confirms identity only. It never takes the active machine.
     class Approval extends Handler {
@@ -398,7 +396,7 @@ export function applyContestCenter(ctx: Context, bind: ReturnType<typeof applyVe
                         revision: current?.revision ?? 0, takeover: !!current?.device };
                     return;
                 }
-                if (action !== 'enter' || clock.stage === 'ended') return reject('请先确认队伍，比赛结束后不能重新入场');
+                if (action !== 'enter') return reject('请先确认队伍，比赛结束后不能重新入场');
                 try {
                     if (body.revision !== (current?.revision ?? 0) || (current?.device && body.takeover !== true)) throw stale();
                     const sharing = await inspectMedia(false);

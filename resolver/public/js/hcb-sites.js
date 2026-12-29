@@ -1,6 +1,7 @@
 // SiteData and SiteAction are defined by lib/contest-site-types.ts. Edit a copy until
 // the organizer saves. Roster operations always use the last committed plan.
 import { openManagementPanel } from './management-panel.js';
+import { renderAdmission } from './hcb-site-admission.js';
 
 const root = document.getElementById('hcb-sites');
 const $ = key => document.getElementById('hs-' + key);
@@ -301,7 +302,8 @@ function registrationControls() {
                 draft.invites = teams.value;
                 changed();
             } });
-        form.append(label('邀请队伍', teams, '填 Hydro 队伍的负数 ID，用逗号分隔。截止后仍可报名，名额和资格限制不变。'));
+        form.append(label('邀请队伍', teams, '填 Hydro 队伍的负数 ID，用逗号分隔。截止后仍可报名，名额和资格限制不变。'
+            + (saved.admissionUntil ? '如需预留名额或直接补录，请在「报名与分区」办理。' : '')));
     }
 }
 
@@ -442,7 +444,8 @@ function renderSiteActions(site) {
     if (local.childElementCount) actions.append(local);
     if (saved.scope.contest) {
         const controls = box('hs-row', button('复制考点', () => addSite(site)));
-        if (draft.sites.length > 1 && !saved.roster.some(row => row.siteId === site.id)) {
+        if (draft.sites.length > 1 && !saved.roster.some(row => row.siteId === site.id)
+            && !saved.reserved?.some(row => row.siteId === site.id)) {
             controls.append(button('移除考点', () => {
                 if (!confirm('移除“' + site.name + '”及其分区？保存后生效。')) return;
                 draft.sites.splice(draft.sites.indexOf(site), 1);
@@ -481,10 +484,11 @@ function renderSite(id) {
 
 function renderQuota(site) {
     const count = saved.roster.filter(row => row.siteId === site.id).length;
-    const quota = sum(site.sections);
-    $('quota').textContent = '本考点已报名 ' + count + ' / ' + quota + ' 队 · '
-        + (quota > count ? '剩余 ' + (quota - count) + ' 个名额' : quota === count ? '已满，停止报名' : '名额不足，请调整');
-    $('quota').classList.toggle('hs-danger', quota < count);
+    const held = (saved.reserved || []).filter(row => row.siteId === site.id).reduce((n, row) => n + row.count, 0);
+    const quota = sum(site.sections), free = quota - count - held;
+    $('quota').textContent = '本考点已报名 ' + count + ' / ' + quota + ' 队 · ' + (held ? '预留 ' + held + ' 队 · ' : '')
+        + (free > 0 ? '剩余 ' + free + ' 个名额' : free === 0 ? '已满，停止报名' : '名额不足，请调整');
+    $('quota').classList.toggle('hs-danger', free < 0);
 }
 
 function printNote(site) {
@@ -513,7 +517,7 @@ function siteMode(site) {
     }
     const kind = options(Object.entries(kinds), first.kind, value => apply(value, value === 'online' ? 'cc' : 'web', 'kind'));
     kind.name = 'kind';
-    kind.disabled = !!rows.length;
+    kind.disabled = !!rows.length || !!saved.reserved?.some(row => row.siteId === site.id);
     const policy = options(online ? [['cc', '网络 CC']] : Object.entries(policies),
         first.policy, value => apply(first.kind, value, 'policy'));
     policy.name = 'policy';
@@ -538,6 +542,7 @@ function siteMode(site) {
     const quota = el('strong', { id: 'hs-quota' });
     block.append(box('hs-fields', label('考点性质', kind), label('参赛方式（全部分区）', policy), quota));
     if (entered.length) block.append(sub('已有队伍入场，考点性质和参赛方式已锁定。'));
+    else if (saved.reserved?.some(row => row.siteId === site.id)) block.append(sub('本考点已有邀请预留，调整线上或线下性质前须先取消预留。'));
     else if (rows.length) block.append(sub('调整线上或线下性质前，请先移出本考点已报名的队伍。'));
     if (!online) {
         const note = sub('');
@@ -611,6 +616,7 @@ function saveSettings() {
     const names = new Set();
     const sites = structuredClone(draft.sites);
     const change = { action: 'save', sites };
+    if (saved.settingsKey) change.settingsKey = saved.settingsKey;
     let targetSite, targetIndex, target = 'admins';
     function cleanCC(settings) {
         const result = {};
@@ -749,10 +755,27 @@ function pageFilter(nextPage = 0) {
     page = nextPage;
     renderRows();
 }
+function renderAdmissionControls() {
+    if (dirty || conflict) return $('admission').replaceChildren();
+    renderAdmission($('admission'), saved, {
+        el, box, sub, button, label, options, localMinute,
+        async inspect(body) {
+            if (busy || !committed()) return;
+            waiting(true);
+            try { return await fetchSites(body); } finally { waiting(false); }
+        },
+        async submit(body, message) {
+            if (busy || !committed()) return;
+            await request(body, message);
+            $('status').scrollIntoView({ block: 'nearest' });
+        },
+    });
+}
 function renderTeams() {
     $('registry').hidden = $('jump').hidden = !saved.enabled;
     if (!saved.enabled) return;
     $('team-actions').replaceChildren(button('刷新名单', () => request(null, '', dirty)));
+    renderAdmissionControls();
     $('filters').replaceChildren();
     if (!saved.roster.length) {
         $('roster').replaceChildren(sub('暂无报名。选手在 Hydro 报名后，会出现在这里。'));
@@ -898,7 +921,9 @@ function renderRows() {
 
 function destinations(selected) {
     const moving = new Set(selected.map(row => row.uid));
+    const holds = (saved.reservations || []).filter(row => moving.has(row.uid));
     const taken = new Map();
+    for (const row of saved.reserved || []) taken.set(row.siteId + ':' + row.kind, row.count);
     for (const row of saved.roster) {
         if (!row.siteId || moving.has(row.uid)) continue;
         for (const key of [row.siteId + '/' + row.section, row.siteId + ':' + row.kind])
@@ -911,9 +936,10 @@ function destinations(selected) {
         for (const kind of Object.keys(kinds))
             free[kind] = sum(site.sections.filter(s => s.kind === kind)) - (taken.get(site.id + ':' + kind) || 0);
         for (const section of site.sections) {
+            if (holds.some(row => row.siteId !== site.id || row.kind !== section.kind)) continue;
             if (selected.some(row => row.kind && row.kind !== section.kind)) continue;
             const count = taken.get(site.id + '/' + section.code) || 0;
-            if (Math.min(free[section.kind], availableSeats(section) - count) < selected.length) continue;
+            if (Math.min(free[section.kind] + holds.length, availableSeats(section) - count) < selected.length) continue;
             if (selected.every(row => row.siteId === site.id && row.section === section.code)) continue;
             targets.push({ siteId: site.id, section: section.code, title: site.name + ' · ' + section.code + ' ' + section.name + ' · ' + mode(section) });
         }
@@ -1106,6 +1132,7 @@ function display(data, review = false, teamUpdate = false) {
         $('reload').hidden = true;
         renderTeamRegistration(data);
         registrationControls();
+        renderAdmissionControls();
         summary();
         return;
     }
@@ -1180,7 +1207,7 @@ async function request(body, message, review = false) {
             return;
         }
         display(latest, review, body?.action === 'enableTeam');
-        if (message) status(message);
+        if (message) status(message + (latest.warning || ''), !!latest.warning);
     } catch (error) {
         if ([401, 403, 409].includes(error.status)) conflict = true;
         $('review').hidden = error.status !== 409 || !dirty;

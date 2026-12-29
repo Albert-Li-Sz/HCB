@@ -239,10 +239,11 @@ func (s *server) snapshot() ([]byte, error) {
 	if !network {
 		_, _, rx, tx = s.totals()
 	}
-	free, diskErr := s.free()
+	free, reserved, issue := s.recordingStatus()
 	data, err := m.encode(map[string]any{
 		"at": now.UnixMilli(), "cpu": cpu, "processCPU": total == 0, "cores": runtime.NumCPU(), "used": used, "ram": ram,
-		"rx": rx, "tx": tx, "network": network, "free": free, "diskOK": diskErr == nil, "reserve": s.reserve,
+		"rx": rx, "tx": tx, "network": network, "free": free, "diskOK": issue != "disk", "reserve": s.reserve,
+		"recordable": issue == "", "recordingIssue": issue, "reserved": reserved,
 		"pending": s.pending.Load(), "failed": s.failed.Load(), "copied": s.copied.Load(),
 		"storage": s.publicDestination(), "node": s.panel.base, "hydro": s.origin,
 		"uptime": fmt.Sprint(time.Since(started).Round(time.Second)),

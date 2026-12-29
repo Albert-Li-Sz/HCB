@@ -10,9 +10,11 @@ addPage(new NamedPage(['contest_detail', 'contest_print', 'discussion_node'], un
     field.setAttribute('aria-live', 'polite');
     field.style.cssText = 'margin:.75rem 0;overflow-wrap:anywhere;line-height:1.5';
     if (view.current) {
-        const { name, section, mode } = view.current;
+        const { name, section, mode, pending } = view.current;
         const label = mode === 'cc' ? 'CC 参赛' : mode === 'web' ? '网页参赛' : '';
-        field.textContent = [name, section, label || '等待分区，如需帮助请联系比赛管理员'].filter(Boolean).join(' · ');
+        const waiting = pending ? '报名已记录，正在确认考点，请稍后刷新。'
+            : name ? '等待分区，如需帮助请联系比赛管理员' : '已报名，尚未确认考点。请勿重复报名，请联系比赛管理员核对考点。';
+        field.textContent = [name, section, label || waiting].filter(Boolean).join(' · ');
         const summary = document.querySelector('.main .problem__tag-item.icon-user--multiple')?.parentElement;
         (summary || document.querySelector('.main .section__body'))?.append(field);
         return;
@@ -85,7 +87,9 @@ addPage(new NamedPage(['contest_detail', 'contest_print', 'discussion_node'], un
             field.textContent = sites.length
                 ? '报名考点 · ' + sites[0].name
                 : (asTeam ? view.teamMessages?.[team?.value] : view.message) || '暂无可报名的考点，请联系比赛管理员核对资格或名额。';
-            if (sites.length && deadline) field.append(document.createElement('br'), deadline);
+            if (asTeam && sites[0]?.reservedUntil) {
+                field.append(document.createElement('br'), '已为本队预留名额至 ' + new Date(sites[0].reservedUntil).toLocaleString());
+            } else if (sites.length && deadline) field.append(document.createElement('br'), deadline);
             setSite(sites[0]?.id);
             return;
         }

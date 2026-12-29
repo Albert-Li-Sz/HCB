@@ -1,0 +1,20 @@
+{% extends "layout/basic.html" %}
+{% block content %}
+<div class="row"><div class="medium-9 columns">
+  <section class="section visible">
+    <div class="section__header">
+      <h1 class="section__title">{{ '新建比赛' if create else '浏览比赛' }}</h1>
+    </div>
+    <div class="section__body">
+      {% if create %}
+        <p>正式站点会打开 Hydro 的新建比赛表单。本地演练不创建真实比赛。</p>
+        <p>想试用报名、分区和赛前检查，可直接配置示例比赛。</p>
+      {% else %}
+        <p>正式站点会打开 Hydro 比赛列表。本地演练可进入以下示例，或返回办赛中心切换赛程。</p>
+      {% endif %}
+      <p><a href="{{ control }}" class="button primary">配置示例比赛</a> {{ contest.title }}</p>
+      <p><a href="{{ listUrl }}">返回办赛中心</a></p>
+    </div>
+  </section>
+</div></div>
+{% endblock %}

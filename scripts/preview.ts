@@ -33,6 +33,7 @@ import { previewDatabase } from '../preview/resolver-memory-db';
 import { createReactionsPreview } from '../preview/reactions';
 import { contestFields, revisions } from '../lib/contest-ops';
 import { createControlPreview } from '../preview/control';
+import { centerListPath } from '../preview/center';
 import { beforeContestBoard, dropAfterAccept, hideProblemLabels } from '../lib/ccpc-board';
 
 async function main() {
@@ -262,6 +263,6 @@ const server = http.createServer(async (request, response) => {
 livePreview.attach(server, [printersPreview.upgrade]);
 server.on('close', () => { void ccsPreview.close(); });
 const port = Number(process.env.XCPCIO_PREVIEW_PORT || 18900);
-server.listen(port, '127.0.0.1', () => console.log(`Preview: http://127.0.0.1:${port}${boardUrl}\nSettings: http://127.0.0.1:${port}${settingsUrl}\nSites: http://127.0.0.1:${port}${base}/sites\nLive: http://127.0.0.1:${port}${base}/live`));
+server.listen(port, '127.0.0.1', () => console.log(`Preview: http://127.0.0.1:${port}${boardUrl}\n办赛中心（模拟数据） http://127.0.0.1:${port}${centerListPath}\nSettings: http://127.0.0.1:${port}${settingsUrl}\nSites: http://127.0.0.1:${port}${base}/sites\nLive: http://127.0.0.1:${port}${base}/live`));
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

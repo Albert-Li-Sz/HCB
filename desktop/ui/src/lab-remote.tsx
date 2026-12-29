@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Text, View } from 'nsh'
+import { batch, cleanup, computed, effect, signal, Text, untracked, View } from 'nsh'
 import { Input } from 'nsh/base'
 import { copyText } from './clipboard'
 import { Btn, fill, H2, row } from './kit'
@@ -94,28 +94,28 @@ export function LabRemote(p: Props) {
 
   effect(() => {
     const current = context()
-    if (current !== previous) {
-      previous = current
-      stopTracking()
-      activeTerminal.set(null)
-      selected.set(new Set())
-      editor.set(null)
-      mode.set(null)
-      trialId.set('')
-      command.set('')
-      local.set(null)
-      remotePath.set('')
-      message.set('')
-    }
-    if (activeTerminal() && !terminal()) {
-      activeTerminal.set(null)
-      message.set('终端已关闭，请重新核对比赛、资产与岗位权限')
-    }
+    const changed = current !== previous
+    const closeTerminal = !!activeTerminal() && !terminal()
     const currentJob = job()
-    if (currentJob && !can(currentJob.plan.kind)) {
-      stopTracking()
-      message.set('远程操作权限已变更，已关闭任务结果')
-    }
+    const closeJob = currentJob && !can(currentJob.plan.kind)
+    if (!changed && !closeTerminal && !closeJob) return
+    previous = current
+    // Revoke synchronously, without subscribing to the fields being reset
+    // or rendering a partially cleared terminal and task list.
+    untracked(() => batch(() => {
+      if (changed || closeJob) stopTracking()
+      if (changed || closeTerminal) activeTerminal.set(null)
+      if (changed) {
+        selected.set(new Set())
+        editor.set(null)
+        mode.set(null)
+        trialId.set('')
+        command.set('')
+        local.set(null)
+        remotePath.set('')
+        message.set('')
+      } else message.set(closeJob ? '远程操作权限已变更，已关闭任务结果' : '终端已关闭，请重新核对比赛、资产与岗位权限')
+    }))
   })
 
   cleanup(() => {

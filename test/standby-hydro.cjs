@@ -21,7 +21,7 @@ async function node(name) {
             JSON.stringify(
                 req.url === '/v1/probe'
                     ? { bytes: 50 << 20, writeMBps: 120, readMBps: 240, at: Date.now() }
-                    : { publishers: 1, viewers: 2 },
+                    : { publishers: 1, viewers: 2, ...device.storage },
             ),
         );
     }).listen(0, '127.0.0.1');
@@ -221,11 +221,41 @@ module.exports = async function failover({ ctx, request, app, first }) {
             assert.ok(log.entries.some((row) => row.uid === 82 && row.action.includes(kind) && row.target.includes(standby)));
         assert.ok(!JSON.stringify(log).includes(primary.entry.url));
         assert.equal(log.entries.filter((e) => e.uid === 0 && e.device === 'Hydro').length, 1);
+        // Live WebRTC still works on a full or read-only disk. A recording
+        // contest must never move to a standby that cannot save the stream.
+        primary.online = true;
+        backup.storage = { recordable: false, recordingIssue: 'space' };
+        await save({ ...auto, revision: 5 }, 503);
+        await save({ id: standby, previous: 'default', revision: 5 }, 503);
+        backup.storage = { recordable: true };
         await save({ ...auto, revision: 5 });
+        primary.storage = { recordable: false, recordingIssue: 'write' };
+        await collection.updateOne({ _id: key }, { $set: { 'settings.monitorOnly': true } });
+        for (let i = 0; i < 3; i++) assert.equal((await round()).relayProbe.failures, 0);
+        await collection.updateOne({ _id: key }, { $set: { 'settings.monitorOnly': false } });
+        backup.storage = { free: 100, reserve: 100 }; // legacy node with known low space
+        const unavailable = (await settings()).relay.plan;
+        assert.equal(unavailable.primaryOnline, true);
+        assert.equal(unavailable.standbyOnline, true);
+        assert.equal(unavailable.primaryRecordable, false);
+        assert.equal(unavailable.standbyRecordable, false);
+        assert.match(unavailable.warning, /不可写.*空间不足.*无可用录像节点/);
+        for (let i = 1; i <= 3; i++) {
+            const check = await round();
+            assert.equal(check.relayProbe.failures, i);
+            assert.equal(check.relayId, 'default');
+        }
+        backup.storage = { recordable: true };
+        assert.equal((await round()).relayId, standby);
+        assert.equal(switched.length, 2);
+        await save({ id: 'default', previous: standby, revision: 7 }, 503);
+        primary.storage = { recordable: true };
+        assert.equal((await round()).relayId, standby);
+        await save({ id: 'default', previous: standby, revision: 7 });
         setRelayConnection();
-        await save({ ...manual, revision: 6 });
+        await save({ ...manual, revision: 8 });
         assert.equal((await read()).relayPlan.automatic, false);
-        await save({ ...auto, revision: 7 }, 409);
+        await save({ ...auto, revision: 9 }, 409);
         assert.equal(relayTransport((await read()).relayRequired), 'missing');
         assert.equal((await settings()).relay.online, false);
     } finally {

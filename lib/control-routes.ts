@@ -1,3 +1,7 @@
+import { applyCenterList } from './ops-center-routes';
+import { centerSnapshot, centerHost, type CenterSources } from './ops-center';
+import { changeCCVersion } from './cc-contest-version';
+import { validVersionChange } from './desktop-access';
 import { managesContest } from './contest-manager';
 import { isPointsRule, deskSiteAccess, supportedRule } from './contest-sites';
 import { initializeMixedSites, readSitePlan } from './site-store';
@@ -41,6 +45,7 @@ class ControlError extends Error {
  * screens and 解除封榜 on one page, each saved through its own module.
  */
 export function applyControl(ctx: Context, dependencies: {
+    center: CenterSources;
     cc?: Pick<CCCamera, 'close'>;
     announce?: (t: Tdoc, pid: number, text: string, ip: string, id: ObjectId) => Promise<{ warning?: string }>;
     roster: (tdoc: Tdoc) => Promise<RosterTeam[]>;
@@ -68,6 +73,7 @@ export function applyControl(ctx: Context, dependencies: {
         history.write(tdoc, uid, '解除封榜', reason, { unlocked: false }, { unlocked: true });
     applyAutoUnfreeze(ctx, dependencies.inspect, tdoc => recordUnlock(tdoc, 0, '满足自动解封条件'));
     const codeBase = resolverCodeBase(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version);
+    applyCenterList(ctx, codeBase);
     const contestBase = (tdoc: Tdoc) => `/d/${encodeURIComponent(tdoc.domainId)}/contest/${tdoc.docId}`;
     const unavailable = {
         ...(!dependencies.live ? { live: '站点未启用直播导播' } : {}),
@@ -289,7 +295,11 @@ export function applyControl(ctx: Context, dependencies: {
         async get() {
             const base = `${contestBase(this.tdoc)}/control`;
             this.response.template = 'xcpcio_control.html';
-            this.response.body = { tdoc: this.tdoc, sites: contestBase(this.tdoc) + '/sites', workstations: managesContest(this.user, this.tdoc) ? contestBase(this.tdoc) + '/workstations' : null, codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: `${base}/data` }) };
+            const manager = managesContest(this.user, this.tdoc);
+            this.response.body = { tdoc: this.tdoc, sites: contestBase(this.tdoc) + '/sites',
+                center: manager ? base + '/center?view=page' : null,
+                workstations: manager ? contestBase(this.tdoc) + '/workstations' : null,
+                codeBase, runtimeJson: toScriptJson({ timeZone: timeZone(), base, dataUrl: base + '/data' }) };
         }
 
         @param('payload', Types.String)
@@ -467,6 +477,65 @@ export function applyControl(ctx: Context, dependencies: {
                 teams: roster.map(({ team_id, name, organization, group, username }) => ({ id: team_id, name, organization, group, username })) };
         }
     }
+    class CenterHandler extends ControlBase {
+        notUsage = true;
+
+        authorize() {
+            const grant = deskGrant(this);
+            if (!managesContest(this.user, this.tdoc) || grant && (!isDesk(this, this.tdoc) || grant.siteIds)
+                || this.request.headers['x-hcb-desktop'] && !grant)
+                throw new ControlError('只有本场比赛管理员可以使用办赛中心', 403);
+            return { systemAdmin: this.user.hasPriv(PRIV.PRIV_EDIT_SYSTEM), operator: grant ? this.user._id : null };
+        }
+
+        async get() {
+            const { systemAdmin, operator } = this.authorize();
+            const view = this.request.query?.view;
+            if (view === 'page' && !operator) {
+                this.response.template = 'hcb_center.html';
+                this.response.body = { tdoc: this.tdoc, codeBase, base: contestBase(this.tdoc), systemAdmin,
+                    listUrl: '/d/' + encodeURIComponent(this.tdoc.domainId) + '/hcb/center', timeZone: timeZone() };
+                return;
+            }
+            this.response.type = 'application/json';
+            if (view === 'host') {
+                if (!systemAdmin) throw new ControlError('仅系统管理员可查看 Hydro 服务器资源', 403);
+                await this.limitRate('hcb_center_host', 60, 90, '{{user}}');
+                this.response.body = await centerHost(true);
+                return;
+            }
+            if (view !== undefined) throw new ControlError('无效的办赛中心视图');
+            await this.limitRate('hcb_center', 60, 40, '{{user}}');
+            try { this.response.body = await centerSnapshot(ctx, this.tdoc, dependencies.center, systemAdmin, operator); }
+            catch (error) {
+                ctx.logger('hcb').warn('办赛中心无法读取基础名单', error);
+                throw new ControlError('无法读取当前报名和考点名单，请稍后刷新', 503);
+            }
+        }
+
+        async post() {
+            this.authorize();
+            const input: unknown = this.request.body;
+            if (this.request.query?.view !== undefined || !validVersionChange(input))
+                throw new ControlError('请核对比赛时间、版本通道和冻结记录');
+            await this.limitRate('hcb_center_version', 60, 8, '{{user}}');
+            const freeze = input.action === 'freeze';
+            const action = freeze ? '赛前冻结 CC 版本' : '撤销 CC 版本冻结';
+            const reason = (input.channel === 'stable' ? '正式通道' : '预览通道') + ' · ' + formatShortDateTime(new Date(input.beginAt));
+            const previous = { 冻结时间: freeze ? null : input.frozenAt };
+            try {
+                const cc = await changeCCVersion(ctx, this.tdoc, input, this.user._id);
+                const row = cc.channels.find(item => item.channel === input.channel);
+                await history.write(this.tdoc, this.user._id, action, reason, previous,
+                    { 冻结时间: row?.frozenAt ?? null, 版本: row?.version, 状态: row?.state });
+                this.response.body = { cc };
+            } catch (error) {
+                await history.write(this.tdoc, this.user._id, action, reason, previous, previous, true);
+                throw error;
+            }
+        }
+    }
+
     class HealthHandler extends ControlBase {
         notUsage = true;
 
@@ -556,8 +625,9 @@ export function applyControl(ctx: Context, dependencies: {
 
     ctx.Route('contest_xcpcio_control', '/contest/:tid/control', ControlHandler);
     ctx.Route('hcb_divisions', '/contest/:tid/control/divisions', DivisionsHandler);
+    ctx.Route('contest_hcb_center', '/contest/:tid/control/center', CenterHandler);
     ctx.Route('contest_xcpcio_control_checks', '/contest/:tid/control/checks', HealthHandler);
     ctx.Route('contest_xcpcio_control_history', '/contest/:tid/control/history', HistoryHandler);
     ctx.Route('contest_xcpcio_control_data', '/contest/:tid/control/data', ControlDataHandler);
-    ctx.i18n.load('zh', { contest_xcpcio_control: '比赛配置与工作台' });
+    ctx.i18n.load('zh', { contest_hcb_center: '办赛中心', contest_xcpcio_control: '比赛配置与工作台' });
 }

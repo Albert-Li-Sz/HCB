@@ -130,7 +130,7 @@ function renderSwitch() {
                 || [link.plan.primary, link.plan.standby].includes(node.id))) select.add(new Option(node.name, node.id));
             openDialog({
                 title: '选择本场比赛的中转节点', confirm: '切换节点',
-                body: [select, el('p', { text: '仅本场采集和观看会短暂重连。已录制的视频保留在原节点。目标离线时保留当前线路。' })],
+                body: [select, el('p', { text: '仅本场采集和观看会短暂重连。已录制的视频保留在原节点。目标离线或无法满足本场录像要求时保留当前线路。' })],
                 submit: async () => {
                     await post('relay', { previous: link.selected, id: select.value, revision: link.plan?.revision });
                     await load();
@@ -168,7 +168,7 @@ function renderSwitch() {
                     title: '本场主备中转', confirm: '保存主备设置',
                     body: [el('label', {}, '主节点', primary), el('label', {}, '备用节点', standby),
                         el('label', {class:'checkbox'}, automatic, ' 允许备用节点自动接管'),
-                        el('p', {class:'supplementary',text:'赛中每 10 秒检查一次。主节点连续三次检查失败且备用在线时自动切换，恢复后手动切回。更换主节点会重新连接，原录像留在原节点。'})],
+                        el('p', {class:'supplementary',text:'赛中每 10 秒检查一次。主节点连续三次不可用且备用可用时自动接管。仅监考检查在线状态，录像或片段采集还要检查磁盘可写。主节点恢复后手动切回，原录像留在原节点。'})],
                     submit: async () => {
                         if (!primary.value || primary.value === standby.value) throw Error('请选择不同的主备节点');
                         const id = primary.value === plan.primary && link.selected === standby.value ? link.selected : primary.value;
@@ -186,7 +186,9 @@ function renderSwitch() {
         if (plan?.warning) details.push(['中转提醒', tag(plan.warning, 'bad')]);
     }
     if (link?.online) {
-        details.push(['节点负载', `上行 ${link.publishers} 路 · 观看 ${link.viewers} 路 · 可用 ${(Math.max(0, link.free - link.reserve) / 2 ** 30).toFixed(1)} GiB`]);
+        const space = Number.isFinite(link.free) && Number.isFinite(link.reserve) && link.recordingIssue !== 'disk'
+            ? (Math.max(0, link.free - link.reserve - (link.reserved || 0)) / 2 ** 30).toFixed(1) + ' GiB' : '未知';
+        details.push(['节点负载', `上行 ${link.publishers} 路 · 观看 ${link.viewers} 路 · 可用 ${space}`]);
         details.push(['录像备份', link.remote ? `已校验 ${link.replicated} 份 · 待处理 ${link.pending} 份 · 失败待重试 ${link.failed} 份` : '中转本地保存']);
     }
     switchBox.replaceChildren(detailTable(details, '采集开关'));

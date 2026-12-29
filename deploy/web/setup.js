@@ -88,6 +88,42 @@ export function pairing(data, batch, open) {
     };
 }
 
+function budgetInput(rate, batch) {
+    return `<label>${batch ? '批次' : '全场'} HTTP 限速（MiB/s）
+        <input name="httpRate" type="number" min="${batch ? 0 : 1}" max="10240" step="any" required value="${(rate || 0) / mib}">
+        <small>${batch ? '填 0 继承全场上限，或填 ' : ''}1–10240 MiB/s</small></label>`;
+}
+
+function budgetRate(raw) {
+    const rate = Number(raw);
+    if (rate > 0 && rate < 1) throw Error('HTTP 总限速最低为 1 MiB/s。');
+    return Math.round(rate * mib);
+}
+
+export function httpBudget(data, batch) {
+    const currentRate = batch ? batch.httpBytesPerSecond || 0 : data.httpBytesPerSecond;
+    return {
+        title: batch ? '调整批次 HTTP 限速' : '全场 HTTP 限速',
+        body: `${batch ? `<h3>${esc(batchLabel(batch))}</h3><p>全场上限 ${data.httpBytesPerSecond / mib} MiB/s</p>` : ''}
+          ${budgetInput(currentRate, batch)}
+          ${note('HTTP 单播和多播丢包补传共享全场带宽。各批次轮流发送，批次内按请求排队。保存后立即生效，多播发送和单机限速保持原值。')}`,
+        submitLabel: '保存限速',
+        check: current => {
+            const b = batch && findBatch(current, batch.id);
+            if (batch && (!b || !['draft', 'active', 'paused'].includes(b.state))) return '此批次已结束。';
+            if (data.httpBytesPerSecond !== current.httpBytesPerSecond || batch?.httpBytesPerSecond !== b?.httpBytesPerSecond) {
+                return '限速已变更，请重新核对。';
+            }
+            return '';
+        },
+        submit: form => ({
+            endpoint: 'http-budget',
+            payload: { batchId: batch?.id, httpBytesPerSecond: budgetRate(form.elements.httpRate.value) },
+            message: '已更新 HTTP 限速。',
+        }),
+    };
+}
+
 export function createBatch(data, after) {
     if (!data.images.length) {
         return {
@@ -131,12 +167,17 @@ export function createBatch(data, after) {
           </div>
         </fieldset>
         <fieldset><legend>镜像分发</legend>
+          <div class="fields">
+            <label>单机 / 多播限速（MiB/s）<input type="number" name="rate" min="0.0625" max="10240" step="0.0625" required value="50">
+              <small>每台 HTTP 接收限速，也用于多播发送。</small></label>
+            ${budgetInput(0, true)}
+          </div>
+          <p class="help">全场 HTTP 上限 ${(data.httpBytesPerSecond || 100 * mib) / mib} MiB/s，由单播和补传共享。可在「安装批次」调整。</p>
           <label class="tick"><input type="checkbox" name="multicast">启用多播</label>
           <p class="help" id="stream-hint"></p>
           <fieldset id="stream-options" disabled hidden>
             <div class="fields">
               <label class="wide">多播组地址与端口<input class="mono" name="group" required placeholder="239.192.0.1:8091"></label>
-              <label>限速（MiB/s）<input type="number" name="rate" min="0.0625" max="10240" step="0.0625" required value="50"></label>
               <label>等待加入（秒）<input type="number" name="joinSeconds" min="5" max="600" required value="60"></label>
             </div>
           </fieldset>
@@ -183,9 +224,11 @@ export function createBatch(data, after) {
                 });
             }
             const payload = { ...scopeOf(form), name: value('name'), imageId: value('imageId'), area: value('area').toUpperCase(), pool };
+            payload.bytesPerSecond = Number(value('rate')) * mib;
+            payload.httpBytesPerSecond = budgetRate(value('httpRate'));
             if (params.has('multicast')) {
                 Object.assign(payload, {
-                    group: value('group'), bytesPerSecond: Number(value('rate')) * mib, joinSeconds: Number(value('joinSeconds')),
+                    group: value('group'), joinSeconds: Number(value('joinSeconds')),
                 });
                 if (!payload.group) throw Error('请指定多播组地址与端口。');
             }

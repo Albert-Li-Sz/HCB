@@ -37,6 +37,7 @@ type storage struct {
 	restores                                   chan struct{}
 	notify                                     chan struct{}
 	busy                                       atomic.Bool
+	readiness                                  diskReadiness
 }
 
 func newStorage(dir, remote string, reserve int64) (*storage, error) {
@@ -116,6 +117,99 @@ func (s *storage) free() (int64, error) {
 	err := syscall.Statfs(s.dir, &stat)
 	return int64(stat.Bavail) * int64(stat.Bsize), err
 }
+
+// A signing or WebRTC session can still work when the recording volume is
+// read-only. Check the directories used by upload, seal and remote replication.
+// Unlink immediately so a crash cannot leave probes in the recording tree.
+func checkRecordingDirectory(dir string) error {
+	f, err := os.CreateTemp(dir, ".writing-")
+	if err != nil {
+		return err
+	}
+	if err = os.Remove(f.Name()); err == nil {
+		if _, err = f.Write([]byte{1}); err == nil {
+			err = f.Sync()
+		}
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+type diskReadiness struct {
+	sync.Mutex
+	sample *diskSample
+}
+type diskSample struct {
+	done  chan struct{}
+	at    time.Time
+	free  int64
+	issue string
+}
+
+// Coalesce bursts of device and staff requests. A stuck volume gets one
+// outstanding check, never a goroutine per request. Keep the control endpoint
+// responsive even when the volume cannot complete a stat or a write.
+func (s *storage) recordingDisk() (int64, string) {
+	cache := &s.readiness
+	cache.Lock()
+	current := cache.sample
+	if current != nil {
+		select {
+		case <-current.done:
+			if time.Since(current.at) >= 2*time.Second {
+				current = nil
+			}
+		default:
+		}
+	}
+	if current == nil {
+		current = &diskSample{done: make(chan struct{})}
+		cache.sample = current
+		go func(p *diskSample) {
+			defer close(p.done)
+			p.at = time.Now()
+			free, err := s.free()
+			if err != nil {
+				p.issue = "disk"
+				return
+			}
+			p.free = free
+			dirs := []string{"stage", "data"}
+			if s.target() != "" {
+				dirs = append(dirs, "queue")
+			}
+			for _, dir := range dirs {
+				if checkRecordingDirectory(filepath.Join(s.dir, dir)) != nil {
+					p.issue = "write"
+					return
+				}
+			}
+		}(current)
+	}
+	cache.Unlock()
+	select {
+	case <-current.done:
+		return current.free, current.issue
+	case <-time.After(500 * time.Millisecond):
+		return 0, "disk"
+	}
+}
+
+const maxSegmentBytes = 20 << 20
+
+// Keep room for at least one complete segment beyond the stop-write reserve.
+// The actual upload still reserves its exact size atomically in admit.
+func (s *storage) recordingStatus() (free int64, reserved int64, issue string) {
+	free, issue = s.recordingDisk()
+	reserved = s.reserved.Load()
+	if issue != "disk" && free-reserved-s.reserve < maxSegmentBytes {
+		issue = "space"
+	}
+	return
+}
+
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -220,7 +314,7 @@ func writeSegment(dst io.Writer, head []byte, src io.Reader, size int64) error {
 }
 
 func (s *storage) upload(w http.ResponseWriter, r *http.Request, g grant) {
-	if g.Size < 12 || g.Size > 20<<20 || r.ContentLength != g.Size {
+	if g.Size < 12 || g.Size > maxSegmentBytes || r.ContentLength != g.Size {
 		bad(w, 413, "分片大小不符")
 		return
 	}
@@ -307,7 +401,7 @@ func verifiedSegment(path string, expected int64) (int64, string, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 12 || info.Size() > 20<<20 ||
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 12 || info.Size() > maxSegmentBytes ||
 		(expected != 0 && expected != info.Size()) {
 		return 0, "", errors.New("invalid segment size")
 	}
@@ -345,7 +439,7 @@ func (s *storage) seal(g grant) error {
 	if g.Expires <= time.Now().Unix() {
 		return errors.New("upload grant expired")
 	}
-	if g.Size < 12 || g.Size > 20<<20 {
+	if g.Size < 12 || g.Size > maxSegmentBytes {
 		return errors.New("invalid segment size")
 	}
 	job, err := s.pendingAction(g.ID)
@@ -533,7 +627,7 @@ func (w bufferedPlayback) ReadFrom(src io.Reader) (int64, error) {
 }
 
 func (s *storage) serve(w http.ResponseWriter, r *http.Request, g grant) {
-	if g.Size < 12 || g.Size > 20<<20 {
+	if g.Size < 12 || g.Size > maxSegmentBytes {
 		bad(w, 400, "分片大小不符")
 		return
 	}
@@ -751,6 +845,9 @@ func (s *storage) worker(ctx context.Context) {
 }
 func (s *storage) probe() (any, error) {
 	const n = 50 << 20
+	if _, _, issue := s.recordingStatus(); issue != "" {
+		return nil, errors.New("recording storage unavailable")
+	}
 	if !s.admit(n) {
 		return nil, errors.New("insufficient free space")
 	}

@@ -383,7 +383,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
     });
 
     it('manages two A rooms, protects an entered section and forces online CC without changing the route', async () => {
-        const posts = await open();
+        const posts = await open({ ...initial(), settingsKey: 'editor-snapshot' });
         expect(await page.locator('#hcb-sites b').count()).toBe(0);
         expect(await page.getByLabel('分区代号').first().isDisabled()).toBe(true);
         expect(await page.getByLabel('参赛方式').first().isDisabled()).toBe(true);
@@ -401,7 +401,7 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         await page.getByLabel('考点管理员 UID').fill('20，21');
         await button('保存设置').click();
         await status('已保存');
-        expect(posts[0]).toMatchObject({ action: 'save', revision: 3, admins: [11], onlineGroups: ['远程组'] });
+        expect(posts[0]).toMatchObject({ action: 'save', revision: 3, settingsKey: 'editor-snapshot', admins: [11], onlineGroups: ['远程组'] });
         expect(posts[0].action === 'save' && posts[0].sites[1]).toMatchObject({
             id: 'west', admins: [20, 21], sections: [{ code: 'A', kind: 'online', policy: 'cc' }, { code: 'R', kind: 'online', policy: 'cc', rear: true }],
         });
@@ -925,6 +925,60 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
         expect(await page.locator('#hs-editor').isVisible()).toBe(false);
         expect(await button('启用考点与分区').isVisible()).toBe(false);
         expect(posts).toEqual([]);
+    });
+
+    it.each([320, 1220])('previews one Hydro team and keeps reservations separate from the invitation list at %ipx', async width => {
+        const data: SiteData = { ...initial(), allowTeam: true, invitedTeams: [-103], roster: [], admissionUntil: Date.now() + 7200000 };
+        const posts = await open(data);
+        await page.setViewportSize({ width, height: 800 });
+        const uid = -103, version = 'b'.repeat(64), name = '测试 <b>队</b>';
+        await page.route('https://hcb.invalid' + endpoint, route => {
+            const action: SiteAction = route.request().postDataJSON();
+            posts.push(action);
+            if (action.action === 'preview-admission') return route.fulfill({ json: { ...data, admission: {
+                uid, name, memberCount: 2, version, sites: [{ id: 'west', name: '西校区', remaining: 1, section: 'A' }],
+            } } });
+            if (action.action === 'reserve-team') {
+                data.reservations = [{ id: 'test-hold', uid, name, siteId: 'west', kind: 'onsite', expires: action.expires }];
+                data.reserved = [{ siteId: 'west', kind: 'onsite', count: 1 }];
+            } else if (action.action === 'admit-team' || action.action === 'cancel-reservation') {
+                data.reservations = data.reserved = undefined;
+                if (action.action === 'admit-team') data.roster = [{ uid, name, kind: 'onsite', siteId: 'west', section: 'A' }];
+            } else return route.fulfill({ status: 400, json: { error: '错误的操作' } });
+            data.revision++;
+            return route.fulfill({ json: data });
+        });
+        const panel = page.locator('#hs-admission');
+        await panel.locator('summary').click();
+        const date = new Date(Date.now() + 3600000);
+        const expires = new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        async function reserve() {
+            await panel.locator('[name=admissionUid]').fill(String(uid));
+            await button('核对队伍').click();
+            await panel.locator('[name=admissionAction]').selectOption('reserve-team');
+            await panel.locator('[name=reservationExpires]').fill(expires);
+            await panel.locator('[name=admissionReason]').fill('邀请赛');
+            expect(await panel.locator('b').count()).toBe(0);
+            expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+            await button('确认预留').click();
+            await button('取消预留').waitFor();
+        }
+        await reserve();
+        expect(posts[0]).toEqual({ action: 'preview-admission', revision: 3, uid });
+        expect(posts[1]).toEqual({ action: 'reserve-team', revision: 3, confirm: true, siteId: 'west', uid,
+            version, reason: '邀请赛', expires: +new Date(expires) });
+        await button('取消预留').click();
+        await status('已取消考点预留');
+        expect(posts[2]).toEqual({ action: 'cancel-reservation', revision: 4, id: 'test-hold', confirm: true });
+        await reserve();
+        await button('办理补录').click();
+        await panel.locator('[name=admissionReason]').fill('现场核对');
+        await button('确认补录').click();
+        await status('补录至西校区');
+        expect(posts.at(-1)).toEqual({ action: 'admit-team', revision: 6, confirm: true, siteId: 'west', uid,
+            version, reason: '现场核对' });
+        expect(await page.inputValue('[name=invitedTeams]')).toBe('-103');
+        expect(await page.locator('#hs-roster').innerText()).toContain(name);
     });
 
     it('fits both phone and desktop layouts with collapsed and expanded controls in both themes', async () => {

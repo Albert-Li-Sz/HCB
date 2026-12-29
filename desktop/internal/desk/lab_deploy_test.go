@@ -186,6 +186,25 @@ func newDeployFixture(t *testing.T) *deployFixture {
 			if f.faultIs("duplicate") {
 				rows = append(rows, m)
 			}
+			if f.faultIs("capacity") || f.faultIs("zeroRam") {
+				m["availableRam"], m["requiredRam"], m["ramShortfall"] = int64(4<<30), int64(6<<30), int64(2<<30)
+				if f.faultIs("zeroRam") {
+					m["availableRam"], m["ramShortfall"] = 0, m["requiredRam"]
+				}
+				plan := map[string]any{
+					"bytesPerSecond": 32 << 20, "remainingBytes": int64(8 << 30), "seconds": 256,
+					"machines": 1, "suggestedMachines": 0, "expiresAt": int64(1950000000000),
+					"atRisk": true, "fallback": true, "key": "should-not-appear",
+				}
+				batch := map[string]any{
+					"server": b.Server, "tid": b.TID, "siteId": b.SiteID, "id": b.ID, "area": b.Area,
+					"state": b.State, "httpBytesPerSecond": 48 << 20, "httpPlan": plan,
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"httpBytesPerSecond": 64 << 20, "batches": []any{batch}, "machines": rows,
+				})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"batches": []deployBatch{b}, "machines": rows})
 		case "/v1/desk/enroll":
 			f.delivered.Add(1)
@@ -277,6 +296,34 @@ func TestDeployEnrollmentAndRevocation(t *testing.T) {
 	f.c.lab.clear()
 	if d.token != "" {
 		t.Fatal("bearer retained after exiting the lab")
+	}
+}
+
+func TestDeployCapacityAndLegacyInventory(t *testing.T) {
+	f := newDeployFixture(t)
+	r := f.connect(t)
+	if r.Error != "" || bytes.Contains(r.Data, []byte("httpPlan")) || bytes.Contains(r.Data, []byte("availableRam")) {
+		t.Fatal("legacy inventory must not imply a measured memory limit or a network plan")
+	}
+	f.fault.Store("capacity")
+	r = f.run(t, "labDeployList", map[string]string{"session": f.c.lab.scope.deploy.session})
+	var state deploySummary
+	if r.Error != "" || json.Unmarshal(r.Data, &state) != nil || len(state.Batches) != 1 || len(state.Machines) != 1 {
+		t.Fatal("capacity inventory unavailable")
+	}
+	b, m := state.Batches[0], state.Machines[0]
+	want := deployHTTPPlan{BytesPerSecond: 32 << 20, RemainingBytes: 8 << 30, Seconds: 256,
+		Machines: 1, ExpiresAt: 1950000000000, AtRisk: true, Fallback: true}
+	if state.HTTPBytesPerSecond != 64<<20 || b.HTTPBytesPerSecond != 48<<20 || b.HTTPPlan == nil || *b.HTTPPlan != want {
+		t.Fatal("global budget, batch limit, effective rate or fallback deadline lost")
+	}
+	if m.AvailableRAM == nil || *m.AvailableRAM != 4<<30 || m.RequiredRAM != 6<<30 || m.RAMShortfall != 2<<30 {
+		t.Fatal("missing per-machine memory measurements")
+	}
+	f.fault.Store("zeroRam")
+	r = f.run(t, "labDeployList", map[string]string{"session": f.c.lab.scope.deploy.session})
+	if r.Error != "" || !bytes.Contains(r.Data, []byte(`"availableRam":0`)) {
+		t.Fatal("zero available memory is not a legacy client")
 	}
 }
 

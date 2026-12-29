@@ -20,7 +20,7 @@ const groups = [
     ['开始使用', ['intro', 'first-contest', 'registration', 'venues']],
     ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'contest-image', 'deploy', 'deploy-batch', 'deploy-handoff', 'agent-lab-platforms', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
-    ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
+    ['比赛管理', ['operations', 'center', 'seats', 'ranking', 'judging']],
     ['现场服务', ['printing', 'screens', 'broadcast', 'recording']],
     ['赛后与对接', ['ceremony', 'exports', 'ccs']],
     ['帮助', ['faq']],
@@ -100,22 +100,23 @@ function figure(image, url, alt, guide) {
 }
 const search = [];
 const keywords = {
+    center: '0.10.0-rc.1 办赛中心 我的比赛 队伍排查 队伍状态 赛场服务 比赛服务 服务器资源 服务器状态 CC 版本冻结',
     cc: 'Contest Center 选手端 客户端 答题 提交 回执 PDF',
-    'cc-setup': '机房部署 下载 安装 正式版 预览版 ARM64 Windows macOS Linux 退回',
+    'cc-setup': '机房部署 下载 安装 正式版 预览版 ARM64 Windows macOS Linux 退回 CC 冻结版本 断外网换机',
     'cc-incident': '现场处置 换机 缺片 异常 设备 断线',
     install: '安装插件 插件安装 怎么安装 如何安装 安装教程 一键部署 安装包',
     desktop: '桌面端 客户端 工作站 下载 安装桌面端',
     agent: '机房 选手端 命令行 安装 submit printfile 采集程序 候赛 配机',
-    relay: '视频服务器 中转服务器 视频中转 部署中转',
-    maintenance: '更新插件 插件升级 降级 删除插件',
+    relay: '视频服务器 中转服务器 视频中转 部署中转 Relay 录制可写 接管',
+    maintenance: '更新插件 插件升级 降级 删除插件 升级前检查 preflight',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
     rc1: '0.9.0 插件安装 首次小赛 五种场景 XCPC 现场赛 网络赛 日常训练赛 普通周赛 小票 后摄 问裁判 交代码 补打 复办',
     rc2: '0.9.0 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
-    venues: '0.9.0 2.8.0 混合赛 组队报名 邀请 截止时间 考点 机房 打印 A1 仅通过片段 监考 Reaction',
+    venues: '0.9.0 2.8.0 混合赛 组队报名 邀请 截止时间 考点 机房 打印 A1 仅通过片段 监考 Reaction 临时补录 保留名额 预留名额',
     rc8: '0.9.0-rc.8 2.8.0-rc.8 混合赛 组队报名 邀请 截止时间 考点 机房 打印 A1 仅通过片段 监考 Reaction',
     'contest-image': 'Ubuntu 24.04.5 ICPC 2026 Linux 选手系统 机房 装机 ISO 自动安装 书签 Firefox ESR Agent submit printfile',
     deploy: 'PXE iPXE DHCP ProxyDHCP UEFI 网络 装机网 HCB Deploy',
-    'deploy-batch': '多播 单播 母盘 还原 重装 HTTP 克隆 IP 固定地址 顺序分配',
+    'deploy-batch': '多播 单播 母盘 还原 重装 HTTP 克隆 IP 固定地址 顺序分配 Deploy 带宽预估 可用内存 内存缺口',
     'deploy-handoff': 'Desktop Agent 邀请 机位 动态地址 自检 撤销 排障',
     rc7: '0.9.0-rc.7 2.8.0-rc.7 多考点 操作手册 组队报名 混合赛 分区 名额 换机 配机 网络赛 XCPC IOI 试交',
     registration: '注册 个人资料 学号 姓名 学校 专业 年级 组队报名 补齐资料 审批 CP OAuth CPOAuth NianWise 迁移',
@@ -126,7 +127,7 @@ const keywords = {
     ranking: '排行榜 排名 奖牌 打星', judging: '取消比赛资格 取消参赛资格 恢复参赛资格 判罚',
     screens: '分屏 分区 单屏 双屏 三屏 四屏 竖屏 超宽屏 投影 ICPC Tools',
     printing: '打印机 小票机', seats: '分配权限 IP登录 机房 座位表',
-    recording: '录制 回放 反应视频', faq: '掉线 故障排查 报错',
+    recording: '录制 回放 反应视频 Reaction 队列 退避 重试', faq: '掉线 故障排查 报错',
 };
 const aliases = { start: 'intro', release: 'desktop', configuration: 'first-contest', prepare: 'first-contest',
     presence: 'seats', clarifications: 'judging', balloons: 'printing', print: 'printing', 'submit-client': 'agent',
@@ -243,7 +244,8 @@ for (const [index,page] of pages.entries()) {
         const other = pages[index+step];
         return other ? `<a href="${link(other.id)}"><span>${step<0?icon('back')+'上一篇':'下一篇'+icon('next')}</span>${escape(other.title)}</a>` : '<span></span>';
     }).join('');
-    const edition = page.id.startsWith('deploy') ? 'HCB Deploy · V' + version : 'V' + version + ' · 安装与操作指南';
+    const edition = page.id === 'center' ? 'v0.10.0-rc.1 · 开发中'
+        : page.id.startsWith('deploy') ? 'HCB Deploy · V' + version : 'V' + version + ' · 安装与操作指南';
     const vars = { base,indexFile,version,edition,repo,nav,sections,pager,html,id:page.id,group:page.group,title:escape(page.title),lead:escape(page.lead),
         searchIndex: offline ? 'search.js' : 'search.json',
         aliases: index ? '' : `<script>const legacy=${JSON.stringify(aliases)}[location.hash.slice(1).replace(/-heading$/,'')];if(typeof legacy==="string"&&legacy!=="intro")location.replace("./"+legacy+"/${indexFile}")</script>` };

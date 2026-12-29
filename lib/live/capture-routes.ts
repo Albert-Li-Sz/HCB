@@ -1,5 +1,5 @@
 import { siteRecording, type encoderSettings } from '../recording';
-import { captureAtSite, effective } from './capture-policy';
+import { captureAtSite, effective, needsRecording } from './capture-policy';
 import { readCaptureCoverage, type CaptureEntry } from './capture-coverage';
 import { CaptureHeartbeat } from './capture-heartbeat';
 import { Admission, admissionSource, type Release, type Rule } from '../admission';
@@ -34,8 +34,8 @@ import {
     participantDeviceId, readCaptureSettings, streamAllowed, boardSealed,
 } from './capture';
 import { assertRecordingRelay, onRelayChanged, primaryRelay, relayAvailable, relayEnabled, relayNodes, relayStatus, relayTransport } from './video-relay';
-import { nextRelay, planOf, routeHealth, checkRelay, type RelayAssignment } from './relay-plan';
-import { relaySchedule, superviseRelays } from './relay-supervisor';
+import { nextRelay, planOf, routeHealth, routeIssue, checkRelay, type RelayAssignment } from './relay-plan';
+import { relaySchedule, relaySettingsGuard, superviseRelays } from './relay-supervisor';
 import { startStunServer } from './stun';
 import type { MediaType } from './types';
 
@@ -200,7 +200,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
 
     // Both configuration screens patch this document. Retry a racing update against the latest
     // stored fields, including pre-upgrade documents that have no revision or only partial settings.
-    async function updateSettings(contestKey: string, input: unknown, uid: number, base?: unknown) {
+    async function updateSettings(tdoc: Tdoc, sites: ObservationScope['plan'], input: unknown, uid: number, base?: unknown) {
+        const contestKey = helpers.key(tdoc);
         for (let attempt = 0; attempt < 6; attempt++) {
             const doc: CaptureConfigDoc | null = await configs.findOne({ _id: contestKey });
             const previous = savedSettings(doc);
@@ -215,7 +216,8 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const settings = normalizeCaptureSettings(input, previous);
             const newRecording = (settings.recording.archive.enabled && !previous.recording.archive.enabled)
                 || (settings.recording.clips.enabled && !previous.recording.clips.enabled);
-            if (newRecording || (settings.enabled && (settings.recording.archive.enabled || settings.recording.clips.enabled))) {
+            const policy = relayEnabled() ? effective(settings, tdoc) : settings;
+            if (needsRecording({ ...policy, enabled: policy.enabled || newRecording }, sites)) {
                 try { await assertRecordingRelay(doc?.relayId); }
                 catch (e) { throw new CaptureError((e as Error).message, 503); }
             }
@@ -238,11 +240,12 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
 
     async function saveSettings(tdoc: Tdoc, input: unknown, uid: number, base?: unknown, reason = '采集与录制设置') {
         const contestKey = helpers.key(tdoc);
-        const update = await updateSettings(contestKey, input, uid, base);
+        const sites = await readSitePlan(ctx, tdoc, 0);
+        const update = await updateSettings(tdoc, sites, input, uid, base);
         await history.write(tdoc, uid, '直播与录制', reason, update.previous, update.settings);
         const previous = effective(update.previous, tdoc);
         const settings = effective(update.settings, tdoc);
-        if (hasCC(tdoc, await readSitePlan(ctx, tdoc, 0))) await cc.reconcile(tdoc, settings);
+        if (hasCC(tdoc, sites)) await cc.reconcile(tdoc, settings);
         const now = Date.now();
         if (!settings.enabled) {
             for (const doc of await devices.find({ contestKey }).project({ _id: 1 }).toArray()) relay.kickDevice(doc._id, '本场比赛已停用画面采集，重新启用后会自动连接', 4005, contestKey);
@@ -438,16 +441,20 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             try { plan = nextRelay(doc,change); }
             catch (e) { throw new CaptureError((e as Error).message,409); }
             const now = new Date();
+            const recordingRequired = needsRecording(effective(savedSettings(doc), this.tdoc), this.scope.plan);
             if (before !== id || !doc?.relayRequired || !change.plan) {
-                if (!(await checkRelay(id)).online) throw new CaptureError('节点离线，保留原线路',503);
+                const issue = routeIssue(await checkRelay(id), recordingRequired);
+                if (issue) throw new CaptureError('节点' + issue + '，保留原线路',503);
             }
-            if (plan.automatic && (!previousPlan.automatic || previousPlan.standby !== plan.standby)
-                && !(await checkRelay(plan.standby)).online) throw new CaptureError('备用节点离线，无法开启自动接管',503);
+            if (plan.automatic && (!previousPlan.automatic || previousPlan.standby !== plan.standby)) {
+                const issue = routeIssue(await checkRelay(plan.standby), recordingRequired);
+                if (issue) throw new CaptureError('备用节点' + issue + '，无法开启自动接管',503);
+            }
             if (+this.tdoc.endAt <= Date.now()) throw new CaptureError('比赛已结束');
             const fields = { relayRequired:true, relayId:id, relayPlan:plan, ...relaySchedule(this.tdoc),
                 ...(before !== id ? {relaySwitchedAt:now,relayAutomatic:false}:{}), updatedAt:now, updatedBy:this.user._id };
             if (doc) {
-                const update = await configs.updateOne({ _id:key, relayId:doc.relayId ?? null,
+                const update = await configs.updateOne({ _id:key, relayId:doc.relayId ?? null, ...relaySettingsGuard(doc.settings),
                     'relayPlan.revision': doc.relayPlan?.revision ?? { $exists:false } }, { $set:fields, $unset:{relayProbe:''} });
                 if (!update.matchedCount) throw new CaptureError('其他管理员已切换节点，请刷新', 409);
             } else {
@@ -507,14 +514,15 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
                 // Use the saved values for editing. An unavailable node or disabled
                 // feature must not make saving a different field erase a preference.
                 const doc: CaptureConfigDoc | null = await configs.findOne({ _id: contestKey });
-                const { iceServers, ...settings } = savedSettings(doc);
+                const saved = savedSettings(doc);
+                const { iceServers, ...settings } = saved;
                 const selected = doc?.relayId || primaryRelay;
                 const missing = relayTransport(doc?.relayRequired) === 'missing' || (doc?.relayId && !relayAvailable(selected));
                 const info = missing ? { enabled: true, online: false } : await relayStatus(selected);
                 this.response.body = {
                     settings, versions: revisions(settings), rear: hasRearCamera(this.tdoc, this.scope.plan), networkCount: iceServers.length, presets: recordingPresets,
                     relay: { selected, enabled: info.enabled, online: info.online, ended: now >= +this.tdoc.endAt,
-                        plan: info.enabled ? await routeHealth(doc,info.online) : undefined,
+                        plan: info.enabled ? await routeHealth(doc, info, needsRecording(effective(saved, this.tdoc), this.scope.plan)) : undefined,
                         nodes: relayNodes().filter(n => !n.disabled).map(({ id, name }) => ({ id, name })) },
                 };
                 return;
@@ -522,11 +530,15 @@ export function applyCapture(ctx: Context, helpers: CaptureHelpers) {
             const watch = isDesk(this, this.tdoc, 'watch') && view !== 'relay';
             const config = loadSettings(contestKey, this.tdoc);
             const status = async () => {
-                const { relayId: selected = primaryRelay, relayMissing } = await config;
+                const settings = await config;
+                const { relayId: selected = primaryRelay, relayMissing } = settings;
                 const info = relayMissing ? { enabled: true, online: false, missing: true } : await relayStatus(selected);
                 const assigned = info.enabled && await configs.findOne({ _id:contestKey },
-                    { projection:{relayId:1,relayPlan:1,relayProbe:1,relaySwitchedAt:1,relayAutomatic:1} });
-                const plan = info.enabled ? await routeHealth(assigned,info.online) : undefined;
+                    { projection:{relayId:1,relayPlan:1,relayProbe:1,relaySwitchedAt:1,relayAutomatic:1,...(relayMissing ? {settings:1} : {})} });
+                // loadSettings disables the device when the selected relay is
+                // missing. The replacement still needs to handle this contest's recording policy.
+                const policy = relayMissing ? effective(savedSettings(assigned), this.tdoc) : settings;
+                const plan = info.enabled ? await routeHealth(assigned, info, needsRecording(policy, this.scope.plan)) : undefined;
                 if (isDesk(this, this.tdoc)) return { ...info, nodeName: relayNodes().find(n => n.id === selected)?.name,
                     warning:plan?.warning || undefined };
                 return { ...info, selected, ended: now >= +this.tdoc.endAt, plan,

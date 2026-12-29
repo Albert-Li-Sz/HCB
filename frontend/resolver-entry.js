@@ -84,6 +84,7 @@ function entries(url, { live = true, capture = false, features = {}, mode, openP
     const site = (sites || siteOnly) && item('sites', 'sites', 'user--multiple', '考点与分区');
     if (siteOnly) return { items: [site], render() {} };
     const items = [
+        item('center', 'control/center?view=page', 'pie-chart', '办赛中心'),
         item('control', 'control', 'settings', '比赛配置与工作台'),
         site,
         item('clarification-desk', 'clarification-desk', 'comment--text', '答疑与公告'),

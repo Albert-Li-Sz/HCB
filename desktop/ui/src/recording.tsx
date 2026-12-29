@@ -574,7 +574,7 @@ function Relay(p: { f: Draft }) {
     })
     const save = () => void d.act(endpoint, request, '已更新本场主备中转')
     if (automatic && (!plan().automatic || standby !== plan().standby))
-      d.question('启用自动接管', '仅本场生效。主节点连续三次检查失败且备用在线时，采集与监看会重新连接。恢复后需手动切回。', save)
+      d.question('启用自动接管', '仅本场生效。主节点连续三次不可用且备用可用时，采集与监看会重新连接。录像或片段采集还会检查磁盘是否可写。恢复后需手动切回。', save)
     else save()
   }
   function switchTo(node: RecordData) {
@@ -603,6 +603,8 @@ function Relay(p: { f: Draft }) {
               hint={[
                 plan().primary === x().id && (plan().primaryOnline ? '主节点在线' : '主节点离线'),
                 plan().standby === x().id && (plan().standbyOnline ? '备用在线' : '备用离线'),
+                plan().recordingRequired && plan().primary === x().id && plan().primaryOnline && plan().primaryRecordingReason,
+                plan().recordingRequired && plan().standby === x().id && plan().standbyOnline && plan().standbyRecordingReason,
                 relay().selected === x().id && '正在使用',
               ].filter(Boolean).join(' · ')}
             >

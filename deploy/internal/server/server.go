@@ -42,9 +42,10 @@ type Server struct {
 	demo      bool
 	closed    bool
 	firstJoin map[string]int64
+	downloads httpQueue
 	cache     struct {
-		rev  int64
-		body []byte
+		rev, refreshAt int64
+		body           []byte
 	}
 	epoch string
 }

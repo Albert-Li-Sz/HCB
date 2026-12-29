@@ -16,9 +16,10 @@ import { mediaLink } from './live/video-relay';
 import { serveRecordingMedia } from './recording-store';
 import { proxyReactionMedia } from './reaction-media';
 import { VERDICT_CHANGED } from './verdict-event';
-import { workerLeaseHash, workerLeaseMs } from './reactions-connection';
+import { claimableVideos, workerLeaseHash, workerLeaseMs, workerPartition, workerScope } from './reactions-connection';
 import { checkRevision, contestHistory, revisions as fieldVersions, RevisionConflict } from './contest-ops';
 
+const queueCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : 0;
 const maxVideo = 200 * 1024 ** 2;
 const fileId = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{24}$/.test(s);
 const shortId = (s: unknown) => typeof s === 'string' && /^[\w-]{1,48}$/.test(s);
@@ -47,7 +48,8 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             store.connections.updateMany({ revokedAt: { $exists: false } }, { $set: { revokedAt: new Date() } } as never),
         ]);
         await Promise.all([
-            store.videos.createIndex({ contestKey: 1, state: 1, priority: 1, createdAt: 1 }),
+            store.videos.createIndex({ contestKey: 1, state: 1, priority: 1, createdAt: 1, _id: 1 }),
+            store.videos.createIndex({ contestKey: 1, siteId: 1, state: 1, priority: 1, createdAt: 1, _id: 1 }),
             store.videos.createIndex({ contestKey: 1, teamUid: 1 }),
             store.videos.createIndex({ contestKey: 1, hidden: 1, readyAt: -1 }),
             store.layouts.createIndex({ contestKey: 1, 'layout.id': 1, 'layout.revision': -1 }),
@@ -515,45 +517,12 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             if (name === 'layouts.json' && !rid) {
                 await store.sync(this.tdoc);
                 const current = store.latest(await store.versions(this.key));
-                const revisions = current.map((l) => l.id + ':' + l.revision);
-                // Most tasks share the current layout. Drop those snapshots inside MongoDB so polling
-                // ten thousand jobs does not bring ten thousand identical layouts into Node.
-                const tasks = await store.videos
-                    .aggregate([
-                        {
-                            $match: {
-                                contestKey: this.key,
-                                ...(this.request.headers['x-hydro-reaction-template'] !== 'icpc-v1' ? { 'layout.template': { $exists: false } } : {}),
-                                $or: [
-                                    { state: { $in: ['waiting', 'stale', 'failed'] } },
-                                    { state: 'rendering', leaseAt: { $lt: Date.now() - workerLeaseMs } },
-                                ],
-                            },
-                        },
-                        { $sort: { priority: 1, createdAt: 1 } },
-                        {
-                            $project: {
-                                _id: 0,
-                                runId: '$rid',
-                                siteId: 1,
-                                layoutId: 1,
-                                generation: 1,
-                                revision: '$layoutRevision',
-                                priority: 1,
-                                layout: {
-                                    $cond: [
-                                        { $in: [{ $concat: ['$layoutId', ':', { $toString: '$layoutRevision' }] }, revisions] },
-                                        '$$REMOVE',
-                                        '$layout',
-                                    ],
-                                },
-                            },
-                        },
-                    ])
-                    .toArray();
+                const page = await store.workerTasks(this.key, this.request.query,
+                    this.request.headers['x-hydro-reaction-template'] === 'icpc-v1', current);
                 this.response.body = {
+                    ...page,
                     layouts: current.map((l) => this.wireLayout(l)),
-                    tasks: tasks.map((t) => (t.layout ? { ...t, layout: this.wireLayout(t.layout) } : t)),
+                    tasks: page.tasks.map((t) => (t.layout ? { ...t, layout: this.wireLayout(t.layout) } : t)),
                 };
                 return;
             }
@@ -663,21 +632,23 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
             let issuedLease: string | undefined;
             if (current) {
                 if (b.claim === true) issuedLease = randomBytes(24).toString('base64url');
+                // New workers supply the same scope on discovery and claim.
+                // Older workers have only a free-form partition display name.
+                const scope = issuedLease && b.siteId !== undefined ? workerScope(b.siteId, b.partition) : null;
+                if (scope && workerPartition(current.runId, scope.count) !== scope.index)
+                    throw new ReactionError('任务不属于本机的渲染分区', 409);
                 const lease = {
                     workerOwner: this.leaseOwner,
                     leaseHash: workerLeaseHash(issuedLease ?? this.request.headers['x-hydro-reaction-lease']),
                 };
                 const cutoff = now - workerLeaseMs;
-                const available = issuedLease ? {
-                    $or: [
-                        { state: { $in: ['waiting', 'stale', 'failed'] as const } },
-                        { state: 'rendering' as const, leaseAt: { $lt: cutoff } },
-                    ],
-                } : { state: 'rendering' as const, worker: name, ...lease, leaseAt: { $gte: cutoff } };
+                const available = issuedLease ? claimableVideos(now)
+                    : { state: 'rendering' as const, worker: name, ...lease, leaseAt: { $gte: cutoff } };
                 const claimed = await store.videos.updateOne(
                     {
                         _id: videoKey(this.key, current.runId, current.layoutId),
                         generation: current.generation,
+                        ...(scope?.siteId ? { siteId: scope.siteId } : {}),
                         ...(b.template !== 'icpc-v1' ? { 'layout.template': { $exists: false } } : {}),
                         ...available,
                     },
@@ -704,7 +675,11 @@ export function applyReactions(ctx: Context, deps: ReactionDependencies & { link
                         lastSeen: now,
                         ip: this.request.ip,
                         current,
-                        queue: Math.max(0, Math.floor(Number(b.queue) || 0)),
+                        siteId: typeof b.siteId === 'string' ? b.siteId.slice(0, 64) : '',
+                        queue: queueCount(b.queue),
+                        queueMore: b.queueMore === true,
+                        backoff: queueCount(b.backoff),
+                        failed: queueCount(b.failed),
                     },
                 },
                 { upsert: true },

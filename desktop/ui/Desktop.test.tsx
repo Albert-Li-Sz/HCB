@@ -743,7 +743,7 @@ test('monitor refresh only reuses the live page after an exact revision match', 
 const groupFeeds = (devices: RecordData[], stream: string, prefix: string, group: number, limit: number) =>
   feedPage(matchingFeeds(devices, stream, prefix), stream, group, limit)
 
-test('50 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
+test('51 native destinations and output-only URLs, camera groups are disjoint and wrap', () => {
   const pages = nav.flatMap((g) => g.tabs.map((t) => t.id))
   expect(nav.length).toBe(10)
   const changed = rebindKeys(defaultKeys, 0, 'screens')
@@ -751,8 +751,11 @@ test('50 native destinations and output-only URLs, camera groups are disjoint an
   expect(changed[6]).toBe('home')
   expect(defaultKeys[0]).toBe('home')
   expect(validKeys(['unknown', ...changed.slice(1)])).toBe(false)
-  expect(new Set(pages).size).toBe(50)
-  expect(pages.length).toBe(50)
+  expect(new Set(pages).size).toBe(51)
+  expect(pages.length).toBe(51)
+  expect(nav[0].tabs.find(tab => tab.id === 'center')?.name).toBe('办赛中心')
+  expect(permittedPage('center', [], true)).toBe(true)
+  expect(permittedPage('center', ['overview', 'control'], false, true)).toBe(false)
   for (const page of ['workbench','qualification','divisions','lab','sites','floor','copy','audit','staff','archive'] as const)
     expect(pages.includes(page)).toBe(true)
   const id = 'a'.repeat(24),

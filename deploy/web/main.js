@@ -1,7 +1,7 @@
 import { $, $$, esc, button, smallButton, icon, dot, when, findBatch, calibrate, serverTime } from './ui.js';
 import { tabs, createButton, pairButton, exportButton, pageHTML, machineDetail, batchInfo } from './pages.js';
 import { Queue } from './queue.js';
-import { createBatch, pairing } from './setup.js';
+import { createBatch, pairing, httpBudget } from './setup.js';
 import { chooseDraft, diskEditor, unstage } from './stage.js';
 import { approve, batchAction, machineAction, unpair } from './approvals.js';
 
@@ -217,7 +217,7 @@ function navigate(target, batch = '', dest = '') {
         if (el.dataset.do === page) el.setAttribute('aria-current', 'page');
         else el.removeAttribute('aria-current');
     }
-    $('#commands').innerHTML = ({ queue: exportButton() + createButton(), batches: createButton(), pairings: pairButton() })[page] || '';
+    $('#commands').innerHTML = ({ queue: exportButton() + createButton(), batches: button('httpBudget', '全场 HTTP 限速', { write: true }) + createButton(), pairings: pairButton() })[page] || '';
     queue = page === 'queue' ? new Queue(content, toast, batch, dest) : undefined;
     lastList = undefined;
     window.scrollTo(0, 0);
@@ -413,6 +413,10 @@ document.addEventListener('click', async event => {
     case 'close': closeModal(); break;
     case 'back': modal.back(); break;
     case 'export': exportCSV(s, el); break;
+    case 'httpBudget':
+        if (id && !batch) return toast('该批次已变更，请刷新。');
+        open(httpBudget(data, batch));
+        break;
     case 'create': {
         const selected = queue && !queue.batchId && queue.selected().length > 0;
         open(createBatch(data, b => {

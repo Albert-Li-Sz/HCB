@@ -196,12 +196,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pub, sub, rx, tx := s.totals()
-		free, err := s.free()
-		if err != nil {
-			bad(w, 503, "disk")
-			return
-		}
+		free, reserved, issue := s.recordingStatus()
 		respond(w, 200, map[string]any{"publishers": pub, "viewers": sub, "ingress": rx, "forwarded": tx,
+			"recordable": issue == "", "recordingIssue": issue, "reserved": reserved,
 			"free": free, "reserve": s.reserve, "pending": s.pending.Load(), "failed": s.failed.Load(), "uploaded": s.written.Load(), "replicated": s.copied.Load(), "remote": s.target() != "", "restored": s.restored.Load()})
 	case "/v1/probe":
 		data, err := s.probe()

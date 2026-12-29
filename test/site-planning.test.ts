@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import type { Context } from 'hydrooj';
+import { describe, expect, it, vi } from 'vitest';
 import { resolveSiteEntry, siteVenueKey, type SiteAssignment, type SitePlan, type SiteSection } from '../lib/contest-sites';
-import { editSitePlan, sectionCapacity, siteAvailability } from '../lib/site-planning';
+import { editSitePlan, sectionCapacity, siteAvailability, visibleSection } from '../lib/site-planning';
+import { commitSiteNames, isSiteNameEdit, siteSettingsKey } from '../lib/site-name-edits';
 import { desktopMutation } from '../lib/desktop-access';
 import { planTransfer } from '../lib/site-transfer';
 
@@ -31,6 +33,60 @@ function uniform(...assignments: SiteAssignment[]) {
     plan.sites.push({ id: 'net', name: '网络', admins: [], groups: [], sections: [section('R', 'cc', 1, 'online')] });
     return plan;
 }
+
+describe('site labels during enrollment', () => {
+    it('merges a scoped rename while preserving pending leases, entries and hidden limits', async () => {
+        const plan = uniform(row(-1, 'A', { entered: true }));
+        Object.assign(plan.sites[0].sections[1], {
+            capacityLimit: 5, desks: { start: 1, count: 2, reserved: [], disabled: [] },
+        });
+        const input = { action: 'save' as const, revision: plan.revision, settingsKey: siteSettingsKey(plan, east),
+            sites: [{ ...plan.sites[0], name: '城东', sections: plan.sites[0].sections.map(visibleSection) }] };
+        input.sites[0].sections[1].name = '新机房';
+        plan.assignments.push(row(-2, 'B', { lease: 'new' }));
+        plan.revision++;
+        expect(isSiteNameEdit(plan, east, input)).toBe(true);
+        const next = editSitePlan(plan, east, { ...input, revision: plan.revision });
+        expect(next.assignments).toEqual(plan.assignments);
+        expect(next.sites[1]).toBe(plan.sites[1]);
+        const latest = { ...next, revision: next.revision + 1, assignments: [...next.assignments, row(-3, 'B')] };
+        const findOneAndUpdate = vi.fn().mockResolvedValue(latest);
+        const ctx = { db: { collection: () => ({ findOneAndUpdate }) }, broadcast: vi.fn() } as unknown as Context;
+        await expect(commitSiteNames(ctx, plan, next)).resolves.toEqual({ plan: latest,
+            before: { revision: latest.revision - 1, '考点 east': '东校区', '分区 east/B': 'B' },
+            after: { revision: latest.revision, '考点 east': '城东', '分区 east/B': '新机房' } });
+        const [match, update] = findOneAndUpdate.mock.calls[0];
+        expect(match).toMatchObject({ _id: plan._id, sites: plan.sites, admins: plan.admins });
+        expect(match).not.toHaveProperty('revision');
+        expect(update).toEqual({ $set: { 'sites.0.name': '城东', 'sites.0.sections.1.name': '新机房' }, $inc: { revision: 1 } });
+        expect(ctx.broadcast).toHaveBeenCalledOnce();
+        findOneAndUpdate.mockResolvedValueOnce(null);
+        await expect(commitSiteNames(ctx, plan, next)).resolves.toBeNull();
+        expect(ctx.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it('requires the same visible configuration and permission scope and rejects sensitive changes', () => {
+        const plan = uniform();
+        const input = { action: 'save' as const, revision: plan.revision, settingsKey: siteSettingsKey(plan, manager),
+            sites: structuredClone(plan.sites), admins: plan.admins, onlineGroups: plan.onlineGroups, onlineUids: [] };
+        plan.revision++;
+        input.sites[0].name = '城东';
+        expect(isSiteNameEdit(plan, manager, input)).toBe(true);
+        expect(isSiteNameEdit(plan, east, input)).toBe(false);
+        for (const patch of [{ settingsKey: undefined }, { revision: 99 }, { admins: [99] }, { onlineGroups: [] },
+            { registrationDeadline: 0 }, { invitedTeams: [-7] }, { ccDefaults: {} }, { onlineUids: [42] }])
+            expect(isSiteNameEdit(plan, manager, { ...input, ...patch })).toBe(false);
+        for (const patch of [{ capacity: 3 }, { code: 'X' }, { policy: 'agent' }]) {
+            const changed = structuredClone(input);
+            Object.assign(changed.sites[0].sections[0], patch);
+            expect(isSiteNameEdit(plan, manager, changed)).toBe(false);
+        }
+        const duplicate = { ...input, sites: input.sites.map(site => ({ ...site, name: '重复名称' })) };
+        expect(() => editSitePlan(plan, manager, { ...duplicate, revision: plan.revision })).toThrow('名称不能重复');
+        plan.sites[0].name = '另一位管理员已修改';
+        expect(isSiteNameEdit(plan, manager, input)).toBe(false);
+    });
+});
 
 describe('site qualification and allocation', () => {
     it('protects invitations and deadlines while allowing different recording policies by site', () => {

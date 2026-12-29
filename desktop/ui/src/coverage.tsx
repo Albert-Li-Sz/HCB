@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, View } from 'nsh'
+import { computed, effect, linkedSignal, signal, View } from 'nsh'
 import { coverageChanges, coverageSummary, streamStatus, teamLocation, type Coverage } from '../../../resolver/public/js/capture-coverage'
 import { Btn, row } from './kit'
 import { Line, Note, Table, type Props } from './parts'
@@ -8,19 +8,21 @@ import { Line, Note, Table, type Props } from './parts'
 export function CoveragePanel(props: Props) {
   const data = () => props.s.d.data().coverage as Coverage | undefined
   const open = signal(false), only = signal(true)
-  const notice = signal({ text: '', warn: false })
-  let previous: Coverage | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
-  cleanup(() => clearTimeout(timer))
-  effect(() => {
+  const empty = { text: '', warn: false }
+  // Return the same notice on unchanged polls. Only a transition starts a
+  // new timeout. Clearing the roster must also discard the previous baseline.
+  const state = computed<{ data: Coverage | undefined; notice: typeof empty }>((previous) => {
     const current = data()
-    const event = coverageChanges(previous, current)
-    previous = current
-    if (!current?.teams.length || event.text) {
-      clearTimeout(timer)
-      notice.set(event)
-      if (event.text) timer = setTimeout(() => notice.set({ text: '', warn: false }), 20000)
-    }
+    if (!current?.teams.length) return { data: undefined, notice: empty }
+    const event = coverageChanges(previous?.data, current)
+    return { data: current, notice: event.text ? event : previous?.notice ?? empty }
+  })
+  const transition = computed(() => state().notice)
+  const notice = linkedSignal(() => transition())
+  effect(() => {
+    if (!notice().text) return
+    const timer = setTimeout(() => notice.set(empty), 20000)
+    return () => clearTimeout(timer)
   })
   const items = computed(() => ((only() ? data()?.missing : data()?.teams) || [])
     .map(team => ({ id: team.uid, title: teamLocation(team), hint: streamStatus(team), warn: !!team.missing.length })))

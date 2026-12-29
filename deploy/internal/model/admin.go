@@ -23,31 +23,48 @@ type Pool struct {
 
 type BatchSpec struct {
 	Scope
-	Name           string `json:"name"`
-	Area           string `json:"area"` // uppercase area
-	ImageID        string `json:"imageId"`
-	Pool           Pool   `json:"pool"`
-	Group          string `json:"group,omitempty"`
-	BytesPerSecond int64  `json:"bytesPerSecond,omitempty"`
-	JoinSeconds    int    `json:"joinSeconds,omitempty"`
-	Minutes        int    `json:"minutes,omitempty"` // approval window
+	Name               string `json:"name"`
+	Area               string `json:"area"` // uppercase area
+	ImageID            string `json:"imageId"`
+	Pool               Pool   `json:"pool"`
+	Group              string `json:"group,omitempty"`
+	BytesPerSecond     int64  `json:"bytesPerSecond,omitempty"`
+	HTTPBytesPerSecond int64  `json:"httpBytesPerSecond,omitempty"` // aggregate batch cap; 0 inherits venue
+	JoinSeconds        int    `json:"joinSeconds,omitempty"`
+	Minutes            int    `json:"minutes,omitempty"` // approval window
 }
 
 type Batch struct {
 	BatchSpec
-	ID          string `json:"id"`
-	CreatedAt   int64  `json:"createdAt"`
-	ExpiresAt   int64  `json:"expiresAt"`
-	State       string `json:"state"`            // draft, active, paused, cancelled, completed
-	Stream      string `json:"stream,omitempty"` // waiting, sending, sent, fallback
-	StreamBytes int64  `json:"streamBytes,omitempty"`
-	StreamError string `json:"streamError,omitempty"`
+	ID          string    `json:"id"`
+	CreatedAt   int64     `json:"createdAt"`
+	ExpiresAt   int64     `json:"expiresAt"`
+	State       string    `json:"state"`            // draft, active, paused, cancelled, completed
+	Stream      string    `json:"stream,omitempty"` // waiting, sending, sent, fallback
+	StreamBytes int64     `json:"streamBytes,omitempty"`
+	StreamError string    `json:"streamError,omitempty"`
+	HTTPPlan    *HTTPPlan `json:"httpPlan,omitempty"` // snapshot only
+}
+
+// HTTPPlan estimates the cost of completing all outstanding image bytes
+// via HTTP. It excludes verification, disk writes and reboot.
+type HTTPPlan struct {
+	BytesPerSecond    int64 `json:"bytesPerSecond"`
+	RemainingBytes    int64 `json:"remainingBytes"`
+	Seconds           int64 `json:"seconds"`
+	Machines          int   `json:"machines"`
+	SuggestedMachines int   `json:"suggestedMachines"`
+	ExpiresAt         int64 `json:"expiresAt"`
+	AtRisk            bool  `json:"atRisk"`
+	Fallback          bool  `json:"fallback"`
 }
 
 type Machine struct {
 	RequestedSeat string `json:"requestedSeat,omitempty"`
 	RequestedIP   string `json:"requestedIP,omitempty"`
 	Inventory
+	RequiredRAM       int64   `json:"requiredRam,omitempty"`
+	RAMShortfall      int64   `json:"ramShortfall,omitempty"`
 	MachineID         string  `json:"machineId"`
 	Order             int64   `json:"order"`
 	SeenAt            int64   `json:"seenAt"`
@@ -84,8 +101,9 @@ type CatalogImage struct {
 	Sector    int    `json:"sector,omitempty"`
 }
 type Summary struct {
-	Machines []Machine `json:"machines"`
-	Batches  []Batch   `json:"batches"`
+	HTTPBytesPerSecond int64     `json:"httpBytesPerSecond"`
+	Machines           []Machine `json:"machines"`
+	Batches            []Batch   `json:"batches"`
 }
 
 type Invitation struct {

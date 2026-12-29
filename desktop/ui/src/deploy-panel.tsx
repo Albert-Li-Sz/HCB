@@ -2,6 +2,7 @@ import { cleanup, computed, effect, openUrl, signal, Text, untracked, View } fro
 import { Input } from 'nsh/base'
 import { DeployInventory } from './deploy-inventory'
 import { controllerURL, deployment, type Deployment } from './deploy-model'
+import { clearDeployOverview, rememberDeployOverview } from './deploy-overview'
 import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
 import { DeviceCheck } from './lab-devices-check'
 import type { LabDeployBatch, LabDevice, LabDeviceData } from './lab-devices-model'
@@ -37,9 +38,10 @@ export function DeployPanel(p: Props & { inspect: (device: LabDevice) => void })
   function forget(session?: string) {
     if (session) void d.rpc('labDeployDisconnect', { path: d.owner(), body: { session } }).catch(() => {})
   }
-  function disconnect() {
+  function disconnect(clearOverview = true) {
     request++
     clearTimeout(interval)
+    if (clearOverview) clearDeployOverview(d.owner)
     forget(snapshot()?.session)
     snapshot.set(null)
     busy.set(false)
@@ -51,6 +53,7 @@ export function DeployPanel(p: Props & { inspect: (device: LabDevice) => void })
     active = false
     request++
     clearTimeout(interval)
+    if (data().siteId && !data().permissions?.pair) clearDeployOverview(d.owner)
     forget(snapshot()?.session)
   })
   effect(() => {
@@ -58,7 +61,9 @@ export function DeployPanel(p: Props & { inspect: (device: LabDevice) => void })
     if (key !== context) {
       context = key
       untracked(() => {
-        disconnect()
+        // Navigation clears the live lab data. Retain only the short-lived
+        // summary when leaving, never the Deploy session or its bearer.
+        disconnect(!!data().siteId)
         address.set('')
         warning.set('')
         open.set(false)
@@ -102,12 +107,15 @@ export function DeployPanel(p: Props & { inspect: (device: LabDevice) => void })
       address.set(value.origin)
       disconnected.set(false)
       updated.set(Date.now())
+      rememberDeployOverview(d, data(), value, updated())
     } catch (error) {
       if (connect && returned) forget(returned)
       if (!active || current !== request || scope() !== key) return
       const status = (error as { status?: number }).status
-      if (!connect && (status === 502 || status === 0)) disconnected.set(true)
-      else disconnect()
+      if (!connect && (status === 502 || status === 0)) {
+        clearDeployOverview(d.owner)
+        disconnected.set(true)
+      } else disconnect()
       warning.set((error as Error).message + '。普通配机与放行可继续使用。')
     } finally {
       if (current === request) {

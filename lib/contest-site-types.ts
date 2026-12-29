@@ -42,6 +42,30 @@ export interface RegistrationWindow {
     registrationDeadline?: number;
     invitedTeams?: number[];
 }
+/** A team invitation only holds a site quota. A native signup still needs a lease. */
+export interface SiteReservation {
+    id: string;
+    uid: number;
+    name: string;
+    members: number[];
+    siteId: string;
+    kind: SiteKind;
+    expires: number;
+}
+export interface SiteAdmissionPreview {
+    uid: number;
+    name: string;
+    memberCount: number;
+    version: string;
+    sites: { id: string; name: string; remaining: number; section: string }[];
+}
+export type SiteAdmissionAction =
+    | { action: 'preview-admission'; uid: number }
+    | { action: 'cancel-reservation'; id: string; confirm: true }
+    | ({ uid: number; siteId: string; reason: string; version: string; confirm: true } & (
+        | { action: 'reserve-team'; expires: number }
+        | { action: 'admit-team' }
+    ));
 export interface SitePlan extends RegistrationWindow {
     _id: string;
     domain: string;
@@ -53,6 +77,7 @@ export interface SitePlan extends RegistrationWindow {
     onlineUids?: number[];
     sites: ContestSite[];
     assignments: SiteAssignment[];
+    reservations?: SiteReservation[];
 }
 export interface SiteScope {
     contest: boolean;
@@ -98,6 +123,12 @@ export interface SiteTransferPreview {
 }
 /** GET sites/data and the response to every successful POST sites. */
 export interface SiteData extends RegistrationWindow {
+    /** Stable across registrations and entries. Only allows merging label changes. */
+    settingsKey?: string;
+    admission?: SiteAdmissionPreview;
+    admissionUntil?: number;
+    reservations?: Omit<SiteReservation, 'members'>[];
+    reserved?: { siteId: string; kind: SiteKind; count: number }[];
     canViewProfiles?: boolean;
     transfer?: SiteTransferPreview;
     warning?: string;
@@ -121,7 +152,8 @@ export interface SiteData extends RegistrationWindow {
 export type SiteAction = {
     revision: number;
 } & (
-    | (RegistrationWindow & { action: 'save'; sites: ContestSite[]; ccDefaults?: SiteCCOptions; admins?: number[]; onlineGroups?: string[]; onlineUids?: number[] })
+    | SiteAdmissionAction
+    | (RegistrationWindow & { action: 'save'; settingsKey?: string; sites: ContestSite[]; ccDefaults?: SiteCCOptions; admins?: number[]; onlineGroups?: string[]; onlineUids?: number[] })
     | { action: 'assign'; uids: number[]; siteId: string; section: string }
     | { action: 'preview-transfer'; uid: number; siteId: string; section: string }
     | { action: 'transfer'; uid: number; siteId: string; section: string; reason: string; expires: number; version: string; confirm: true }

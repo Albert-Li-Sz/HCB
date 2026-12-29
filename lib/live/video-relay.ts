@@ -94,7 +94,34 @@ export async function relayRequest<T = Message>(action: string, payload: Message
     } catch { throw new RecordingError('视频中转暂时不可用，正在重试', 503); }
 }
 
-async function readStatus(node: string) {
+export interface RelayStatus extends Message { online: boolean; enabled?: boolean }
+
+// Match the largest legal upload and the relay's stop-recording threshold.
+const maxSegmentBytes = 20 * 1024 * 1024;
+export function relayFreeBytes(status: unknown) {
+    const { free, reserve, reserved = 0, recordingIssue } = (status || {}) as Message;
+    if (recordingIssue === 'disk' || typeof free !== 'number' || !Number.isFinite(free) || free < 0 ||
+        typeof reserve !== 'number' || !Number.isFinite(reserve) || reserve < 0 ||
+        typeof reserved !== 'number' || !Number.isFinite(reserved) || reserved < 0) return null;
+    return Math.max(0, free - reserve - reserved);
+}
+
+// Older relays expose free/reserve but do not test writability. Preserve their
+// online-only behaviour when neither capability nor capacity was reported.
+export function recordingHealth(status: RelayStatus) {
+    const { online, recordable, recordingIssue } = status;
+    const available = relayFreeBytes(status);
+    let reason = '';
+    if (!online) reason = '离线';
+    else if (recordingIssue === 'disk') reason = '无法检查录像磁盘';
+    else if (recordingIssue === 'write') reason = '录像目录不可写';
+    else if (recordingIssue === 'space' || status.free === 0 || (available !== null && available < maxSegmentBytes))
+        reason = '录像磁盘剩余空间不足';
+    else if (recordable === false) reason = '录像存储不可用';
+    return { recordable: !reason, reason };
+}
+
+async function readStatus(node: string): Promise<RelayStatus & { enabled: boolean }> {
     if (!relayEnabled() && node === primaryRelay) return { enabled: false, online: false };
     try {
         const status = await relayRequest('status', {}, 1800, node);
@@ -116,7 +143,8 @@ export function relayStatus(node = primaryRelay) {
 
 export async function assertRecordingRelay(node = primaryRelay) {
     if (!relayEnabled()) throw new RecordingError('录像和试录需要 HCB Relay，请先在系统管理中连接视频中转', 409);
-    if (!(await relayStatus(node)).online) throw new RecordingError('HCB Relay 离线，暂时无法开始录制', 503);
+    const { reason } = recordingHealth(await relayStatus(node));
+    if (reason) throw new RecordingError('HCB Relay ' + reason + '，暂时无法开始录制', 503);
 }
 
 function sign(text: string, node?: string) {
@@ -132,7 +160,7 @@ export interface Transfer {
 }
 // All fields that determine ownership and use are bound. Clients never choose an object path.
 export function recordingTransfer(identity: (string | number | null)[], bytes: number, mime: string, receipt?: unknown, node = primaryRelay): Transfer {
-    if (!Number.isSafeInteger(bytes) || bytes < 12 || bytes > 20 * 1024 * 1024) throw new RecordingError('无效录像大小', 413);
+    if (!Number.isSafeInteger(bytes) || bytes < 12 || bytes > maxSegmentBytes) throw new RecordingError('无效录像大小', 413);
     if (!['video/mp4', 'video/webm'].includes(mime)) throw new RecordingError('无效录像格式', 415);
     // A fragment already uploaded before a switch must be sealed on its original node.
     // This hint only selects a configured key. The MAC and scoped identity are checked below.

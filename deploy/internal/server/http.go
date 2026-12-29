@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/admin/state", s.dashboard)
 	mux.HandleFunc("GET /v1/admin/export", s.export)
 	mux.HandleFunc("POST /v1/admin/batches", post(s, s.create))
+	mux.HandleFunc("POST /v1/admin/http-budget", post(s, s.setHTTPBudget))
 	mux.HandleFunc("POST /v1/admin/preview", post(s, s.stage))
 	mux.HandleFunc("POST /v1/admin/stage", post(s, s.stage))
 	mux.HandleFunc("POST /v1/admin/unstage", post(s, s.unstage))

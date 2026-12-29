@@ -84,6 +84,36 @@ test('a contest pin takes precedence over checks and pending installations', asy
   }
 })
 
+test('an offline contest freeze reports the original check and clock offset, and blocks installations', async () => {
+  const address = 'https://oj.example.org/d/qa/contest/' + 'a'.repeat(24)
+  const frozenAt = 1_800_000_000_000
+  let current = true
+  let clockError = false
+  const u = updates(async (op) => {
+    expect(op).toBe('version')
+    if (clockError) return JSON.stringify({ error: '本机与比赛服务器时差超过 90 秒' })
+    return JSON.stringify({
+      current, source: 'opening', channel: 'preview', latest: '0.9.0-rc.6',
+      checkedAt: frozenAt - 500, frozenAt, servedAt: frozenAt + 36_000_000, skewMs: 200,
+    })
+  })
+  u.setInstalledVersion('0.9.0-rc.6')
+  const proof = await u.run('check', undefined, address)
+  expect(proof.current).toBe(true)
+  if (!('opening' in proof)) throw Error('Missing opening proof')
+  expect(proof.checkedAt).toBe(frozenAt - 500)
+  expect(proof.skewMs).toBe(200)
+  expect(proof.frozenAt).toBe(frozenAt)
+  current = false
+  const wrong = await u.run('install', '0.9.0-rc.7', address)
+  expect(wrong.ready).toBe(false)
+  expect(wrong.error?.includes('赛前冻结版本')).toBe(true)
+  clockError = true
+  const failed = await u.run('check', undefined, address)
+  expect(failed.error?.includes('时差超过 90 秒')).toBe(true)
+  expect('opening' in failed).toBe(false)
+})
+
 test('failed admission stays on confirmation and can be retried without reconnecting', async () => {
   let rejected = true
   const s = createContest(async (op) => {

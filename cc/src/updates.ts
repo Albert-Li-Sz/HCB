@@ -48,14 +48,24 @@ export function updates(request: Request) {
       // must be discarded even when already downloaded, on either channel.
       const verify = (checking && channel === defaultChannel) || (address && op !== 'status')
       const proof = verify ? JSON.parse(await request('version', JSON.stringify({ address }))) : null
+      if (verify && typeof proof?.error === 'string' && proof.error) {
+        selected = null
+        ready = false
+        if (op === 'startup') preference = saved
+        return { channel: preference ?? channel, error: proof.error, ready, verificationFailed: true }
+      }
       if (verify && (!proof || proof.error || proof.channel !== defaultChannel || !proof.latest)) throw Error()
       if (proof?.source === 'opening') {
         ready = false
         selected = null
         if (op === 'startup') preference = saved
-        const result = { channel: preference ?? channel, source: proof.source, opening: proof.latest, ready }
+        const result = {
+          channel: preference ?? channel, source: proof.source, opening: proof.latest, ready,
+          frozenAt: proof.frozenAt, checkedAt: proof.checkedAt, servedAt: proof.servedAt, skewMs: proof.skewMs,
+        }
         if (proof.current === true) return { ...result, current: true }
-        return { ...result, error: '本场开赛版本为 ' + proof.latest + '。请联系工作人员使用对应的已核验安装包。' }
+        const label = proof.frozenAt ? '本场赛前冻结版本为 ' : '本场开赛版本为 '
+        return { ...result, error: label + proof.latest + '。请联系工作人员使用对应的已核验安装包。' }
       }
       if (checking) {
         if (channel === defaultChannel) {

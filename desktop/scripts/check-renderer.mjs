@@ -38,8 +38,11 @@ const server = createServer(async (req, res) => {
       console.log(elapsed(), 'serving', p)
       return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(files.get(p))
     }
-    if (p === '/reactions/layouts.json')
-      return json({ layouts: [{ id: 'sample', template: 'icpc-landscape' }], tasks: complete ? [] : [task] })
+    if (p === '/reactions/layouts.json') {
+      assert.equal(url.searchParams.get('partition'), '0/1')
+      assert.equal(url.searchParams.get('limit'), '8')
+      return json({ layouts: [{ id: 'sample', template: 'icpc-landscape' }], tasks: complete ? [] : [task], next: null })
+    }
     if (p === '/reactions/worker') return json(JSON.parse(data.toString()).claim ? { lease } : { ok: true })
     if (p === '/reactions/fullRuns/' + runId)
       return json({
@@ -108,9 +111,12 @@ try {
   const log = createInterface({ input: proc.stdout })
   proc.stderr.on('data', (b) => process.stderr.write(b.toString().replaceAll(proof, '[redacted]')))
   log.on('line', (line) => {
-    const { status, encoder, stage, queue } = JSON.parse(line)
+    const { status, encoder, stage, queue, queueMore, backoff, failed } = JSON.parse(line)
     if (status === 'rendering') {
-      assert.equal(queue, 1)
+      assert.equal(queue, 0)
+      assert.equal(queueMore, false)
+      assert.equal(backoff, 0)
+      assert.equal(failed, 0)
       if (stages.at(-1) !== stage) stages.push(stage)
     } else if (status === 'complete') assert.equal(queue, 0)
     console.log(elapsed(), status, stage || '', encoder || '')

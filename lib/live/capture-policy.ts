@@ -24,6 +24,22 @@ export function captureAtSite<T extends CaptureSettings>(settings: T, mode?: Sit
     return { ...settings, recording: siteRecording(settings.recording, settings.monitorOnly ? 'off' : mode) };
 }
 
+// A relay is shared by all sites. One archive or clip-producing site is enough
+// to require writable storage, even when the other sites only monitor.
+export function needsRecording(
+    settings: Pick<CaptureSettings, 'enabled' | 'monitorOnly' | 'recording'>,
+    plan?: { sites: { recording?: SiteRecording }[] } | null,
+) {
+    if (!settings.enabled || settings.monitorOnly) return false;
+    const { recording } = settings;
+    if (!recording.archive.enabled && !recording.clips.enabled) return false;
+    if (!plan?.sites.length) return true;
+    return plan.sites.some(site => {
+        const policy = siteRecording(recording, site.recording);
+        return policy.archive.enabled || policy.clips.enabled;
+    });
+}
+
 export function cameraPolicy(t: Tdoc, settings: CaptureSettings & { relayMissing?: boolean }, rear: boolean) {
     if (!featureEnabled(t, 'capture') || (!settings.enabled && !settings.relayMissing)) return null;
     const recording = !settings.monitorOnly && (settings.recording.archive.enabled || settings.recording.clips.enabled);

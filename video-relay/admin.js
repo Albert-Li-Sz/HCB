@@ -318,6 +318,12 @@ function freshness(state) {
         scheduleDraw();
     }
 }
+function recordingWarning(status) {
+    if (status.recordingIssue === 'write') return '录像目录不可写，请检查挂载状态和目录权限。';
+    if (status.recordingIssue === 'space') return '扣除预留和在途写入后，录像可用空间不足 20 MiB。';
+    if (status.recordable === false) return '无法检查录像磁盘，请检查挂载状态。';
+    return '';
+}
 function render() {
     if (!data || expired) return;
     text('hostname', data.node);
@@ -337,7 +343,9 @@ function render() {
         ['在线流', data.streams.length, views + ' 个观看连接'],
     ]);
     const warnings = [];
-    if (!data.diskOK || data.free <= data.reserve) warnings.push('请检查录像磁盘和预留空间。');
+    const issue = recordingWarning(data);
+    if (issue) warnings.push(issue);
+    else if (!data.diskOK || data.free <= data.reserve) warnings.push('请检查录像磁盘和预留空间。');
     if (data.failed) warnings.push(data.failed + ' 项远端任务失败，等待重试。');
     $('warning').hidden = !warnings.length;
     text('warning', warnings.join(' '));
@@ -553,7 +561,8 @@ $('diagnose').onclick = run($('diagnose'), async () => {
     let res;
     try { res = await request('diagnose'); }
     catch (e) { text('diagnosis', '检查未完成'); throw e; }
-    figures('diagnosis', [['Hydro 授权往返', Math.round(performance.now() - start) + ' ms'], ['媒体 UDP', res.udp ? '已监听' : '未监听'], ['磁盘', res.disk ? '可读取' : '异常']]);
+    figures('diagnosis', [['Hydro 授权往返', Math.round(performance.now() - start) + ' ms'], ['媒体 UDP', res.udp ? '已监听' : '未监听'],
+        ['录像磁盘', recordingWarning(res) || (res.recordable ? '可写入' : res.disk ? '可读取' : '异常')]]);
 });
 $('speed').onclick = run($('speed'), async () => {
     const test = async body => {

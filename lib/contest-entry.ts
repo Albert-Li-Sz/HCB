@@ -94,7 +94,7 @@ export function entryStage(start: Date, end: Date, status: { startAt?: Date; end
     // Opening a problem must not shift the shared clock or discard the first recording.
     // Still honor a future admission time and the start of an individual time limit.
     const from = status.startAt && (duration || +status.startAt > now) ? Math.max(+start, +status.startAt) : +start;
-    return { now, begin: from, end: until, stage: now >= until ? 'ended' : now < from ? 'waiting' : 'running' };
+    return { now, begin: from, end: until, stage: now >= until ? 'ended' : now < from ? 'waiting' : 'running' } as const;
 }
 
 // Only a recording already in progress may finish uploading after this team's deadline.

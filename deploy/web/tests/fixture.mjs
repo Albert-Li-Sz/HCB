@@ -33,7 +33,7 @@ export function machine(index, now) {
 export function makeState(count = 800) {
     const now = Date.now();
     return {
-        revision: 1, deployURL: 'http://10.20.0.2:8090', pxe: true, trustedLAN: true, demo: true,
+        revision: 1, deployURL: 'http://10.20.0.2:8090', pxe: true, trustedLAN: true, demo: true, httpBytesPerSecond: 100 * 1024 ** 2,
         images: [
             { id: 'iso01', name: 'contest.iso', kind: 'iso', size: 8 * G, sha256: '0123456789abcdef'.repeat(4) },
             { id: 'img01', name: 'reference.hcbimg', kind: 'clone', size: 11 * G, diskBytes: 512 * G, sector: 512, sha256: 'feda43210987bc65'.repeat(4) },

@@ -8,6 +8,8 @@
 
 **按版本查阅。** [V0.9.0 正式版](releases/v0.9.0.md)使用插件和 Agent 2.8.0、Desktop 构建 30、CC 构建 23、Relay 和 Deploy 0.9.0。[按考点办赛](site/pages/venues.md) · [升级与回滚](site/pages/maintenance.md) · [旧版本档案](archive/README.md)
 
+**v0.10.0-rc.1 开发中。** 用配套源码演练[办赛中心](site/pages/center.md)，按队伍查入场、设备和回执。现场操作见[补录与预留](site/pages/venues.md#临时补录与预留名额)、[CC 断外网换机](site/pages/cc-setup.md#冻结版本与断外网换机)和[升级前检查](site/pages/maintenance.md#升级前只读检查)。
+
 ## 按工作查找
 
 | 我在负责 | 开始前 | 现场与赛后 |
@@ -40,10 +42,12 @@
 
 在仓库根目录使用 Node.js 22+ 和 `package.json` 指定的 pnpm，执行 `pnpm install --frozen-lockfile`。Go 用于客户端与部署工具。浏览器回归需 Chrome，音视频检查还需要 FFmpeg。原生工作站依照各端手册准备工具链。
 
+执行 `pnpm preview` 后可打开[办赛中心](http://127.0.0.1:18900/d/system/hcb/center)、[服务器状态](http://127.0.0.1:18900/d/system/hcb/center#host)或[比赛管理员视角](http://127.0.0.1:18900/d/system/hcb/center?role=manager)。本地演练使用模拟数据。真实采样需要在 Hydro 中用系统管理员账号打开办赛中心。
+
 | 范围 | 复跑命令或入口 |
 | --- | --- |
 | 插件与前端 | `pnpm lint`、`pnpm typecheck`、`pnpm build:submit-client`、`pnpm build:print-client`、`pnpm build`、`pnpm test`、`pnpm test:clients`、`pnpm test:ui`。改动 ICPC Live 后加跑 `pnpm check:live` |
-| Deploy | `pnpm test:deploy`、`pnpm test:deploy:ui`、[构建与 800 台模拟演练](../deploy/README.md) |
+| Deploy | `pnpm test:deploy`、`pnpm test:deploy:ui`、[构建与 800 台模拟演练](../deploy/README.md)。用 `HCB_DEPLOY_TEST_BIN` 指定已解压的本机控制器可执行文件后，可直接验收打包版本 |
 | 跨组件配机 | `pnpm test:deploy:chain`。需 Python 3 和本机 `mongod`，可用 `HCB_MONGOD` 指定路径。测试使用临时数据库和回环监听，模拟 PXE 请求 |
 | Desktop 与 CC | [Desktop 构建](../desktop/README.md) · [CC 构建](../cc/README.md)。运行 `pnpm test:desktop`、`pnpm test:desktop:native`、`pnpm cc:check`、`pnpm test:cc`、`pnpm test:cc:native` |
 | 交题与打印 | `pnpm test:submit-client`、`pnpm test:print-client`。实体打印机和现场网段需另做验收 |

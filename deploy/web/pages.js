@@ -1,7 +1,7 @@
 import {
     esc, text, code, button, dot, tag, stateTag, empty, note, warn, fact, bytes, when,
     progress, meter, modes, deviceStates, phases, streamStates, networks, imageKind,
-    batchLabel, inviteState, inactive, inBatch, findBatch, findImage, retryPossible,
+    batchLabel, inviteState, inactive, inBatch, findBatch, findImage, retryPossible, transferPlan,
 } from './ui.js';
 
 export const tabs = {
@@ -33,6 +33,7 @@ function batches(data) {
           </div>
           <div><strong>${text(image?.name || b.imageId)}</strong>
             <p>${b.group ? '多播' : 'HTTP 单播'} · ${text(modes[b.pool.mode])}</p>
+            ${b.httpPlan?.atRisk ? tag('可能超时', 'warn') : ''}
           </div>
           <div class="entry-progress"><span>已就绪 ${done} / ${count}</span>
             ${failed ? tag(`失败 ${failed}`, 'bad') : ''}${meter(done, count, '就绪比例')}
@@ -89,7 +90,7 @@ function pairings(data, now) {
 }
 
 const actions = {
-    create: '创建批次', stage: '加入批次', unstage: '移出批次', start: '授权安装', pause: '暂停批次',
+    'http-budget': 'HTTP 限速', create: '创建批次', stage: '加入批次', unstage: '移出批次', start: '授权安装', pause: '暂停批次',
     resume: '恢复批次', send: '开始多播', cancel: '取消批次', reset: '重置设备', release: '释放设备',
     retry: '重试下载', pair: '创建配对', unpair: '撤销配对', enroll: '下发邀请', revoke: '撤回邀请',
     register: '设备登记', claim: '领取写盘授权', abandon: '标记安装失败',
@@ -118,11 +119,14 @@ export function batchInfo(data, b) {
         body: `<div class="row">${stateTag(b)}<h3>${esc(batchLabel(b))}</h3></div>
           <dl class="facts">
             ${fact('批次 ID', code(b.id))}
+            ${fact('全场 HTTP 限速', bytes(data.httpBytesPerSecond) + '/s')}
+            ${fact('批次 HTTP 限速', b.httpBytesPerSecond ? bytes(b.httpBytesPerSecond) + '/s' : '继承全场')}
+            ${fact('单机 HTTP 限速', bytes(b.bytesPerSecond || 50 * 1024 ** 2) + '/s')}
             ${fact('设备数', inBatch(data, b.id).length + ' 台')}
             ${fact('创建时间', when(b.createdAt))}
             ${fact('授权时长', b.minutes + ' 分钟')}
             ${fact('授权截止', b.expiresAt ? when(b.expiresAt) : '授权后开始计时')}
-          </dl><h3>比赛与镜像</h3><dl class="facts">
+          </dl>${transferPlan(b)}<h3>比赛与镜像</h3><dl class="facts">
             ${fact('Hydro 域', text(b.server))}${fact('比赛 ID', code(b.tid))}
             ${fact('赛点 / 分区', text(b.siteId) + ' / ' + text(b.area))}
             ${fact('镜像', image ? esc(image.name) + ' · ' + imageDescription(image) : text(b.imageId))}
@@ -200,7 +204,10 @@ export function machineDetail(data, m, now) {
           <dl class="facts">
             ${fact('MAC', code(m.mac))}${fact('网卡', code(m.nic))}
             ${fact('整机序列号', code(m.serial))}${fact('UUID', code(m.uuid))}
-            ${fact('CPU', text(m.cpu))}${fact('内存', bytes(m.ram))}
+            ${fact('CPU', text(m.cpu))}${fact('总内存', bytes(m.ram))}
+            ${fact('授权前可用内存', m.availableRam == null ? '未上报，按总内存预检' : bytes(m.availableRam))}
+            ${m.requiredRam ? fact('镜像所需可用内存', bytes(m.requiredRam)) : ''}
+            ${m.ramShortfall ? fact('内存缺口', tag(bytes(m.ramShortfall), 'bad')) : ''}
             ${fact('固件', text(m.firmware))}
           </dl>
           <h3>磁盘</h3>

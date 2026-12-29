@@ -133,16 +133,29 @@ type deployScope struct {
 
 // Decode an allowlist. Unknown controller fields (notably boot credentials,
 // file paths, download URLs and raw grants) must never reach the UI.
+type deployHTTPPlan struct {
+	BytesPerSecond    int64 `json:"bytesPerSecond"`
+	RemainingBytes    int64 `json:"remainingBytes"`
+	Seconds           int64 `json:"seconds"`
+	Machines          int   `json:"machines"`
+	SuggestedMachines int   `json:"suggestedMachines"`
+	ExpiresAt         int64 `json:"expiresAt"`
+	AtRisk            bool  `json:"atRisk"`
+	Fallback          bool  `json:"fallback"`
+}
+
 type deployBatch struct {
 	deployScope
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Area      string `json:"area"`
-	ImageID   string `json:"imageId"`
-	State     string `json:"state"`
-	Stream    string `json:"stream,omitempty"`
-	ExpiresAt int64  `json:"expiresAt"`
-	Pool      struct {
+	ID                 string          `json:"id"`
+	Name               string          `json:"name"`
+	Area               string          `json:"area"`
+	ImageID            string          `json:"imageId"`
+	State              string          `json:"state"`
+	Stream             string          `json:"stream,omitempty"`
+	ExpiresAt          int64           `json:"expiresAt"`
+	HTTPBytesPerSecond int64           `json:"httpBytesPerSecond,omitempty"`
+	HTTPPlan           *deployHTTPPlan `json:"httpPlan,omitempty"`
+	Pool               struct {
 		Mode string `json:"mode"`
 	} `json:"pool"`
 }
@@ -160,6 +173,9 @@ type deployMachine struct {
 	Seat              string `json:"seat"`
 	CPU               string `json:"cpu"`
 	RAM               int64  `json:"ram"`
+	AvailableRAM      *int64 `json:"availableRam,omitempty"`
+	RequiredRAM       int64  `json:"requiredRam,omitempty"`
+	RAMShortfall      int64  `json:"ramShortfall,omitempty"`
 	Firmware          string `json:"firmware"`
 	Serial            string `json:"serial,omitempty"`
 	NIC               string `json:"nic,omitempty"`
@@ -193,8 +209,9 @@ type deployMachine struct {
 }
 
 type deploySummary struct {
-	Batches  []deployBatch   `json:"batches"`
-	Machines []deployMachine `json:"machines"`
+	HTTPBytesPerSecond int64           `json:"httpBytesPerSecond,omitempty"`
+	Batches            []deployBatch   `json:"batches"`
+	Machines           []deployMachine `json:"machines"`
 }
 
 func (d *labDeployment) request(ctx context.Context, path string, body, out any) response {

@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs';
 import { open, readdir, readFile, readlink, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import type { Context, Handler } from 'hydrooj';
-import { deleteRelayFiles, mediaLink, relayEnabled, relayRequest, sealRecording, type Transfer } from './live/video-relay';
+import { deleteRelayFiles, mediaLink, relayEnabled, relayFreeBytes, relayRequest, sealRecording, type Transfer } from './live/video-relay';
 import { missingIntervals, readRange, RecordingError, type StreamName } from './recording';
 
 export interface RecordingOrigin {
@@ -98,14 +98,10 @@ const currentOwner: Promise<Owner | null> = process.platform === 'linux' ? Promi
     readFile('/proc/sys/kernel/random/boot_id', 'utf8'), readlink('/proc/self/ns/pid'), processStart(process.pid),
 ]).then(([boot, namespace, started]) => started ? { scope: `${boot.trim()}/${namespace}`, pid: process.pid, started } : null).catch(() => null) : Promise.resolve(null);
 
-export function relayFreeBytes(status: unknown) {
-    const { free, reserve } = (status || {}) as { free?: number; reserve?: number };
-    return typeof free === 'number' && typeof reserve === 'number' && Number.isFinite(free)
-        && Number.isFinite(reserve) && free >= 0 && reserve >= 0 ? Math.max(0, free - reserve) : null;
-}
+export { relayFreeBytes };
 export async function recordingFreeBytes(_ctx: Context, node?: string): Promise<number | null> {
     if (!relayEnabled()) return null;
-    const status = await relayRequest<{ free: number; reserve: number }>('status', {}, 2000, node).catch(() => null);
+    const status = await relayRequest('status', {}, 2000, node).catch(() => null);
     return relayFreeBytes(status);
 }
 

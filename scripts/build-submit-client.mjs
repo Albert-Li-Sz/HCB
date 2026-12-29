@@ -16,8 +16,8 @@ execFileSync('go', ['test', './...'], { cwd: source, stdio: 'inherit' });
 for (const arch of ['amd64', 'arm64']) await rm(path.join(dist, 'hydro-submit-darwin-' + arch), { force: true });
 for (const [os, arch] of targets) {
     const name = `hydro-submit-${os}-${arch}${os === 'windows' ? '.exe' : ''}`;
-    execFileSync('go', ['build', '-trimpath', '-ldflags', `-s -w -X main.version=${version}`, '-o', path.join(dist, name), '.'], {
-        cwd: source, stdio: 'inherit', env: { ...process.env, GOOS: os, GOARCH: arch, CGO_ENABLED: '0' },
+    execFileSync('go', ['build', '-trimpath', '-buildvcs=false', '-mod=readonly', '-ldflags', `-s -w -X main.version=${version}`, '-o', path.join(dist, name), '.'], {
+        cwd: source, stdio: 'inherit', env: { ...process.env, GOOS: os, GOARCH: arch, CGO_ENABLED: '0', GOWORK: 'off' },
     });
     console.log(`${name}  ${((await stat(path.join(dist, name))).size / 1048576).toFixed(1)} MB`);
 }

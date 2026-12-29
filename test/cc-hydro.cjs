@@ -226,6 +226,13 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     const contestId = new ObjectId(path.split('/')[2]);
     const incidentPath = path + '/control/checks?view=incident';
     const incident = () => request(incidentPath, browser);
+    const centerTeam = async (contest, uid) => {
+        const snapshot = await request(contest + '/control/center', browser);
+        const row = snapshot.teams.find(item => item.uid === uid);
+        assert.equal(row?.mode, 'cc');
+        assert.equal(row.checks.length, 7);
+        return { ...row, status: topic => row.checks.find(check => check.topic === topic).state };
+    };
     await request(incidentPath, first, undefined, 403);
     const initialClock = await incident();
     assert.equal((await request(incidentPath, staff)).stations, initialClock.stations);
@@ -356,9 +363,20 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     }
     const linked = await receipts.findOne({ 'link.rid': new ObjectId(rid) });
     assert.equal(linked.state, 'pending');
+    const unconfirmed = await centerTeam(path, linked.team);
+    assert.equal(unconfirmed.pending, 1);
+    assert.equal(unconfirmed.received, 0);
+    assert.equal(unconfirmed.status('submission'), 'attention');
+    assert.ok(!JSON.stringify(unconfirmed).includes(linked.digest));
+    assert.ok(!JSON.stringify(unconfirmed).includes(linked._id));
+    assert.equal((await centerTeam(path, 802)).pending, 0);
     assert.equal((await incident()).pending, 1);
     assert.equal((await action('receipt', { nonce: code.nonce })).state, 'received');
     assert.equal((await receipts.findOne({ _id: linked._id })).state, 'received');
+    const acknowledged = await centerTeam(path, linked.team);
+    assert.equal(acknowledged.pending, 0);
+    assert.equal(acknowledged.received, 1);
+    assert.equal(acknowledged.status('submission'), 'ok');
     assert.equal((await incident()).received, 1);
     // A reserved ID with no matching insert must not pick up a similar submission.
     await receipts.updateOne({ _id: linked._id }, { $set: { state: 'pending', 'link.rid': new ObjectId() },
@@ -589,6 +607,12 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     assert.ok(!('cli' in await heartbeat(beforeClock)));
     assert.equal((await inspectTime()).synced, 1);
     const activeGrant = await ctx.db.collection('hcb.cc.grants').findOne({ tid: withCli.split('/')[2], domain, machine: { $exists: true } });
+    const centerStatus = () => centerTeam(withCli, activeGrant.team);
+    const connected = await centerStatus();
+    assert.equal(connected.status('device'), 'ok');
+    assert.equal(connected.status('login'), 'ok');
+    assert.equal(connected.received, 0);
+    assert.ok(!JSON.stringify(connected).includes(activeGrant._id) && !JSON.stringify(connected).includes(activeGrant.ip));
     const labKey = domain + '/' + activeGrant.tid;
     const lab = ctx.db.collection('hcb.venues');
     for (const policy of ['manual', 'mixed']) {
@@ -605,6 +629,9 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
         +activeGrant.lastSeen, 'unchanged rapid heartbeats need no duplicate write');
     await ctx.db.collection('hcb.cc.grants').updateOne({ _id: activeGrant._id }, { $set: { lastSeen: new Date(Date.now() - 46000) } });
     const stale = await inspectTime();
+    const interrupted = await centerStatus();
+    assert.equal(interrupted.status('device'), 'attention');
+    assert.equal(interrupted.status('login'), 'attention');
     assert.equal(stale.offline, 1);
     assert.equal(stale.synced, 0);
     assert.equal(stale.attention[0].team, activeGrant.team);
@@ -612,6 +639,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await Promise.all([heartbeat(beforeClock), heartbeat(beforeClock), heartbeat(beforeClock)]);
     const activity = await ctx.db.collection('hcb.cc.activity').findOne({ domain, tid: activeGrant.tid, team: activeGrant.team });
     assert.equal(activity.counts.return, 1, 'one interruption must be counted once across simultaneous refreshes');
+    assert.equal((await centerStatus()).status('device'), 'ok');
     const schedule = (await request(withCli + '/control/data', browser)).schedule;
     assert.equal(schedule.extension.blocked, '');
     const extend = (minutes, reason, status, auth = browser) => request(withCli + '/control', auth, {
@@ -623,6 +651,7 @@ module.exports = async function contestCenterTrial({ ctx, request, browser, host
     await extend(10, '网络恢复', 200);
     await extend(10, '防止重复', 409);
     assert.equal((await inspectTime()).waiting, 1);
+    assert.equal((await centerStatus()).status('device'), 'attention');
     const extended = await heartbeat(beforeClock);
     assert.equal(extended.end, Date.parse(schedule.endAt) + 600000);
     assert.equal((await inspectTime()).synced, 0);

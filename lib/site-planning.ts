@@ -1,5 +1,6 @@
 import { type ContestSite, type SiteAction, type SiteCCOptions, siteCCOptions, SiteError, type SiteKind,
     type SitePlan, type SiteScope, type SiteSection } from './contest-sites';
+import { openReservations, sameMembers } from './site-reservations';
 
 const fail = (message: string): never => { throw new SiteError(message); };
 const forbidden = (): never => { throw new SiteError('只能管理获授权的考点', 403); };
@@ -54,6 +55,12 @@ export function sectionCapacity(section: SiteSection): number {
     const { desks, capacity } = section;
     if (!desks || section.kind === 'online') return capacity;
     return Math.max(0, Math.min(capacity, ordinaryDesks(desks)));
+}
+
+/** The editable quota can be smaller than the stored limit on a legacy layout. */
+export function visibleSection(section: SiteSection) {
+    const { capacityLimit, ...visible } = section;
+    return { ...visible, capacity: sectionCapacity(section) };
 }
 
 /** Older layouts only stored the configured capacity. A value distinct
@@ -131,8 +138,17 @@ function readSite(value: unknown, previous: Map<string, ContestSite>): ContestSi
 }
 
 /** Each member must qualify for the same modality. There is no client-supplied choice of modality. */
-export function siteAvailability(plan: SitePlan, memberships: string[][], uids: number[] = []) {
+export function siteAvailability(plan: SitePlan, memberships: string[][], uids: number[] = [], uid?: number) {
     if (!memberships.length) return { sites: [], message: '请先核对报名队员。' };
+    const now = Date.now();
+    const holds = openReservations(plan, now);
+    const own = plan.reservations?.find(row => row.expires > now && row.uid === uid);
+    if (own && !sameMembers(own.members, uids))
+        return { sites: [], message: '队员与预留名单不一致，请联系比赛管理员核对或取消预留。' };
+    // Pending leases also protect their members. If a concurrent signup fails,
+    // the original hold remains valid even though its assignment goes away.
+    if (plan.reservations?.some(row => row.expires > now && row.uid !== uid && row.members.some(member => uids.includes(member))))
+        return { sites: [], message: '有队员已获其他队伍的考点预留，请使用受邀队伍报名或联系管理员取消预留。' };
     const kinds = new Set(plan.sites.flatMap(s => s.sections.map(row => row.kind)));
     const matched = memberships.map((names, index) => !!plan.onlineUids?.includes(uids[index])
         || names.some(name => plan.onlineGroups.includes(name)));
@@ -141,8 +157,10 @@ export function siteAvailability(plan: SitePlan, memberships: string[][], uids: 
     const kind: SiteKind = kinds.size === 1 ? (kinds.has('online') ? 'online' : 'onsite') : matched[0] ? 'online' : 'onsite';
     const taken = new Map<string, number>();
     for (const row of plan.assignments) if (row.kind === kind) taken.set(row.siteId, (taken.get(row.siteId) || 0) + 1);
+    for (const row of holds) if (row !== own && row.kind === kind) taken.set(row.siteId, (taken.get(row.siteId) || 0) + 1);
     let qualified = false;
     const sites = plan.sites.flatMap(site => {
+        if (own && (site.id !== own.siteId || own.kind !== kind)) return [];
         if (site.groups.length && !memberships.every(names => names.some(name => site.groups.includes(name)))) return [];
         const sections = site.sections.filter(s => s.kind === kind);
         if (sections.length) qualified = true;
@@ -191,6 +209,12 @@ export function checkCapacity(plan: SitePlan, previous: SitePlan) {
             if (available <= 0) return fail('考点或分区名额不足，请增加容量或调整名单');
             left.set(k, available - 1);
         }
+    }
+    for (const row of openReservations(plan)) {
+        const key = row.siteId + ':' + row.kind;
+        const remaining = left.get(key) ?? 0;
+        if (remaining <= 0) return fail('该考点还有邀请预留名额，请先取消预留或增加容量');
+        left.set(key, remaining - 1);
     }
 }
 
@@ -268,6 +292,10 @@ function manual(previous: SitePlan, scope: SiteScope, input: Extract<SiteAction,
     });
     if (!selected.length) return fail('请先选择队伍');
     const rows = new Map(previous.assignments.map(row => [row.uid, row]));
+    const holds = openReservations(previous);
+    const held = new Map(holds.map(row => [row.uid, row]));
+    const heldMembers = new Set(holds.flatMap(row => row.members));
+    const consumed = new Set<string>();
     for (const uid of selected) {
         const current = rows.get(uid);
         if (!scope.contest && current?.siteId !== site.id) return forbidden();
@@ -277,10 +305,21 @@ function manual(previous: SitePlan, scope: SiteScope, input: Extract<SiteAction,
             return fail('只能在原参赛类别内调整分区');
         if (current && site.id === current.siteId && current.section === input.section) continue;
         const members = roster.get(uid)!;
+        const hold = held.get(uid);
+        if (hold) {
+            // A native signup may have arrived after its lease was recovered.
+            // Place it and redeem the matching hold in one revision.
+            if (!scope.contest || site.id !== hold.siteId || target?.kind !== hold.kind || !sameMembers(hold.members, members))
+                return fail('请核对预留队员并安排到预留考点，或先取消预留');
+            consumed.add(hold.id);
+        } else if (heldMembers.has(uid) || members.some(member => heldMembers.has(member))) {
+            return fail('该队员有其他队伍的考点邀请预留，请先核对并取消预留');
+        }
         rows.set(uid, { uid, siteId: site.id, section: input.section, kind: target?.kind ?? current!.kind,
             ...(members.length ? { members } : {}), version: previous.revision + 1 });
     }
-    return { ...previous, assignments: [...rows.values()] };
+    return { ...previous, assignments: [...rows.values()],
+        ...(consumed.size ? { reservations: previous.reservations!.filter(row => !consumed.has(row.id)) } : {}) };
 }
 
 function distribute(previous: SitePlan, scope: SiteScope, siteId?: string) {

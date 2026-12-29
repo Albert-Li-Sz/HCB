@@ -8,7 +8,8 @@ import { clock, rows, type RecordData } from './workspace'
 // Opening this section must not change the clock, the recording or a login.
 export function Incident(p: Props) {
   const s = p.s, d = s.d
-  const opened = signal(''), waiting = signal(false), error = signal(''), result = signal<RecordData>({})
+  const initial = s.startTab() === 'incident' && d.page() === 'control' && d.manager() && d.allowed('control')
+  const opened = signal(initial ? d.owner() : ''), waiting = signal(false), error = signal(''), result = signal<RecordData>({})
   const open = () => !!d.owner() && d.owner() === opened()
   const authorized = () => d.allowed('control') && d.manager()
   const data = computed(() => open() && authorized() && result().contest === d.owner() ? result() : {})
@@ -20,7 +21,7 @@ export function Incident(p: Props) {
     const r = data()
     if (!r.at) return ''
     if (r.at >= r.end) return '比赛已结束，请核对收件记录与尾段补传。'
-    if (r.mode !== 'cc') return '浏览器参赛，请现场核对页面时间，逐队通知离线机位。'
+    if (!r.hasCC && r.mode !== 'cc') return '浏览器参赛，请现场核对页面时间，逐队通知离线机位。'
     if (!r.stations) return '尚无绑定的 CC 机位，请核对入场情况。'
     return r.synced + ' / ' + r.stations + ' 台已同步 · ' + r.waiting + ' 台待回报 · ' + r.offline + ' 台失联'
   })
@@ -46,6 +47,9 @@ export function Incident(p: Props) {
       if (seq === generation) waiting.set(false)
     }
   }
+  if (initial) queueMicrotask(() => {
+    if (d.page() === 'control' && open() && authorized()) void inspect()
+  })
   const toggle = () => {
     if (!open()) {
       opened.set(d.owner())
@@ -75,10 +79,10 @@ export function Incident(p: Props) {
           <If when={!!data().at}>
             <View style={{ gap: 8, paddingTop: 12, paddingHorizontal: 12 }}>
               <Note warn={!!data().offline || !!data().waiting} text={snapshot()} />
-              <If when={data().mode === 'cc'}>
+              <If when={!!data().hasCC || data().mode === 'cc'}>
                 <Small>CC 下次心跳会回报时间。超过 45 秒无联系计为失联。旧版可能无回报。公告送达需另查。</Small>
               </If>
-              <If when={data().mode === 'cc' || !!data().received || !!data().pending}>
+              <If when={!!data().hasCC || data().mode === 'cc' || !!data().received || !!data().pending}>
                 <Small>{'CC 提交已收件 ' + data().received + ' 份 · 待查收 ' + data().pending + ' 份。请按原回执核对。'}</Small>
               </If>
               <If when={data().attention === null && !!(data().offline || data().waiting)}>

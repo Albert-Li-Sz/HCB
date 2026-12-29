@@ -69,6 +69,8 @@ bash install-relay.sh --image hcb-relay:local
 bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0
 ```
 
+**v0.10.0-rc.1 开发中。** 新版独立安装脚本从版本化的镜像标签选择同版安装程序与 Compose 文件。也可指定 `--version v0.9.0`。使用只有摘要的镜像地址时须同时指定对应版本，版本与镜像标签不一致时会停止。完整源码目录始终使用本地安装程序。
+
 ### 离线导入镜像
 
 从 [V0.9.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0)取得源码和 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS)。在目标机运行 `uname -m`，根据输出选择 [x86_64 对应的 amd64 镜像](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Relay-0.9.0-linux-amd64.docker.tar.gz)或 [aarch64 对应的 arm64 镜像](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Relay-0.9.0-linux-arm64.docker.tar.gz)。
@@ -113,7 +115,22 @@ bash install-relay.sh --token --dir /opt/hcb-relay
 
 ![Desktop 以东楼为主节点、西楼为备用，箭头分别标出接管和开启自动接管。](../../images/manual/guide-media-takeover.png)
 
-需要容灾时先点 **设为备用**。默认手动 **接管**。启用自动接管后，赛中采集约每 10 秒检查一次，主节点连续三次探测失败且备用在线才切换。主节点恢复后需手动切回。之前的文件与已发出的上传凭证仍归原节点，保留两台服务器和原盘。切换后复测两路画面、读写和新分片，详见[处理节点故障](operations.md#处理节点故障)。
+需要容灾时先点 **设为备用**。默认手动 **接管**。启用自动接管后，赛中采集约每 10 秒检查一次。V0.9.0 在主节点连续三次探测失败且备用在线时切换。主节点恢复后需手动切回。之前的文件与已发出的上传凭证仍归原节点，保留两台服务器和原盘。切换后复测两路画面、读写和新分片，详见[处理节点故障](operations.md#处理节点故障)。
+
+## 录像节点能否接管
+
+**v0.10.0-rc.1 开发中。** 在[办赛中心](center.md)核对主备的在线和录制可写状态。仅监考或所有考点都不录像时，按在线状态判断。只要有一个考点实际启用了全程录像或提交片段，本场切换就要求目标节点在线且可写。
+
+![主节点在线但无法写入时检查备用节点，接管后核对画面、新分片和缺段时间](../../images/manual/guide-handover-relay.png)
+
+| 看到的情况 | 现场处理 |
+| --- | --- |
+| 主节点在线，录像目录不可写或空间不足 | 核对挂载点和写入权限。新节点会试写，剩余空间扣除预留和在途写入后须至少能容纳 20 MiB。这个余量只够检查单个分片，整场另做[容量估算](recording.md#规划磁盘) |
+| 备用节点在线且可写 | 可手动接管。已开启自动接管时，主节点连续三次离线或不能录像才切换。短暂故障恢复后重新计数 |
+| 备用也不可写 | 不能切到该节点或以它开启自动接管。保留现有线路和仍可用的实时画面，不会退回直连。记录受影响的时段，先修复存储 |
+| 切换完成 | 等设备重连，重做[读写检查与试录](recording.md#试录与回放)，确认有新分片，再对照切换前后查缺段。试录文件会清理 |
+
+旧 Relay 只能依据它实际报告的容量或在线状态判断。要验证录像目录确实能写，请先在测试环境升级主备节点，并分别试录。
 
 ## 管理单台服务器
 

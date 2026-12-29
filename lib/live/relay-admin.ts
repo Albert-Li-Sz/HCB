@@ -4,16 +4,16 @@ import { resolverCodeBase } from '../resolver-data';
 import pkg from '../../package.json';
 import { installRelaySessions } from './relay-session';
 import { addNode, changeRegistry, editNode, redeem, watchConnection } from './relay-pairing';
-import { primaryRelay, relayId, relayNodes, relayRequest, relayStatus } from './video-relay';
+import { primaryRelay, recordingHealth, relayId, relayNodes, relayRequest, relayStatus, type RelayStatus } from './video-relay';
 
-function relayMetrics(status: Record<string, unknown>) {
+function relayMetrics(status: RelayStatus) {
     const size = (n: number) => {
         const unit = Math.min(Math.floor(Math.log2(Math.max(1, n)) / 10), 5);
         return (n / (1024 ** unit)).toFixed(unit ? 1 : 0) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][unit];
     };
     // Never send unrecognised response fields or upstream strings to the browser.
     const metric = (key: string, label: string, bytes = false) => {
-        const n = status[key];
+        const n = key === 'free' && status.recordingIssue === 'disk' ? undefined : status[key];
         const value = typeof n === 'number' && Number.isFinite(n) && n >= 0
             ? bytes ? size(n) : n.toLocaleString('zh-CN') : '—';
         return { label, value };
@@ -25,7 +25,9 @@ function relayMetrics(status: Record<string, unknown>) {
             metric('uploaded', '累计写入', true), metric('restored', '已恢复文件')],
         remote: status.remote === true ? [metric('pending', '等待复制'), metric('replicated', '已复制'),
             metric('failed', '复制失败次数')] : [],
-        low: typeof status.free === 'number' && typeof status.reserve === 'number' && status.free <= status.reserve,
+        low: status.recordingIssue === 'space' || (status.recordingIssue !== 'disk'
+            && typeof status.free === 'number' && typeof status.reserve === 'number' && status.free <= status.reserve),
+        recordingIssue: recordingHealth(status).reason,
     };
 }
 
@@ -61,10 +63,13 @@ export function applyRelayAdmin(ctx: Context) {
         async renderStatus(error = '') {
             const nodes = relayNodes();
             const status = await relayStatus();
-            const list = await Promise.all(nodes.map(async node => ({
-                ...node, primary: node.id === primaryRelay,
-                online: node.id === primaryRelay ? status.online : (await relayStatus(node.id)).online,
-            })));
+            const list = await Promise.all(nodes.map(async node => {
+                const primary = node.id === primaryRelay;
+                const state = primary ? status : await relayStatus(node.id);
+                const { reason } = recordingHealth(state);
+                return { ...node, primary, online: state.online,
+                    storage: reason || (state.recordable === true ? '录像目录可写' : '节点未提供写入检测') };
+            }));
             this.response.template = 'xcpcio_manage_relay.html';
             this.response.body = {
                 codeBase: resolverCodeBase(pkg.version), enabled: status.enabled, online: !!status.online, error,

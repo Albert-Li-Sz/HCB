@@ -1,5 +1,6 @@
 import { BlockedService, EnableService } from './service-access'
 import { Incident } from './incident'
+import { Center } from './center'
 import { ContestSetup, Publication } from './contest-setup'
 import { ScenarioCards, type Scenario, type ScenarioId } from './contest-scenarios'
 import { Recording } from './recording'
@@ -483,7 +484,10 @@ function Summary(props: Props) {
           <Btn id="alerts" icon={Bell} label={'需关注  ' + alerts().length} press={() => s.go('alerts')} />
         </If>
         <If when={d.allowed('control')}>
-          <Btn primary icon={Settings2} label="现场控制" press={() => s.go('control')} />
+          <Btn primary={!compact() || !d.visible('center')} icon={Settings2} label="现场控制" press={() => s.go('control')} />
+        </If>
+        <If when={compact() && d.visible('center')}>
+          <Btn primary id="open-center" icon={Activity} label="办赛中心" press={() => s.go('center')} />
         </If>
       </Head>
       <If when={compact() || s.area() === 'alerts'}><Incident s={s} /></If>
@@ -685,7 +689,7 @@ function Keys(props: Props) {
                 id={'shortcut-' + i()}
                 title={mod + ((i() + 1) % 10)}
                 value={s.shortcuts()[i()]}
-                items={destinations}
+                items={destinations.filter(item => item.id !== 'center' || s.d.manager())}
                 set={(key) => remap(i(), key as Page)}
               />
             </View>
@@ -719,7 +723,7 @@ export function NativePage(props: Props) {
             ? 'blocked'
             : 'data'
   // Keep section navigation and save controls visible while the settings list scrolls.
-  const editing = () => (configurationPage(p()) || p() === 'divisions' || p() === 'sites') && mode() === 'data' && !!d.updated()
+  const editing = () => (configurationPage(p()) || p() === 'divisions' || p() === 'sites' || p() === 'center') && mode() === 'data' && !!d.updated()
   return (
     <View style={fill}>
       <If when={editing()}>
@@ -728,6 +732,7 @@ export function NativePage(props: Props) {
             <Note warn text={d.error()} />
           </If>
           <If when={p() === 'divisions'}><Divisions s={s} /></If>
+          <If when={p() === 'center' && d.manager()}><Center s={s} /></If>
           <If when={p() === 'sites'}><Sites s={s} /></If>
           <If when={p() === 'configuration'}>
             <ContestSetup s={s} />

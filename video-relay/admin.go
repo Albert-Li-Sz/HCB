@@ -338,8 +338,9 @@ func (s *server) servePanel(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(w, 200, map[string]string{"token": token})
 	case "diagnose":
-		_, err := s.free()
-		respond(w, 200, map[string]any{"hydro": s.origin, "node": a.base, "disk": err == nil, "udp": s.mux != nil})
+		_, _, issue := s.recordingStatus()
+		respond(w, 200, map[string]any{"hydro": s.origin, "node": a.base, "disk": issue != "disk",
+			"recordable": issue == "", "recordingIssue": issue, "udp": s.mux != nil})
 	case "test", "save":
 		if err := s.configure(r.Context(), q.Storage, q.Action == "save"); err != nil {
 			bad(w, 400, err.Error())

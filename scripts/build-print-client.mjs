@@ -34,8 +34,8 @@ execFileSync('go', ['test', './...'], { cwd: source, stdio: 'inherit' });
 for (const [os, arch] of targets) {
     const name = filename(os, arch);
     if (manifest) await writeFile(path.join(dist, name), pinned.get(name), { mode: 0o755 });
-    else execFileSync('go', ['build', '-trimpath', '-ldflags', `-s -w -X main.version=${version}`, '-o', path.join(dist, name), '.'], {
-        cwd: source, stdio: 'inherit', env: { ...process.env, GOOS: os, GOARCH: arch, CGO_ENABLED: '0' },
+    else execFileSync('go', ['build', '-trimpath', '-buildvcs=false', '-mod=readonly', '-ldflags', `-s -w -X main.version=${version}`, '-o', path.join(dist, name), '.'], {
+        cwd: source, stdio: 'inherit', env: { ...process.env, GOOS: os, GOARCH: arch, CGO_ENABLED: '0', GOWORK: 'off' },
     });
     console.log(`${name}  ${((await stat(path.join(dist, name))).size / 1048576).toFixed(1)} MB`);
 }

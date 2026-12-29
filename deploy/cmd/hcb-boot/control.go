@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,8 +56,17 @@ func (c *controller) header() http.Header {
 // response is lost must never be sent a second time.
 func (c *controller) call(ctx context.Context, action string, in any, out *model.Plan) error {
 	path := "/v1/boot/" + c.machine() + "/" + action
+	var free *int64
 	if action == "register" {
 		path = "/v1/boot/register"
+		if inv, ok := in.(model.Inventory); ok {
+			free, inv.AvailableRAM = inv.AvailableRAM, nil
+			in = inv
+		}
+	} else if action == "plan" {
+		if total, available := memory(read("/proc/meminfo")); total > 0 {
+			free = &available
+		}
 	}
 	method := http.MethodGet
 	var body []byte
@@ -89,6 +99,9 @@ func (c *controller) call(ctx context.Context, action string, in any, out *model
 			return errors.New("malformed controller request")
 		}
 		req.Header = c.header()
+		if free != nil {
+			req.Header.Set(model.AvailableRAMHeader, strconv.FormatInt(*free, 10))
+		}
 		resp, err := c.http.Do(req)
 		if err != nil {
 			cancel()

@@ -45,8 +45,10 @@ func Demo(ctx context.Context, base string, count int) (*Server, string, error) 
 	for i := 1; i <= count; i++ {
 		mac := fmt.Sprintf("02:48:43:42:%02x:%02x", i/256, i%256)
 		serial := fmt.Sprintf("LAB%05d", i)
+		available := int64(14 << 30)
 		inv := model.Inventory{MAC: mac, Serial: serial, CPU: "Intel Core i5-12500", Firmware: "UEFI", NIC: "enp3s0", RAM: 16 << 30,
-			Disks: []model.Disk{{Name: "/dev/nvme0n1", Serial: "NVME-" + serial, Size: diskSize, Sector: 512, Model: "NVMe SSD 256GB"}}}
+			AvailableRAM: &available,
+			Disks:        []model.Disk{{Name: "/dev/nvme0n1", Serial: "NVME-" + serial, Size: diskSize, Sector: 512, Model: "NVMe SSD 256GB"}}}
 		p := i + 99
 		source := fmt.Sprintf("10.20.%d.%d", p/256, p%256)
 		m := model.Machine{MachineID: machineID(mac), Order: int64(i), Revision: 1, Inventory: inv, Source: source, State: "pending", SeenAt: now}

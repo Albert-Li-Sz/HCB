@@ -116,7 +116,7 @@
       </section>
       <section id="release" aria-labelledby="release-heading">
         <h2 id="release-heading">连接 HCB Desktop</h2>
-        <p>稳定版 V0.8.1 配插件 2.7.1。RC8 预览版配插件 2.8.0-rc.8。批量装机、黑底候赛和新的打印命令需要本分支配套组件。请按<a href="https://github.com/Albert-Li-Sz/HCB/releases">发行记录</a>准备同版软件。</p>
+        <p>稳定版 V0.9.0 配插件和 Agent 2.8.0、Desktop 构建 30、CC 构建 23。批量装机使用 Deploy 0.9.0。请按<a href="https://github.com/Albert-Li-Sz/HCB/releases">发行记录</a>准备同版软件。</p>
         <p>在 Desktop 输入 Hydro 站点地址，打开系统浏览器登录，逐位核对八位码和设备名称。授权后选择比赛，逐台检查岗位。临时码过期时用工作站新生成的码。</p>
         <figure class="guide-shot">
           <a href="./images/manual/guide-desk-auth.png"><img src="./images/manual/guide-desk-auth.png" loading="lazy" decoding="async" width="1280" height="669" alt="填入本场比赛所在的 Hydro 域。填写站点、核对域 ID、在浏览器中授权。"></a>
@@ -132,7 +132,7 @@
         <p>使用运行 Hydro 的系统账号，准备 Node.js 22+、PM2、curl 和 tar。先备份并预约维护窗口。安装或升级会重启 Hydro。仍有旧获奖证书的站点请先备份配置、签发记录和上传素材。</p>
         <h3>校验并解压</h3>
         <p>服务器离线时，从同一发行版取得插件包和同名校验文件。以下为稳定版示例，先在单独目录核对。</p>
-        <pre><code>pkg=hydro-scoreboard-xcpcio-plus-2.7.1.tgz
+        <pre><code>pkg=hydro-scoreboard-xcpcio-plus-2.8.0.tgz
 sha256sum -c &quot;$pkg.sha256&quot; &amp;&amp;
   work=$(mktemp -d) &amp;&amp;
   tar -xzf &quot;$pkg&quot; -C &quot;$work&quot;</code></pre>
@@ -146,12 +146,14 @@ sha256sum -c &quot;$pkg.sha256&quot; &amp;&amp;
         <h3>首次安装</h3>
         <p>离线包校验和解压均成功后，在同一终端执行 <code>bash &quot;$work/package/install.sh&quot; install</code>。联网的官方原生部署也可直接选择以下脚本。两种方式选一种。</p>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install.sh -o hcb.sh &amp;&amp;
-  bash hcb.sh install --version v0.8.1</code></pre>
+  bash hcb.sh install --version v0.9.0</code></pre>
         <h3>已有安装时升级</h3>
+        <p><strong>v0.10.0-rc.1 开发中。</strong>新版管理程序支持<a href="site/pages/maintenance.md#升级前只读检查">升级前只读检查</a>。先核对全站赛程、备份空间和计划重启的服务。</p>
         <p>确认安装路径、服务名和旧版可恢复备份。使用原安装脚本的 <code>upgrade</code> 命令，完成后用 <code>status</code> 核对注册和进程。登录一场测试赛，检查榜单、提交和设备授权。失败时先保存日志，再按<a href="site/pages/maintenance.md">维护手册</a>回滚。单独回滚插件无法恢复被清理的资料。</p>
       </section>
       <section id="configuration" aria-labelledby="configuration-heading">
         <h2 id="configuration-heading">比赛配置与工作台</h2>
+        <p><strong>v0.10.0-rc.1 开发中。</strong>在<a href="site/pages/center.md">办赛中心</a>按考点和机位查队伍，核对报名、设备、打印、录像与交题回执。需要替队伍报名或限时保留名额时，见<a href="site/pages/venues.md#临时补录与预留名额">临时补录与预留</a>。</p>
         <p>创建 ACM 或 IOI 比赛，在「比赛配置与工作台」预览场景。普通周赛保留原报名方式。现场或网络赛需要准备资料时，先核对考点、报名截止时间、队员要求和监考方式，再开放报名。</p>
         <figure class="guide-shot">
           <a href="./images/manual/guide-venue-scenarios.png"><img src="./images/manual/guide-venue-scenarios.png" loading="lazy" decoding="async" width="1280" height="1194" alt="按参赛方式选择场景。打开场景设置、先试普通周赛、多种入口同场。"></a>

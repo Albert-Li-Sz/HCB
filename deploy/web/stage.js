@@ -1,5 +1,5 @@
 import {
-    $, $$, esc, code, text, note, warn, option, button, tag, modes, networks,
+    $, $$, esc, code, text, bytes, note, warn, option, button, tag, modes, networks,
     batchLabel, diskLabel, findImage, findBatch, refs, inBatch, validInvite, inactive, serverTime, maxTargets,
 } from './ui.js';
 import { createButton } from './pages.js';
@@ -23,6 +23,7 @@ export function chooseDraft(data, selectedCount) {
 
 export function changed(data, targets, batch, state, all = false) {
     if (findBatch(data, batch.id)?.state !== 'draft') return '批次已变更，请关闭窗口重新选择。';
+    const image = findImage(data, batch.imageId);
     const machines = new Map(data.machines.map(m => [m.machineId, m]));
     const now = serverTime();
     if (state === 'pending' && inBatch(data, batch.id).length + targets.length > maxTargets) return '批次剩余容量不足，请减少选择或新建批次。';
@@ -31,6 +32,10 @@ export function changed(data, targets, batch, state, all = false) {
         const m = machines.get(t.machineId);
         if (!m || m.state !== state || m.revision !== t.revision || state === 'staged' && m.batchId !== batch.id) {
             return '设备清单或邀请已变更，请关闭窗口重新核对。';
+        }
+        if (all || state === 'pending') {
+            const reason = memoryIssue(m, image);
+            if (reason) return `${m.machineId} ${reason}，请重新核对。`;
         }
         if (all && inactive(m, now)) return '设备超过 2 分钟未上报，请检查连接后再授权。';
         if (all && m.enrollment === 'pending' && !validInvite(m, now)) return '存在过期邀请，请先重新发送或撤回。';
@@ -148,10 +153,17 @@ function bindMapping(form, machines, batch) {
 
 // Mirror only the hardware checks that staff can act on before submitting.
 // The controller validates every inventory, address and grant independently.
-function incompatible(m, disk, image) {
+function memoryIssue(m, image) {
     if (!image) return '目标镜像已不在镜像库中';
-    const overhead = (image.kind === 'clone' ? 1 : 3) * 1024 ** 3;
-    if (m.ram < image.size + overhead || image.size > Math.floor(m.ram / 10) * 9) return '内存不足以容纳镜像和启动环境';
+    const required = image.size + (image.kind === 'clone' ? 1 : 3) * 1024 ** 3;
+    const gap = Math.max(required - (m.availableRam ?? m.ram), Math.ceil(image.size / 9) * 10 - m.ram);
+    if (gap > 0) return `内存不足，需可用 ${bytes(required)} 且镜像不超过总内存的 90%，还差 ${bytes(gap)}`;
+    return '';
+}
+
+function incompatible(m, disk, image) {
+    const low = memoryIssue(m, image);
+    if (low) return low;
     if (!disk?.serial || ![512, 4096].includes(disk.sector)) return '目标盘缺少序列号或有效扇区信息';
     if (image.kind === 'iso' && disk.size < 32 * 1024 ** 3) return '目标盘小于 32 GiB';
     if (image.kind === 'clone') {
@@ -252,7 +264,7 @@ export function review(machines) {
     return `<div class="review">
         <div class="review-head"><span>设备 / 主机名</span><span>路径 / 磁盘序列号 / 容量</span><span>座位 / 网络</span></div>
         ${machines.map(m => `<div class="review-row">
-          <div>${code(m.machineId)}<small>${text(m.hostname)}</small></div>
+          <div>${code(m.machineId)}<small>${text(m.hostname)} · ${m.availableRam == null ? '可用内存未上报' : '可用 ' + bytes(m.availableRam)}</small></div>
           <div class="serial">${m.disk?.name ? code(diskLabel(m.disk)) : '无目标盘'}</div>
           <div>${text(m.seat || '未预设')}<small>${code(m.network?.address || networks[m.network?.mode])}</small></div>
         </div>`).join('')}

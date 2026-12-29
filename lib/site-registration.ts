@@ -102,6 +102,7 @@ export function applySiteRegistration(ctx: Context) {
         h.postAttend = async args => {
             if (!await readSitePlan(ctx, t, 0).catch(asValidation)) return attend(args);
             h.checkPerm(PERM.PERM_ATTEND_CONTEST);
+            if (h.tsdoc?.attend) throw new ValidationError('考点', null, '已报名，请刷新比赛页核对考点，无需重复报名。');
             if (args.vuid != null && typeof args.vuid !== 'number' && typeof args.vuid !== 'string')
                 throw new ValidationError('vuid');
             const vuid = args.vuid ? Number(args.vuid) : 0;
@@ -113,26 +114,43 @@ export function applySiteRegistration(ctx: Context) {
             const missing = await incompleteParticipants(ctx, t, members || [h.user._id]);
             const message = attendanceMessage(missing, h.user._id, members);
             if (message) throw new ValidationError('参赛资料', null, message);
-            const siteId = supportedRule(t.rule) ? args.hcbSite : undefined;
-            if (siteId != null && typeof siteId !== 'string') throw new ValidationError('考点');
-            const lease = supportedRule(t.rule)
-                ? await reserveSite(ctx, t, { uid: vuid || h.user._id, members, siteId }).catch(asValidation)
-                : null;
+            const siteId = args.hcbSite ?? undefined;
+            if (siteId !== undefined && typeof siteId !== 'string') throw new ValidationError('考点');
+            const registration = { uid: vuid || h.user._id, members, siteId };
+            const lease = await reserveSite(ctx, t, registration).catch(asValidation);
+            const confirm = () => confirmSite(ctx, t, lease, 'attend', registration).catch(error => {
+                if (error instanceof SiteError) asValidation(error);
+                ctx.logger('hcb').warn('核对考点报名失败 %s/%s', t.domainId, t.docId, error);
+                throw new ValidationError('考点', null, 'Hydro 已记录报名，考点确认中断。请勿重复报名，请稍后刷新并联系比赛管理员核对考点。');
+            });
             let result;
+            let attempted = false;
             try {
                 if (members && registrationFor(ctx)) {
                     const current = (await UserModel.getVuserById(vuid))?.members;
                     if (!current || current.length !== members.length || members.some((id, i) => id !== current[i]))
                         throw new ValidationError('队伍', null, '队伍成员已变化，请刷新后重新报名');
                 }
+                attempted = true;
                 result = await attend(args);
             } catch (error) {
-                if (lease) await releaseSite(ctx, t, lease);
+                if (!lease) throw error;
+                // Hydro writes the attendance status before updating its
+                // counter. A failed counter update must not free a real seat.
+                const status = attempted ? await ContestModel.getStatus(t.domainId, t.docId, registration.uid).catch(() => {
+                    throw new ValidationError('考点', null, '暂时无法核对报名结果，请勿重复报名。请稍后刷新或联系比赛管理员核对。');
+                }) : null;
+                if (status?.attend) {
+                    await confirm();
+                    ctx.logger('hcb').warn('Hydro 已写入报名，请核对参赛人数 %s/%s', t.domainId, t.docId, error);
+                    throw new ValidationError('考点', null, '已核对 Hydro 报名和考点，请刷新比赛页查看安排，无需重复报名。');
+                }
+                await releaseSite(ctx, t, lease);
                 throw error;
             }
             // Hydro has committed. Leave the reservation for reconciliation if
             // confirmation is interrupted, so another team cannot take its seat.
-            if (lease) await confirmSite(ctx, t, lease).catch(asValidation);
+            if (lease) await confirm();
             return result;
         };
     });

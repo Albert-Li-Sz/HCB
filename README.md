@@ -23,6 +23,8 @@
 
 [![在 Desktop 总览核对比赛和时间，运行一键检查，找到需要人工处理的机位和大屏](docs/images/manual/guide-start-dashboard.png)](desktop/README.md)
 
+**V0.10.0-rc.1 开发中**　[办赛中心](docs/site/pages/center.md)可按考点、座位和队伍查入场、打印与录像异常。系统管理员可查看 CPU、内存、磁盘、显卡及网络趋势。[开发版改动](docs/releases/v0.10.0-rc.1.md)。下方安装步骤对应 V0.9.0 正式版。
+
 ## 我需要装什么
 
 | 比赛 | 选手 | 组织者 |

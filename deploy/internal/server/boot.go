@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"hcb/deploy/internal/clone"
@@ -20,6 +21,7 @@ func validateInventory(inv *model.Inventory) error {
 	}
 	inv.MAC = mac
 	if len(inv.Disks) > 16 || inv.RAM <= 0 || inv.RAM > 1<<55 ||
+		inv.AvailableRAM != nil && (*inv.AvailableRAM < 0 || *inv.AvailableRAM > inv.RAM) ||
 		!clean(inv.Serial, 256) || !clean(inv.CPU, 256) || !clean(inv.UUID, 128) || !clean(inv.NIC, 64) ||
 		inv.Firmware != "UEFI" && inv.Firmware != "BIOS" {
 		return errors.New("请核对启动方式和机器硬件清单")
@@ -36,7 +38,24 @@ func validateInventory(inv *model.Inventory) error {
 	}
 	return nil
 }
+
+func readAvailableRAM(r *http.Request, inv *model.Inventory) error {
+	raw := r.Header.Values(model.AvailableRAMHeader)
+	if len(raw) == 0 {
+		return nil
+	}
+	v, err := strconv.ParseInt(raw[0], 10, 64)
+	if len(raw) != 1 || err != nil || v < 0 || v > inv.RAM || inv.AvailableRAM != nil && *inv.AvailableRAM != v {
+		return errors.New("可用内存读数无效")
+	}
+	inv.AvailableRAM = &v
+	return nil
+}
+
 func (s *Server) register(r *http.Request, inv model.Inventory) (any, error) {
+	if err := readAvailableRAM(r, &inv); err != nil {
+		return nil, err
+	}
 	if err := validateInventory(&inv); err != nil {
 		return nil, err
 	}
@@ -44,10 +63,12 @@ func (s *Server) register(r *http.Request, inv model.Inventory) (any, error) {
 	secret := bearer(r)
 	m, exists := s.db.stations[id]
 	if exists && m.BootHash != "" {
-		if !authorized(m.BootHash, secret) || !reflect.DeepEqual(m.Inventory, inv) {
+		original := m.Inventory
+		original.AvailableRAM = inv.AvailableRAM // a measurement, not hardware identity
+		if !authorized(m.BootHash, secret) || !reflect.DeepEqual(original, inv) {
 			return nil, errors.New("机器已登记或硬件有变动，须由管理员核对并重置")
 		}
-		s.touch(&m)
+		s.touch(&m, inv.AvailableRAM)
 		return s.buildPlan(m), nil
 	}
 	if exists && m.State != "reset" {
@@ -104,7 +125,11 @@ func (s *Server) register(r *http.Request, inv model.Inventory) (any, error) {
 	return s.buildPlan(m), nil
 }
 func (s *Server) approved(m station, b model.Batch) bool {
-	return !s.closed && (s.storage == nil || !s.storage.broken) && m.State == "approved" && m.Challenge != "" && m.ClaimedAt == 0 && b.State == "active" && s.now() < b.ExpiresAt
+	return b.State == "active" && s.validGrant(m, b)
+}
+
+func (s *Server) validGrant(m station, b model.Batch) bool {
+	return !s.closed && (s.storage == nil || !s.storage.broken) && m.State == "approved" && m.Challenge != "" && m.ClaimedAt == 0 && s.now() < b.ExpiresAt
 }
 
 func (s *Server) buildPlan(m station) model.Plan {
@@ -147,13 +172,32 @@ func (s *Server) buildPlan(m station) model.Plan {
 	return p
 }
 
-// Polls are heartbeats, not durable changes. Publish them in 15-second
-// intervals so unchanged desks do not invalidate every dashboard request.
-func (s *Server) touch(m *station) {
-	if now := s.now(); now-m.SeenAt >= 15000 {
+// A memory sample must be current at approval but must not invalidate a
+// reviewed hardware selection. Freeze it once the image occupies RAM.
+func (s *Server) touch(m *station, available *int64) {
+	now := s.now()
+	refresh := now-m.SeenAt >= 15000
+	sampling := available != nil && (m.State == "pending" || m.State == "staged" || m.State == "failed" && m.Report.Retryable)
+	if sampling {
+		// A live /proc/meminfo value changes frequently across a large
+		// venue. Store every reading for approval, but coalesce dashboard
+		// updates unless the visible MiB or preflight outcome changes.
+		refresh = refresh || m.AvailableRAM == nil || *m.AvailableRAM>>20 != *available>>20
+		old := m.Inventory
+		m.AvailableRAM = available
+		if !refresh && m.BatchID != "" {
+			img := s.resources[s.db.batches[m.BatchID].ImageID].Image
+			_, before := old.MemoryRequirements(img)
+			_, after := m.MemoryRequirements(img)
+			refresh = (before > 0) != (after > 0)
+		}
+	}
+	if refresh {
 		m.SeenAt = now
-		s.db.stations[m.MachineID] = *m
 		s.db.revision++
+	}
+	if refresh || sampling {
+		s.db.stations[m.MachineID] = *m
 	}
 }
 
@@ -167,7 +211,13 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.ClaimedAt == 0 {
-		s.touch(&m)
+		sample := model.Inventory{RAM: m.RAM}
+		if err := readAvailableRAM(r, &sample); err != nil {
+			s.mu.Unlock()
+			fail(w, err)
+			return
+		}
+		s.touch(&m, sample.AvailableRAM)
 	}
 	plan := s.buildPlan(m)
 	s.mu.Unlock()

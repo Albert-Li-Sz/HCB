@@ -53,6 +53,7 @@ export function previewDatabase() {
     const matches = (row: Record<string, any>, filter: Record<string, any>): boolean =>
         Object.entries(filter).every(([key, value]) => {
             if (key === '$or') return (value as Record<string, any>[]).some((part) => matches(row, part));
+            if (key === '$and') return (value as Record<string, any>[]).every((part) => matches(row, part));
             const actual = field(row, key);
             if (value instanceof RegExp) return value.test(actual);
             if (value instanceof Date) return actual instanceof Date && actual.getTime() === value.getTime();
@@ -112,8 +113,15 @@ export function previewDatabase() {
                     let rows = [...table.values()].filter((item) => matches(item, filter)).map((row) => structuredClone(row));
                     return {
                         sort(order: Record<string, number>) {
-                            const [key, direction] = Object.entries(order)[0];
-                            rows.sort((a, b) => (field(a, key) < field(b, key) ? -1 : field(a, key) > field(b, key) ? 1 : 0) * direction);
+                            const fields = Object.entries(order);
+                            rows.sort((a, b) => {
+                                for (const [key, direction] of fields) {
+                                    const left = comparable(field(a, key)), right = comparable(field(b, key));
+                                    if (left < right) return -direction;
+                                    if (left > right) return direction;
+                                }
+                                return 0;
+                            });
                             return this;
                         },
                         limit(count: number) { rows = rows.slice(0, count); return this; },

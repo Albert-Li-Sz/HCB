@@ -1,0 +1,94 @@
+{% set page_name = 'contest_hcb_center' %}
+{% extends "layout/basic.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ codeBase }}/hydro-ui.css">
+<link rel="stylesheet" href="{{ codeBase }}/hcb-center.css">
+<div class="row xcpcio-workspace" id="hcb-center" data-url="{{ dataUrl or (base + '/control/center') }}" data-zone="{{ timeZone }}">
+  <div class="medium-9 columns">
+    <section class="section visible">
+      <header class="section__header hc-line">
+        <h1 class="section__title">办赛中心</h1>
+        <div class="hc-line hc-end">
+          <span class="hc-note" id="hc-updated" role="status">正在读取比赛…</span>
+          <button class="compact rounded button" type="button" id="hc-refresh">刷新</button>
+        </div>
+      </header>
+      <div class="section__body">
+        <div class="hc-line"><strong id="hc-title">{{ tdoc.title }}</strong><span id="hc-phase" class="hc-note"></span></div>
+        {% if centerDemo %}<p class="hc-note">本地演练使用模拟数据，版本操作仅影响本次预览。</p>{% endif %}
+        <div id="hc-error" class="hc-error" role="alert"></div>
+        <div class="hc-summary" id="hc-summary" aria-label="全场队伍统计" hidden>
+          {% for key, label in [['total', '全部队伍'], ['blocked', '受阻'], ['attention', '需关注'], ['unknown', '待核实'], ['ok', '正常']] %}
+          <button type="button" data-state="{{ key }}" title="查看全场{{ label }}"><span>{{ label }}</span><strong>—</strong></button>
+          {% endfor %}
+        </div>
+        <details id="hc-warnings" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
+        <noscript>请启用 JavaScript 查看办赛中心。</noscript>
+      </div>
+    </section>
+    <section class="section visible" id="teams" data-section-view="teams">
+      <header class="section__header hc-line">
+        <h2 class="section__title">队伍状态</h2>
+        <span class="hc-note" id="hc-count" role="status"></span>
+        <button type="button" class="compact rounded button hc-end" id="hc-clear">清空筛选</button>
+      </header>
+      <div class="section__body hc-filters">
+        <label>搜索队伍<input type="search" class="textbox" id="hc-search" autocomplete="off" placeholder="队名/学校/UID/机位"></label>
+        <label>考点<select id="hc-site" class="select"><option value="">全部考点</option></select></label>
+        <label>状态<select id="hc-state" class="select"><option value="">全部状态</option></select></label>
+        <label>问题<select id="hc-topic" class="select"><option value="">全部问题</option></select></label>
+      </div>
+      <table class="data-table" id="hc-teams" aria-label="队伍状态与问题">
+        <thead><tr><th scope="col">队伍</th><th scope="col">考点与机位</th><th scope="col">状态</th><th scope="col">待处理问题</th></tr></thead>
+        <tbody id="hc-rows"></tbody>
+      </table>
+      <footer class="section__footer hc-line" id="hc-pages" hidden>
+        <button type="button" class="compact rounded button" id="hc-prev">上一页</button>
+        <span class="hc-note" id="hc-page"></span>
+        <button type="button" class="compact rounded button" id="hc-next">下一页</button>
+      </footer>
+    </section>
+    <section class="section visible" id="services" data-section-view="services" hidden>
+      <header class="section__header"><h2 class="section__title">比赛服务</h2></header>
+      <div id="hc-services"></div>
+    </section>
+    <section class="section visible" id="cc" data-section-view="cc" hidden>
+      <header class="section__header"><h2 class="section__title">CC 版本</h2></header>
+      <div class="section__body" id="hc-cc-note"></div>
+      <div id="hc-channels"></div>
+      <div class="section__footer" id="hc-result" role="status" tabindex="-1" hidden></div>
+    </section>
+    {% if systemAdmin %}
+    {% include "partials/hcb_center_host.html" %}
+    {% endif %}
+  </div>
+  <aside class="medium-3 columns">
+    <nav class="section side visible" data-section-nav aria-label="办赛中心分类"><ul class="menu">
+      <li class="menu__item"><a class="menu__link" href="#teams">队伍状态</a></li>
+      <li class="menu__item"><a class="menu__link" href="#services">比赛服务</a></li>
+      <li class="menu__item"><a class="menu__link" href="#cc">CC 版本</a></li>
+      {% if systemAdmin %}<li class="menu__item"><a class="menu__link" href="#host">服务器状态</a></li>{% endif %}
+      <li class="menu__seperator"></li>
+      {% if listUrl %}<li class="menu__item"><a class="menu__link" href="{{ listUrl }}" data-no-instant>我的比赛</a></li>{% endif %}
+      <li class="menu__item"><a class="menu__link" href="{{ base }}/control#work" data-no-instant>返回工作台</a></li>
+      <li class="menu__item"><a class="menu__link" href="{{ base }}">返回比赛</a></li>
+    </ul></nav>
+  </aside>
+  <dialog id="hc-dialog" aria-labelledby="hc-heading">
+    <header class="hc-line">
+      <h2 class="section__title" id="hc-heading"></h2>
+      <button type="button" class="compact rounded button hc-end" id="hc-close" autofocus>关闭</button>
+    </header>
+    <div id="hc-detail"></div>
+    <div id="hc-confirm" class="hc-line" hidden>
+      <span id="hc-failure" class="hc-error" role="alert"></span>
+      <button type="button" class="rounded primary button hc-end" id="hc-apply"></button>
+    </div>
+  </dialog>
+</div>
+<script type="module" src="{{ codeBase }}/js/hydro-section-nav.js"></script>
+<script type="module" src="{{ codeBase }}/js/hcb-center.js"></script>
+{% endblock %}

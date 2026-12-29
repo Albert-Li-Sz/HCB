@@ -135,9 +135,12 @@ jobs:
           pnpm test:deploy
           pnpm build:deploy "$RUNNER_TEMP/hcb-deploy"
           (cd "$RUNNER_TEMP/hcb-deploy" && sha256sum -c SHA256SUMS)
+          pnpm build:submit-client
+          cmp "$RUNNER_TEMP/hcb-deploy/bin/hcb-agent" submit-client/dist/hydro-submit-linux-amd64
       - name: Exercise the in-memory console with 800 simulated devices
         run: |
           export HCB_BROWSER="$(command -v google-chrome)"
+          export HCB_DEPLOY_TEST_BIN="$RUNNER_TEMP/hcb-deploy/bin/hcb-deploy"
           pnpm test:deploy:ui
 
   integration:

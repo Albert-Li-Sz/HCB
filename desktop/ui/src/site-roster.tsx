@@ -4,6 +4,7 @@ import { Btn, H2, Panel, row, Small } from './kit'
 import { LabSelect } from './lab-select'
 import { Line, Note, Table, type Props } from './parts'
 import { SiteTransfer } from './site-transfer'
+import { SiteAdmission } from './site-admission'
 import { assignmentPlan, entryTitle, sectionCapacity, type SiteAction, type SiteData, type SiteRosterRow, type SiteSection } from './sites-model'
 
 const sectionLabel = (section: SiteSection) => section.code + ' 区 · ' + section.name + ' · ' + entryTitle(section)
@@ -68,7 +69,9 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
     else profile.set({ uid, data: p.data, site: d.siteId(), owner: d.owner() })
   }
   const filter = signal('*')
-  const mode = signal<'pending' | 'entered' | 'all'>(p.data.roster.some(team => !team.section) ? 'pending' : 'all')
+  const requested = Number(/^roster:(-?[1-9]\d*)$/.exec(p.s.startTab())?.[1])
+  const focus = signal(Number.isSafeInteger(requested) ? requested : 0)
+  const mode = signal<'pending' | 'entered' | 'all'>(!focus() && p.data.roster.some(team => !team.section) ? 'pending' : 'all')
   const transferring = signal<number | null>(null), transferred = signal('')
   const selected = signal(new Set<number>())
   const targetSite = signal(''), targetSection = signal('')
@@ -96,7 +99,8 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
       : team.kind === 'online' ? '线上 · 待分区' : team.kind === 'onsite' ? '线下 · 待分区' : '待核定资格',
       team.entered && '已入场', 'UID ' + team.uid].filter(Boolean).join(' · ')
   }
-  const visible = computed(() => (mode() === 'pending' ? pending() : mode() === 'entered' ? entered() : inScope()).map(team => ({
+  const visible = computed(() => (mode() === 'pending' ? pending() : mode() === 'entered' ? entered() : inScope())
+    .filter(team => !focus() || team.uid === focus()).map(team => ({
     id: team.uid, team, detail: describe(team), search: team.name + ' ' + describe(team),
   })))
   const target = () => bySite().get(targetSite())
@@ -126,7 +130,7 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
     const next = new Set(selected())
     if (next.has(team.uid)) next.delete(team.uid)
     else {
-      if (!next.size) targetSite.set(team.siteId || current()?.id || sites()[0].id)
+      if (!next.size) targetSite.set(team.siteId || p.data.reservations?.find(row => row.uid === team.uid)?.siteId || current()?.id || sites()[0].id)
       next.add(team.uid)
     }
     if (next.size) selected.set(next)
@@ -168,6 +172,16 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
       <If when={transferring() === null}>
         <If when={!!transferred()}><Note text={transferred()} /></If>
         <If when={!!p.data.warning}><Note warn text={p.data.warning!} /></If>
+        <If when={!!focus()}>
+          <View style={wrap}>
+            <Small>{'当前仅显示 UID ' + focus()}</Small>
+            <Btn id="roster-show-all" label="清除筛选" disabled={locked()} press={() => { clear(); focus.set(0) }} />
+          </View>
+        </If>
+        <If when={p.data.scope.contest && !chosen().length && (!!p.data.admissionUntil || !!p.data.reservations?.length)}>
+          <SiteAdmission s={p.s} data={p.data} submit={p.submit}
+            initialUid={focus() < 0 && !p.data.roster.some(row => row.uid === focus()) ? String(focus()) : ''} />
+        </If>
         <View style={wrap}>
           <LabSelect id="roster-site" label="考点范围" placeholder="全部考点" disabled={locked()}
             items={[{ value: '*', title: '全部考点' }, ...siteChoices()]} value={filter()}
@@ -180,7 +194,7 @@ export function SiteRoster(p: Props & { data: SiteData; submit: (action: SiteAct
             <Btn id="roster-entered" label={'已入场 ' + entered().length} primary={mode() === 'entered'}
               press={() => { clear(); mode.set('entered') }} />
           </If>
-          <If when={mode() !== 'entered'}>
+          <If when={mode() !== 'entered' && !focus()}>
             <Btn id="roster-auto" label={'自动分区 · ' + auto().length + ' 队'} disabled={locked() || !auto().length || !!chosen().length}
               primary={!!auto().length} press={distribute} />
           </If>

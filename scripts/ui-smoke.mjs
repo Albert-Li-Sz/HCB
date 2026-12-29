@@ -31,6 +31,7 @@ import { liveOverlays, liveOverview, liveResync } from './live-overlays-check.mj
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const contest = '/contest/demo';
 const themed = [
+    `${contest}/control/center?view=page`,
     `${contest}/scoreboard/xcpcio-plus`, `${contest}/scoreboard/xcpcio-plus?view=audience&running=1`, `${contest}/perspective`, `${contest}/xcpcio-settings`, `${contest}/resolver`, `${contest}/screens`,
     `${contest}/live`, `${contest}/live/capture`, `${contest}/monitor`, `${contest}/presence`, `${contest}/overview`, `${contest}/balloons`, `${contest}/submit-client`,
     '/manage/xcpcio-onsite', '/manage/xcpcio-logos', '/manage/xcpcio-users', '/manage/xcpcio-users#seats', '/manage/xcpcio-judges', '/manage/xcpcio-printers',
@@ -1276,6 +1277,7 @@ async function runClientPages() {
     if (!mode || mode === 'onsite') await onsiteContestPicker(browser, base);
     if (!mode || mode === 'users') await usersSelectAll(browser, base);
     if (!mode || mode === 'workspace') await workspaceNavigation(browser, base);
+    if (!mode || mode === 'center') await (await import('./center-check.mjs')).centerWorkflows(browser, base + contest);
     if (!mode || mode === 'board' || mode === 'clients') {
         await checkBoardDialogs(browser, base);
         await boardFilterCheck(browser, base);

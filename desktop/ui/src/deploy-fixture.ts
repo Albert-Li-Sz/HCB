@@ -33,6 +33,16 @@ export const demoDeployment: Deployment = {
   ],
 }
 
+export const limitedDeployment: Deployment = {
+  ...demoDeployment, httpBytesPerSecond: 100 * 1024 ** 2,
+  batches: [{ ...demoDeployment.batches[0], httpBytesPerSecond: 80 * 1024 ** 2, httpPlan: {
+    bytesPerSecond: 32 * 1024 ** 2, remainingBytes: 9 * 1024 ** 3, seconds: 288, machines: 3, suggestedMachines: 1,
+    expiresAt: now + 100_000, atRisk: true, fallback: true,
+  } }, demoDeployment.batches[1]],
+  machines: [{ ...machine(1), availableRam: 4 * 1024 ** 3, requiredRam: 6 * 1024 ** 3, ramShortfall: 2 * 1024 ** 3 },
+    machine(2), { ...demoDeployment.machines[2], enrollmentExpires: now + 100_000 }, ...demoDeployment.machines.slice(3)],
+}
+
 export const demoLab: LabDeviceData = {
   revision: 5, siteRevision: 8, siteId: 'east', siteName: '东校区', operator: 17, enabled: true, now,
   pairingUntil: now + 30 * 60_000, beginAt: now + 3_600_000, agentAreas: ['A', 'B'], logos: {},

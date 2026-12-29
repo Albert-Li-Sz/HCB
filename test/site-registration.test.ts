@@ -8,10 +8,10 @@ const store = vi.hoisted(() => ({
     registrationSites: vi.fn(), reserveSite: vi.fn(), confirmSite: vi.fn(),
     releaseSite: vi.fn(), removeSiteRegistration: vi.fn(),
 }));
-const hydro = vi.hoisted(() => ({ team: vi.fn(), teams: vi.fn(), enrolled: vi.fn(), done: vi.fn() }));
+const hydro = vi.hoisted(() => ({ team: vi.fn(), teams: vi.fn(), enrolled: vi.fn(), done: vi.fn(), status: vi.fn() }));
 vi.mock('../lib/site-store', () => store);
 vi.mock('hydrooj', () => ({
-    ContestModel: { isDone: hydro.done, getTeamVid: hydro.enrolled },
+    ContestModel: { isDone: hydro.done, getTeamVid: hydro.enrolled, getStatus: hydro.status },
     UserModel: { getVuserById: hydro.team, getVusersByMember: hydro.teams },
     PERM: { PERM_ATTEND_CONTEST: 1n }, PRIV: { PRIV_USER_PROFILE: 1 },
     ValidationError: class extends Error {
@@ -25,7 +25,8 @@ const myTeam = { _id: -8, members: [21, 22] };
 const plan = { revision: 6 };
 function fixture(rule = 'acm') {
     const hooks: Record<string, (h: unknown) => unknown> = {};
-    const ctx = { on: (name: string, callback: (h: unknown) => unknown) => { hooks[name] = callback; } } as unknown as Context;
+    const ctx = { logger: () => ({ warn: vi.fn() }),
+        on: (name: string, callback: (h: unknown) => unknown) => { hooks[name] = callback; } } as unknown as Context;
     applySiteRegistration(ctx);
     const tdoc = { domainId: 'school', docId: 'contest', allowTeam: true, rule };
     const postAttend = vi.fn().mockResolvedValue('native response');
@@ -46,6 +47,7 @@ describe('Hydro native registration with contest sites', () => {
     beforeEach(() => {
         vi.resetAllMocks();
         hydro.team.mockResolvedValue(myTeam);
+        hydro.status.mockResolvedValue(null);
         store.readSitePlan.mockResolvedValue({ revision: 5 });
         store.recoverSiteReservations.mockResolvedValue(plan);
         store.registrationSites.mockResolvedValue({ sites: [east] });
@@ -107,7 +109,7 @@ describe('Hydro native registration with contest sites', () => {
         expect(hydro.team).toHaveBeenCalledWith(-8);
         expect(store.reserveSite).toHaveBeenCalledWith(ctx, tdoc, { uid: -8, members: [21, 22], siteId: 'east' });
         expect(postAttend).toHaveBeenCalledWith(args);
-        expect(store.confirmSite).toHaveBeenCalledWith(ctx, tdoc, 'lease');
+        expect(store.confirmSite).toHaveBeenCalledWith(ctx, tdoc, 'lease', 'attend', { uid: -8, members: [21, 22], siteId: 'east' });
         expect(store.releaseSite).not.toHaveBeenCalled();
     });
 
@@ -139,9 +141,31 @@ describe('Hydro native registration with contest sites', () => {
         await expect(h.postAttend({ hcbSite: 'east' })).rejects.toThrow('考点已满');
         expect(postAttend).not.toHaveBeenCalled();
         store.confirmSite.mockRejectedValueOnce(Error('retry'));
-        await expect(h.postAttend({ hcbSite: 'east' })).rejects.toThrow('retry');
+        await expect(h.postAttend({ hcbSite: 'east' })).rejects.toThrow('考点确认中断');
         expect(postAttend).toHaveBeenCalledTimes(1);
         expect(store.releaseSite).not.toHaveBeenCalled();
+    });
+
+    it('keeps a native signup when Hydro throws after the attendance status write', async () => {
+        const { h, ctx, tdoc, postAttend } = fixture();
+        postAttend.mockRejectedValueOnce(Error('counter failed'));
+        hydro.status.mockResolvedValueOnce({ attend: 1 });
+        await expect(h.postAttend({ vuid: -8, hcbSite: 'east' })).rejects.toThrow('无需重复报名');
+        expect(hydro.status).toHaveBeenCalledWith('school', 'contest', -8);
+        expect(store.confirmSite).toHaveBeenCalledWith(ctx, tdoc, 'lease', 'attend', { uid: -8, members: [21, 22], siteId: 'east' });
+        expect(store.releaseSite).not.toHaveBeenCalled();
+    });
+
+    it('leaves an uncertain result for recovery and never reserves again for an existing attendance', async () => {
+        const { h, postAttend } = fixture();
+        postAttend.mockRejectedValueOnce(Error('interrupted'));
+        hydro.status.mockRejectedValueOnce(Error('offline'));
+        await expect(h.postAttend({})).rejects.toThrow('无法核对报名结果');
+        expect(store.releaseSite).not.toHaveBeenCalled();
+        expect(store.confirmSite).not.toHaveBeenCalled();
+        Object.assign(h, { tsdoc: { attend: 1 } });
+        await expect(h.postAttend({})).rejects.toThrow('无需重复报名');
+        expect(store.reserveSite).toHaveBeenCalledTimes(1);
     });
 
     it('frees the seat only when Hydro has accepted cancellation', async () => {

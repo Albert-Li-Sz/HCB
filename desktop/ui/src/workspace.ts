@@ -1,6 +1,9 @@
 import { copyText, type Writer } from './clipboard'
+import { centerSync } from './center-sync'
+import { clearDeployOverview } from './deploy-overview'
 import { refreshFeeds } from './feeds'
 import { batch, cleanup, computed, openUrl, signal, Storage } from 'nsh'
+import { windowState } from 'nsh/desktop'
 import { configurationPage, groupFor, inStation, landing, needs, pointsRule, stations, permittedPage, printPage, sitePage, type Page } from './navigation'
 import { scopedBody, scopedPath, type SiteAccess } from './site-scope'
 
@@ -159,6 +162,7 @@ export function workspace(
   }
   const clear = () => {
     if (labScope) void enterLab('').catch(() => {})
+    center.clear()
     seq++
     unsaved.set(false)
     data.set({})
@@ -173,6 +177,7 @@ export function workspace(
   const reset = () =>
     batch(() => {
       clear()
+      clearDeployOverview(owner)
       if (render().active) void transport('desk.renderStop', '{}').catch(() => {})
       render.set({})
       drafts.set({})
@@ -226,6 +231,7 @@ export function workspace(
   const route = (path: string) => '/contest/' + owner() + '/' + path
   const requestSite = (path: string) => path === 'workstations/lab' ? labSiteId() : siteId()
   const get = (path: string) => rpc('api', { path: route(scopedPath(path, requestSite(path))), control: token() })
+  const center = centerSync(get, () => page() === 'center' && !!user() && !!owner() && manager())
   const post = (path: string, body: RecordData) => {
     if (path === 'workstations/lab' && data().siteRevision !== undefined)
       body = { siteRevision: data().siteRevision, ...body }
@@ -345,7 +351,7 @@ export function workspace(
   function question(title: string, detail: string, run: () => void, markdown?: string) {
     if (!busy()) decision.set({ title, detail, run, markdown })
   }
-  function switchSite(id: string, target: Page = page()) {
+  function switchSite(id: string, target: Page = page(), tab = '') {
     if (busy() || !allowed(target) || !siteAccess().some(item => item.id === id)) return
     if (siteId() === id && target === page()) return
     const previous = contest()
@@ -353,8 +359,9 @@ export function workspace(
       if (contest() !== previous || busy() || !siteAccess().some(item => item.id === id)) return
       clear()
       seatToEdit.set(null)
+      if (siteId() !== id) clearDeployOverview(owner)
       selectedSite.set(id)
-      go(target)
+      go(target, tab)
     }
     if (unsaved() || page() === 'lab') {
       question('切换考点', [unsaved() && '当前未保存的改动会丢失。', page() === 'lab' &&
@@ -368,6 +375,8 @@ export function workspace(
     }
     if (!owner() || blocked()) return {}
     switch (p) {
+      case 'center':
+        return center.snapshot()
       case 'home':
         return feature('overview') ? get('overview/data') : {}
       case 'preflight':
@@ -519,7 +528,15 @@ export function workspace(
     }
   }
   function applyProfile(state: RecordData) {
+    const before = siteId()
     profile.set(state)
+    if (before !== siteId() || !manager()) clearDeployOverview(owner)
+    if (page() === 'center' && !manager()) {
+      center.clear()
+      data.set({})
+      updated.set(0)
+      decision.set(null)
+    }
     if (station() && !stationsForUser().some(item => item.id === station())) station.set('')
     if (!feature('resolver') || (!allowed('resolver') && !allowed('ceremony'))) closeSession()
     else if (!allowed('ceremony')) award.set(null)
@@ -557,6 +574,7 @@ export function workspace(
   }
   async function refresh(background = false, readProfile = false) {
     if (groupFor(page()).key === 'settings' || page() === 'services') return
+    if (page() === 'center' && (loading() || decision())) return
     if (!user() || (!contest() && page() !== 'events') || busy() || (background && (loading() || decision())))
       return
     const p = page(),
@@ -571,7 +589,7 @@ export function workspace(
         (readProfile || !profile().contest || (printPage(p) && !background) || configurationPage(p) || inspect || p === 'workbench' || (p === 'floor' && !background) || blocked() || (!background && !updated()))
       ) {
         const settings = p === 'configuration' || (manager() && ['balloons', 'receipts', 'devices'].includes(p))
-        const view = settings ? '?view=settings' : printPage(p) || configurationPage(p) || (siteManager() && sitePage(p)) || ['sites', 'workbench', 'floor', 'lab', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
+        const view = settings ? '?view=settings' : printPage(p) || configurationPage(p) || (siteManager() && sitePage(p)) || ['center', 'sites', 'workbench', 'floor', 'lab', 'archive', 'divisions', 'audit', 'staff', 'copy', 'qualification'].includes(p) ? '?view=profile' : ''
         const state = await get('control/data' + view)
         if (gen !== seq) return
         // Do not mount the newly available feature with the previous empty payload.
@@ -604,6 +622,8 @@ export function workspace(
       }
       const result = await load(p, background)
       if (gen !== seq) return
+      if (p === 'center' && !rows(result.labs).some(lab => lab.siteId === siteId() && lab.permissions?.pair))
+        clearDeployOverview(owner)
       batch(() => {
         if (p === 'events') {
           list.set(result.contests || [])
@@ -625,11 +645,16 @@ export function workspace(
         }
         // Clearing updated unmounts the editor and its unsaved input. Keep it
         // only after a successful read on this page, never after access is lost.
-        if (temporary && updated() && (configurationPage(p) || ['sites', 'devices', 'documents', 'jobs', 'receipts', 'seats', 'director', 'desk', 'floor', 'lab', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
+        if (temporary && updated() && (configurationPage(p) || ['center', 'sites', 'devices', 'documents', 'jobs', 'receipts', 'seats', 'director', 'desk', 'floor', 'lab', 'copy', 'staff', 'divisions', 'archive', 'qualification'].includes(p))) {
           error.set('同步中断，当前显示上次读取的数据，请刷新后核对。' + message)
           return
         }
         error.set(message)
+        if (p === 'center') {
+          center.clear()
+          clearDeployOverview(owner)
+          if (status === 403) applyProfile({ ...profile(), manager: false })
+        }
         if (p === 'lab') void enterLab('').catch(() => {})
         if (p === 'events') list.set([])
         data.set({})
@@ -813,6 +838,8 @@ export function workspace(
       if (code() || ticks % 15 === 0) void checkAuth()
       if (ticks % 2 === 0) void checkOutputs()
       const p = page()
+      if (p === 'center' && updated() && !busy() && !loading() && !decision() && windowState()?.visible !== false)
+        void center.poll(() => refresh(true, true))
       const interval = [
         'resolver',
         'ceremony',
@@ -852,6 +879,8 @@ export function workspace(
     cleanup(() => {
       clearInterval(timer)
       authId++
+      center.clear()
+      clearDeployOverview(owner)
       if (base()) void transport('desk.expire', '{}').catch(() => {})
     })
   }
@@ -875,6 +904,7 @@ export function workspace(
     openCopy,
     data,
     profile,
+    center,
     health,
     latency,
     updated,

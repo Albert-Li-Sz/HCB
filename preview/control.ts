@@ -14,6 +14,7 @@ import { applyPreset, contestPhase, controlMedalCounts, patchBoard, presetChange
 import type { CaptureSettings } from '../lib/live/capture';
 import { resolverCodeBase } from '../lib/resolver-data';
 import { type BoardSettings, toScriptJson } from '../lib/settings';
+import { centerListPath, createCenterPreview, hydroContestPath } from './center';
 
 /**
  * Local preview of 赛事中控. The control page edits the preview's board settings (saved like the
@@ -26,6 +27,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
     reactions?: ReturnType<typeof import('./reactions').createReactionsPreview>) {
     const codeBase = resolverCodeBase(version);
     const base = '/contest/demo';
+    const center = createCenterPreview(env, base, codeBase, () => demo().contest.contest_name);
     let allowPrint = true;
     let unlocked = false;
     const entries: object[] = [];
@@ -115,6 +117,10 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         return { phase, revision: 1, ...bounds, lockAt: lockAt as Date | null };
     });
     const handle = async (request: IncomingMessage, response: ServerResponse, url: URL) => {
+        if (url.pathname === hydroContestPath || url.pathname === hydroContestPath + '/create'
+            || url.pathname === base + '/control/center' || url.pathname === centerListPath
+            || url.pathname === centerListPath + '/data' || url.pathname === centerListPath + '/host')
+            return center(request, response, url);
         const phase = url.searchParams.get('phase') || 'running';
         const drill = url.searchParams.get('drill') === 'entry';
         const clock = url.searchParams.get('drill') === 'clock' ? clocks.find(c => c.phase === phase) : undefined;
@@ -122,6 +128,7 @@ export function createControlPreview(env: Environment, version: string, demo: ()
         if (url.pathname === `${base}/control` && request.method === 'GET') {
             response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(env.render('xcpcio_control.html', {
                 codeBase, tdoc: { title: demo().contest.contest_name },
+                center: base + '/control/center?view=page' + (url.searchParams.get('role') === 'manager' ? '&role=manager' : ''),
                 runtimeJson: toScriptJson({ timeZone: timeZone(), base: `${base}/control${query}`, dataUrl: `${base}/control/data${query}`, domainId: 'system', contestUrl: base }),
             }));
             return true;

@@ -7,7 +7,7 @@ import { SettingsBody, Tabs } from './settings-form'
 import { EnableService } from './service-access'
 import { SiteRoster } from './site-roster'
 import {
-  applyTemplate, changeEntry, entryOptions, entryTitle, entryValue, newSite, ordinaryDesks, siteEntry, nextSection, parseOnlineUids, recordingOptions, saveSites, siteCapacity, siteChanges, siteDraft,
+  applyTemplate, changeEntry, entryOptions, entryTitle, entryValue, newSite, ordinaryDesks, siteEntry, nextSection, parseOnlineUids, recordingOptions, saveSites, siteCapacity, siteChanges, siteDraft, staleSiteDraft,
   type CCSettings, type ContestSite, type SiteAction, type SiteData, type SiteDraft, type SiteSection, type SiteTemplate,
 } from './sites-model'
 
@@ -124,9 +124,10 @@ export function Sites(p: Props) {
   const sites = () => current().sites
   const active = signal(d.siteId())
   const site = computed(() => sites().find(item => item.id === active()) || sites()[0])
-  const stale = () => editing() && editing()!.revision !== data().revision
+  const stale = computed(() => editing() && staleSiteDraft(editing()!, data()))
   const busy = () => d.busy() || d.loading()
-  const tab = signal(p.s.startTab() === 'templates' && full() ? 'templates' : 'settings')
+  const start = p.s.startTab()
+  const tab = signal(start === 'templates' && full() ? 'templates' : /^roster(?::-?[1-9]\d*)?$/.test(start) ? 'roster' : 'settings')
   const title = signal('')
   const template = signal('')
   const selectedTemplate = () => data().templates.find(item => item.id === template())
@@ -140,6 +141,7 @@ export function Sites(p: Props) {
   const onlineEligibility = () => full() && (mixed() || !!data().onlineUids?.length || !!data().onlineGroups.length ||
     current().onlineUidText !== undefined || !!current().onlineGroups.length)
   const assigned = computed(() => data().roster.filter(team => team.siteId === site().id))
+  const held = computed(() => (data().reserved || []).filter(row => row.siteId === site().id).reduce((n, row) => n + row.count, 0))
   // Keep the saved identity across immutable edits, even when rows shift after a removal.
   const originalCodes = new WeakMap<SiteSection, string>()
   const originalCode = (section: SiteSection) => originalCodes.get(section) ?? section.code
@@ -159,6 +161,7 @@ export function Sites(p: Props) {
   const choices = computed(() => {
     const locked = new Set<string>(site().sections.filter(section => sectionCounts().get(originalCode(section))?.entered).map(entryValue))
     const kinds = new Set(assigned().map(team => team.kind).filter(Boolean))
+    for (const hold of data().reserved || []) if (hold.siteId === site().id) kinds.add(hold.kind)
     return entryOptions.filter(item => (!locked.size || locked.size === 1 && locked.has(item.value)) &&
       (!kinds.size || kinds.size === 1 && kinds.has(item.value === 'online' ? 'online' : 'onsite')))
   })
@@ -221,7 +224,8 @@ export function Sites(p: Props) {
   }
   async function submit(action: SiteAction, message: string) {
     if (action.action === 'save' && legacyLocked()) return false
-    if (action.revision !== data().revision || busy()) {
+    const canMerge = action.action === 'save' && action.settingsKey && action.settingsKey === data().settingsKey && !stale()
+    if (action.revision !== data().revision && !canMerge || busy()) {
       d.error.set('名单或设置已变化，请核对后再试。')
       return false
     }
@@ -341,7 +345,7 @@ export function Sites(p: Props) {
             <If when={full() && tab() === 'settings'}>
               <Btn id="site-add" label="新增考点" disabled={busy()} press={() => addSite()} />
               <Btn id="site-copy" label="复制考点" disabled={busy()} press={() => addSite(site())} />
-              <If when={sites().length > 1 && !assigned().length}>
+              <If when={sites().length > 1 && !assigned().length && !held()}>
                 <Btn id="site-remove" danger label="移除" disabled={busy()} press={removeSite} />
               </If>
             </If>
@@ -374,7 +378,8 @@ export function Sites(p: Props) {
                 '本考点所有分区使用同一参赛方式。其他考点可单独设置。'}</Small>
               <View style={wrap}>
                 <Small>{'报名 ' + assigned().length + ' / ' + siteCapacity(site()) + ' 队' +
-                  (assigned().length >= siteCapacity(site()) ? ' · 名额已满，停止报名' : ' · 满额即停止报名')}</Small>
+                  (held() ? ' · 预留 ' + held() + ' 队' : '') +
+                  (assigned().length + held() >= siteCapacity(site()) ? ' · 名额已满，停止报名' : ' · 满额即停止报名')}</Small>
                 <View style={fill} />
                 <Btn id="section-add" label="新增分区" primary disabled={busy() || !entry()} press={() => addSection()} />
               </View>
@@ -423,6 +428,7 @@ export function Sites(p: Props) {
                 <Field id="site-deadline" hint="YYYY-MM-DD HH:mm" value={current().deadline || ''} set={deadline => change({ deadline })} />
                 <If when={!!data().allowTeam}>
                   <Small>邀请队伍 · 填负数队伍 ID，允许截止后报名，仍需满足资格和名额要求</Small>
+                  <If when={!!data().admissionUntil}><Small>如需预留名额或直接补录，请在「报名分配」办理。</Small></If>
                   <Field id="site-invitations" hint="例如 -102, -108" value={current().invitations || ''} set={invitations => change({ invitations })} />
                 </If>
               </If>

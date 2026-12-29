@@ -1,14 +1,33 @@
 import { ContestModel, ObjectId, type Context, type Tdoc } from 'hydrooj';
 import { appendAudit } from '../audit-routes';
 import { enabled } from '../contest-features';
+import { readSitePlan } from '../site-store';
+import { readCaptureSettings } from './capture';
+import { effective, needsRecording } from './capture-policy';
 import { checkRelay, evaluateRoute, planOf, probePeriod, type RelayAssignment } from './relay-plan';
-import { relayAvailable } from './video-relay';
+import { relayAvailable, type RelayStatus } from './video-relay';
 
 interface Candidate extends RelayAssignment {
     _id: string;
-    settings: { enabled: boolean };
+    settings: {
+        enabled: boolean;
+        monitorOnly?: boolean;
+        recording?: { archive?: { enabled?: boolean }; clips?: { enabled?: boolean } };
+    };
     relayCheckAt: Date;
 }
+
+// A concurrent policy edit can make a previously suitable node unusable.
+// Compare only the flags that affect routing, including pre-upgrade documents.
+export function relaySettingsGuard(settings?: Candidate['settings']) {
+    return {
+        'settings.enabled': settings?.enabled ?? null,
+        'settings.monitorOnly': settings?.monitorOnly ?? null,
+        'settings.recording.archive.enabled': settings?.recording?.archive?.enabled ?? null,
+        'settings.recording.clips.enabled': settings?.recording?.clips?.enabled ?? null,
+    };
+}
+
 export function relaySchedule(t: Pick<Tdoc, 'beginAt' | 'endAt'>) {
     return { relayCheckAt: new Date(Math.max(Date.now(), +t.beginAt)), relayBegin: t.beginAt, relayEnd: t.endAt };
 }
@@ -32,7 +51,7 @@ export function superviseRelays(ctx: Context, reroute: (key: string, previous: s
     async function check() {
         if (active || disposed) return;
         active = true;
-        const probes = new Map<string, Promise<{ online: boolean }>>();
+        const probes = new Map<string, Promise<RelayStatus>>();
         const probe = (id: string) => {
             const status = probes.get(id) || checkRelay(id);
             probes.set(id, status);
@@ -48,7 +67,10 @@ export function superviseRelays(ctx: Context, reroute: (key: string, previous: s
                         relayEnd: { $gt: at },
                         relayCheckAt: { $lte: at },
                     },
-                    { projection: { relayId: 1, relayPlan: 1, relayCheckAt: 1, relayProbe: 1, 'settings.enabled': 1 } },
+                    { projection: {
+                        relayId: 1, relayPlan: 1, relayCheckAt: 1, relayProbe: 1, 'settings.enabled': 1,
+                        'settings.monitorOnly': 1, 'settings.recording.archive.enabled': 1, 'settings.recording.clips.enabled': 1,
+                    } },
                 )
                 .sort({ relayCheckAt: 1 })
                 .limit(100)
@@ -62,7 +84,7 @@ export function superviseRelays(ctx: Context, reroute: (key: string, previous: s
                         _id: key,
                         'relayPlan.revision': plan.revision,
                         relayId: doc.relayId,
-                        'settings.enabled': true,
+                        ...relaySettingsGuard(doc.settings),
                     };
                     // Measure from the start of this tick, not after a database round trip.
                     // Otherwise small differences in DB latency can double the probe interval.
@@ -73,19 +95,27 @@ export function superviseRelays(ctx: Context, reroute: (key: string, previous: s
                     );
                     if (!claimed.matchedCount) continue;
                     const [primary, backup] = await Promise.all([probe(plan.primary), probe(plan.standby)]);
+                    const split = key.lastIndexOf('/'),
+                        domain = key.slice(0, split),
+                        tid = key.slice(split + 1);
+                    // Monitoring needs no contest/site lookup unless we actually switch nodes.
+                    const wantsStorage = !doc.settings.monitorOnly &&
+                        (doc.settings.recording?.archive?.enabled || doc.settings.recording?.clips?.enabled);
+                    const contest = wantsStorage ? await ContestModel.get(domain, new ObjectId(tid)) : null;
+                    if (wantsStorage && !contest) continue;
+                    const recordingRequired = !!contest && needsRecording(
+                        effective(readCaptureSettings(doc.settings), contest), await readSitePlan(ctx, contest, 0),
+                    );
                     const now = new Date();
-                    const { probe: result, takeover } = evaluateRoute(doc, now, primary.online, backup.online);
+                    const { probe: result, takeover } = evaluateRoute(doc, now, primary, backup, recordingRequired);
                     const filter = { ...guard, relayCheckAt: lease, relayEnd: { $gt: now } };
                     if (disposed) return;
                     if (!takeover || !relayAvailable(plan.standby)) {
                         await configs.updateOne(filter, { $set: { relayProbe: result } });
                         continue;
                     }
-                    const split = key.lastIndexOf('/'),
-                        domain = key.slice(0, split),
-                        tid = key.slice(split + 1);
-                    const t = await ContestModel.get(domain, new ObjectId(tid));
-                    if (disposed || !enabled(t, 'capture') || +t.beginAt > Date.now() || +t.endAt <= Date.now()) continue;
+                    const t = contest || await ContestModel.get(domain, new ObjectId(tid));
+                    if (disposed || !t || !enabled(t, 'capture') || +t.beginAt > Date.now() || +t.endAt <= Date.now()) continue;
                     const saved = await configs.updateOne(filter, {
                         $set: {
                             relayId: plan.standby,
@@ -106,7 +136,7 @@ export function superviseRelays(ctx: Context, reroute: (key: string, previous: s
                         device: 'Hydro',
                         uid: 0,
                         scope: 'video',
-                        action: '主节点连续离线 · 备用节点自动接管',
+                        action: primary.online ? '主节点连续无法录像 · 备用节点自动接管' : '主节点连续离线 · 备用节点自动接管',
                         target: plan.primary + ' → ' + plan.standby,
                         status: 200,
                         outcome: 'ok',

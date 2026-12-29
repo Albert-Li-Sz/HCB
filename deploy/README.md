@@ -6,6 +6,8 @@
 
 ![从一台样机登记开始，依次核对批次、授权、安装和首启验收](../docs/images/manual/guide-deploy-overview.png)
 
+**V0.10.0-rc.1 开发版**　批准批次前，检查设备的可用内存缺口和[预计传输时间](../docs/site/pages/deploy-batch.md#预估带宽和授权期限)。为 HTTP 补传设置总带宽，留出比赛服务需要的余量。Desktop 的[办赛中心](../docs/site/pages/center.md)可查看刚同步的摘要，写盘仍在 Deploy 审批。
+
 ## 先在本机演练
 
 解压 HCB-Deploy-0.9.0-macos-arm64-demo.zip 后，Apple 芯片 Mac 可双击「演练 / 启动演练.command」。在打开的浏览器中粘贴终端里的临时口令，退出时按 `Ctrl+C`。这个入口只运行管理端的演练服务。赛机 Agent 仍只支持 Linux 和 Windows。

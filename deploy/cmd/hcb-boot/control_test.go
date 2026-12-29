@@ -300,3 +300,24 @@ func TestSlowControllerCannotStallRestore(t *testing.T) {
 		t.Fatal("progress worker ignored cancellation")
 	}
 }
+
+func TestRegistrationMemoryHeader(t *testing.T) {
+	// A legacy controller rejects unrecognized inventory fields. New boots
+	// carry the measurement without changing that JSON request shape.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil || bytes.Contains(data, []byte("availableRam")) ||
+			r.Header.Get(model.AvailableRAMHeader) != "0" {
+			t.Error("registration lost a zero sample or changed the legacy body")
+		}
+		_ = json.NewEncoder(w).Encode(model.Plan{MachineID: "PC-525400AABBCC", MAC: "52:54:00:aa:bb:cc", State: "pending"})
+	}))
+	defer srv.Close()
+	c, _ := approved(t, srv.URL, nil)
+	available := int64(0)
+	inv := model.Inventory{MAC: c.mac, RAM: 16 << 30, AvailableRAM: &available}
+	var plan model.Plan
+	if err := c.call(context.Background(), "register", inv, &plan); err != nil {
+		t.Fatal(err)
+	}
+}

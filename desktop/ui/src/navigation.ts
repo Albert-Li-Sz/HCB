@@ -17,6 +17,7 @@ export const groups = [
     LayoutDashboard,
     [
       ['home', '赛事总览'],
+      ['center', '办赛中心'],
       ['workbench', '岗位工作台'],
       ['equipment', '设备状态'],
       ['alerts', '异常告警'],
@@ -251,6 +252,7 @@ const acmOnlyPages: Page[] = ['resolver', 'ceremony', 'divisions', 'balloons', '
   'screens', 'displays', 'switcher', 'broadcast', 'director', 'obs', 'reactions', 'publication']
 export function permittedPage(p: Page, jobs?: string[], manager = false, siteManager = false, rule?: string) {
   if (pointsRule(rule) && acmOnlyPages.includes(p)) return false
+  if (p === 'center') return manager
   if (p === 'sites') return manager || siteManager
   if (siteManager && sitePage(p)) return true
   if (configurationPage(p) || ['staff', 'copy', 'divisions', 'seats', 'audit', 'qualification'].includes(p)) return manager
@@ -265,8 +267,8 @@ export function landing(jobs?: string[], rule?: string): Page {
 // A focused view is only a navigation filter. Print intake and active outputs
 // still depend on the actual contest grants, never on the selected view.
 export const stations: {id: string; name: string; pages: Page[]}[] = [
-  { id: 'admin', name: '赛事管理', pages: ['preflight', 'configuration', 'sites', 'staff', 'copy', 'lab', 'seats', 'floor', 'divisions', 'publication', 'recording', 'qualification', 'audit', 'archive'] },
-  { id: 'control', name: '现场指挥', pages: ['home', 'equipment', 'alerts', 'preflight', 'control', 'diagnosis'] },
+  { id: 'admin', name: '赛事管理', pages: ['center', 'preflight', 'configuration', 'sites', 'staff', 'copy', 'lab', 'seats', 'floor', 'divisions', 'publication', 'recording', 'qualification', 'audit', 'archive'] },
+  { id: 'control', name: '现场指挥', pages: ['home', 'center', 'equipment', 'alerts', 'preflight', 'control', 'diagnosis'] },
   { id: 'rank', name: '榜单与颁奖', pages: ['ranking', 'resolver', 'ceremony', 'exports', 'archive'] },
   { id: 'show', name: '大屏与导播', pages: ['screens', 'displays', 'switcher', 'broadcast', 'director', 'obs', 'reactions'] },
   { id: 'watch', name: '监考与回放', pages: ['watch', 'patrol', 'replay', 'relay', 'storage'] },
@@ -279,6 +281,7 @@ export const pageNames = Object.fromEntries(destinations.map((t) => [t.id, t.nam
 // Match the words staff use on site. Results always open an existing page,
 // leaving the actual action and its confirmations with that page.
 export const taskTerms: Partial<Record<Page, string>> = {
+  center: '全场 队伍排查 考点 机位 异常 赛场服务 装机',
   sites: '考点 分区 组队 报名 资格 授权 管理员 线上 线下 混合赛 并行赛 Web Agent CC',
   staff: '工作人员 角色 权限 分工',
   devices: '设备配对 打印机设置 添加打印机',
@@ -299,6 +302,8 @@ export const taskTerms: Partial<Record<Page, string>> = {
   audit: '操作记录 日志',
 }
 export const taskSections: [Page, string, string, string][] = [
+  ['center', 'cc', 'CC 版本', '提前冻结 撤销冻结 核验 备用机'],
+  ['center', 'host', '服务器资源', 'CPU 内存 硬盘 磁盘 显卡 GPU 网络 流量 负载'],
   ['configuration', 'features', '比赛场景与功能', '场景 预设 XCPC 线下 网络 并行 训练 周赛'],
   ['configuration', 'schedule', '赛程与题单', '延时 补时 顺延 延长比赛 比赛时间 开赛 封榜 调整时间'],
   ['configuration', 'board', '赛制与榜单', '解封 解冻 计分 同分 公开榜单'],

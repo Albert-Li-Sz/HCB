@@ -67,7 +67,7 @@ func (s *Server) desk(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	result := s.db.summary(&scope)
+	result := s.summary(&scope)
 	s.mu.Unlock()
 	respond(w, 200, result)
 }

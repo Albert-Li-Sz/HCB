@@ -19,7 +19,7 @@
         <form method="post" class="relay-node" autocomplete="off">
           <input type="hidden" name="intent" value="rename">
           <input type="hidden" name="id" value="{{ node.id }}">
-          <div><strong>{{ node.name|escape }}</strong> {% if node.primary %}默认节点 · {% endif %}{% if node.online %}在线{% else %}离线{% endif %}
+          <div><strong>{{ node.name|escape }}</strong> {% if node.primary %}默认节点 · {% endif %}{% if node.online %}在线 · {{ node.storage|escape }}{% else %}离线{% endif %}
             <p class="supplementary">{{ node.url|escape }}</p>
           </div>
           <details><summary>重命名</summary><label>节点名称<input name="name" class="textbox" value="{{ node.name|escape }}" required maxlength="80"></label>
@@ -44,7 +44,7 @@
   <section class="section visible">
     <div class="section__header"><h2 class="section__title">录像存储</h2></div>
     <div class="section__body">
-      {% if metrics.low %}<p role="alert" class="relay-state relay-error">磁盘剩余空间已达到预留阈值，请先释放空间再录制。</p>{% endif %}
+      {% if metrics.recordingIssue %}<p role="alert" class="relay-state relay-error">{{ metrics.recordingIssue|escape }}。请检查目录权限和可用空间，恢复后重新试录。</p>{% endif %}
       {{ stats(metrics.storage) }}
       {% if metrics.remote.length %}
         <p>远端复制</p>

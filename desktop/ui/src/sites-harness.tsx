@@ -72,6 +72,10 @@ function TestApp() {
     }
     if (endpoint === 'sites/data') {
       const scenario = await Storage.getItem('site-test-scenario')
+      if (scenario === 'admission' && !restricted) {
+        current = { ...current, allowTeam: true, invitedTeams: [-31], admissionUntil: Date.now() + 7200000 }
+        return ok(current)
+      }
       if (scenario === 'profiles') {
         scoped.canViewProfiles = true
         current.canViewProfiles = true
@@ -119,6 +123,23 @@ function TestApp() {
           roster: current.roster.filter(team => !restricted || team.siteId === 'west') })
       }
       if (restricted) return fail('意外的变更')
+      if (request.action === 'preview-admission') {
+        if (request.uid !== -31 || !current.admissionUntil) return fail('错误的预览队伍')
+        return ok({ ...current, admission: { uid: -31, name: '春雨队', memberCount: 2, version: 'a'.repeat(64),
+          sites: [{ id: 'main', name: '东校区', section: '', remaining: 2 }] } })
+      }
+      if (request.action === 'reserve-team' || request.action === 'admit-team') {
+        if (!request.confirm || request.reason !== '赛务核对' || request.uid !== -31 || request.siteId !== 'main'
+          || request.version !== 'a'.repeat(64) || !current.admissionUntil) return fail('错误的补录或预留请求')
+        const team = { uid: request.uid, siteId: request.siteId, kind: 'onsite' as const, name: '春雨队' }
+        if (request.action === 'reserve-team') {
+          if (request.expires <= Date.now() || request.expires > current.admissionUntil) return fail('错误的到期时间')
+          current = { ...current, revision: current.revision + 1, reservations: [{ ...team, id: 'hold', expires: request.expires }],
+            reserved: [{ siteId: 'main', kind: 'onsite', count: 1 }] }
+        } else current = { ...current, revision: current.revision + 1, reservations: [], reserved: [],
+          roster: [...current.roster, { ...team, section: '' }] }
+        return ok(current)
+      }
       if (request.action === 'enableTeam') {
         if (current.allowTeam) return fail('重复开启团队报名')
         current = { ...current, allowTeam: true }

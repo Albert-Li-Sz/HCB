@@ -575,6 +575,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>) {
             holds: state.holds.filter(hold => tdoc.pids.includes(hold.pid)).length };
     };
     applyControl(ctx, {
+        center: { machines: monitor.machines, qualification, printers, capture: !!live?.capture },
         roster: (tdoc) => loadRoster(tdoc, profileFields),
         loadAwardData: (tdoc, settings) => loadData(tdoc, true, false, false, settings),
         version: (settings) => settingsVersion.get(settings), loadSettings, updateSettings, reactions,

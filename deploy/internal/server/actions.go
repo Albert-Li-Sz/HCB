@@ -234,7 +234,11 @@ func (s *Server) machineAction(r *http.Request, v deviceAction) (any, error) {
 		if err = s.checkInvite(m, b); err != nil {
 			return nil, err
 		}
-		if _, err = s.checkResource(b); err != nil {
+		img, err := s.checkResource(b)
+		if err != nil {
+			return nil, err
+		}
+		if err = checkTarget(m, m.Disk, img); err != nil {
 			return nil, err
 		}
 		m.State = "approved"

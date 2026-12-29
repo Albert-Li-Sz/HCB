@@ -361,7 +361,7 @@ async function safeguards() {
         await page.click('dialog [data-do=stage]');
         await title(page, '部分设备与镜像不兼容');
         await page.getByText(/小于 32 GiB/).waitFor();
-        await page.getByText(/内存不足/).waitFor();
+        await page.getByText(/内存不足，需可用/).waitFor();
         assert.equal(test.requests.length, 0);
         await dismiss(page);
         await act(page, 'clear');

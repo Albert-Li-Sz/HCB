@@ -1,6 +1,6 @@
 import {
     esc, code, warn, note, when, modes, batchLabel, inBatch, findBatch, findImage,
-    refs, validInvite, inactive, diskLabel, retryPossible, serverTime,
+    refs, transferPlan, validInvite, inactive, diskLabel, retryPossible, serverTime,
 } from './ui.js';
 import { changed, review } from './stage.js';
 
@@ -17,6 +17,7 @@ export function approve(data, batch) {
     const count = targets.length;
     const now = serverTime();
     const stale = machines.filter(m => inactive(m, now)).length;
+    const legacy = machines.filter(m => m.availableRam == null).length;
     const invites = machines.filter(m => validInvite(m, now)).length;
     const missing = machines.some(m => !m.disk?.serial || !m.disk?.name);
     const demo = data.demo ? '本地演练只模拟以下流程。' : '';
@@ -27,6 +28,8 @@ export function approve(data, batch) {
           <p>${esc(image?.name || batch.imageId)} · ${esc(modes[batch.pool.mode])} · 授权 ${batch.minutes} 分钟</p>
           <p class="help">比赛 ${code(batch.tid)} · ${esc(batch.server)} · 有效 Agent 邀请 ${invites} / ${count}</p>
           ${warn(`${demo}<strong>授权后，以下 ${count} 块目标盘上的全部数据将被清除。</strong> 请确认设备和磁盘序列号，确保已备份数据。暂停或取消批次无法中止已经开始的写盘。`)}
+          ${transferPlan(batch, now)}
+          ${legacy ? note(`${legacy} 台未上报可用内存，仅按总内存预检。终端会在下载前再次检查。`) : ''}
           ${stale ? warn(`有 ${stale} 台设备超过 2 分钟未更新，请现场确认。`) : ''}
           ${review(machines)}
           <label class="tick"><input type="checkbox" required data-ack>我已核对本批次所有目标盘，了解清盘不可撤销。</label>

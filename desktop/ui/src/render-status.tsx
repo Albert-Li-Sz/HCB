@@ -16,7 +16,7 @@ const states: Record<string, string> = {
 const encoders: Record<string, string> = {
   cpu: 'CPU · x264', apple: 'Apple VideoToolbox', nvidia: 'NVIDIA NVENC', qsv: 'Intel Quick Sync', amd: 'AMD AMF',
 }
-const fields = ['status', 'stage', 'encoder', 'queue', 'active', 'run', 'contest']
+const fields = ['status', 'stage', 'encoder', 'queue', 'queueMore', 'backoff', 'failed', 'active', 'run', 'contest']
 const videoStates: Record<string, string> = {
   waiting: '待渲染', rendering: '渲染中', ready: '已回传', failed: '合成失败', error: '合成失败',
   stale: '等待重新合成', removed: '已移除',
@@ -32,6 +32,25 @@ export function renderStep(state: RecordData) {
   return steps.findIndex(item => item.key === state.stage)
 }
 
+export function renderQueueText(data: RecordData) {
+  if (data.queueMore === undefined) return data.queue ? '本机队列 ' + data.queue + ' 项' : ''
+  if (data.status === 'retry') return ''
+  return [
+    (data.queueMore ? '本批可领取 ' : '可领取 ') + data.queue + ' 项',
+    data.backoff ? '退避中 ' + data.backoff + ' 项' : '',
+    data.failed ? '本机失败待重试 ' + data.failed + ' 项' : '',
+  ].filter(Boolean).join('  ·  ')
+}
+
+export function renderStatusText(data: RecordData) {
+  if (data.status === 'idle' && data.queueMore !== undefined) {
+    if (data.queue) return '准备领取任务'
+    if (data.backoff) return '等待自动重试'
+    if (data.failed) return '等待人工重试'
+  }
+  return states[data.status] || '未启用'
+}
+
 // The worker reports phases, not percentages. Only mark a phase as finished
 // after the worker has advanced. Older renderers still show their status.
 export function RendererPanel(props: { d: Desk }) {
@@ -40,13 +59,15 @@ export function RendererPanel(props: { d: Desk }) {
   const step = computed(() => renderStep(current()))
   const stale = signal(false)
   const warning = () => stale() || ['retry', 'failed', 'fallback'].includes(current().status)
-  const status = () => stale() ? '等待同步' : states[current().status] || '未启用'
+    || (current().status === 'idle' && !current().queue && !!current().failed)
+  const status = () => stale() ? '等待同步' : renderStatusText(current())
+  const queue = () => !stale() && current().active ? renderQueueText(current()) : ''
   const description = () => {
     const data = current()
     if (stale()) return '暂时无法读取本机进度，恢复连接后自动更新。'
     if (data.status === 'failed') return '请检查网络连接和本机渲染组件，然后重新启用。'
     if (!data.active) return '启用后，这台电脑将领取本场比赛的渲染任务。'
-    return [encoders[data.encoder], data.queue ? '本机队列 ' + data.queue + ' 项' : '', data.run ? '提交 ' + data.run : '']
+    return [encoders[data.encoder], data.run ? '提交 ' + data.run : '']
       .filter(Boolean).join('  ·  ')
   }
   let alive = true, reading = false
@@ -92,6 +113,9 @@ export function RendererPanel(props: { d: Desk }) {
           <Btn id="render-service" primary={!current().active} label={current().active ? '停止本机渲染' : '启用本机渲染'}
             disabled={d.busy()} press={() => { stale.set(false); void d.rendering(!current().active) }} />
         </View>
+        <If when={!!queue()}>
+          <Text class="text-secondary-foreground" style={{ fontSize: 12, lineHeight: 17 }}>{queue()}</Text>
+        </If>
         <If when={step() >= 0 && !stale()}>
           <View style={{ ...row, gap: 12 }} role="progressbar" testID="render-steps"
             accessibilityLiveRegion="polite" accessibilityLabel="当前渲染步骤"
