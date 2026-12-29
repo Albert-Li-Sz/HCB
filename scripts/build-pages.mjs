@@ -12,20 +12,19 @@ const dest = resolve(root, offline ? 'dist/pages-offline' : 'dist/pages');
 // file:// doesn't resolve directory indexes or permit fetch() of a local JSON file.
 const indexFile = offline ? 'index.html' : '';
 const repo = 'https://github.com/Albert-Li-Sz/HCB';
-const version = '0.8.1';
-const previewVersion = '0.9.0-rc.8';
+const version = '0.9.0';
 const read = name => readFileSync(resolve(src, name), 'utf8');
 const md = new MarkdownIt({ html: false });
 const escape = md.utils.escapeHtml;
 const groups = [
-    ['开始使用', ['intro', 'first-contest', 'registration', 'rc8']],
+    ['开始使用', ['intro', 'first-contest', 'registration', 'venues']],
     ['安装与部署', ['install', 'desktop', 'linux', 'agent', 'contest-image', 'deploy', 'deploy-batch', 'deploy-handoff', 'agent-lab-platforms', 'relay', 'maintenance']],
     ['HCB CC 选手端', ['cc', 'cc-setup', 'cc-incident']],
     ['比赛管理', ['operations', 'seats', 'ranking', 'judging']],
     ['现场服务', ['printing', 'screens', 'broadcast', 'recording']],
     ['赛后与对接', ['ceremony', 'exports', 'ccs']],
     ['帮助', ['faq']],
-    ['演练与历版指南', ['rc7', 'rc6', 'rc5', 'rc4', 'rc3', 'rc2', 'rc1']],
+    ['演练与历版指南', ['rc8', 'rc7', 'rc6', 'rc5', 'rc4', 'rc3', 'rc2', 'rc1']],
 ];
 const pages = groups.flatMap(([group, ids]) => ids.map(id => {
     const raw = read('pages/' + id + '.md').trim();
@@ -110,8 +109,9 @@ const keywords = {
     relay: '视频服务器 中转服务器 视频中转 部署中转',
     maintenance: '更新插件 插件升级 降级 删除插件',
     'first-contest': '创建比赛 新建比赛 快速开始 赛前准备',
-    rc1: '0.9.0-rc.8 插件安装 首次小赛 五种场景 XCPC 现场赛 网络赛 日常训练赛 普通周赛 小票 后摄 问裁判 交代码 补打 复办',
-    rc2: '0.9.0-rc.8 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
+    rc1: '0.9.0 插件安装 首次小赛 五种场景 XCPC 现场赛 网络赛 日常训练赛 普通周赛 小票 后摄 问裁判 交代码 补打 复办',
+    rc2: '0.9.0 RC2 彩排 容量估算 只录屏幕 封榜 顺延 更正 重测 入口切换 差异 补传 赛后核对',
+    venues: '0.9.0 2.8.0 混合赛 组队报名 邀请 截止时间 考点 机房 打印 A1 仅通过片段 监考 Reaction',
     rc8: '0.9.0-rc.8 2.8.0-rc.8 混合赛 组队报名 邀请 截止时间 考点 机房 打印 A1 仅通过片段 监考 Reaction',
     'contest-image': 'Ubuntu 24.04.5 ICPC 2026 Linux 选手系统 机房 装机 ISO 自动安装 书签 Firefox ESR Agent submit printfile',
     deploy: 'PXE iPXE DHCP ProxyDHCP UEFI 网络 装机网 HCB Deploy',
@@ -243,8 +243,8 @@ for (const [index,page] of pages.entries()) {
         const other = pages[index+step];
         return other ? `<a href="${link(other.id)}"><span>${step<0?icon('back')+'上一篇':'下一篇'+icon('next')}</span>${escape(other.title)}</a>` : '<span></span>';
     }).join('');
-    const edition = page.id.startsWith('deploy') ? 'HCB Deploy · 开发版' : '安装与操作指南';
-    const vars = { base,indexFile,version,previewVersion,edition,repo,nav,sections,pager,html,id:page.id,group:page.group,title:escape(page.title),lead:escape(page.lead),
+    const edition = page.id.startsWith('deploy') ? 'HCB Deploy · V' + version : 'V' + version + ' · 安装与操作指南';
+    const vars = { base,indexFile,version,edition,repo,nav,sections,pager,html,id:page.id,group:page.group,title:escape(page.title),lead:escape(page.lead),
         searchIndex: offline ? 'search.js' : 'search.json',
         aliases: index ? '' : `<script>const legacy=${JSON.stringify(aliases)}[location.hash.slice(1).replace(/-heading$/,'')];if(typeof legacy==="string"&&legacy!=="intro")location.replace("./"+legacy+"/${indexFile}")</script>` };
     const doc = template.replace(/\{\{([\w:]+)\}\}/g, (_,key) => {

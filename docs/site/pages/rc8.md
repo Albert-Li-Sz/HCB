@@ -2,6 +2,8 @@
 
 普通周赛保留 Hydro 原生报名。现场队和网络队要打同一场比赛时，建两个考点，分别设置入口、机房、打印和录像。下面用一支场馆队和一支网络队，演练从报名到过题回放。
 
+**本页保留 RC8 的配套版本和原始截图。** 正式版请看 [V0.9.0 按考点办赛](venues.md)，批量装机请看 [HCB Deploy](deploy.md)。
+
 [安装 RC8](install.md#试装预览版) · [准备 Ubuntu 选手机](contest-image.md) · [查看发行说明](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8)
 
 ## 先选办赛方式

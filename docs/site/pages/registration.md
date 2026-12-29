@@ -1,6 +1,6 @@
 # 注册资料与组队报名
 
-参加普通周赛，直接在 Hydro 比赛页报名即可。自 RC8 起，未启用考点的比赛不会在报名时要求补填 HCB 资料。新账号注册仍按全站设置执行，默认要填六项。若一登录就看到补填页，请核对全站补填策略。
+参加普通周赛，直接在 Hydro 比赛页报名即可。未启用考点的比赛不会在报名时要求补填 HCB 资料。新账号注册仍按全站设置执行，默认要填六项。若一登录就看到补填页，请核对全站补填策略。
 
 ## 队长为什么报不上名
 
@@ -33,7 +33,7 @@
 
 ![团队参赛对话框内选择山海队，检查西校区余位后确认报名。](../../images/manual/guide-venue-signup.png)
 
-比赛管理员可以[设截止时间并邀请特定队伍](rc8.md#设报名截止并邀请队伍)。邀请只允许过了截止时间继续报名。队伍仍需符合资格、资料、邀请码及名额要求。删除尚未使用的邀请不会影响已报名队伍。
+比赛管理员可以[设截止时间并邀请特定队伍](venues.md#设报名截止并邀请队伍)。邀请只允许过了截止时间继续报名。队伍仍需符合资格、资料、邀请码及名额要求。删除尚未使用的邀请不会影响已报名队伍。
 
 ## 管理员在哪里改
 
@@ -52,7 +52,7 @@
 ![升级时先备份和复核设置，再停用独立版，最后抽查锁定用户、申请和绑定。](../../images/manual/guide-venue-migrate.png)
 
 1. 备份 Hydro 数据库和现有配置，记录查重范围、隐私提示、补填策略和登录设置。
-2. [升级 HCB](maintenance.md#测试站升级到-rc8)。在 Hydro 的「配置管理」找到 `hydro-scoreboard-xcpcio-plus` 下的 `registration`，按原策略填写。
+2. [升级 HCB](maintenance.md#升级到正式版前的演练)。在 Hydro 的「配置管理」找到 `hydro-scoreboard-xcpcio-plus` 下的 `registration`，按原策略填写。
 3. 停用 `hydro-registration-profile` 并重载 Hydro。两个插件并存期间，注册页和登录仍由独立版提供。
 4. 抽查一个锁定账号、一条待审批申请和一条已有绑定。用普通队员和比赛专用账号各试一次报名，再用老账号验证普通周赛。
 
@@ -60,4 +60,4 @@
 
 需要继续使用 CP OAuth 时，单独开启 `registration.cpoauth.enabled` 并填好 `clientId` 和 `clientSecret`。将本站完整 HTTPS 地址填入 `server.url`，在服务方登记该地址下的 `/oauth/cpoauth/callback`。本站带路径前缀时保留前缀。
 
-选手先用已有 Hydro 账号登录，在安全设置中绑定，之后才可用 CP OAuth 登录。停用入口会保留已有绑定。站点管理员可查看[完整配置示例](https://github.com/Albert-Li-Sz/HCB/blob/v0.9.0-rc.8/docs/registration.md#站点配置)。
+选手先用已有 Hydro 账号登录，在安全设置中绑定，之后才可用 CP OAuth 登录。停用入口会保留已有绑定。站点管理员可查看[完整配置示例](https://github.com/Albert-Li-Sz/HCB/blob/v0.9.0/docs/registration.md#站点配置)。

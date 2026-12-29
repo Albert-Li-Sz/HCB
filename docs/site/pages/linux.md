@@ -2,11 +2,11 @@
 
 给裁判室、导播台或打印室装 HCB Desktop 时，先看处理器和发行版。使用普通用户登录图形桌面，安装系统包时再申请管理员授权。
 
-选手机走[机房 Agent](agent.md)、[竞赛系统镜像](contest-image.md)或[选手端 CC](cc-setup.md)。如果要从网络一次安装多台选手机，另看开发版的[批量装机与引导](deploy.md)。
+选手机走[机房 Agent](agent.md)、[竞赛系统镜像](contest-image.md)或[选手端 CC](cc-setup.md)。如果要从网络一次安装多台选手机，另看[批量装机与引导](deploy.md)。
 
 ## 确认架构
 
-以下链接对应 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)的 Linux 测试包。试办 [RC8](rc8.md) 时，改用该版发行页的安装包和同版校验文件。一个目录只放一个版本、一个架构的文件。
+以下链接对应 [V0.9.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0) 的 Linux 安装包。一个目录只放一个版本、一个架构的文件。
 
 ```bash
 uname -m
@@ -18,11 +18,11 @@ uname -m
 
 | 工作站 | x86_64 | aarch64 |
 | --- | --- | --- |
-| Ubuntu 24.04、Debian 13 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-x86_64.deb) | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-aarch64.deb) |
-| Fedora 43 | [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-x86_64.rpm) | [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-aarch64.rpm) |
-| 临时工作站，分发一个文件 | [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-x86_64.AppImage) | [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-aarch64.AppImage) |
-| 无 FUSE 或需保留完整目录 | [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-x86_64.tar.gz) | [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-linux-aarch64.tar.gz) |
-| 同版校验文件 | [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/SHA256SUMS-linux-x86_64.txt) | [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/SHA256SUMS-linux-arm64.txt) |
+| Ubuntu 24.04、Debian 13 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-x86_64.deb) | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-aarch64.deb) |
+| Fedora 43 | [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-x86_64.rpm) | [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-aarch64.rpm) |
+| 临时工作站，分发一个文件 | [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-x86_64.AppImage) | [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-aarch64.AppImage) |
+| 无 FUSE 或需保留完整目录 | [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-x86_64.tar.gz) | [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-linux-aarch64.tar.gz) |
+| 同版校验文件 | [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS-linux-x86_64.txt) | [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS-linux-arm64.txt) |
 
 在刚才的下载目录执行。`--ignore-missing` 会跳过清单上没有下载的其他格式。**只在实际下载的安装包显示 `OK` 后继续**。如结果为空或校验失败，重新核对版本、文件名和架构，重新下载再检查。
 
@@ -35,7 +35,7 @@ sha256sum --ignore-missing -c SHA256SUMS-linux-*.txt
 下面四种安装方式只选一种。Ubuntu 或 Debian 使用 APT 连同依赖一起安装，完成后从应用菜单启动 HCB Desktop。
 
 ```bash
-sudo apt install ./HCB-Desktop-0.8.1-linux-"$(uname -m)".deb
+sudo apt install ./HCB-Desktop-0.9.0-linux-"$(uname -m)".deb
 ```
 
 ## Fedora
@@ -43,7 +43,7 @@ sudo apt install ./HCB-Desktop-0.8.1-linux-"$(uname -m)".deb
 使用 DNF 安装 RPM。打印、视频解码和中文显示依赖相应系统软件包，先解决终端提示的缺失依赖，再从应用菜单启动。
 
 ```bash
-sudo dnf install ./HCB-Desktop-0.8.1-linux-"$(uname -m)".rpm
+sudo dnf install ./HCB-Desktop-0.9.0-linux-"$(uname -m)".rpm
 ```
 
 ## 便携版
@@ -53,7 +53,7 @@ sudo dnf install ./HCB-Desktop-0.8.1-linux-"$(uname -m)".rpm
 **AppImage** 默认通过 FUSE 挂载并运行。
 
 ```bash
-file="./HCB-Desktop-0.8.1-linux-$(uname -m).AppImage"
+file="./HCB-Desktop-0.9.0-linux-$(uname -m).AppImage"
 chmod +x "$file"
 "$file"
 ```
@@ -63,7 +63,7 @@ chmod +x "$file"
 **tar.gz** 要保留整个解压目录。程序和随附服务需同版，在空目录执行以下命令。
 
 ```bash
-name="HCB-Desktop-0.8.1-linux-$(uname -m)"
+name="HCB-Desktop-0.9.0-linux-$(uname -m)"
 tar -xzf "$name.tar.gz"
 "./$name/hcb-desktop"
 ```
@@ -74,7 +74,7 @@ tar -xzf "$name.tar.gz"
 
 ![版本页可以核对当前版本、通道和检查结果。Linux 系统包校验后会显示系统安装器入口。](../../images/manual/guide-desk-update.png)
 
-- **DEB、RPM**　首次从旧版升级建议由管理员按上面的方法手动安装。V0.8.1 的 Desktop 和 CC 通过 `pkexec` 请求在线更新授权。先运行 `command -v pkexec`，再在图形桌面点「打开系统安装器」。确认系统授权后，更新程序会复核签名、平台、大小与校验值。安装成功后从应用菜单重新启动。
+- **DEB、RPM**　首次从旧版升级建议由管理员按上面的方法手动安装。V0.9.0 的 Desktop 和 CC 通过 `pkexec` 请求在线更新授权。先运行 `command -v pkexec`，再在图形桌面点「打开系统安装器」。确认系统授权后，更新程序会复核签名、平台、大小与校验值。安装成功后从应用菜单重新启动。
 - **取消或没有授权窗口**　取消时保留原版。若找不到 `pkexec` 或桌面授权服务无法弹窗，请管理员核验同版安装包后用 APT 或 DNF 安装。
 - **AppImage、tar.gz**　在校验通过后点「打开下载目录」。这一步仍保留后台。在「设置 → 启动与后台」停止后台并退出，再替换 AppImage 或把新压缩包解压到新目录，避免新旧文件混用。
 
@@ -90,4 +90,4 @@ tar -xzf "$name.tar.gz"
 
 ![演练使用模拟设备。确认没有真实出纸后，退出演练，在正式工作站单独试打。](../../images/manual/guide-desk-demo.png)
 
-**撤场**　核查打印记录，确认没有待处理项，选「停止后台并退出」。系统包用 `sudo apt remove hcb-desktop` 或 `sudo dnf remove hcb-desktop` 卸载，便携版退出后移除应用文件。保留工作站数据。虚拟桌面测试未覆盖场馆硬件差异，正式办赛仍需在实机验收。[Linux 构建与测试说明](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.1/desktop/README.md#linux-图形版开发测试)
+**撤场**　核查打印记录，确认没有待处理项，选「停止后台并退出」。系统包用 `sudo apt remove hcb-desktop` 或 `sudo dnf remove hcb-desktop` 卸载，便携版退出后移除应用文件。保留工作站数据。虚拟桌面测试未覆盖场馆硬件差异，正式办赛仍需在实机验收。[Linux 构建与测试说明](https://github.com/Albert-Li-Sz/HCB/blob/v0.9.0/desktop/README.md#linux-图形版开发测试)

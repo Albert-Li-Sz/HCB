@@ -20,10 +20,10 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory dist/pages
 
 ## 带进不通外网的机房
 
-1. 已发布版本优先取同版手册，例如 [RC8 离线包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Handbook-0.9.0-rc.8.zip)。部署开发版时，从对应源码运行 `node scripts/build-pages.mjs --offline`。
+1. 已发布版本优先取同版手册，例如 [正式版离线包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Handbook-0.9.0.zip)。部署开发版时，从对应源码运行 `node scripts/build-pages.mjs --offline`。
 2. 完整解压，或把 `dist/pages-offline/` **整个目录**复制到目标电脑。目录里有章节、图片、样式和本地索引。保留它们的相对路径。
 3. 断开外网，双击 `index.html`。搜索“机位”，打开其中一个章节，查看图中编号及对应步骤，按浏览器的返回键回到上一页。访问外部仓库、下载发行包仍需联网。
-4. 给技术组留好 `deploy/index.html`、`deploy-batch/index.html` 和 `deploy-handoff/index.html` 三个入口，分别查找引导、批次和首启处置。已发布的 RC8 手册不含这三页。
+4. 给技术组留好 `deploy/index.html`、`deploy-batch/index.html` 和 `deploy-handoff/index.html` 三个入口，分别查找引导、批次和首启处置。V0.9.0 起的离线手册包含这三页。
 
 ### 搜索和看图
 

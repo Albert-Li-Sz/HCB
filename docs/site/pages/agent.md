@@ -2,7 +2,7 @@
 
 线下 Web + Agent 考点的技术员负责配机。选手核对队伍后，在本地 IDE 写代码，在 Hydro 网页或终端交题。普通网页周赛和使用 CC 的赛区可以跳过本页。
 
-Agent 支持 Windows 和 Linux 的 x64、ARM64。统一装机可用 [Ubuntu 竞赛系统](contest-image.md)。本页按开发版操作，黑底候赛、`printfile` 和装机邀请请用对应版本的插件、Agent 和 Desktop 验证。
+Agent 2.8.0 支持 Windows 和 Linux 的 x64、ARM64。统一装机可用 [Ubuntu 竞赛系统](contest-image.md)。先装 Plugin 2.8.0，再从 Desktop 0.9.0 下载本场包。终端交题用 `submit`，打印只保留 `printfile`。
 
 | 现场情况 | 从哪里开始 |
 | --- | --- |
@@ -14,7 +14,7 @@ Agent 支持 Windows 和 Linux 的 x64、ARM64。统一装机可用 [Ubuntu 竞�
 
 ## 技术组按座位号配机
 
-先在[考点与分区](rc8.md)选择「线下 · Web + Agent」，在 Desktop 的「现场服务 → 机房管理」选对考点并[发布座位表](seats.md#机房管理)。至少要有一支已排座的队伍。开启机位服务，按需分别启用命令行提交和打印。
+先在[考点与分区](venues.md)选择「线下 · Web + Agent」，在 Desktop 的「现场服务 → 机房管理」选对考点并[发布座位表](seats.md#机房管理)。至少要有一支已排座的队伍。开启机位服务，按需分别启用命令行提交和打印。
 
 ### 开放配机并登记
 
@@ -57,7 +57,7 @@ Agent 支持 Windows 和 Linux 的 x64、ARM64。统一装机可用 [Ubuntu 竞�
 
 ### 装机邀请和网络异常
 
-开发版 Deploy 安装的 Linux 选手机先完成装机网络检查。`/etc/hcb/provision.state` 仍是 `pending` 时，自动启动会等待，手动联网命令会提示稍后重试。此时可用 `hcb-agent doctor` 离线排查。安装器写入 `ready` 后才可登记、登录、提交和打印。若长期未就绪，请按[首次启动排障](deploy-handoff.md)检查，勿手工更改标记。
+Deploy 安装的 Linux 选手机先完成装机网络检查。`/etc/hcb/provision.state` 仍是 `pending` 时，自动启动会等待，手动联网命令会提示稍后重试。此时可用 `hcb-agent doctor` 离线排查。安装器写入 `ready` 后才可登记、登录、提交和打印。若长期未就绪，请按[首次启动排障](deploy-handoff.md)检查，勿手工更改标记。
 
 首次登记时，Agent 核对单机邀请与公开的 `submit-server.json` 是否属于同一服务器、比赛和考点。已使用的邀请会移除。收到暂时关闭的 `423` 时保留邀请并重试。邀请过期或服务端返回 `403`、`409` 时，普通设备转人工审批。若采用选座后切网，还须核验邀请对应的机器身份，无法核实时按[重装或换机](deploy-handoff.md#重装或换机)处理。切勿从邻机复制邀请。
 

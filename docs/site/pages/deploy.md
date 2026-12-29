@@ -2,20 +2,26 @@
 
 在隔离网内用 PXE 启动 Ubuntu 赛机，先让一台机器出现在设备队列里，再决定是否清盘安装。
 
-**适用范围**　HCB Deploy 随当前源码提供。本页使用主办方自行保管的 ICPC Ubuntu 24.04.5 amd64 原始 ISO，公开的 RC8 发行包没有这套装机工具。选手机运行 Agent 和 Firefox，工作人员用 Desktop 管理。已有可用系统时，可以直接[安装 Agent](agent.md)。只有少数机器需要重装时，也可用 [Ubuntu 安装盘](contest-image.md)。
+**适用范围**　HCB Deploy 0.9.0 适用于 Linux x86-64 装机服务器。本页使用主办方自行保管的 ICPC Ubuntu 24.04.5 amd64 原始 ISO。选手机运行 Agent 和 Firefox，工作人员用 Desktop 管理。已有可用系统时，可以直接[安装 Agent](agent.md)。只有少数机器需要重装时，也可用 [Ubuntu 安装盘](contest-image.md)。
 
 ![赛机从网络引导到核对目标盘、安装和放行的六个步骤](../../images/manual/guide-deploy-overview.png)
 
 ## 在本机演练
 
-如果工作人员拿到的是包含「演练」文件夹的本地开发包，可在 Apple 芯片 Mac 上双击「启动演练.command」。浏览器打开后，把终端里的临时口令粘贴到登录框。
+从 [V0.9.0 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0)下载所需套件和 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS)，保存到同一空目录。只校验本次取得的文件，核对输出中的文件名和 `OK`。
 
-**Linux 预编译包**　在 Linux amd64 上打开本地开发包所在目录，核对摘要。将工具解压到空的、当前用户可写的 `/srv/hcb`。本页后文使用这个目录。
+**Apple 芯片 Mac**　[下载管理端演练包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Deploy-0.9.0-macos-arm64-demo.zip)。该包仅供本机模拟，未经 Apple 公证。校验成功后解压，在「演练」文件夹中双击「启动演练.command」，把终端里的临时口令粘贴到本机浏览器。若电脑限制运行，交由管理员审核。
 
 ```bash
-sha256sum -c SHA256SUMS &&
+grep '  HCB-Deploy-0\.9\.0-macos-arm64-demo\.zip$' SHA256SUMS | shasum -a 256 -c -
+```
+
+**Linux x86-64**　[下载装机工具包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Deploy-0.9.0-linux-amd64.tar.gz)。先在普通用户可写的空目录演练。下面使用 `/srv/hcb`，可由管理员预先创建并授予操作员写入权限。
+
+```bash
+grep '  HCB-Deploy-0\.9\.0-linux-amd64\.tar\.gz$' SHA256SUMS | sha256sum -c - &&
   mkdir -p /srv/hcb &&
-  tar -xzf HCB-Deploy-dev-linux-amd64.tar.gz --keep-old-files --strip-components=1 -C /srv/hcb &&
+  tar -xzf HCB-Deploy-0.9.0-linux-amd64.tar.gz --keep-old-files --strip-components=1 -C /srv/hcb &&
   cd /srv/hcb &&
   sha256sum -c SHA256SUMS &&
   export PATH="$PWD/bin:$PATH" &&

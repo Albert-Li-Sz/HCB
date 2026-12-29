@@ -2,9 +2,9 @@
 
 先定参赛方式，再在备用机上走通安装、授权、自测、递交和回退。分发前保留本场指定版本的安装包，赛中换机还要用它。
 
-- 普通周赛可以只开 Hydro 网页。场馆选手需要终端交题和打印时，用[网页加 Agent](agent.md)。开发版的 [PXE 批量装机](deploy.md)用于准备场馆机位。
-- 受监考的网赛使用网络 CC。现场也可以选现场 CC。RC8 的两种 CC 都在选手端页面操作，无需在这台机上再装 Agent。工作人员用 [Desktop](desktop.md) 管理比赛。
-- 向选手分发[一页速查](cc.md)，给值班人员留下[现场处置表](cc-incident.md)。下面的操作图来自开发版测试，实际部署时请按主办方选择的发行版核对。
+- 普通周赛可以只开 Hydro 网页。场馆选手需要终端交题和打印时，用[网页加 Agent](agent.md)。[PXE 批量装机](deploy.md)用于准备场馆机位。
+- 受监考的网赛使用网络 CC。现场也可以选现场 CC。两种 CC 都在选手端页面操作，无需在这台机上再装 Agent。工作人员用 [Desktop](desktop.md) 管理比赛。
+- 向选手分发[一页速查](cc.md)，给值班人员留下[现场处置表](cc-incident.md)。下图使用演练数据，实际部署时请按主办方选择的发行版核对。
 
 ## 准备服务器
 
@@ -12,24 +12,23 @@
 
 | 发行版 | Hydro 上的 HCB Plugin | 选手与工作人员 | 使用场景 |
 | --- | --- | --- | --- |
-| [V0.9.0-rc.8 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8) | 2.8.0-rc.8 | CC 0.9.0-rc.8 构建 22，Desktop 同版构建 29 | 独立测试站试办网络赛、按考点混合参赛 |
-| [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) | 2.7.1 | CC 和 Desktop 0.8.1 | 全场统一入口，首队正式确认入场后锁定参赛方式 |
+| [V0.9.0 正式版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0) | 2.8.0 | CC 0.9.0 构建 23，Desktop 0.9.0 构建 30 | 网络赛、现场 CC、按考点混合参赛 |
 
-试办 RC8 时按[试装预览版](install.md#试装预览版)安装，核对插件版本和账号注册设置。只办稳定版时按[稳定版部署说明](operations.md#安装稳定版)准备原生 Hydro。安装和升级会重启 Hydro，先备份数据库，记录原版本并安排维护时间。
+按[部署说明](operations.md#安装稳定版)准备 Hydro，核对插件版本和账号注册设置。安装和升级会重启 Hydro，先备份数据库，记录原版本并安排维护时间。预览用户请在比赛开始前切回稳定版通道。
 
-以下是 **V0.8.1 首次安装**命令。用 Hydro 运行账号在源码树和插件目录外执行。已有插件时改用[版本升级](install.md#版本升级)，把 `install` 换成 `upgrade` 并保留备份路径。
+以下是 **V0.9.0 首次安装**命令。用 Hydro 运行账号在源码树和插件目录外执行。已有插件时改用[版本升级](install.md#版本升级)，把 `install` 换成 `upgrade` 并保留备份路径。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.8.1/install.sh -o hcb.sh &&
-  bash hcb.sh install --version v0.8.1 &&
+curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.9.0/install.sh -o hcb.sh &&
+  bash hcb.sh install --version v0.9.0 &&
   bash hcb.sh status
 ```
 
-只看实时画面可按网络情况直连或中转。需要试录、完整回放或过题 Reaction 时，部署同版 [Relay](relay.md)，完成节点配对、指定比赛和试录。以稳定版为例，用 Docker Compose 环境运行 `bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.8.1`。这一选项传给 Relay 安装器。
+只看实时画面可按网络情况直连或中转。需要试录、完整回放或过题 Reaction 时，部署同版 [Relay](relay.md)，完成节点配对、指定比赛和试录。以稳定版为例，用 Docker Compose 环境运行 `bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0`。这一选项传给 Relay 安装器。
 
 ### 竞赛场景与考点
 
-稳定版在「比赛配置与工作台」的「选手参赛方式」选「HCB CC 选手端」。RC8 纯线上选「网络赛」，混合赛选「线上线下并行赛」。打开「考点与分区」，逐个考点确定参赛方式。每个考点的所有分区共用同一种入口。
+在「比赛配置与工作台」选择办赛方式。纯线上选「网络赛」，混合赛选「线上线下并行赛」。打开「考点与分区」，逐个考点确定参赛方式。每个考点的所有分区共用同一种入口。
 
 1. 使用**网络 CC** 时，先核对线上报名资格、容量和管理员，无需排实体座位。在「全场 CC 默认设置」配置公开自测题的数字编号和录像保留说明。需要单独安排时，展开「本考点 CC 设置」覆盖，留空沿用全场。通知中的日期供选手知晓，实际清理由管理员按时执行。
 2. 需要**录像**时，先在全场启用获准使用的采集和录像，再选「本考点录像范围」。例如线上只实时监看就选「不录像」，场馆只保留过题反应就选「仅通过片段」。开赛前分别试一次通过和未通过的提交，核对[保存与回放](recording.md)。
@@ -37,22 +36,22 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.8.1/install.sh 
 ![网络考点中指定独立的赛前自测题，写明保留安排，按考点核对录像范围。](../../images/manual/guide-player-remote.png)
 
 3. 使用**现场 CC** 时，核对考点性质为「线下」、参赛方式为「现场 CC」，设置机房或分区及名额。保存后在「管理本考点机位」排座，按[机房指引](seats.md)核对登录方式和备用机。需要打印的考点要同时开放全场服务、允许本考点打印，并[分配打印设备](printing.md)。
-4. **分配队伍前**，按[RC8 报名指引](rc8.md)核对截止时间、临时邀请和名额。在网页「报名与分区」或 Desktop「报名分配」把测试队安排到分区。需要手机辅助监考时，勾选相应分区的「后置机位」。通知中写清配对要求。
+4. **分配队伍前**，按[报名指引](venues.md)核对截止时间、临时邀请和名额。在网页「报名与分区」或 Desktop「报名分配」把测试队安排到分区。需要手机辅助监考时，勾选相应分区的「后置机位」。通知中写清配对要求。
 
 ![现场 CC 选择参赛方式与打印权限，按分区启用后置机位，保存后管理座位。](../../images/manual/guide-player-venue.png)
 
 ## 选对安装包
 
-先确认是 `HCB-CC` 开头的选手端。Windows 在「设置 → 系统 → 系统信息」查系统类型，Mac 在「关于本机」查看芯片，Linux 运行 `uname -m`。x64 对应 `x86_64`，ARM64 对应 `aarch64`。只从本场指定的一列取包。
+先确认是 `HCB-CC` 开头的选手端。Windows 在「设置 → 系统 → 系统信息」查系统类型，Mac 在「关于本机」查看芯片，Linux 运行 `uname -m`。x64 对应 `x86_64`，ARM64 对应 `aarch64`。只取本场指定的版本和架构。
 
-| 电脑 | RC8 预览版 | V0.8.1 稳定版 |
-| --- | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-windows-x86_64-Setup.exe) | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-windows-x86_64-Setup.exe) |
-| Windows ARM64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-windows-aarch64-Setup.exe) | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-windows-aarch64-Setup.exe) |
-| Mac 苹果芯片 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-macos-aarch64.dmg) | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-macos-aarch64.dmg) |
-| Mac Intel | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-macos-x86_64.dmg) | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-macos-x86_64.dmg) |
-| Linux x86_64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-x86_64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-x86_64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-x86_64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-x86_64.tar.gz) | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-x86_64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-x86_64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-x86_64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-x86_64.tar.gz) |
-| Linux ARM64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-aarch64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-aarch64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-aarch64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-CC-0.9.0-rc.8-linux-aarch64.tar.gz) | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-aarch64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-aarch64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-aarch64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-CC-0.8.1-linux-aarch64.tar.gz) |
+| 电脑 | V0.9.0 正式版 |
+| --- | --- |
+| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-windows-x86_64-Setup.exe) |
+| Windows ARM64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-windows-aarch64-Setup.exe) |
+| Mac 苹果芯片 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-macos-aarch64.dmg) |
+| Mac Intel | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-macos-x86_64.dmg) |
+| Linux x86_64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-x86_64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-x86_64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-x86_64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-x86_64.tar.gz) |
+| Linux ARM64 | [DEB](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-aarch64.deb) · [RPM](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-aarch64.rpm) · [AppImage](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-aarch64.AppImage) · [tar.gz](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-CC-0.9.0-linux-aarch64.tar.gz) |
 
 - **Windows** 运行 Setup.exe 选择目录。旧 CC 曾带命令行工具时，用新版安装程序更新原目录，清理旧包随附的命令。便携包解压到新目录。
 - **macOS** 打开 DMG，将应用拖到「应用程序」。CC 提供两个 Mac 架构的版本。
@@ -76,12 +75,12 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/v0.8.1/install.sh 
 
 ![一台备用机按留包、校验、试交、退回、恢复、分发六步演练。](../../images/manual/guide-player-rollout.png)
 
-示例用 RC8。将脚本改名为 `install-lab.ps1` 或 `install-lab.sh`，保留安装包原名。退出 CC 后执行。把示例域名、比赛编号和路径换成实际值，按提示粘贴对应安装包的 64 位十六进制 SHA-256。
+示例使用 V0.9.0。将脚本改名为 `install-lab.ps1` 或 `install-lab.sh`，保留安装包原名。退出 CC 后执行。把示例域名、比赛编号和路径换成实际值，按提示粘贴对应安装包的 64 位十六进制 SHA-256。
 
 在 **Windows x64** 上，用选手登录账号运行 PowerShell，可自选安装目录。
 
 ```powershell
-$Package = '.\HCB-CC-0.9.0-rc.8-windows-x86_64-Setup.exe'
+$Package = '.\HCB-CC-0.9.0-windows-x86_64-Setup.exe'
 $Sha256 = Read-Host '安装包的 SHA-256'
 $Contest = 'https://oj.example.org/d/school/contest/0123456789abcdef01234567'
 .\install-lab.ps1 -Mode Check -Package $Package -Sha256 $Sha256 -Contest $Contest
@@ -93,7 +92,7 @@ if ($?) {
 在 **Linux x86_64** 上，先装齐依赖，在选手无写权限的管理员目录放置脚本和 DEB 或 RPM。安装及回退会在私有临时目录核验副本，结束后清理。AppImage 和 tar.gz 不交给此脚本。
 
 ```bash
-package=HCB-CC-0.9.0-rc.8-linux-x86_64.deb
+package=HCB-CC-0.9.0-linux-x86_64.deb
 read -r -p '安装包的 SHA-256（小写） ' sha256
 bash install-lab.sh --check "$package" "$sha256" &&
   sudo bash install-lab.sh --install "$package" "$sha256"
@@ -102,7 +101,7 @@ bash install-lab.sh --check "$package" "$sha256" &&
 在**使用苹果芯片的 Mac** 上，用选手账号执行脚本。脚本检查 DMG 内应用的签名和标识，装到 `~/Applications/HCB CC.app`。有旧版时记录脚本输出的旧应用位置。
 
 ```bash
-package=HCB-CC-0.9.0-rc.8-macos-aarch64.dmg
+package=HCB-CC-0.9.0-macos-aarch64.dmg
 contest=https://oj.example.org/d/school/contest/0123456789abcdef01234567
 read -r -p '安装包的 SHA-256（小写） ' sha256
 bash install-lab.sh --check "$package" "$sha256" "$contest" &&

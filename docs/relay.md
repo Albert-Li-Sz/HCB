@@ -69,18 +69,18 @@ bash install-relay.sh
 | 安装来源 | 选择方法 |
 | --- | --- |
 | 首次安装稳定版 | 默认 `ghcr.io/albert-li-sz/hcb-relay:latest`。 |
-| 固定 V0.8.1 | 传 `--image ghcr.io/albert-li-sz/hcb-relay:v0.8.1`。镜像版本须与站点插件和代理规则相符。 |
+| 固定 V0.9.0 | 传 `--image ghcr.io/albert-li-sz/hcb-relay:v0.9.0`。镜像版本须与站点插件和代理规则相符。 |
 | 本地开发版 | 在仓库根目录执行 `docker build -t hcb-relay:local video-relay`，再执行 `bash install-relay.sh --image hcb-relay:local`。 |
-| 离线主机 | 从[发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)取得同版源码、对应架构的镜像和 `SHA256SUMS`，校验成功才导入。 |
+| 离线主机 | 从[发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0)取得同版源码、对应架构的镜像和 `SHA256SUMS`，校验成功才导入。 |
 
 离线安装保留源码根目录的 `scripts/` 和 `docs/`。把归档和校验文件放在根目录，Linux x86-64 使用下面的命令，ARM64 把首行改成 `arch=arm64`。使用内置 HTTPS 时，另行预载 `caddy:2-alpine`。更老的中转二进制可能不支持配对 Token。
 
 ```bash
 arch=amd64
-image="HCB-Relay-0.8.1-linux-${arch}.docker.tar.gz"
+image="HCB-Relay-0.9.0-linux-${arch}.docker.tar.gz"
 awk -v file="$image" '$2 == file' SHA256SUMS | sha256sum -c - &&
   docker load -i "$image" &&
-  bash install-relay.sh --image "hcb-relay:0.8.1-${arch}"
+  bash install-relay.sh --image "hcb-relay:0.9.0-${arch}"
 ```
 
 ### 同机部署
@@ -140,7 +140,7 @@ bash install-relay.sh --token --dir /opt/hcb-relay
 
 ![运行概览先看在线流和观看连接，再比对上下行采样，最后按比赛查录像用量。](images/manual/guide-media-relay-overview.png)
 
-开发版的概览、视频流和存储页在前台约每 2.5 秒更新一次，概览的录像用量约每 30 秒更新。失败时先看最后更新时间，再点 **刷新**。带宽图展示最近 60 个采样，用指针或左右方向键检查。节点重启、计数倒退、采样间隔超过 10 秒或统计来源变化时会重算曲线。Linux 下优先读取主机 CPU 与内存，网卡数据受容器可见范围限制。统计不可用时按界面注明的进程或媒体流量理解。
+概览、视频流和存储页在前台约每 2.5 秒更新一次，概览的录像用量约每 30 秒更新。失败时先看最后更新时间，再点 **刷新**。带宽图展示最近 60 个采样，用指针或左右方向键检查。节点重启、计数倒退、采样间隔超过 10 秒或统计来源变化时会重算曲线。Linux 下优先读取主机 CPU 与内存，网卡数据受容器可见范围限制。统计不可用时按界面注明的进程或媒体流量理解。
 
 ![用 A- 前缀、屏幕和有人观看三个条件，从节点总数 64 路中筛出 10 路。](images/manual/guide-media-relay-live.png)
 
@@ -212,7 +212,7 @@ HCB_RELAY_REQUIRED=1
 
 ### 内网手工配置
 
-RC8 可在隔离场馆网手工填写私网 IPv4 媒体地址。例如 **Hydro** 进程设置 `HCB_RELAY_ALLOW_LAN_HTTP=1` 和 `HCB_RELAY_URL=http://10.20.0.9:8189`，并配置匹配的 `HCB_RELAY_KEY`。若控制请求也走同一地址，避免沿用与现场无关的旧 `HCB_RELAY_INTERNAL_URL`。
+可在隔离场馆网手工填写私网 IPv4 媒体地址。例如 **Hydro** 进程设置 `HCB_RELAY_ALLOW_LAN_HTTP=1` 和 `HCB_RELAY_URL=http://10.20.0.9:8189`，并配置匹配的 `HCB_RELAY_KEY`。若控制请求也走同一地址，避免沿用与现场无关的旧 `HCB_RELAY_INTERNAL_URL`。
 
 **Relay** 进程使用相同密钥，设置与浏览器一致的 `HCB_RELAY_ORIGIN` 和内网监听地址 `HCB_RELAY_ADDR=10.20.0.9:8189`，此方式下不要设置管理面板用的 `HCB_RELAY_URL`。将 TCP 入口限制到现场可信网段。脚本默认 Compose 的宿主机 TCP 映射只在回环地址上监听。
 
@@ -272,7 +272,7 @@ HTTP 未经 TLS 加密。开关只额外接受 `10.0.0.0/8`、`172.16.0.0/12`、
 
 ![故障盘隔离、恢复原有节点地址与远端配置、跨队伍抽查两路回放的恢复流程。](images/manual/guide-media-relay-recovery.png)
 
-HCB Plugin 2.7.1 在心跳请求失败后，每隔 250 毫秒复查一次，最多连续复查 5 次。相同中转的观看端共享探测，会话确认丢失后自动重连。主备接管仍按单独的失败条件执行。进程重启和切换都可能短时中断画面，恢复后核对切换点的录像覆盖并重导完整性报告。
+HCB Plugin 2.8.0 在心跳请求失败后，每隔 250 毫秒复查一次，最多连续复查 5 次。相同中转的观看端共享探测，会话确认丢失后自动重连。主备接管仍按单独的失败条件执行。进程重启和切换都可能短时中断画面，恢复后核对切换点的录像覆盖并重导完整性报告。
 
 ## 回放和并发写入的资源占用
 

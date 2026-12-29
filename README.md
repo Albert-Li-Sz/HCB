@@ -66,13 +66,15 @@ curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay
 bash install-relay.sh
 ```
 
-## 场馆批量装机 · 开发版
+## 场馆批量装机
 
-[HCB Deploy](deploy/README.md) 支持 PXE 登记、Ubuntu 竞赛 ISO 或同规格母盘、单播和多播。可以按**控制器收到登记的顺序**分配 IP，也可以按座位分配。Desktop 下发配机邀请，写盘授权留在 Deploy。首次启动验收后，未绑定机器显示黑底座位框。开发版 Agent 的终端命令为 `submit` 和 `printfile`。
+[HCB Deploy](deploy/README.md) 支持 PXE 登记、Ubuntu 竞赛 ISO 或同规格母盘、单播和多播。可以按**控制器收到登记的顺序**分配 IP，也可以按座位分配。Desktop 下发配机邀请，写盘授权留在 Deploy。首次启动验收后，未绑定机器显示黑底座位框。Agent 的终端命令为 `submit` 和 `printfile`。
 
 [![装机登记、Desktop 配机邀请、授权写盘、座位绑定和开赛放行的先后顺序](docs/images/manual/guide-start-installation.png)](docs/site/pages/deploy-handoff.md)
 
-本地模拟 800 台机器只需 Go 1.23+。启动后用终端显示的临时密钥打开 [演示控制台](http://127.0.0.1:8090/)。演示不会启动 DHCP 或写盘，退出进程即清空数据。
+[Linux x86-64 装机工具](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Deploy-0.9.0-linux-amd64.tar.gz) · [Apple 芯片 Mac 演练包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Deploy-0.9.0-macos-arm64-demo.zip) · [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS)
+
+也可以用 Go 1.23+ 从源码模拟 800 台机器。启动后用终端显示的临时密钥打开 [演示控制台](http://127.0.0.1:8090/)。演示不会启动 DHCP 或写盘，退出进程即清空数据。
 
 ```bash
 cd deploy
@@ -81,15 +83,15 @@ go run ./cmd/hcb-deploy demo --count 800
 
 [准备引导](docs/site/pages/deploy.md) · [分发与地址规划](docs/site/pages/deploy-batch.md) · [首启验收与恢复](docs/site/pages/deploy-handoff.md) · [Ubuntu 镜像制作](docs/contest-image.md)
 
-## RC8 · 报名截止、机房配机和分考点录像
+## V0.9.0 正式版
 
-| 选择版本 | 配套组件 | 适用范围 |
+| 下载与使用 | 配套版本 | 上线前先核对 |
 | --- | --- | --- |
-| [V0.8.1 稳定版](docs/releases/v0.8.1.md) | Plugin 2.7.1 | 已部署站点，包含设备授权和 Relay 重连修复 |
-| [V0.9.0-rc.8 预览版](docs/releases/v0.9.0-rc.8.md) | Plugin 2.8.0-rc.8 和同版工作站、选手端、中转 | 在测试站验证报名截止、管理员邀请、按考点配机和录像 |
-| 本分支开发版 | 从同一份源码构建各组件 | 包含 Deploy、黑底候赛和 `printfile` 等发布后的变更。竞赛 ISO 由主办方本地保管 |
+| [Hydro 插件](docs/site/pages/install.md)和 [Agent](docs/site/pages/agent.md) | 2.8.0 | 备份站点，核对注册资料与旧插件迁移。从本场比赛下载 Agent，试用 `submit` 和 `printfile` |
+| [Desktop](docs/site/pages/desktop.md) 和 [CC](docs/site/pages/cc-setup.md) | 0.9.0，分别为构建 30、23 | 按考点演练报名截止、例外邀请、入场和换机。预览用户先选稳定版通道 |
+| [Relay](docs/site/pages/relay.md) 和 [Deploy](docs/site/pages/deploy.md) | 0.9.0 | 试录和回放。在隔离网先装一台样机。主办方另备 Ubuntu 竞赛 ISO |
 
-[下载预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8) · [RC8 试办指南](docs/site/pages/rc8.md) · [RC8 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Handbook-0.9.0-rc.8.zip)
+[下载正式版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0) · [升级注意事项](docs/releases/v0.9.0.md) · [多考点指南](docs/site/pages/venues.md) · [离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Handbook-0.9.0.zip)
 
 ## 如何升级
 

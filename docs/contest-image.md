@@ -2,7 +2,7 @@
 
 这份手册供制作安装介质的技术员使用。保留一份校验通过的原盘，每个考点另放一份公开配置。先验收一台空机，再决定用 [U 盘逐台安装](site/pages/contest-image.md) 还是在[隔离装机网批量部署](site/pages/deploy.md)。
 
-**定制 ISO 仅保存在本地，没有公开下载地址。** 以下步骤使用当前开发版源代码与配套的 Agent。已发布的 RC8 安装包不含 ISO，也不能用来验证后续的配机邀请或座位网络功能。
+**定制 ISO 仅保存在本地，没有公开下载地址。** 请使用 [V0.9.0 源码](https://github.com/Albert-Li-Sz/HCB/tree/v0.9.0)和本场 Agent 2.8.0。按座位配置地址或从 Desktop 签发装机邀请时，使用 [Deploy 0.9.0](site/pages/deploy.md) 的网络安装流程。
 
 ![从校验原始 ISO 到准备本站 Agent，最后在一台样机检查候赛和终端命令。](images/manual/guide-station-media.png)
 

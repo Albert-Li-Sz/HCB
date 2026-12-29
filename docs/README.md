@@ -6,7 +6,7 @@
 
 ![两队彩排从建赛和入场到提交、复核、现场设备、归档的顺序](images/manual/guide-start-trial.png)
 
-**按版本查阅。** [V0.8.1 稳定版](releases/v0.8.1.md) 配套插件 2.7.1。[RC8 预览版](site/pages/rc8.md) 配套插件 2.8.0-rc.8 和同版客户端。当前源码新增批量装机、黑底候赛和 `printfile`，请按开发版说明试用。[旧版本档案](archive/README.md)
+**按版本查阅。** [V0.9.0 正式版](releases/v0.9.0.md)使用插件和 Agent 2.8.0、Desktop 构建 30、CC 构建 23、Relay 和 Deploy 0.9.0。[按考点办赛](site/pages/venues.md) · [升级与回滚](site/pages/maintenance.md) · [旧版本档案](archive/README.md)
 
 ## 按工作查找
 

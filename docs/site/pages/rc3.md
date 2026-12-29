@@ -2,21 +2,21 @@
 
 准备两支测试队、两道题和一台备用机。一队短暂断线，另一队继续比赛。以原提交能查到、共享按授权恢复、旧机失效和接班人独立核对为通过条件。
 
-[RC3](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3) 配套 Plugin 2.8.0-rc.3，重点改进切题、断线恢复和跨岗位权限复核。以下按 RC8 复做演练，配图沿用 RC2 模拟赛。初次试办先[跑通两队赛](rc1.md)，服务关闭时参阅[在原页面开启和配置](rc4.md)。
+[RC3](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.3) 配套 Plugin 2.8.0-rc.3，重点改进切题、断线恢复和跨岗位权限复核。以下按 V0.9.0 复做演练，配图沿用 RC2 模拟赛。初次试办先[跑通两队赛](rc1.md)，服务关闭时参阅[在原页面开启和配置](rc4.md)。
 
 ## 先在测试站配好版本
 
-1. 备份 Hydro 数据库与原配置。按 [RC8 测试站安装步骤](rc1.md#在测试站安装预览版)先装插件，再装同版客户端。所有断网和换机操作限测试赛。
+1. 备份 Hydro 数据库与原配置。按 [V0.9.0 测试站安装步骤](rc1.md#在测试站安装正式版)先装插件，再装同版客户端。所有断网和换机操作限测试赛。
 2. 现场赛准备浏览器、本地 IDE、Agent 和 Desktop。训练赛或周赛用浏览器。网络赛在 CC 操作并核对本场共享要求。
 3. 要验证录像，先备份节点配置和录像卷。按 [Relay 固定版本](relay.md#固定镜像版本)准备对应安装脚本和镜像。确认授权后[试录并回放](recording.md#试录与回放)。
 
-RC8 的中转安装示例如下。
+V0.9.0 的中转安装示例如下。
 
 ```bash
-bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.8
+bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0
 ```
 
-机房外网受限时，请提前下载 [RC8 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/HCB-Handbook-0.9.0-rc.8.zip)和 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/SHA256SUMS)，校验并解压。入口是 `index.html`，本页是 `rc3/index.html`。CC 入场仍需通过官方更新源或比赛服务器验证版本。
+机房外网受限时，请提前下载 [V0.9.0 离线手册](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Handbook-0.9.0.zip)和 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS)，校验并解压。入口是 `index.html`，本页是 `rc3/index.html`。CC 入场仍需通过官方更新源或比赛服务器验证版本。
 
 ## 网络恢复后，还要再交一次吗
 
@@ -27,7 +27,7 @@ bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.8
 | 在 CC 交题 | 回原页面点「核对回执」 | 裁判按队伍、题号和时间查 Hydro 原记录。评测中就等结果 |
 | 在网页或 Agent 交题 | 查本队提交记录。独立 Agent 也可用 `submit status` 查近期记录 | 裁判将提交时间、题号和结果与 Hydro 核对 |
 | 在现场 CC 申请打印 | 保留预览，点「查收打印申请」 | 打印员对照原任务号、系统队列和实际出纸 |
-| 在网页机房用 Agent 打印 | 按随包帮助查原回执。RC8 Ubuntu 离线脚本安装的选手机可用 `printfile status <回执号>` | 打印员按座位和时间找到原任务，核实是否已经送达 |
+| 在网页机房用 Agent 打印 | 按随包帮助查原回执。V0.9.0 Ubuntu 离线脚本安装的选手机可用 `printfile status <回执号>` | 打印员按座位和时间找到原任务，核实是否已经送达 |
 
 短时网络错误发生后，CC 对可重复读取的请求最多补查一次。仍缺记录时保留页面，请[裁判查原提交](cc-incident.md#提交和题面)或[打印员查原申请](rc2.md#打印没回应-如何查收打印申请)。等工作人员确认缺失再决定是否重发。
 

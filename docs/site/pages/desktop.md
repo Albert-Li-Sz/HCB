@@ -2,18 +2,18 @@
 
 在工作人员的电脑上安装 Desktop，连接 Hydro，选择本场比赛，再检查岗位入口。打印室、裁判室、监考室和导播台可以分别登录，不用每台都接打印机。
 
-选手按[办赛场景](first-contest.md#选择办赛场景)使用 Web、[Agent](agent.md)或 [CC](cc-setup.md)。要让多间机房通过网络安装系统，见开发版的[批量装机与引导](deploy.md)。
+选手按[办赛场景](first-contest.md#选择办赛场景)使用 Web、[Agent](agent.md)或 [CC](cc-setup.md)。要让多间机房通过网络安装系统，见[批量装机与引导](deploy.md)。
 
 ## 选择安装包
 
-先确认服务器已装[配套插件](install.md)。**V0.8.1 稳定版**配 HCB Plugin 2.7.1。试办 [RC8 多考点比赛](rc8.md)请改从 [V0.9.0-rc.8 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8)获取 Desktop 和 2.8.0-rc.8 插件。源代码开发版新增的 Deploy 面板未包含在这两个发行包内。
+先确认服务器已装[配套插件](install.md) **2.8.0**，再安装 [Desktop 0.9.0 构建 30](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0)。多考点比赛可按[配机与放行步骤](venues.md#赛机安装和配座)核对。
 
-下表是 [V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)的安装入口。只选文件名以 `HCB-Desktop-` 开头的一项。
+下表是 [V0.9.0 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0)的安装入口。只选文件名以 `HCB-Desktop-` 开头的一项。
 
 | 电脑 | 首次安装 | 需要注意 |
 | --- | --- | --- |
-| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-windows-x86_64.zip) | Setup 默认装到 `%LOCALAPPDATA%\Programs\HCB Desktop`，可在向导中更换。便携包完整解压到可写目录，保留打印服务和渲染器。 |
-| Apple 芯片 Mac，macOS 14 或更高 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Desktop-0.8.1-macos-aarch64.dmg) | 拖入「应用程序」，推出磁盘映像，从安装目录启动。Mac 的 `.tar.gz` 供应用内更新使用。 |
+| Windows x64 | [Setup.exe](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-windows-x86_64-Setup.exe) · [便携 ZIP](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-windows-x86_64.zip) | Setup 默认装到 `%LOCALAPPDATA%\Programs\HCB Desktop`，可在向导中更换。便携包完整解压到可写目录，保留打印服务和渲染器。 |
+| Apple 芯片 Mac，macOS 14 或更高 | [DMG](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/HCB-Desktop-0.9.0-macos-aarch64.dmg) | 拖入「应用程序」，推出磁盘映像，从安装目录启动。Mac 的 `.tar.gz` 供应用内更新使用。 |
 | Linux x86_64、ARM64 图形桌面 | [DEB、RPM 和便携版](linux.md) | Linux 包仍在测试。先在现场机器验证显示器、队列和视频。 |
 
 打开应用，点「连接比赛」开始工作人员授权。想先熟悉打印，点「进入演练」即可。旧版站点的一次性打印配对码与工作人员授权码分开使用。
@@ -35,7 +35,7 @@
 | --- | --- |
 | 浏览器未打开，或误关确认页 | 在倒计时内点「重新打开」或「复制授权页地址」，在本机系统浏览器打开。 |
 | 浏览器已确认，Desktop 仍等待 | 点「检查授权」。倒计时结束仍不成功，点「取消」后重新连接，改用新码。 |
-| 确认或撤销时出现 `CsrfTokenError` | 让站点管理员先[核对插件版本](install.md#版本升级)，V0.8.1 对应 2.7.1。关闭旧网页，重新打开授权页。 |
+| 确认或撤销时出现 `CsrfTokenError` | 让站点管理员先[核对插件版本](install.md#版本升级)，V0.9.0 对应 2.8.0。关闭旧网页，重新打开授权页。 |
 | 找不到比赛或某项操作 | 先查域和当前账号，再核对[本场岗位](operations.md#按岗位分工)与功能开关。只看某岗位时切回「全部岗位」。 |
 
 ## 检查工作站
@@ -47,7 +47,7 @@
 - **离线熟悉流程**　在未配对打印机时选「进入演练」，用模拟小票机试打。演练不连接 Hydro，也不出纸。退出演练后再接入实际设备。
 - **按岗验收**　在「首页 → 岗位工作台」选择职责。打印室先[配置设备、试打](printing.md)并核对出纸，再开始接单。大屏电脑[确认物理屏号](screens.md)。监考室要看到已授权的测试机，录像另查回放。
 - **小窗口找入口**　点顶部搜索框，或按 Windows / Linux 的 `Ctrl+K`、Mac 的 `⌘K`，输入「试打」「分屏」「机房」等，方向键选择、回车打开、Esc 关闭。菜单仅显示获准的功能。
-- **处理提醒**　开发版右上角出现红点时先悬停查看，点击固定提示。打印后台中断可点「重新连接」，授权失效时点「管理打印机」重新接入。按 Esc 收起。暂停接单是正常状态，恢复前先核对排队任务。
+- **处理提醒**　右上角出现红点时先悬停查看，点击固定提示。打印后台中断可点「重新连接」，授权失效时点「管理打印机」重新接入。按 Esc 收起。暂停接单是正常状态，恢复前先核对排队任务。
 
 ![在小窗口点右上角的红色服务提醒，打印授权失效时选「管理打印机」。](../../images/manual/guide-desk-alert.png)
 
@@ -64,9 +64,9 @@
 ## 比赛配置与录像设置
 
 1. 使用本场比赛管理员或域 root 账号，在「赛事管理 → 比赛配置」核对赛制、时间、题单、主榜奖项、打印和气球配送。单独的「现场控制」岗位不能修改功能开关。需要复用旧配置时，见[复制比赛与现场验收](operations.md)。
-2. RC8 支持 XCPC 现场赛、网络赛、线上线下并行赛、日常训练赛和普通周赛。混合赛先在「考点与分区」按考点安排参赛方式、报名和录像范围，再[同步名单、排座、配机](seats.md#机房管理)。
+2. 支持 XCPC 现场赛、网络赛、线上线下并行赛、日常训练赛和普通周赛。混合赛先在「考点与分区」按考点安排参赛方式、报名和录像范围，再[同步名单、排座、配机](seats.md#机房管理)。
 3. 只需实时监看时可按网络情况直连或使用 Relay。要保存新录像，在「视频监考 → 采集与录像」指定在线的 Relay，按需开启「全程录制」或「提交片段」。保存后[估算容量、试录和回放](recording.md)。实时监看、回放和修改设置分别授权。
 
 ![管理员根据需求切换全程录制或提交片段，确认启用后到试录页复核。](../../images/manual/guide-desk-record.png)
 
-RC8 的普通 IOI 按题取最高分，旧的严格 IOI 按子任务取最高分。到「榜单与颁奖 → 实时榜单」查分并导出 CSV，重判后刷新。得分制不用 ACM 罚时、气球和滚榜。
+普通 IOI 按题取最高分，旧的严格 IOI 按子任务取最高分。到「榜单与颁奖 → 实时榜单」查分并导出 CSV，重判后刷新。得分制不用 ACM 罚时、气球和滚榜。

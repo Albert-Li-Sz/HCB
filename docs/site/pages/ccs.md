@@ -71,4 +71,4 @@ curl -N -u service -G --data-urlencode "since_token=$last_token" "$contest/event
 > [!WARNING]
 > 封存后的 CCS 数据固定，后续成绩修改不会自动写入已封存的数据集。请在确认前完成所有复核。
 
-完整端点、角色与写入示例可查[稳定版 CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.1/docs/usage.md#ccs-api2026-01)。本场实际开放的能力以 `access` 响应为准。
+完整端点、角色与写入示例可查[稳定版 CCS 接口参考](https://github.com/Albert-Li-Sz/HCB/blob/v0.9.0/docs/usage.md#ccs-api2026-01)。本场实际开放的能力以 `access` 响应为准。
