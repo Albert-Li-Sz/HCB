@@ -2,6 +2,34 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 2026-12-29 V0.9.0 正式版
+
+[发行包](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0) · [总校验表](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0/SHA256SUMS) · [办赛手册](https://albert-li-sz.github.io/HCB/) · [从旧版迁移](site/pages/maintenance.md)
+
+![从备齐各平台发行包、核对校验表到发布签名更新的顺序](images/manual/guide-desk-release.png)
+
+[正式标签](https://github.com/Albert-Li-Sz/HCB/commit/1d4ac04cb30a5bdcbe31efdf32fd3e564e7d1684)包含 Plugin 和 Agent 2.8.0、CC 构建 23、Desktop 构建 30、Relay 和 Deploy 0.9.0。[构建与测试](https://github.com/Albert-Li-Sz/HCB/actions/runs/52511396714)覆盖 CC 六组和 Desktop 四组。构建后只调整了测试与手册，已确认各应用、插件和安装脚本的源码未变。
+
+| 检查范围 | 验收结果 |
+| --- | --- |
+| 安装与迁移 | 在 Hydro 5.1.5 和临时 MongoDB 8.0.12 中加载发行包，执行 `pnpm test`。注册资料 141 项、插件 116 个文件共 1,167 项全部通过。从 V0.8.1、RC1 至 RC8 分别演练进行中比赛的升级、回退和再次升级。另用 V0.8.1 和 RC8 发行包实测安装脚本，模拟 PM2 重启。 |
+| 前端与设备 | 通过 `pnpm lint`、`pnpm build`、`pnpm typecheck`、`pnpm test:clients`、`pnpm test:ui` 和 `pnpm check:live`。检查 219 个视图与主要交互，四种 ICPC Tools 画布逐像素比对通过。Linux x64 的 Desktop 149 项常规测试和 105 项原生界面测试通过。另测大屏和滚榜同步、导出全场录像完整性报告。 |
+| 场馆演练 | 用 Linux 装机包启动 Deploy，800 台模拟设备完成地址和座位分配、邀请、模拟多播及首启验收。另在三台模拟设备上联调 Hydro、Desktop、Deploy 和 Agent。未做场馆实机批量写盘。竞赛 ISO 留在本地。 |
+| 视频 | 用 macOS arm64 发行包中的 Desktop 渲染两路受保护的片段，只收到一份 1920 × 1080、30 帧的 H.264 视频。[Relay 发布](https://github.com/Albert-Li-Sz/HCB/actions/runs/52521373718)后比对 `latest` 与 `v0.9.0` 的镜像摘要和源码提交。Linux amd64、arm64 的独立程序、离线容器和在线容器均通过健康检查与正常退出测试。 |
+
+### 两次超时与复测
+
+首轮测试中，Chromium 冷启动超过 Vitest 的 10 秒准备时间。重跑该任务后，整轮 21 项全部通过。为避免下次冷启动被提前终止，四处测试的浏览器启动上限改为 30 秒，外层准备上限改为 35 秒。
+
+[后续流水线](https://github.com/Albert-Li-Sz/HCB/actions/runs/52512118023)的单元测试通过，页面回归第一次在 Relay 管理页检查后不再输出进度，运行至 40 分钟被取消。[单独重跑页面任务](https://github.com/Albert-Li-Sz/HCB/actions/runs/52512118023/job/162482265939)通过。在独立 Linux 主机复跑 219 个视图、主要交互、同步、报告和性能检查，8 分 48 秒完成。限制为两个 CPU 核心后连续两轮 CC 检查均通过，未能复现停顿。
+
+### 正式发布后的核对
+
+- **下载**　GitHub 最新稳定版为 V0.9.0，58 个附件的公开链接全部可用，GitHub 返回的大小和 SHA-256 与本地一致。总校验表覆盖其余 57 个文件。从公开地址重新下载两个安装脚本、手册和总校验表，分别在有、无 Yarn 的临时环境中安装并卸载最新版插件，核对登记信息和 Agent 程序。缺少 Yarn 时 Hydro 会提示找不到命令，两次安装均通过，未重启线上服务。
+- **客户端**　[稳定通道](https://github.com/Albert-Li-Sz/HCB/commit/e70d648a2adeb513d339fb1cebbcd6d2f01394c7)覆盖 CC 12 个和 Desktop 10 个更新目标。用 V0.8.1 及 RC1 至 RC8 的配置验证清单和旧版兼容签名。CC 从官方地址确认 0.9.0 已是最新稳定版。预览通道保留 RC8。Windows 安装器无 Authenticode 签名，macOS 应用使用临时签名，未做 Apple 公证。
+- **Linux 更新**　对比两个客户端在 x64 和 ARM64 下的 DEB、RPM、AppImage 和 tar.gz，核对安装格式标记和同架构核心文件。用 V0.8.1 和 RC8 的更新器测试稳定版升级，32 种组合通过。x64 在 Linux 主机运行，ARM64 使用 QEMU 用户模式。通过本地 TLS 服务提供正式签名和安装包，拒绝被改动的清单与截断的包，重试后交给隔离的接收程序。未在这台主机上执行系统级升级。
+- **文档**　[手册部署](https://github.com/Albert-Li-Sz/HCB/actions/runs/52521113087)后回读 246 个在线文件，与本地构建逐字节一致。在线和离线手册共用 38 页内容，检查桌面与窄屏布局、搜索、导航、复制和配图。手册中的 91 个 GitHub 链接已核对，其中 33 个指向本版附件。
+
 ## 开发版 · 从装机队列到机房放行
 
 这一节记录 RC8 之后的本地开发验证。下方各发行版保留各自验收时的代码、设备范围和已知限制。[性能数据与复测命令](performance.md) · [按组件运行测试](README.md#开发与测试)
