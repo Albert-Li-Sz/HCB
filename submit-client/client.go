@@ -50,9 +50,10 @@ func serverURL(value string) (string, error) {
 }
 
 type apiClient struct {
-	base  string
-	http  *http.Client
-	delay time.Duration
+	base       string
+	http       *http.Client
+	delay      time.Duration
+	trustedLAN bool
 }
 
 func newClient(base string) *apiClient {

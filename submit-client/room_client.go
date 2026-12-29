@@ -23,6 +23,13 @@ var roomSecretPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var roomShortIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,24}$`)
 var roomSitePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
+func roomOwner(tid, site string) string {
+	if site == "" {
+		return tid
+	}
+	return tid + "/" + site
+}
+
 func roomSiteID(explicit, tid string, cfg config) (string, error) {
 	id := explicit
 	if id == "" {
@@ -63,6 +70,9 @@ type roomView struct {
 	Override        string `json:"override,omitempty"`
 	Online          bool   `json:"online"`
 	Error           string `json:"error,omitempty"`
+	Deployment      string `json:"deployment,omitempty"`
+	SuggestedSeat   string `json:"suggestedSeat,omitempty"`
+	Network         string `json:"network,omitempty"`
 }
 
 type roomReply struct {
@@ -70,6 +80,8 @@ type roomReply struct {
 	Proof           string `json:"proof"`
 	Ticket          string `json:"ticket"`
 	BindingRevision string `json:"bindingRevision"`
+	Enrolled        bool   `json:"enrolled,omitempty"`
+	MachineID       string `json:"machineId,omitempty"`
 }
 
 type roomRemote struct {
@@ -100,6 +112,8 @@ func (e roomServerError) Error() string {
 		return "找不到本场机房服务，请联系技术组"
 	case http.StatusConflict:
 		return "机位或放行状态已变更，请刷新后核对"
+	case http.StatusLocked:
+		return "等待工作人员开启配机"
 	case http.StatusTooManyRequests:
 		return "请求过于频繁，请稍后重试"
 	default:
@@ -108,10 +122,20 @@ func (e roomServerError) Error() string {
 }
 
 func (r roomRemote) request(ctx context.Context, action, seat, binding string, report roomLaunchReport) (roomReply, error) {
+	return r.requestWithGrant(ctx, action, seat, binding, report, nil)
+}
+
+func (r roomRemote) requestWithGrant(ctx context.Context, action, seat, binding string, report roomLaunchReport, grant *deployGrant) (roomReply, error) {
 	var reply roomReply
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	body := map[string]string{"action": action, "tid": r.tid, "host": r.host, "os": runtime.GOOS}
+	if grant != nil {
+		if action != "register" || grant.Tid != r.tid || grant.SiteID != r.siteID || grant.Server != r.api.base {
+			return reply, errors.New("本机配机信息与比赛站点不匹配")
+		}
+		body["machineId"] = grant.MachineID
+	}
 	if r.siteID != "" {
 		body["siteId"] = r.siteID
 	}
@@ -140,6 +164,9 @@ func (r roomRemote) request(ctx context.Context, action, seat, binding string, r
 	req.Header.Set("Referer", r.api.base+"/")
 	req.Header.Set("User-Agent", "HCB-Agent/"+version)
 	req.Header.Set("X-HCB-Room", r.key)
+	if grant != nil {
+		req.Header.Set("X-HCB-Enrollment", grant.Token)
+	}
 	resp, err := r.api.http.Do(req)
 	if err != nil {
 		return reply, errors.New("连接比赛服务器失败")
@@ -164,6 +191,7 @@ func (r roomRemote) request(ctx context.Context, action, seat, binding string, r
 	// Local HTTP must not reflect arbitrary server error bodies or device tokens.
 	reply.Error = ""
 	reply.LogoVersion = ""
+	reply.Deployment, reply.SuggestedSeat, reply.Network = "", "", ""
 	if !roomShortIDPattern.MatchString(reply.ID) {
 		reply.ID = ""
 	}

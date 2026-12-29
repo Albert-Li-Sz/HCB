@@ -141,6 +141,16 @@ describe('安装脚本', () => {
         expect(untar.status, untar.stderr || untar.error?.message).toBe(0);
         // An old installer reads package.json directly, without npm's glob expansion.
         const packed = JSON.parse(fs.readFileSync(path.join(directory, 'package/package.json'), 'utf8'));
+        // Keep the illustrated instructions readable after unpacking offline,
+        // without including the full handbook or its source screenshots.
+        for (const file of ['README.md', 'docs/contest-image.md', 'docs/registration.md']) {
+            const markdown = fs.readFileSync(path.join(directory, 'package', file), 'utf8');
+            const figures = [...markdown.matchAll(/!\[[^\]]*\]\(([^)]+\.png)\)/g)];
+            expect(figures.length, file).toBeGreaterThan(0);
+            for (const [, image] of figures) {
+                expect(names).toContain(path.posix.join(path.posix.dirname(file), image));
+            }
+        }
         for (const entry of packed.files) {
             expect(entry).not.toMatch(/[!*?]/);
             expect(fs.existsSync(path.join(directory, 'package', entry)), entry).toBe(true);

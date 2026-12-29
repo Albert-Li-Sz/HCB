@@ -56,3 +56,34 @@ export function confirmLab(d: Desk, revision: number, title: string, message: st
     update()
   })
 }
+
+// A published siteVersion records when the row was issued. It is not a
+// user-editable part of a team's seat or identity.
+function sameTeam(a: LabTeam, b: LabTeam) {
+  return a.area === b.area && a.seat === b.seat && a.fixed === b.fixed &&
+    a.name === b.name && a.english === b.english && a.school === b.school &&
+    a.uid === b.uid && a.team === b.team && a.username === b.username &&
+    a.coach === b.coach && a.emblem === b.emblem &&
+    (a.members === b.members || (a.members?.length === b.members?.length &&
+      a.members?.every((name, i) => name === b.members?.[i])))
+}
+
+// One comparison feeds both summary counts and per-team change labels.
+// Switching between the draft and published views reuses the same result.
+export function compareSeating(draft?: LabDraft, published?: LabDraft | null) {
+  const oldTeams = new Map<string, LabTeam>()
+  const currentTeams = new Map<string, LabTeam>()
+  const changes = new Set<string>()
+  let added = 0, assigned = 0
+  for (const team of published?.teams ?? []) oldTeams.set(team.id, team)
+  for (const team of draft?.teams ?? []) {
+    currentTeams.set(team.id, team)
+    if (team.seat) assigned++
+    const old = oldTeams.get(team.id)
+    if (!old) added++
+    else if (!sameTeam(old, team)) changes.add(team.id)
+  }
+  const removed = oldTeams.size - (currentTeams.size - added)
+  const areaChanges = JSON.stringify(draft?.areas) !== JSON.stringify(published?.areas)
+  return { oldTeams, currentTeams, added, assigned, removed, changes, changed: changes.size, areaChanges }
+}

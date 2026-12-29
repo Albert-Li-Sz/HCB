@@ -1,48 +1,53 @@
 # HCB 办赛手册
 
-**[V0.9.0-rc.8 预览版](releases/v0.9.0-rc.8.md)**　[RC8 试办指南](site/pages/rc8.md) · [Ubuntu 选手机](contest-image.md) · [注册、资料审核和独立插件迁移](registration.md) · [配置多考点、团队报名、混合赛和 IOI](contest-sites.md)
+[在线手册](https://albert-li-sz.github.io/HCB/) · [本地离线版](site/README.md#带进不通外网的机房) · [图文速查](index.html) · [项目首页](../README.md) · [发行记录](https://github.com/Albert-Li-Sz/HCB/releases)
 
-预览版先安装 HCB Plugin 2.8.0-rc.8，Desktop、CC 和 Relay 按需使用 0.9.0-rc.8。稳定版 V0.8.1 配套插件 2.7.1。
+第一次办赛，先完成[服务器安装](site/pages/install.md)，再建一场只有一道样题的[测试赛](site/pages/first-contest.md)。请两支队分别用正确解和错误解提交。选手记下回执号，裁判对照结果，赛务确认观众能看到哪些成绩。
 
-[在线文档](https://albert-li-sz.github.io/HCB/) · [安装教程](https://albert-li-sz.github.io/HCB/install/) · [返回首页](../README.md) · [下载稳定版](https://github.com/Albert-Li-Sz/HCB/releases/latest) · [更新日志](https://github.com/Albert-Li-Sz/HCB/releases)
+![两队彩排从建赛和入场到提交、复核、现场设备、归档的顺序](images/manual/guide-start-trial.png)
 
-[V0.8.1 发行说明](releases/v0.8.1.md) · [从旧版升级](workstations.md#从旧版升级) · [多工作站办赛与选手端安装](workstations.md) · [分配岗位和连接设备](../desktop/README.md)
-
-**[办赛工作台](operations.md)**　[复制比赛](operations.md#复制比赛) · [分配岗位](operations.md#分工和权限) · [布置机房](operations.md#机房图) · [一键检查](operations.md#一键检查) · [主备中转](operations.md#主备中转) · [操作审计和归档](operations.md#审计与归档)
-
-第一次办赛，按顺序完成[安装插件](../README.md#快速安装)、[选择办赛场景](site/pages/first-contest.md#选择办赛场景)和[两队试办](site/pages/rc1.md)。启用分区后，选手报名时只选考点，按考点使用网页、网页加 Agent 或 HCB CC。需要工作站的场次再[连接 Desktop](../desktop/README.md#第一次连接比赛)。看榜、打印和现场颁奖无需 Relay。只看实时视频可按网络条件直连，需要保存新录像时先[接入 Relay](relay.md)。
-
-[取消和恢复参赛资格](contest.md#取消和恢复参赛资格) · [Linux 工作站安装与更新](../desktop/README.md#linux-图形版开发测试)
+**按版本查阅。** [V0.8.1 稳定版](releases/v0.8.1.md) 配套插件 2.7.1。[RC8 预览版](site/pages/rc8.md) 配套插件 2.8.0-rc.8 和同版客户端。当前源码新增批量装机、黑底候赛和 `printfile`，请按开发版说明试用。[旧版本档案](archive/README.md)
 
 ## 按工作查找
 
-| 工作 | 操作说明 |
-| --- | --- |
-| 站点管理员 | [安装与升级](usage.md#安装) · [升级备份](usage.md#升级前备份证书数据) · [卸载与恢复](usage.md#卸载与恢复) |
-| HCB CC 选手端 | [页面入场和答题](site/pages/cc.md) · [部署与演练](site/pages/cc-setup.md) · [现场处置](site/pages/cc-incident.md) |
-| 赛务 | [场景预设](contest.md#办一场比赛) · [参赛通知模板](site/pages/first-contest.md#发参赛通知) · [机房管理与名单导入](site/pages/seats.md#机房管理) · [Agent 候赛](site/pages/agent.md#技术组按座位号配机) · [学校标志](usage.md#学校-logo) · [座位与 IP](usage.md#座位与-ip) |
-| 榜单 | [手动分榜与奖项](contest.md#设置分榜和奖项) · [计分规则](usage.md#规则) · [核对观众视角](usage.md#管理员检查观众视角) |
-| 现场服务 | [桌面端打印管理](../desktop/README.md#连接打印工作站) · [服务器队列](usage.md#打印服务器管理) · [气球配送](usage.md#气球配送) · [机位监控](usage.md#机位监控) |
-| 裁判 | [答疑](usage.md#答疑台) · [评测监控](usage.md#评测监控) · [裁判操作](usage.md#裁判操作) · [网页场次的 Agent 命令](usage.md#选手命令行-submit) |
-| 现场画面 | [配对大屏](usage.md#连接并远程管理大屏) · [导播与 OBS](usage.md#直播) · [监考与录像](relay.md) · [反应视频](../media-worker/README.md) |
-| 赛后 | [成绩与 CDP](usage.md#成绩与导出) · [滚榜与颁奖](usage.md#resolver-滚榜) · [代码归档](contest.md#下载按队伍整理的代码) |
+| 我在负责 | 开始前 | 现场与赛后 |
+| --- | --- | --- |
+| 服务和权限 | [安装](site/pages/install.md) · [岗位](workstations.md) · [配置参考](usage.md) | [备份、升级与回滚](site/pages/maintenance.md) · [验收记录](verification.md) |
+| 赛务 | [选择赛制与分榜](contest.md) · [报名、截止和补邀](registration.md) · [混合赛](contest-sites.md) | [工位检查](operations.md) · [座位变更](site/pages/seats.md) · [导出与归档](site/pages/exports.md) |
+| 机房技术 | [制作 Ubuntu 介质](contest-image.md) · [PXE 引导](site/pages/deploy.md) · [镜像分发与地址规划](site/pages/deploy-batch.md) | [首启验收](site/pages/deploy-handoff.md) · [Agent 进场](site/pages/agent.md) · [系统放行与恢复](site/pages/agent-lab-platforms.md) |
+| 监考和选手支持 | [CC 部署](site/pages/cc-setup.md) · [选手速查](site/pages/cc.md) | [入场异常](site/pages/cc-incident.md) · [监看和录像](site/pages/recording.md) |
+| 现场服务 | [连接 Desktop](../desktop/README.md) · [Linux 工作站](site/pages/linux.md) | [分区打印与气球](site/pages/printing.md) · [值班工作台](site/pages/operations.md) |
+| 裁判 | [计分、分榜和封榜](site/pages/ranking.md) · [赛事接口](site/pages/ccs.md) | [评测、答疑和公告](site/pages/judging.md) · [滚榜和颁奖](site/pages/ceremony.md) |
+| 导播与媒体 | [配对大屏](site/pages/screens.md) · [部署 Relay](relay.md) | [OBS 直播](site/pages/broadcast.md) · [Reaction 工作站](../media-worker/README.md) |
+
+### 场馆装机与放行
+
+装机管理员把备份过的样机编入草稿，在 Deploy 复核网卡、磁盘序列号和目标地址。赛务在 Desktop 为匹配的分区签发 Agent 邀请。**只有 Deploy 的写盘授权允许清空目标盘。** 首启后还需核验网络、座位和队伍，最后放行。
+
+[![技术组和赛务按顺序确认批次、邀请、安装、机位和放行](images/manual/guide-start-installation.png)](../deploy/README.md)
 
 ## 排查问题
 
-- **桌面端无法连接**　先核对 Hydro 插件与桌面端是否配套。反向代理须透传桌面端请求头和 WebSocket。[登录与连接](../desktop/README.md#第一次连接比赛)
-- **打印任务卡住**　核对本机接单状态和打印机分区。已有出纸但缺少回执的任务，请先查纸张和队列，避免重复打印。[工作站故障处理](../desktop/README.md#发生故障时)
-- **某个分榜没有获奖者**　新建分榜默认不发奖。先在「各榜奖项」填写规则，再核对成绩来源和所选榜单。[分榜与颁奖](contest.md#设置分榜和奖项)
-- **监看或回放中断**　已选中转的比赛会等待中转恢复。请检查节点、网络和存储。[Relay 部署与恢复](relay.md)
+- **桌面端连不上**　比对组件版本，核对反向代理是否透传桌面端请求头和 WebSocket。[首次连接](../desktop/README.md#第一次连接比赛)
+- **IP 与预览不同**　先分清临时 DHCP 租约和比赛地址，核对 MAC、装机批次、分区及首启报告。按座位切换的批次要等待选座确认。[首启排障](site/pages/deploy-handoff.md)
+- **打印已出纸却未完成**　先核对纸张、任务编号和系统队列，确认实际结果再接管，避免重复出纸。[打印故障接管](site/pages/printing.md#故障接管)
+- **某分榜没有获奖者**　核对奖项规则和成绩来源。新建分榜默认不发奖。[设置分榜和奖项](contest.md#设置分榜和奖项)
+- **视频中断**　检查已选节点、网络和存储。等待恢复或手动切换已配对节点，再验证录像。[中转恢复](relay.md)
+
+更多情况见[常见问题](site/pages/faq.md)。交接时记下时间、比赛、考点、组件版本和可复现步骤。截图请遮住令牌、选手资料和未解封成绩。
 
 ## 开发与测试
 
-在仓库根目录安装 Node.js 22+ 和项目指定的 pnpm 版本，执行 `pnpm install --frozen-lockfile`。构建打印与交题客户端需要 Go，完整页面测试需要 Chrome 和 FFmpeg。
+在仓库根目录使用 Node.js 22+ 和 `package.json` 指定的 pnpm，执行 `pnpm install --frozen-lockfile`。Go 用于客户端与部署工具。浏览器回归需 Chrome，音视频检查还需要 FFmpeg。原生工作站依照各端手册准备工具链。
 
-| 范围 | 命令与资料 |
+| 范围 | 复跑命令或入口 |
 | --- | --- |
-| Hydro 插件 | `pnpm lint`、`pnpm build`、`pnpm typecheck`、`pnpm test`、`pnpm test:clients`、`pnpm test:ui` |
-| 桌面端 | [原生构建和检查](../desktop/README.md#本地构建和检查) · [桌面端接口](../desktop/README.md#接口与数据) · [并行准备发行包](../desktop/README.md#并行准备发行包) |
-| 中转与录像 | `pnpm test:relay` · `python3 -B scripts/check-relay-install.py`（先构建 `hcb-relay:ci` 测试镜像） · [验证记录与容量边界](verification.md) |
-| API | [CCS Contest API](usage.md#ccs-api2026-01) · [HCB 设计文档](next-generation/HCB-下一代办赛系统设计.md) · [早期接口规划图](next-generation/HCB-下一代办赛系统设计.xmind) |
+| 插件与前端 | `pnpm lint`、`pnpm typecheck`、`pnpm build:submit-client`、`pnpm build:print-client`、`pnpm build`、`pnpm test`、`pnpm test:clients`、`pnpm test:ui`。改动 ICPC Live 后加跑 `pnpm check:live` |
+| Deploy | `pnpm test:deploy`、`pnpm test:deploy:ui`、[构建与 800 台模拟演练](../deploy/README.md) |
+| 跨组件配机 | `pnpm test:deploy:chain`。需 Python 3 和本机 `mongod`，可用 `HCB_MONGOD` 指定路径。测试使用临时数据库和回环监听，模拟 PXE 请求 |
+| Desktop 与 CC | [Desktop 构建](../desktop/README.md) · [CC 构建](../cc/README.md)。运行 `pnpm test:desktop`、`pnpm test:desktop:native`、`pnpm cc:check`、`pnpm test:cc`、`pnpm test:cc:native` |
+| 交题与打印 | `pnpm test:submit-client`、`pnpm test:print-client`。实体打印机和现场网段需另做验收 |
+| 现场画面 | `pnpm test:relay` · [媒体机测试](../media-worker/README.md) · [性能数据与复跑](performance.md) |
+| 文档 | [配图源数据与箭头标注](../scripts/manual-figures/data/README.md) · [在线、离线构建和回归](site/README.md) |
 
-需要图文版时，可打开本仓库的 [HCB 图文手册](index.html)，或按[本地离线手册说明](site/README.md#带进不通外网的机房)生成与源码配套的手册。旧插件的版本与验收记录存放在[历史档案](archive/README.md)。
+[接口参考](usage.md#ccs-api2026-01) · [系统设计](next-generation/HCB-下一代办赛系统设计.md) · [早期接口规划图](next-generation/HCB-下一代办赛系统设计.xmind)

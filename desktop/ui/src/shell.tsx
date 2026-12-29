@@ -4,7 +4,7 @@ import { PageScroll } from './parts'
 import { TitleBar } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import { CircleHelp, RefreshCw, Search, ChevronsUpDown } from 'nsh-icon-lucide'
-import { Chip, body, Btn, cut, ease, fill, focus, hint, hover, row, Small, Tool } from './kit'
+import { Busy, Chip, body, Btn, cut, ease, fill, focus, hint, hover, row, Small, Tool } from './kit'
 import { time, type Area, type Filter, type Store } from './model'
 import { Connect, Devices, Home, IntakeBar, Jobs } from './home'
 import { Settings } from './preferences'
@@ -49,6 +49,8 @@ function Rail(props: { s: Store }) {
               }}
               class={group().key === g().key ? focus : 'hover:bg-accent active:opacity-75' + focus}
             >
+              <View class="bg-primary" style={{ position: 'absolute', left: 0, width: 3, height: 24,
+                borderRadius: 2, ...ease, opacity: group().key === g().key ? 1 : 0 }} />
               <Icon
                 icon={g().icon}
                 size={19}
@@ -127,7 +129,7 @@ function Tabs(props: { s: Store }) {
       </If>
       <View style={{ ...row, gap: 4 }}>
       <If when={s.d.busy() || s.d.loading()}>
-        <Small>{s.d.busy() ? '正在处理' : '同步中'}</Small>
+        <Busy label={s.d.busy() ? '正在处理' : '同步中'} />
       </If>
       <If when={!s.d.loading() && !s.d.busy() && !!s.d.updated()}>
         <Small>{time(s.d.updated())}</Small>
@@ -137,6 +139,7 @@ function Tabs(props: { s: Store }) {
         icon={RefreshCw}
         label="刷新"
         press={() => {
+          if (s.d.loading() || s.d.busy()) return
           void s.d.refresh()
           void s.send(s.offline() ? 'restart' : 'refresh')
         }}
@@ -224,7 +227,7 @@ export function Shell(props: { s: Store }) {
     if (!s.d.decision() && (!s.modal() || s.modal() === 'commands')) s.open(s.modal() ? '' : 'commands')
   }
   const refresh = () => {
-    if (!s.modal()) void s.send(s.offline() ? 'restart' : 'refresh')
+    if (!s.modal() && !s.d.decision()) void s.send(s.offline() ? 'restart' : 'refresh')
   }
   keymap.bind(
     {
@@ -245,7 +248,7 @@ export function Shell(props: { s: Store }) {
       'mod+9': () => go(s.shortcuts()[8]),
       'mod+0': () => go(s.shortcuts()[9]),
       'mod+r': () => {
-        if (!s.modal() && !s.d.decision()) {
+        if (!s.modal() && !s.d.decision() && !s.d.loading() && !s.d.busy()) {
           void s.d.refresh()
           refresh()
         }
@@ -348,7 +351,7 @@ export function Shell(props: { s: Store }) {
           </If>
           <If when={!s.ready()}>
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-              <Small>正在连接本机服务…</Small>
+              <Busy label="正在连接本机服务…" />
             </View>
           </If>
           <If when={s.ready()}>

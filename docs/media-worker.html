@@ -64,42 +64,127 @@
     <main id="guide">
       <header class="hero hero-compact">
         <h1>在 Desktop 制作 Reaction</h1>
-        <p>选手共享画面，Relay 保存录像，Desktop 合成成片。管理员审核后决定是否公开。</p>
+        <p>只想制作过题短片时，可按考点保留提交片段。先用一条测试提交检查画面和声音，确认无误后再决定是否公开。</p>
       </header>
-      <section id="prepare">
-        <h2>准备比赛</h2>
-        <p>在 Hydro 启用画面采集与 Reaction，接入 Relay。域 root 或域比赛管理员在「工作站与机位」勾选「Reaction 渲染」。只需监考时请使用「仅监考」，该模式不录制提交片段。</p>
+      <section id="prepare" aria-labelledby="prepare-heading">
+        <h2 id="prepare-heading">准备比赛</h2>
+        <p>想要每次过题后的短片时，先检查本场和该考点的采集与录像权限。启用提交片段，条件选「仅通过」。需要节省存储时，可以关闭全程录像。要是只准备实时监考，使用「仅监考」，此时没有可供渲染的提交片段。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-site-policy.png"><img src="./images/manual/guide-media-site-policy.png" loading="lazy" decoding="async" width="1280" height="1180" alt="让体育馆只上传通过片段。选中考点、核对参赛方式、限制录像范围、保存并复核。"></a>
+          <figcaption>让体育馆只上传通过片段</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>选中考点</strong>　区分体育馆和网络考点，避免改错。</li><li><strong>核对参赛方式</strong>　本例为 Web 与 Agent 配合的线下考点。</li><li><strong>限制录像范围</strong>　选择「仅通过片段」，该考点不录全程。</li><li><strong>保存并复核</strong>　入场前保存，到另一考点复核各自配置。</li></ol>
+          </details>
+        </figure>
+        <p>主办方接入 <a href="relay.md">Relay</a>，确认可用容量，并在本场选择节点。由有权分配岗位的管理员勾选「Reaction 渲染」。测试机位要能同时提供屏幕和摄像头。请向参与者说明采集内容、用途和留存范围。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-render-job.png"><img src="./images/manual/guide-media-render-job.png" loading="lazy" decoding="async" width="1280" height="881" alt="一份提交怎样生成 Reaction。保存两路片段、分配任务、下载素材、合成视频、回传成片、审核与公开。"></a>
+          <figcaption>一份提交怎样生成 Reaction</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>保存两路片段</strong>　机位按本场和考点授权上传屏幕与摄像头，Relay 保存素材。</li><li><strong>分配任务</strong>　Hydro 校验权限，按考点、提交结果和队列顺序分发。</li><li><strong>下载素材</strong>　本机渲染器领取有期限的任务，获取授权素材。</li><li><strong>合成视频</strong>　按固定 ICPC 版式叠加成绩卡，硬件编码失败时改用 CPU。</li><li><strong>回传成片</strong>　校验任务版本，将 MP4 回传给比赛服务。</li><li><strong>审核与公开</strong>　在 Desktop 播放样片，再按授权范围从观众端复核。</li></ol>
+          </details>
+        </figure>
       </section>
-      <section id="install">
-        <h2>登录工作站</h2>
-        <p>安装配套的 HCB Desktop，在系统浏览器登录 Hydro 并确认本机八位码。选择比赛，打开「直播导播 → Reaction」，启动本机渲染。原有独立服务请停止使用，旧连接码已停用。</p>
+      <section id="install" aria-labelledby="install-heading">
+        <h2 id="install-heading">登录工作站</h2>
+        <p>媒体机安装与插件配套的 HCB Desktop。用系统浏览器登录 Hydro，比对设备名称和八位码。回到 Desktop 确认域、比赛和岗位。旧独立媒体机的连接码已停用。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-desk-auth.png"><img src="./images/manual/guide-desk-auth.png" loading="lazy" decoding="async" width="1280" height="669" alt="填入本场比赛所在的 Hydro 域。填写站点、核对域 ID、在浏览器中授权。"></a>
+          <figcaption>填入本场比赛所在的 Hydro 域</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>填写站点</strong>　粘贴比赛域首页链接，或输入带协议的站点地址。</li><li><strong>核对域 ID</strong>　这里默认是 system。校内比赛可能在另一个域。</li><li><strong>在浏览器中授权</strong>　用本人账号在 3 分钟内确认 8 位码，再回到桌面。</li></ol>
+          </details>
+        </figure>
+        <p>打开「直播导播 → Reaction」，点击「启用本机渲染」。每台工作站独立运行，切换比赛或退出时原场次的本机渲染会结束。</p>
       </section>
-      <section id="heartbeat">
-        <h2>确认上线</h2>
-        <p>检查本机编码方式与队列状态。等待新任务时无需反复开启。切换比赛或退出会结束本场渲染。</p>
+      <section id="heartbeat" aria-labelledby="heartbeat-heading">
+        <h2 id="heartbeat-heading">确认上线</h2>
+        <p>先看本机编码器与状态，再看队列里有没有待办。显示等待新任务时，检查考点过滤条件、两路片段是否到齐，以及任务是否已经被另一台机器领取。无需反复启用。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-reaction.png"><img src="./images/manual/guide-media-reaction.png" loading="lazy" decoding="async" width="1280" height="1159" alt="跟踪本机合成与回传。确认任务、查看当前阶段、播放样片、处理失败。"></a>
+          <figcaption>跟踪本机合成与回传</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>确认任务</strong>　核对编码方式、队列和正在处理的提交。</li><li><strong>查看当前阶段</strong>　依次经过下载素材、合成画面、回传成片。</li><li><strong>播放样片</strong>　选「已回传」的成片，检查画面和时间轴。</li><li><strong>处理失败</strong>　先排查缺失的素材，再重试该条任务。</li></ol>
+          </details>
+        </figure>
+        <p>开发版按「下载素材 → 合成画面 → 回传成片」更新状态。上传结束后，以队列中的提交编号找回成片。服务端会核对任务版本和限时领取凭据。</p>
       </section>
-      <section id="record">
-        <h2>录制第一条提交</h2>
-        <p>开启提交片段录制并保存。用测试队伍确认共享，等待前置片段积累后提交一道题。判题完成后，在网页渲染队列中核对任务。</p>
+      <section id="record" aria-labelledby="record-heading">
+        <h2 id="record-heading">录制第一条提交</h2>
+        <p>选一个测试机位，确认共享和录制授权已生效。等待足够的前置片段，再提交一道已知正确答案的题目。记下队名、题号、回执编号与评测时间。片段上传结束后，从对应编号查找渲染任务。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-clips.png"><img src="./images/manual/guide-media-clips.png" loading="lazy" decoding="async" width="1280" height="1027" alt="只保留通过时的提交片段。开启提交片段、只录通过、留出前后时间、核对双路画质。"></a>
+          <figcaption>只保留通过时的提交片段</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>开启提交片段</strong>　先接入 Relay，再启用本场 Reaction。</li><li><strong>只录通过</strong>　如只需每题第一次通过，可选一血。</li><li><strong>留出前后时间</strong>　示例为提交前 20 秒至判题通过后 40 秒。</li><li><strong>核对双路画质</strong>　同时检查屏幕与摄像头的片段参数。</li></ol>
+          </details>
+        </figure>
         <h3 id="screen-archive">全程留档</h3>
-        <p>全程录像需要单独启用。原始屏幕、摄像头录像和提交片段仅在获授权的 Desktop「视频监考 → 录像回放」查看。</p>
+        <p>需要全程留档时单独启用并估算磁盘与带宽。检查「视频监考 → 录像回放」中两路素材的起止时间和缺段。保留测试记录，并从有权限的工作站抽查回放。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-archive.png"><img src="./images/manual/guide-media-archive.png" loading="lazy" decoding="async" width="1280" height="968" alt="分别设置两路全程留档。打开全程录制、选屏幕画质、选摄像头画质、保存录制设置。"></a>
+          <figcaption>分别设置两路全程留档</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>打开全程录制</strong>　每路按 60 秒一段保存到本场 Relay。</li><li><strong>选屏幕画质</strong>　检查分辨率、帧率与每秒数据量。</li><li><strong>选摄像头画质</strong>　摄像头单独设置，估算时别漏掉这一路。</li><li><strong>保存录制设置</strong>　试录使用保存后的参数，确认没有待存修改。</li></ol>
+          </details>
+        </figure>
       </section>
-      <section id="render">
-        <h2>版式与出片</h2>
-        <p>在网页设置横屏或竖屏版式。在 Desktop 检查任务是否完成，核对队名、成绩卡、屏幕和摄像头位置。</p>
-        <figure class="guide-shot"><img src="./images/media-worker/layout-editor.png" width="870" height="517" alt="反应视频版式编辑器"></figure>
+      <section id="render" aria-labelledby="render-heading">
+        <h2 id="render-heading">版式与出片</h2>
+        <p>在「反应视频与渲染 → 版式」先播放示例，再选一条本场提交录像生成样片。用比赛投影比例核对横屏画面中题号、队名、分数变化和两个视频窗口。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-layout-landscape.png"><img src="./images/manual/guide-media-layout-landscape.png" loading="lazy" decoding="async" width="1280" height="1041" alt="验收横屏成片的三处信息。核对成绩卡、检查右上画面、核对机位。"></a>
+          <figcaption>验收横屏成片的三处信息</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>核对成绩卡</strong>　对照 A 题通过时间、队名和名次变化。</li><li><strong>检查右上画面</strong>　屏幕源包含代码，确认允许展示的时机。</li><li><strong>核对机位</strong>　检查 A-17 与该队的实际座位一致。</li></ol>
+          </details>
+        </figure>
+        <p>竖屏选择「竖屏 · ICPC Live」。示例底部图样用 1080 × 192 的 PNG 或 JPEG。保存前检查是否勾选重渲染历史视频。只试新图样时保留原有成片。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-layout-portrait.png"><img src="./images/manual/guide-media-layout-portrait.png" loading="lazy" decoding="async" width="1280" height="1326" alt="验收竖屏成片与底部图样。检查摄像头、查看成绩卡、核对屏幕、更换底部图样。"></a>
+          <figcaption>验收竖屏成片与底部图样</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>检查摄像头</strong>　上方显示机位，检查人物与桌签。</li><li><strong>查看成绩卡</strong>　按评测时刻核对题号、结果和排名。</li><li><strong>核对屏幕</strong>　下方包含选手屏幕，需遵守公开授权。</li><li><strong>更换底部图样</strong>　仅该区域可替换，尺寸为 1080 × 192。</li></ol>
+          </details>
+        </figure>
+        <p>下载样片检查开头、判定时刻和片尾的音画同步。先听声音是否与反应匹配，再看横竖屏裁切和文字遮挡。样片通过后才批量处理其他任务。</p>
       </section>
-      <section id="publish">
-        <h2>公开与回放</h2>
-        <p>仅在获得发布授权并审核成片后开放。涉及封榜记录、选手代码或个人画面的内容，请先检查可见范围。</p>
+      <section id="publish" aria-labelledby="publish-heading">
+        <h2 id="publish-heading">公开与回放</h2>
+        <p>默认不公开。打开「视频」按队伍、题号、结果或版式定位，点击播放。先核对授权、封榜和隐私范围。含未公开代码或个人信息时先隐藏。对已批准的片段，分别设置哪些结果可见、显示时机、公开版式、学校信息和下载权限。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-public.png"><img src="./images/manual/guide-media-public.png" loading="lazy" decoding="async" width="1280" height="1247" alt="发布前核对公开范围和时机。选择范围和时机、检查屏幕与版式、单独核对下载、保存并验证。"></a>
+          <figcaption>发布前核对公开范围和时机</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>选择范围和时机</strong>　示例只公开一血视频，等待解除封榜。</li><li><strong>检查屏幕与版式</strong>　确认成片是否含代码，核对允许的画面。</li><li><strong>单独核对下载</strong>　按赛前通知选择，示例不允许下载。</li><li><strong>保存并验证</strong>　保存后从观众端复查可见内容。</li></ol>
+          </details>
+        </figure>
+        <p>用普通观众账号核对列表和播放权限，再将内容送往<a href="index.html#screens">现场大屏</a>。停止本机渲染不会撤下已公开的视频。需要下架时，在视频管理中操作并再次确认观众视角。</p>
       </section>
-      <section id="scale">
-        <h2>多机协作与编码</h2>
-        <p>每台工作站分别登录，选择同一场比赛并启动渲染。服务端为任务分配限时领取凭据。硬件编码不可用或中途失效时，工作站会自动改用 CPU。</p>
+      <section id="scale" aria-labelledby="scale-heading">
+        <h2 id="scale-heading">多机协作与编码</h2>
+        <p>每台工作站独立登录并启用渲染。按考点分工时，在启动 Desktop 的进程环境中设置 <code>HCB_RENDER_SITE=main</code>，用实际考点编号替换 <code>main</code>。已开的应用需要完全退出再启动。保留一台不设筛选的工作站处理未带考点信息的历史片段。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-capacity.png"><img src="./images/manual/guide-media-capacity.png" loading="lazy" decoding="async" width="1280" height="1727" alt="区分录像用量和建议可用空间。填写并发机位、补上监看路数、预留磁盘余量、对照录像估算。"></a>
+          <figcaption>区分录像用量和建议可用空间</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>填写并发机位</strong>　按实际上机电脑数计算，留意队伍人数差异。</li><li><strong>补上监看路数</strong>　上、下行估算依赖同时监看数和观看端数。</li><li><strong>预留磁盘余量</strong>　核对建议空间，留意预留比例和停写保护。</li><li><strong>对照录像估算</strong>　图中估计录像 46.30 GB，须准备更多可用空间。</li></ol>
+          </details>
+        </figure>
+        <p>程序会探测硬件编码器。开发版遇到可识别的硬件编码故障，会保留本次任务的素材并改用 CPU 重试。记录失败提交编号与编码器，复测样片之前先核查驱动、可用磁盘与本机负载。</p>
       </section>
-      <section id="operate">
-        <h2>暂停和排查</h2>
-        <p>暂停时点「停止本机渲染」。没有任务时检查岗位权限、比赛开关、摄像头和屏幕采集状态，以及 Relay 是否收到完整片段。断线后待领取凭据过期，其他工作站可以继续处理。</p>
+      <section id="operate" aria-labelledby="operate-heading">
+        <h2 id="operate-heading">暂停和排查</h2>
+        <p>要交班时，在备用机核实当前比赛和待办，原机器点「停止本机渲染」。断线时等待领取凭据过期，再由其他工作站处理。先核对队列中的任务归属，避免对同一条反复重试。</p>
+        <figure class="guide-shot">
+          <a href="./images/manual/guide-media-relay-recovery.png"><img src="./images/manual/guide-media-relay-recovery.png" loading="lazy" decoding="async" width="1280" height="497" alt="更换录像盘后验证远端恢复。隔离故障盘、接入原有副本、抽查回放。"></a>
+          <figcaption>更换录像盘后验证远端恢复</figcaption>
+          <details><summary>查看图中步骤</summary>
+            <ol><li><strong>隔离故障盘</strong>　停止对旧盘写入，保留 Hydro 数据库和节点配置。</li><li><strong>接入原有副本</strong>　恢复原节点地址、密钥和远端前缀，避免多实例共写。</li><li><strong>抽查回放</strong>　跨队、跨时段、分两路拖动播放，对照校验与缺段报告。</li></ol>
+          </details>
+        </figure>
+        <p>没有片段先查选手授权、考点和 Relay。合成失败先看两路原片、剩余空间和编码器。能在管理端播放却没有出现在观众页面时，依次核对单片隐藏、公开条件与封榜时间。</p>
+        <p><a href="site/pages/recording.md">录像和审核</a> · <a href="relay.md">中转恢复</a> · <a href="../media-worker/README.md">构建与本地验证</a></p>
       </section>
       <footer class="manual-footer">
         <nav aria-label="更多资料">

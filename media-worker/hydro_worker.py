@@ -87,12 +87,15 @@ def request(method, url, *, source=None, attempts=4, secret="", lease="", **kwar
 
 
 def selected_jobs(tasks, total_workers, worker_id, site_id=""):
+    # Desktop runs a single partition. Hashing every run in the queue on
+    # every refresh would always yield the very same bucket.
+    single = total_workers == 1 and worker_id == 0
     return sorted(
         (
             job
             for job in tasks
             if (not site_id or job.get("siteId") == site_id)
-            and partition(str(job["runId"]), total_workers) == worker_id
+            and (single or partition(str(job["runId"]), total_workers) == worker_id)
         ),
         key=lambda job: job["priority"],
     )
@@ -174,13 +177,13 @@ def process_partition(
 
     try:
         while not shutdown.is_set():
+            rediscover = False
             try:
                 catalog = api("GET", endpoint + "/layouts.json").json()
                 layouts = {
                     str(v.get("id", v.get("_id"))): v for v in catalog["layouts"]
                 }
                 jobs = selected_jobs(catalog["tasks"], total_workers, worker_id, site_id)
-                active_keys = set()
                 state["queue"] = len(jobs)
                 report("idle", queue=len(jobs))
                 announce()
@@ -193,7 +196,6 @@ def process_partition(
                         raise ValueError("Invalid task ID")
                     generation = int(job["generation"])
                     key = f"{rid}-{lid}-{generation}"
-                    active_keys.add(key)
                     error = folder / (key + ".err")
                     marker = folder / (key + ".ready")
                     done = folder / (key + ".sent")
@@ -210,6 +212,10 @@ def process_partition(
                     output = folder / (key + ".mp4")
                     succeeded = False
                     lease = ""
+
+                    def progress(stage):
+                        report("rendering", stage=stage, run=rid, queue=state["queue"])
+
                     try:
                         claim = api(
                             "POST",
@@ -225,7 +231,6 @@ def process_partition(
                                 "Upgrade the Hydro plugin to receive a task lease"
                             )
                         active = (current, lease)
-                        report("rendering", run=rid, queue=len(jobs))
                         if error.exists():
                             message = safe_error(
                                 error.read_text(encoding="utf-8"), connection
@@ -236,6 +241,7 @@ def process_partition(
                                 retry_after[key] = time.monotonic() + 60
                             continue
                         if not (output.exists() and marker.exists()):
+                            progress("downloading")
                             detail = api(
                                 "GET", endpoint + "/fullRuns/" + quote(rid)
                             ).json()
@@ -257,12 +263,14 @@ def process_partition(
                                     work / "out.mp4",
                                     encoder,
                                     secret=connection.token,
+                                    stage=progress,
                                     sound=sound_file(sound_name)
                                     if with_sound
                                     else None,
                                 )
                                 os.replace(work / "out.mp4", output)
                             marker.write_text(str(duration))
+                        progress("uploading")
                         api(
                             "PUT",
                             result,
@@ -274,7 +282,7 @@ def process_partition(
                                 "codec": "h264",
                             },
                         )
-                        report("complete", run=rid, queue=len(jobs) - 1)
+                        report("complete", run=rid, queue=state["queue"] - 1)
                         done.touch()
                         retry_after.pop(key, None)
                         retry_counts.pop(key, None)
@@ -326,9 +334,15 @@ def process_partition(
                         active = None
                         state["queue"] = max(0, state["queue"] - 1)
                     if succeeded and not once:
+                        rediscover = state["queue"] > 0
                         break  # Rediscover priority after each completed render.
-                for stale in list(retry_after):
-                    if stale not in active_keys:
+                if retry_after:
+                    # A successful upload ends this pass early. Retain retry
+                    # deadlines for later jobs we have not reached yet.
+                    active_keys = {
+                        f"{j['runId']}-{j['layoutId']}-{int(j['generation'])}" for j in jobs
+                    }
+                    for stale in retry_after.keys() - active_keys:
                         retry_after.pop(stale, None)
                         retry_counts.pop(stale, None)
                 if once:
@@ -339,7 +353,10 @@ def process_partition(
                     raise
                 report("retry", queue=0)
                 print(safe_error(exc, connection), file=sys.stderr, flush=True)
-            shutdown.wait(poll)
+            # Skip the idle poll delay only after a successful handoff when
+            # more work is pending. Empty, busy and error queues still back off.
+            if not rediscover:
+                shutdown.wait(poll)
     finally:
         stop.set()
         thread.join(timeout=1)
@@ -400,6 +417,10 @@ def render_auto(base, task, detail, work, output, encoder, **kwargs):
     if encoder != "auto":
         return render(base, task, detail, work, output, encoder, **kwargs)
     actual = _current_encoder or "cpu"
+    if actual != "cpu":
+        # Retry from the same already-downloaded originals. This cache never
+        # leaves the current lease or its temporary directory.
+        kwargs["asset_cache"] = {}
     try:
         return render(base, task, detail, work, output, actual, **kwargs)
     except (RuntimeError, subprocess.TimeoutExpired) as error:

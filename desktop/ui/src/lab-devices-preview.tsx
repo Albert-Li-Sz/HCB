@@ -5,7 +5,7 @@ import { shortSeat, teamLabel, type LabDraft, type LabTeam } from './lab-model'
 import { Field, Note, Pager } from './parts'
 import { clock } from './workspace'
 
-const previewInk = '#000000'
+const previewInk = '#FFFFFF'
 
 function PreviewLogo(p: { school: string; src: string }) {
   const failed = signal('')
@@ -49,7 +49,7 @@ function WaitingScreen(p: {
   return (
     <View style={{ gap: 8 }}>
       <View testID="lab-waiting-preview-screen" style={{
-        backgroundColor: '#FFFFFF', borderRadius: 8, borderWidth: 1, borderColor: '#D4D4D8',
+        backgroundColor: '#000000', borderRadius: 8, borderWidth: 1, borderColor: '#3F3F46',
         minHeight: 280, padding: 18, justifyContent: 'space-between', gap: 12,
       }}>
         <View style={{ gap: 3 }}>

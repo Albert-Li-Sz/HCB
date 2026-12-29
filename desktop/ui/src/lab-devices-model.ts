@@ -1,4 +1,5 @@
 import type { LabDraft, LabTeam } from './lab-model'
+import { seatOrder } from './seat-order'
 
 export const roomPackages = [
   ['windows-amd64.exe', 'Windows x64'], ['linux-amd64', 'Ubuntu x64'],
@@ -25,6 +26,8 @@ export interface LabDeviceSettings {
 
 export interface LabDevice {
   id: string
+  /** Present only after Hydro has verified the one-use installation ticket. */
+  machineId?: string
   host: string
   os: string
   ip: string
@@ -48,6 +51,10 @@ export interface LabDeviceLogo {
 
 export interface LabDeviceData {
   revision: number
+  operator?: number
+  siteRevision?: number
+  needsRepublish?: boolean
+  deployBatches?: LabDeployBatch[]
   siteId?: string
   siteName?: string
   agentAreas?: string[]
@@ -62,6 +69,15 @@ export interface LabDeviceData {
   devices: LabDevice[]
   logos: Record<string, LabDeviceLogo>
   publishedLogos?: Record<string, LabDeviceLogo>
+}
+
+export interface LabDeployBatch {
+  batchId: string
+  pairArea: string
+  expiresAt: number
+  issued: number
+  remaining: number
+  operator: number
 }
 
 export type LabDeviceOperation = 'approve' | 'revoke' | 'unbind' | 'hold' | 'release' | 'follow' | 'manual'
@@ -123,6 +139,7 @@ export function eligible(device: LabDevice, op: LabDeviceOperation, settings?: L
 
 export function sameDeviceTarget(a: LabDevice, b: LabDevice) {
   return a.id === b.id && a.seat === b.seat && a.state === b.state && a.override === b.override
+    && a.machineId === b.machineId
     && a.manual === b.manual && a.online === b.online && a.pairArea === b.pairArea && a.launch === b.launch
     && a.guard === b.guard && a.needsKiosk === b.needsKiosk
 }
@@ -144,9 +161,10 @@ export function deviceIssue(device: LabDevice) {
 }
 
 export function bySeat(a: { seat: string }, b: { seat: string }) {
+  if (a.seat === b.seat) return 0
   if (!a.seat) return Number(!!b.seat)
   if (!b.seat) return -1
-  return a.seat.localeCompare(b.seat, 'en', { numeric: true })
+  return seatOrder(a.seat, b.seat)
 }
 
 export function settingsValid(title: string, english: string, minutes: string) {

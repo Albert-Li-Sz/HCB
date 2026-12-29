@@ -16,7 +16,7 @@ function validate(value) {
         if (!fields.has(rule?.field) || typeof rule.pattern !== 'string' || !rule.pattern.trim()) {
             throw new Error(`第 ${index + 1} 条规则需要匹配字段和正则表达式`);
         }
-        try { new RegExp(rule.pattern, 'iu'); } catch { throw new Error(`第 ${index + 1} 条正则表达式无效`); }
+        try { new RegExp(rule.pattern, 'iu'); } catch { throw Object.assign(new Error(`第 ${index + 1} 条正则表达式无效`), { index }); }
         return { field: rule.field, pattern: rule.pattern };
     }) };
 }
@@ -56,6 +56,17 @@ export function mountBoardFilter(panel) {
     const list = byId('rules');
     const message = byId('message');
     const transfer = byId('transfer');
+    const summary = panel.querySelector('summary');
+    function notify(text, invalid) {
+        list.querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');
+        transfer.removeAttribute('aria-invalid');
+        message.textContent = text;
+        message.classList.toggle('xp-filter-error', !!invalid);
+        if (invalid) {
+            invalid.setAttribute('aria-invalid', 'true');
+            invalid.focus();
+        }
+    }
     try {
         const saved = localStorage.getItem(key);
         if (saved) activate(JSON.parse(saved));
@@ -69,9 +80,16 @@ export function mountBoardFilter(panel) {
         const input = document.createElement('input');
         input.className = 'textbox'; input.placeholder = '正则表达式';
         input.setAttribute('aria-label', '正则表达式'); input.value = pattern;
+        input.setAttribute('aria-describedby', 'xp-filter-help xp-filter-message');
+        input.spellcheck = false;
         const remove = document.createElement('button');
         remove.type = 'button'; remove.className = 'button'; remove.textContent = '移除';
-        remove.addEventListener('click', () => row.remove());
+        remove.addEventListener('click', () => {
+            const next = (row.nextElementSibling || row.previousElementSibling)?.querySelector('input');
+            row.remove();
+            notify('应用筛选后生效');
+            (next || byId('add')).focus();
+        });
         row.append(select, input, remove); list.append(row);
         return input;
     }
@@ -80,12 +98,15 @@ export function mountBoardFilter(panel) {
         list.replaceChildren();
         if (!active.rules.length) addRule();
         for (const rule of active.rules) addRule(rule.field, rule.pattern);
-        panel.querySelector('summary').textContent = active.rules.length ? `高级筛选（${active.rules.length} 条已启用）` : '高级筛选';
+        summary.textContent = active.rules.length ? `高级筛选（${active.rules.length} 条已启用）` : '高级筛选';
     }
+    const populated = () => [...list.children].filter(row => row.querySelector('input').value.trim());
     function read() {
-        return validate({ match: byId('match').value, action: byId('action').value,
-            rules: [...list.children].map((row) => ({ field: row.querySelector('select').value, pattern: row.querySelector('input').value }))
-                .filter((rule) => rule.pattern.trim()) });
+        return { match: byId('match').value, action: byId('action').value,
+            rules: populated().map(row => ({ field: row.querySelector('select').value, pattern: row.querySelector('input').value })) };
+    }
+    function showError(error) {
+        notify(error.message, populated()[error.index]?.querySelector('input'));
     }
     function save(value) {
         activate(value);
@@ -94,20 +115,38 @@ export function mountBoardFilter(panel) {
     }
     byId('add').onclick = () => addRule().focus();
     byId('apply').onclick = () => {
-        try { save(read()); message.textContent = active.rules.length ? '筛选已应用' : '已显示全部队伍'; }
-        catch (error) { message.textContent = error.message; }
+        try { save(read()); notify(active.rules.length ? '筛选已应用' : '已显示全部队伍'); }
+        catch (error) { showError(error); }
     };
-    byId('clear').onclick = () => { save(empty); message.textContent = '已显示全部队伍'; };
+    byId('clear').onclick = () => { save(empty); notify('已显示全部队伍'); };
     byId('export').onclick = () => {
-        try { transfer.hidden = false; transfer.value = JSON.stringify(read(), null, 2); transfer.focus(); transfer.select(); message.textContent = '可复制已选中的规则文本'; }
-        catch (error) { message.textContent = error.message; }
+        try {
+            transfer.value = JSON.stringify(validate(read()), null, 2);
+            transfer.hidden = false; transfer.focus(); transfer.select(); notify('可复制已选中的规则文本');
+        } catch (error) { showError(error); }
     };
     byId('import').onclick = () => {
         if (transfer.hidden || !transfer.value.trim()) {
-            transfer.hidden = false; transfer.focus(); message.textContent = '粘贴规则文本后，再点导入'; return;
+            transfer.hidden = false; transfer.focus(); notify('粘贴规则文本后，再点导入'); return;
         }
-        try { save(JSON.parse(transfer.value)); message.textContent = '已导入并应用筛选'; }
-        catch (error) { message.textContent = error instanceof SyntaxError ? '规则文本必须是 JSON' : error.message; }
+        try { save(JSON.parse(transfer.value)); notify('已导入并应用筛选'); }
+        catch (error) { notify(error instanceof SyntaxError ? '规则文本必须是 JSON' : error.message, transfer); }
     };
+    transfer.setAttribute('aria-describedby', 'xp-filter-message');
+    panel.addEventListener('input', event => {
+        if (event.target.hasAttribute('aria-invalid') || message.textContent) notify('');
+    });
+    panel.addEventListener('keydown', event => {
+        if (event.isComposing || event.defaultPrevented) return;
+        if (event.key === 'Escape') {
+            panel.open = false;
+            summary.focus();
+        } else if (event.key === 'Enter' && event.target.matches('.xp-filter-rule input')) {
+            event.preventDefault();
+            const index = populated().indexOf(event.target.parentElement);
+            byId('apply').click();
+            if (!panel.querySelector('[aria-invalid]')) (list.children[index]?.querySelector('input') || byId('apply')).focus();
+        }
+    });
     populate();
 }

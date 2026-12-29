@@ -1,28 +1,38 @@
 # 部署 HCB Relay
 
-Relay 负责转发视频和保存录像，每台都要与 Hydro 配对。一个站点可以接入多台，每场比赛选择一台。只需实时观看时可直连。**一旦要录制，包括试录、全程录像或 Reaction 片段，就要先接入 Relay。**
+仅做实时监考且网络可直连时，可以只用 WebRTC。需要试录、全程录像或过题片段时，先部署 HCB Relay。一个 Hydro 站点能接入多台服务器，一场比赛同一时间只用其中一台。
 
-> [!NOTE]
-> 升级时请配套更新插件、安装器、代理规则和镜像。使用多个节点时，逐台核对比赛分配、试录和回放。
+本文先演练单节点，再配置备用。要在同机、分机与离线安装之间选择，先看域名、磁盘和网络。以下节点管理界面来自开发版，安装示例默认使用稳定版镜像。升级请让插件、安装器、代理规则和镜像保持兼容。
 
-主备中转和赛中接管见[办赛工作台](operations.md#处理节点故障)。
+![从检查域名和端口，到安装、配对、选择比赛节点、核对两路画面和验收回放的六步路线。](../../images/manual/guide-media-relay-setup.png)
+
+| 场景 | 入口和准备 |
+| --- | --- |
+| Hydro 主机的磁盘和带宽充足 | [同机](relay.md#与-hydro-同机)复用原站点的 `/relay/`，确认 Hydro 运行账号的配置目录。 |
+| 场馆独立媒体服务器 | [分机](relay.md#分机部署)使用独立媒体域名，可另外指定内网 HTTPS 管理地址。 |
+| 服务器不能拉取镜像 | 提前准备匹配架构的[离线归档](relay.md#离线导入镜像)、源码和校验文件。 |
+| 封闭场地只有私网 IPv4 | 先看[内网手工配置](relay.md#内网手工配置)的适用范围和浏览器限制。 |
 
 ## 内网手工配置
 
-RC8 的封闭赛场可以手工配置私网 IPv4 媒体地址。在 Hydro 进程设置以下两项，重启后检查中转连通性。
+RC8 支持在隔离的场馆网手工填写私网 IPv4 媒体地址。此方式面向未使用配对文件的手工部署。使用管理面板和一次性 Token 的节点继续按下文 HTTPS 流程安装。
+
+例如 Hydro 在 `10.20.0.3`，Relay 在 `10.20.0.9`。在所有 Hydro 服务进程的启动环境中设置以下两项。
 
 ```bash
 HCB_RELAY_ALLOW_LAN_HTTP=1
-HCB_RELAY_URL=http://10.10.0.9:8189
+HCB_RELAY_URL=http://10.20.0.9:8189
 ```
 
-在 Hydro 和 Relay 分别保存同一个至少 32 字符的随机 `HCB_RELAY_KEY`。Relay 设置 `HCB_RELAY_ORIGIN` 为 Hydro 的协议、主机和端口，`HCB_RELAY_ADDR` 为内网监听地址。Relay 进程不要配置管理面板的 `HCB_RELAY_URL`。密钥仅放在服务器上。
+1. 在 Hydro 和 Relay 两端分别安全保存同一个随机 `HCB_RELAY_KEY`，至少 32 个字符。密钥只放在服务器。
+2. 让 Relay 的 `HCB_RELAY_ORIGIN` 与浏览器访问 Hydro 的协议、主机和端口一致，不带路径。手动运行的 Relay 设置 `HCB_RELAY_ADDR=10.20.0.9:8189`，限制可访问的网段，**不要在 Relay 进程设置管理面板用的 `HCB_RELAY_URL`**。
+3. 重启服务，在采集设置核对节点在线，从实际机位验证共享、上传和回放。安装器的默认 Compose 只把 TCP 8189 映射到回环地址，不能直接套用上面的私网监听示例。
 
-HTTP 流量未经 TLS 加密。此开关仅允许直接填写私网 IPv4。管理面板、Token 配对和跨网部署继续使用 HTTPS。浏览器的采集权限和混合内容限制仍然适用。
+HTTP 未经 TLS 加密。这个开关只额外接受直接填写的私网 IPv4 地址，范围为 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`。浏览器仍会检查安全上下文、混合内容和设备权限。如果采集或上传被拦截，使用客户端信任的 HTTPS 入口。管理面板、Token 配对和跨网部署保持 HTTPS。
 
 ## 安装前准备
 
-准备 Python 3.9 以上、Docker Engine、支持 `up --wait` 的 Docker Compose、可持久化的磁盘和 HTTPS 域名。脚本只检查 Docker 环境。用计划运行安装器的账号检查依赖。
+在计划运行 Relay 的 Linux 主机准备 Python 3.9 或以上、Docker Engine、支持 `up --wait` 的 Docker Compose、持久化磁盘和 HTTPS 域名。使用实际运行安装器的账号检查下面四项。脚本会检查 Docker 环境，缺少依赖时先补齐再重试。
 
 ```bash
 python3 --version
@@ -31,34 +41,39 @@ docker compose version
 docker compose up --help | grep -- --wait
 ```
 
-确保选手机、导播机、监考机能访问 HTTPS 地址和 UDP 8190。经过 NAT 时保持 UDP 端口一致。默认管理端口 8189 只绑定本机回环地址，不要直接对公网开放。
+请分别从选手网、监考室和导播台确认能访问媒体 HTTPS 地址和 UDP 8190。经过 NAT 时内外 UDP 端口保持一致。默认管理端口 TCP 8189 只绑定本机回环地址，避免直接暴露到公网。按[录像容量](recording.md#规划磁盘)准备空间，再决定使用哪台机器。
 
 ## 运行安装向导
 
-在计划运行中转的 Linux 主机执行。
+有完整源码时，在仓库根目录运行 `bash install-relay.sh`。也可以下载在线安装器，先核对文件再运行。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay.sh -o install-relay.sh &&
-  bash install-relay.sh
+curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install-relay.sh -o install-relay.sh
+bash install-relay.sh
 ```
 
-向导会检查环境，展示部署位置和代理改动。确认 Hydro 站点、媒体域名、IP、数据目录和 HTTPS 配置都正确后再继续。从源码试用新版时，在仓库根目录执行 `docker build -t hcb-relay:local video-relay` 和 `bash install-relay.sh --image hcb-relay:local`。
+选择部署方式，填写 Hydro 站点、媒体地址、可达 IPv4 和安装目录。自动配置会先展示代理改动。确认域名、磁盘和现有站点都正确再继续。使用自己的证书或代理时可选手动配置，按输出片段配置后用 `--https external` 验证。
+
+要试用本地开发版，在对应源码根目录先构建镜像，再交给安装器。
+
+```bash
+docker build -t hcb-relay:local video-relay
+bash install-relay.sh --image hcb-relay:local
+```
 
 ## 固定镜像版本
 
-首次安装默认使用稳定版镜像。要固定使用 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，先[更新插件](install.md#版本升级)，再用安装脚本指定镜像。已有节点请避开录制时段，保留原数据目录和配对信息。
+首次安装默认使用稳定版镜像。要固定到 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，按[版本升级](install.md#版本升级)核对插件和安装器，明确指定镜像标签。已有节点请避开录制时段，先备份安装目录内的 `.env`、配置、录像卷和配对信息，沿用原安装目录和项目名。
 
 ```bash
 bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.8.1
 ```
 
-同一录像分片同时只允许一次上传。遇到 409 先检查上次上传是否成功，遇到 429 请错开重试。经反向代理或多人共用公网出口时，赛前请用实际网络试录并核对[上传限额和代理配置](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.1/docs/relay.md)。
-
 ### 离线导入镜像
 
-从 [V0.8.1 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 下载源代码、[校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/SHA256SUMS)和对应服务器的镜像。运行 `uname -m`，输出 `x86_64` 选 [amd64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Relay-0.8.1-linux-amd64.docker.tar.gz)，输出 `aarch64` 选 [arm64](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Relay-0.8.1-linux-arm64.docker.tar.gz)。
+从 [V0.8.1 发行页](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)取得源码和 [SHA256SUMS](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/SHA256SUMS)。在目标机运行 `uname -m`，根据输出选择 [x86_64 对应的 amd64 镜像](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Relay-0.8.1-linux-amd64.docker.tar.gz)或 [aarch64 对应的 arm64 镜像](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/HCB-Relay-0.8.1-linux-arm64.docker.tar.gz)。
 
-把镜像和校验文件放到解压后的源码根目录，保留 `scripts/` 和 `docs/`。分机使用内置 HTTPS 时，还需提前导入 `caddy:2-alpine`。以下示例适用于 x86_64，ARM64 主机把首行改为 `arch=arm64`。
+在解压后的源码根目录放好归档和校验文件，保留 `scripts/`、`docs/`。分机使用内置 HTTPS 时，另需提前导入 `caddy:2-alpine`。下面按 x86_64 编写，ARM64 机器首行改成 `arch=arm64`。校验失败时停止导入，重新核对版本与文件。
 
 ```bash
 arch=amd64
@@ -70,37 +85,51 @@ awk -v file="$image" '$2 == file' SHA256SUMS | sha256sum -c - &&
 
 ## 与 Hydro 同机
 
-1. 选择同机。填写 Hydro 对外地址和选手网络可达的 IPv4 地址，复用站点的 `/relay/` 路径。
-2. 核对 Hydro 运行账号的配置目录。若用 root 管理代理，仍需指向运行 Hydro 的账号目录，例如 `/home/hydro/.hydro`。
-3. 安装器验证成功后给出一次性 Token。按下方步骤配对。
+选择「同机」，填写 Hydro 对外 HTTPS 地址和选手机可达的 IPv4。外部入口复用 `/relay/`，代理去掉此前缀再转发。Hydro 主页应继续正常打开。
+
+核对运行 Hydro 的账号与配置目录。即使由 root 操作 Caddy，也要用 `--profile /home/hydro/.hydro` 指向实际含 `addon.json` 的目录，多实例选相应的 `.hydro/profiles/名称`。验证通过后取安装器生成的一次性 Token。
 
 ## 分机部署
 
-将媒体域名指向 Relay 主机，选择分机。填写 Hydro 地址、媒体 HTTPS 地址和可达 IP。
+将独立媒体域名指向 Relay 主机，选择「分机」。填写 Hydro 地址、媒体 HTTPS 地址和选手能访问的 IPv4。若 Hydro 走独立内网管理通道，追加 `--management-url https://relay.intra.example.org`，替换为实际域名。确保 Hydro 能解析域名并信任证书，浏览器能访问媒体地址。
+
+已有手动代理时，媒体入口除状态页、上传和回放外还要转发 `/admin/*`，分机管理入口要转发 `/v1/authorize`。Relay 需要访问 Hydro 的 `/hcb-relay/session`。
+
 ## 配对每台节点
 
-1. 在安装完成的终端取得一次性 Token。无人值守模式从安装目录的 `pairing.token` 读取。由系统管理员打开 Hydro 的 **系统管理 → HCB 视频中转**，验证身份后填写节点名称，粘贴并配对。
-2. Token 限定目标 Hydro 站点，十分钟内可用一次。过期时在可信终端重新生成。下面的目录需换成实际安装路径。
+1. 交互安装从可信终端获取 Token。无人值守时，凭据在安装目录的 `pairing.token`。Token 限定这一个 Hydro 站点，十分钟内只能用一次，避免写入聊天记录、截图或工单。
+2. 系统管理员进入 **系统管理 → HCB 视频中转**，验证身份，填清节点位置，例如「东楼中转」，粘贴 Token，点 **配对节点**。确认节点在线，再处理下一台。
+3. 凭据过期时在安装器所在目录运行下面的命令，`--dir` 指向原安装目录。重新配对同一地址会更新原节点。已有管理会话时也可进 **节点配对** 重新生成，用完清空。
 
 ```bash
 bash install-relay.sh --token --dir /opt/hcb-relay
 ```
 
-可通过公网连接，也可以用 `--management-url` 指定独立的内网 HTTPS 管理地址。确保 Hydro 能解析域名并信任证书，选手能访问媒体地址。不要把 Token 放在聊天记录或工单中。
+![已登录的系统管理员可在节点配对页核对一次性凭证限制，再生成新 Token。](../../images/manual/guide-media-relay-pair.png)
 
 ## 为比赛指定节点
 
-比赛管理员打开本场 **采集设备与录像 → 本场节点**，有多个节点时点 **切换节点**。第一台是默认节点。赛中切换会让本场设备短暂重连，目标离线时保留原线路。以前录下的文件仍在原节点，请保留它以便回放。
+第一台是默认节点。比赛管理员在本场 **采集设备与录像 → 本场节点** 点 **切换节点**，或在 Desktop **视频监考 → 采集与录像 → 中转节点** 选择。目标离线时保留原线路。赛中切换会让本场采集和观看短暂重连。
+
+![开发版 Desktop 以东楼为主节点、西楼为备用，箭头分别标出接管和开启自动接管。](../../images/manual/guide-media-takeover.png)
+
+需要容灾时先点 **设为备用**。默认手动 **接管**。启用自动接管后，赛中采集约每 10 秒检查一次，主节点连续三次探测失败且备用在线才切换。主节点恢复后需手动切回。之前的文件与已发出的上传凭证仍归原节点，保留两台服务器和原盘。切换后复测两路画面、读写和新分片，详见[处理节点故障](operations.md#处理节点故障)。
 
 ## 管理单台服务器
 
-配对成功后，系统管理员在 Hydro 中点 **管理节点**，授权后浏览器回到本机中转网址。可查看 CPU、内存、上下行曲线、每场比赛的流量和录像占用，查找视频流，管理配对码和[远端副本](recording.md)。比赛管理员没有节点管理权限。
+从 Hydro 的 **系统管理 → HCB 视频中转** 点目标行的 **管理节点**，或打开同机 `/relay/`、分机 `/` 后点 **管理本机**。浏览器在绑定的 Hydro 验证系统管理员身份，随后返回该节点。管理会话最长 15 分钟。比赛管理员可选本场节点，节点配置和清理由系统管理员操作。
 
-升级手动代理时，媒体入口还需转发 `/admin/*`，分机管理入口需转发 `/v1/authorize`。同机的媒体入口保留 `/relay/` 前缀并在代理转发时去掉。Relay 需能访问 Hydro 的 `/hcb-relay/session`。
+![中转首页可重新检查 HTTP 连通性，查看最近结果，并由系统管理员进入本机管理页。](../../images/manual/guide-media-relay-status.png)
+
+首页在可见时每 15 秒检查一次，最近 20 次结果只保留在当前页面。在开发版 **运行概览** 核对 CPU、内存、磁盘、实时带宽与各场录像占用。**视频流** 可按比赛或设备搜索，进一步筛选画面类型与观看状态。原始视频只能在获授权的 Desktop 观看。
+
+![在开发版视频流页按座位前缀、屏幕和有人观看筛选，图中 64 路里有 10 路符合条件。](../../images/manual/guide-media-relay-live.png)
+
+**录像管理** 可查每场分片，**存储设置** 可管理[异地副本](recording.md#设置异地副本)。清理前请确认比赛已结束并完成独立留存，关联的远端副本也会被删除。
 
 ## 验证传输
 
-进入安装目录执行下列检查。使用自定义管理端口时同步替换 8189。
+进入安装目录运行以下命令。自定义管理端口时替换 8189。核对容器健康、健康检查成功，日志里没有持续的存储或网络错误。
 
 ```bash
 docker compose ps
@@ -108,11 +137,12 @@ curl -fsS http://127.0.0.1:8189/healthz
 docker compose logs --tail 50 relay
 ```
 
-![Relay 状态页上的连接检查和最近响应时间](../../images/manual/relay-status.png)
+在 **网络诊断** 点 **检查连接**，确认 Hydro 授权往返、媒体 UDP 监听和磁盘读写。再点 **开始测速**，浏览器与节点各传输 2 MiB。结果包含 HTTPS 开销，实际 WebRTC 和录像仍要从选手网络验证。
 
-**网络诊断** 可检查 Hydro 的响应、UDP 监听、磁盘和当前浏览器的双向传输速度。视频传输还要在比赛网络测试。用测试队授权共享，打开 Desktop 同时检查摄像头和屏幕，再按需[验证试录和回放](recording.md)。
+![网络诊断标出授权与监听检查、双向测速入口和浏览器下载结果。](../../images/manual/guide-media-relay-network.png)
 
-> [!NOTE]
-HCB Plugin 2.7.1 会在心跳请求失败后，每隔 250 毫秒复查一次，最多连续复查 5 次。中转确认会话已丢失后，监看页会自动重连。同一中转的观众共用探测，原有主备接管条件保持不变。
+- 让测试队同意共享，在 [Desktop 监看](broadcast.md#只做实时监考)逐一核对屏幕、摄像头，再按[试录与回放](recording.md#试录与回放)验收。
+- 上传返回 `409` 时先核对上次上传是否成功。同一分片同时只接受一次写入。`429` 时错开重试，按实际共用出口和代理检查上传限制。
+- HCB Plugin 2.7.1 在心跳请求失败后，每隔 250 毫秒复查一次，最多连续复查 5 次。同一中转的观看端共用探测，会话确认丢失后自动重连。主备切换仍按独立的接管条件执行。
 
-> 已接入的比赛在中转断线时等待恢复。不要通过删除配置尝试回退直连。详细反向代理、离线镜像和恢复步骤见 [Relay 运维手册](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.1/docs/relay.md)。
+已接入的比赛断线时等待中转恢复，删除配置无法使其自动退回直连。代理路径、限额和磁盘故障恢复见 [Relay 运维手册](https://github.com/Albert-Li-Sz/HCB/blob/v0.8.1/docs/relay.md)。

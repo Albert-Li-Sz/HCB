@@ -5,11 +5,15 @@ export const prefs = {
   spaces: true,
   completion: true,
   replyPopup: false,
-  dark: false,
+  dark: matchMedia('(prefers-color-scheme: dark)').matches,
   run: 'f9',
   submit: 'f10',
   stay: false,
   split: 54,
+}
+export function setDark(enabled) {
+  prefs.dark = enabled
+  document.documentElement.classList.toggle('night', enabled)
 }
 export function editorPrefs() {
   const { size, tab, spaces, dark, run, submit, completion } = prefs
@@ -59,17 +63,33 @@ export function settings(done) {
     form.append(row)
   }
   const hint = document.createElement('small')
+  const note = '只在本次打开期间生效。交题前请核对快捷键。'
   hint.setAttribute('role', 'alert')
-  hint.textContent = '只在本次打开期间生效。交题前请核对快捷键。'
+  hint.textContent = note
+  hint.id = 'cc-settings-note'
+  const fields = form.elements
+  for (const input of [fields.run, fields.submit]) {
+    input.setAttribute('aria-describedby', hint.id)
+    input.onchange = () => {
+      if (fields.run.value === fields.submit.value) return
+      fields.run.removeAttribute('aria-invalid')
+      fields.submit.removeAttribute('aria-invalid')
+      hint.removeAttribute('data-error')
+      hint.textContent = note
+    }
+  }
   const btn = document.createElement('button')
   btn.className = 'primary'
   btn.textContent = '应用设置'
   form.append(hint, btn)
   form.onsubmit = (e) => {
     e.preventDefault()
-    const fields = form.elements
     if (fields.run.value === fields.submit.value) {
+      fields.run.setAttribute('aria-invalid', 'true')
+      fields.submit.setAttribute('aria-invalid', 'true')
+      hint.dataset.error = ''
       hint.textContent = '运行和提交不能使用相同的快捷键。'
+      fields.submit.focus()
       return
     }
     for (const input of fields)
@@ -80,7 +100,7 @@ export function settings(done) {
             : input.name === 'size' || input.name === 'tab'
               ? Number(input.value)
               : input.value
-    document.documentElement.classList.toggle('night', prefs.dark)
+    setDark(prefs.dark)
     d.close()
     done()
   }
@@ -148,8 +168,16 @@ export function compare(version) {
     right = version.text.split('\n')
   let changes = 0
   const max = Math.max(left.length, right.length)
-  // Avoid quadratic diff work and large DOM trees for generated code.
-  for (let k = 0; k < max; k++) if (left[k] !== right[k]) changes++
+  // Group consecutive equal or changed lines. A one-line edit to a large
+  // program now needs at most three spans per pane instead of one per line.
+  // textContent keeps source untrusted and preserves selection across groups.
+  const groups = []
+  for (let k = 0; k < max; k++) {
+    const changed = left[k] !== right[k]
+    if (changed) changes++
+    if (max <= 5000 && groups.at(-1)?.changed !== changed) groups.push({ start: k, changed, nodes: [] })
+  }
+  const panes = []
   for (const [record, lines] of [
     [first, left],
     [version, right],
@@ -158,24 +186,76 @@ export function compare(version) {
     const h = document.createElement('strong')
     h.textContent = '#' + record.id.slice(-8) + ' · ' + record.lang
     const code = document.createElement('pre')
+    code.setAttribute('aria-label', '提交记录 ' + h.textContent)
     code.tabIndex = 0
-    if (max > 5000) code.textContent = record.text
-    else
-      for (let i = 0; i < max; i++) {
-        const row = document.createElement('span')
-        row.textContent = String(i + 1).padStart(4) + '  ' + (lines[i] ?? '') + '\n'
-        if (left[i] !== right[i]) row.className = 'changed'
-        code.append(row)
+    if (!groups.length) code.textContent = record.text
+    else groups.forEach((group, index) => {
+      const end = groups[index + 1]?.start ?? max
+      let text = '', width = 0
+      for (let i = group.start; i < end; i++) {
+        const line = String(i + 1).padStart(4) + '  ' + (lines[i] ?? '')
+        width = Math.max(width, line.length)
+        text += line + '\n'
       }
+      const span = document.createElement('span')
+      span.textContent = text
+      if (group.changed) span.className = 'changed'
+      // Skip layout of offscreen runs only when monospaced character counts
+      // give exact geometry. Tabs, wide glyphs and emoji use normal layout.
+      if (group.start >= 60 && end - group.start > 16 && !/[^ -~\n]/.test(text)) {
+        span.style.contentVisibility = 'auto'
+        span.style.containIntrinsicSize = 'auto ' + width + 'ch auto ' + (end - group.start) * 22 + 'px'
+      }
+      code.append(span)
+      group.nodes.push(span)
+    })
     code.onscroll = () => {
-      for (const other of box.querySelectorAll('pre'))
+      for (const other of panes)
         if (other !== code && other.scrollTop !== code.scrollTop) other.scrollTop = code.scrollTop
     }
+    panes.push(code)
     pane.append(h, code)
     box.append(pane)
   }
-  const summary = document.createElement('p')
-  summary.textContent = changes + ' 行内容不同' + (max > 5000 ? ' · 长代码省略高亮' : '')
+  const summary = document.createElement('div')
+  summary.className = 'cc-review-tools'
+  const counter = document.createElement('span')
+  counter.textContent = changes + ' 行内容不同' + (max > 5000 ? ' · 长代码省略高亮' : '')
+  summary.append(counter)
+  const edits = groups.filter(group => group.changed)
+  if (edits.length) {
+    let index = -1
+    const position = document.createElement('span')
+    position.setAttribute('role', 'status')
+    const jump = step => {
+      const group = edits[index + step]
+      if (!group) return
+      for (const node of edits[index]?.nodes || []) node.classList.remove('current')
+      index += step
+      for (const [i, node] of group.nodes.entries()) {
+        node.classList.add('current')
+        const parent = panes[i]
+        parent.scrollTop = node.offsetTop - parent.clientHeight * .22
+      }
+      position.textContent = (index + 1) + ' / ' + edits.length + ' · 第 ' + (group.start + 1) + ' 行'
+      previous.disabled = !index
+      next.disabled = index === edits.length - 1
+    }
+    const control = (label, step) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.onclick = () => {
+        const focused = document.activeElement === button
+        jump(step)
+        if (focused && button.disabled) panes[0].focus({ preventScroll: true })
+      }
+      return button
+    }
+    const previous = control('上一组差异', -1), next = control('下一组差异', 1)
+    previous.disabled = true
+    summary.append(position, previous, next)
+  }
   d.append(summary, box)
   d.showModal()
   first = null

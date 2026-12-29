@@ -26,6 +26,50 @@ func TestFirefoxRoomBrowser(t *testing.T) {
 	}
 }
 
+func TestRoomTranslationOfferIsProfileLocal(t *testing.T) {
+	for _, name := range []string{"firefox", "firefox-esr", "Firefox.exe", "chromium"} {
+		t.Run(name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && !strings.HasSuffix(name, ".exe") {
+				name += ".exe"
+			}
+			helper := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(helper, []byte("test"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			dir, err := makeRoomBrowserProfile(helper)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			data, err := os.ReadFile(filepath.Join(dir, "user.js"))
+			if strings.HasPrefix(name, "chromium") {
+				if !os.IsNotExist(err) {
+					t.Fatal("Chromium received a Firefox preference file")
+				}
+				return
+			}
+			if err != nil || string(data) != "user_pref(\"browser.translations.automaticallyPopup\", false);\n" {
+				t.Fatalf("unexpected Firefox preferences %q, err %v", data, err)
+			}
+		})
+	}
+}
+
+func TestBrowserSnapProfileScope(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Snap paths are Linux-specific")
+	}
+	for path, expected := range map[string]string{
+		"/snap/bin/chromium": "chromium", "/var/lib/snapd/snap/bin/chromium": "chromium",
+		"/snap/bin/firefox": "firefox", "/var/lib/snapd/snap/bin/firefox": "firefox",
+		"/usr/bin/firefox-esr": "", "/opt/contest/firefox": "", "/snap/bin/other": "",
+	} {
+		if got := roomBrowserSnap(path); got != expected {
+			t.Errorf("browser %s selected snap profile %q", path, got)
+		}
+	}
+}
+
 func TestRoomBrowserArgs(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "independent profile")
 	waitingURL := "http://127.0.0.1:31234/"

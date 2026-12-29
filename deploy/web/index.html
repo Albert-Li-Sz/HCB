@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>HCB Deploy · 装机控制台</title>
+  <link rel="icon" href="/brand.png">
+  <link rel="stylesheet" href="/console.css">
+  <script type="module" src="/main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main" hidden>跳到主要内容</a>
+  <main id="gate">
+    <section aria-labelledby="login-title" class="login section">
+      <div class="welcome">
+        <div class="brand"><img src="/brand.png" width="48" height="48" alt="">HCB Deploy</div>
+        <h1 id="login-title">装机控制台</h1>
+        <p>管理赛场设备、分发系统镜像，跟踪每台机器的安装与首次启动。</p>
+        <svg class="lan" viewBox="0 0 300 112" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.75" aria-hidden="true">
+          <rect x="112" y="2" width="76" height="24" rx="4"/>
+          <path d="M121 14h3m6 0h3m6 0h3m22 0h14M150 26v19M22 65V51q0-6 6-6h244q6 0 6 6v14M108 45v20m84-20v20"/>
+          <circle cx="150" cy="45" r="3" fill="currentColor"/>
+          <g id="pc"><rect x="2" y="65" width="40" height="27" rx="3"/><path d="M22 92v8m-9 0h18m-14-21 3 3 6-7"/></g>
+          <use href="#pc" x="86"/><use href="#pc" x="170"/><use href="#pc" x="256"/>
+        </svg>
+      </div>
+      <form id="login" autocomplete="off">
+        <h2>管理员登录</h2>
+        <label for="key">部署服务密钥</label>
+        <input id="key" class="mono" type="password" autocomplete="off" placeholder="输入 64 位管理密钥" required spellcheck="false" autofocus>
+        <p class="help">使用 <code>hcb-deploy init</code> 输出的管理密钥。刷新或退出后需要重新输入。</p>
+        <p id="http-note" class="help" hidden>当前使用明文 HTTP，请仅在可信的隔离装机网内登录。</p>
+        <div id="login-error" role="alert" class="alert bad" hidden></div>
+        <button type="submit" class="primary">进入控制台</button>
+      </form>
+    </section>
+    <noscript>请打开浏览器的 JavaScript 支持后重试。</noscript>
+  </main>
+  <div id="workspace" hidden>
+    <header class="mast">
+      <div class="frame nav-wrap">
+        <div class="brand"><img src="/brand.png" width="34" height="34" alt="">HCB Deploy</div>
+        <nav aria-label="主导航"></nav>
+        <div class="tools">
+          <span id="sync" class="sync"></span>
+          <div id="utilities" class="row"></div>
+        </div>
+      </div>
+    </header>
+    <main id="main" class="frame" tabindex="-1">
+      <div class="heading">
+        <div>
+          <div class="row"><h1 id="title"></h1><span id="demo" class="tag warn" hidden>本地演练</span></div>
+          <div class="server" id="env"></div>
+        </div>
+        <div id="commands" class="row"></div>
+      </div>
+      <div id="connection-error" class="alert bad" role="alert" hidden></div>
+      <div id="content"></div>
+    </main>
+  </div>
+  <dialog aria-labelledby="dialog-title">
+    <header class="dialog-head">
+      <h2 id="dialog-title"></h2>
+      <button type="button" class="bare square" data-do="close" aria-label="关闭" title="关闭"></button>
+    </header>
+    <form id="dialog-form" autocomplete="off">
+      <div class="dialog-body"></div>
+      <div class="dialog-message" hidden>
+        <div role="alert" class="alert bad" id="dialog-error" hidden></div>
+        <div role="status" class="alert warn" id="dialog-warning" hidden></div>
+      </div>
+      <footer class="dialog-foot"></footer>
+    </form>
+  </dialog>
+  <div class="toast" role="status" hidden></div>
+</body>
+</html>

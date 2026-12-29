@@ -1,0 +1,1439 @@
+[
+  {
+    "id": "milestone-trial-program",
+    "title": "RC1 旧站怎样保存参赛方案",
+    "caption": "图示为 RC1。RC8 新建比赛时按办赛场景与考点设置入口。",
+    "src": "rc1-scenario.png",
+    "crop": [35, 80, 1210, 635],
+    "steps": [
+      {
+        "label": "选择旧方案",
+        "detail": "RC1 的四个选项先填入草稿。",
+        "at": [509, 342],
+        "box": [455, 325, 109, 35],
+        "from": "right"
+      },
+      {
+        "label": "核对入场方式",
+        "detail": "预览选手通知，再保存参赛方式。",
+        "at": [152, 560],
+        "box": [70, 543, 164, 35],
+        "from": "right"
+      },
+      {
+        "label": "单独配置功能",
+        "detail": "检查本场功能并保存，逐项复核授权。",
+        "at": [865, 210],
+        "box": [820, 199, 90, 22],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-trial-admission",
+    "title": "在 CC 核对机房和共享范围",
+    "caption": "后置机位需要入场后用手机另行授权。",
+    "src": "rc1-admission.png",
+    "crop": [245, 105, 740, 520],
+    "steps": [
+      {
+        "label": "对照桌签",
+        "detail": "核对比赛、队名和机房座位 A-17。",
+        "at": [434, 319],
+        "box": [346, 307, 177, 25],
+        "from": "right"
+      },
+      {
+        "label": "检查共享",
+        "detail": "按提示选择本场要求的画面并预览。",
+        "at": [390, 512],
+        "box": [348, 495, 84, 35],
+        "from": "left"
+      },
+      {
+        "label": "确认入场",
+        "detail": "核对正确后再点，灰色表示尚未就绪。",
+        "at": [482, 512],
+        "box": [440, 495, 84, 35],
+        "from": "bottom"
+      }
+    ]
+  },
+  {
+    "id": "milestone-trial-mismatch",
+    "title": "从第二行差异找到代码问题",
+    "caption": "自测通过后仍需递交，正式评测以题目规则为准。",
+    "src": "rc1-pretest-diff.png",
+    "crop": [650, 92, 580, 610],
+    "layout": "right",
+    "steps": [
+      {
+        "label": "看标准输出",
+        "detail": "第二组输入为 6 和 −9，期望值为 −3。",
+        "at": [870, 563],
+        "box": [860, 554, 20, 18],
+        "from": "left"
+      },
+      {
+        "label": "对照实际值",
+        "detail": "淡红线标出实际输出 3，符号有误。",
+        "at": [1059, 565],
+        "box": [1042, 556, 35, 19],
+        "from": "left"
+      },
+      {
+        "label": "定位代码",
+        "detail": "检查第 8 行对和取绝对值的操作。",
+        "at": [905, 313],
+        "box": [863, 303, 85, 21],
+        "from": "bottom"
+      }
+    ]
+  },
+  {
+    "id": "milestone-trial-help",
+    "title": "区分设备求助与赛题提问",
+    "caption": "截图为模拟比赛，两条问题分别跟进。",
+    "src": "rc1-inbox.png",
+    "crop": [0, 0, 675, 440],
+    "steps": [
+      {
+        "label": "查看本队消息",
+        "detail": "个人答复可以回到「公告与回复」查阅。",
+        "at": [197, 25],
+        "box": [155, 10, 85, 30],
+        "from": "right"
+      },
+      {
+        "label": "核对受理状态",
+        "detail": "鼠标故障归入设备求助，当前等待回复。",
+        "at": [136, 145],
+        "box": [40, 132, 192, 26],
+        "from": "right"
+      },
+      {
+        "label": "回到对应题目",
+        "detail": "确认是 A 题后，点下方按钮查看原题。",
+        "at": [89, 386],
+        "box": [40, 371, 98, 30],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-open",
+    "title": "先估算，再决定是否采集",
+    "caption": "只看屏幕与只录屏幕是两套不同的快捷设置。",
+    "src": "rc2-quick.png",
+    "crop": [110, 184, 805, 430],
+    "steps": [
+      {
+        "label": "查采集状态",
+        "detail": "未启用时也可以填入人数并估算。",
+        "at": [395, 289],
+        "box": [371, 275, 48, 29],
+        "from": "left"
+      },
+      {
+        "label": "确认中转",
+        "detail": "想试录或留档，先核对 Relay 在线。",
+        "at": [418, 394],
+        "box": [375, 382, 87, 24],
+        "from": "right"
+      },
+      {
+        "label": "开始估算",
+        "detail": "点「估算带宽与空间」填写并发机位数。",
+        "at": [457, 558],
+        "box": [382, 541, 150, 35],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-over",
+    "title": "为什么 200 Mbps 上行仍然不够",
+    "caption": "60 台电脑均录屏幕和正面，另有 26 路实时监看。",
+    "src": "rc2-budget.png",
+    "crop": [50, 62, 1000, 555],
+    "steps": [
+      {
+        "label": "填场地上行",
+        "detail": "这里按 200 Mbps 计算，峰值系数取 3。",
+        "at": [428, 120],
+        "box": [378, 103, 100, 34],
+        "from": "left"
+      },
+      {
+        "label": "看超限比例",
+        "detail": "加上实时监看，建议上行 558.72 Mbps。",
+        "at": [233, 280],
+        "box": [149, 265, 168, 30],
+        "from": "left"
+      },
+      {
+        "label": "找瓶颈",
+        "detail": "仅录像就需 518.40 Mbps，应先调整留档画质。",
+        "at": [570, 412],
+        "box": [150, 365, 840, 95],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-fit",
+    "title": "用同一组人数复算新画质",
+    "caption": "正式比赛前要同场试录和补传，并回放快速滚动的题面。",
+    "src": "rc2-fit.png",
+    "crop": [61, 178, 980, 720],
+    "steps": [
+      {
+        "label": "先看总量",
+        "detail": "两路留档改为「高」，建议上行降至 126.72 Mbps。",
+        "at": [235, 278],
+        "box": [149, 265, 172, 26],
+        "from": "left"
+      },
+      {
+        "label": "再看磁盘",
+        "detail": "按 5 小时比赛准备，建议可用空间 70.19 GB。",
+        "at": [628, 277],
+        "box": [538, 264, 180, 27],
+        "from": "right"
+      },
+      {
+        "label": "检查后再保存",
+        "detail": "一并核对采集和录制开关，未确认前可放弃。",
+        "at": [210, 844],
+        "box": [142, 827, 137, 35],
+        "from": "left"
+      }
+    ],
+    "layout": "bottom"
+  },
+  {
+    "id": "milestone-capacity-selftest",
+    "title": "先辨别正负号，再检查空白",
+    "caption": "操作「复制原文」时，差异标记不会被复制。",
+    "src": "rc2-pretest.png",
+    "steps": [
+      {
+        "label": "找预期值",
+        "detail": "第二个算式是 6 加 −9，和应为 −3。",
+        "at": [215, 97],
+        "box": [195, 87, 41, 20],
+        "from": "right"
+      },
+      {
+        "label": "查程序值",
+        "detail": "同一行输出为 3，淡红线表示不同。",
+        "at": [393, 96],
+        "box": [379, 86, 29, 21],
+        "from": "left"
+      },
+      {
+        "label": "看空白字符",
+        "detail": "视觉上相同的两行还可能相差一个空格。",
+        "at": [402, 188],
+        "box": [374, 178, 57, 21],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-print",
+    "title": "断线后先查原申请",
+    "caption": "等打印员确认队列和出纸状态后，再结束核对。",
+    "src": "rc2-print.png",
+    "crop": [0, 0, 523, 186],
+    "steps": [
+      {
+        "label": "查收打印申请",
+        "detail": "只查原回执，查不到就请打印员核实。",
+        "at": [311, 31],
+        "box": [251, 16, 120, 30],
+        "from": "left"
+      },
+      {
+        "label": "核对内容",
+        "detail": "原预览仍在，向打印员说明文件和时间。",
+        "at": [185, 128],
+        "box": [25, 117, 320, 23],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-operator",
+    "title": "试打送入队列后还要看实物",
+    "caption": "图中设备和队列均为演示数据。",
+    "src": "rc2-desk-print.png",
+    "crop": [160, 190, 1450, 510],
+    "steps": [
+      {
+        "label": "确认本机暂停",
+        "detail": "尚未接单也能试打，操作会实际出纸。",
+        "at": [313, 232],
+        "box": [188, 209, 251, 46],
+        "from": "right"
+      },
+      {
+        "label": "设置设备用途",
+        "detail": "西区 A4 机用于文档，核对用途后试打。",
+        "at": [1305, 527],
+        "box": [1225, 495, 160, 65],
+        "from": "top"
+      },
+      {
+        "label": "检查样张再接单",
+        "detail": "拿到测试页，检查方向和纸张，再开始接单。",
+        "at": [1252, 632],
+        "box": [1123, 599, 258, 66],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-regrade",
+    "title": "核对题面后再决定重测范围",
+    "caption": "暂缓公布期间仍能提交。恢复公布时仍遵守全场封榜。",
+    "src": "rc2-rejudge.png",
+    "crop": [65, 189, 960, 579],
+    "steps": [
+      {
+        "label": "刷新核对",
+        "detail": "由出题人更新题面后，重新核对版本。",
+        "at": [204, 319],
+        "box": [150, 300, 108, 38],
+        "from": "left"
+      },
+      {
+        "label": "预览更正",
+        "detail": "向全场说明修改了什么、是否需要重交。",
+        "at": [431, 465],
+        "box": [377, 447, 109, 37],
+        "from": "left"
+      },
+      {
+        "label": "预览重测范围",
+        "detail": "核对账号与提交数，本例有 5 份。",
+        "at": [445, 568],
+        "box": [377, 550, 137, 36],
+        "from": "left"
+      },
+      {
+        "label": "保存快照并重测",
+        "detail": "填写内部理由，确认范围无误后再送评。",
+        "at": [453, 709],
+        "box": [378, 691, 151, 37],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-freeze",
+    "title": "取消封榜前先查公开范围",
+    "caption": "这场演示赛已封榜，修改会影响 60 队。",
+    "src": "rc2-freeze.png",
+    "crop": [404, 226, 620, 508],
+    "steps": [
+      {
+        "label": "核对封榜分钟",
+        "detail": "填 0 会取消本场封榜安排。",
+        "at": [719, 368],
+        "box": [469, 349, 501, 38],
+        "from": "left"
+      },
+      {
+        "label": "核对提前公开",
+        "detail": "确认可能立即公开哪些成绩后再勾选。",
+        "at": [582, 471],
+        "box": [467, 459, 230, 24],
+        "from": "right"
+      },
+      {
+        "label": "通知所有队伍",
+        "detail": "按需发公告，再安排工作人员联系离线队。",
+        "at": [629, 583],
+        "box": [467, 572, 325, 23],
+        "from": "right"
+      }
+    ],
+    "layout": "bottom"
+  },
+  {
+    "id": "milestone-capacity-notify",
+    "title": "先联系失联机位，再等下一次回报",
+    "caption": "时间同步、公告送达和提交查收要分开核对。",
+    "src": "rc2-incident.png",
+    "crop": [0, 0, 725, 379],
+    "steps": [
+      {
+        "label": "展开未同步清单",
+        "detail": "110 台已同步，另 3 台需要人工核对。",
+        "at": [71, 137],
+        "box": [0, 125, 142, 25],
+        "from": "right"
+      },
+      {
+        "label": "优先联系失联队",
+        "detail": "先联系 13、35 队，再复查 36 队。",
+        "at": [197, 182],
+        "box": [5, 158, 385, 48],
+        "from": "right"
+      },
+      {
+        "label": "另查提交回执",
+        "detail": "2 份待查收，按原回执核实，不重复发送。",
+        "at": [248, 278],
+        "box": [0, 266, 497, 25],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-control",
+    "title": "在 Desktop 安排断网后的处置",
+    "caption": "演示赛共有 60 台机位，用赛事总览里的现场处置面板。",
+    "src": "rc2-desk-incident.png",
+    "crop": [168, 196, 1440, 890],
+    "steps": [
+      {
+        "label": "查看机位差额",
+        "detail": "60 台中有 1 台待回报，1 台失联。",
+        "at": [487, 687],
+        "box": [247, 667, 481, 40],
+        "from": "right"
+      },
+      {
+        "label": "复查回报",
+        "detail": "通知离线队伍，待网络恢复后重新核对。",
+        "at": [1472, 553],
+        "box": [1392, 521, 160, 65],
+        "from": "left"
+      },
+      {
+        "label": "单独查公告",
+        "detail": "单独确认送达。单机故障选「安排换机」。",
+        "at": [1050, 890],
+        "box": [946, 857, 209, 66],
+        "from": "bottom"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-switch",
+    "title": "全场切换前先处理在途请求",
+    "caption": "仅用于全场入口故障。单机损坏时先给该队换机。",
+    "src": "rc2-handover.png",
+    "crop": [366, 197, 712, 570],
+    "steps": [
+      {
+        "label": "核对受影响范围",
+        "detail": "本例 120 队、113 台已绑定、110 个共享机位。",
+        "at": [665, 324],
+        "box": [469, 310, 393, 29],
+        "from": "right"
+      },
+      {
+        "label": "先处理积压",
+        "detail": "还剩 2 份回执和 3 个机位的上传待查。",
+        "at": [719, 382],
+        "box": [470, 348, 499, 68],
+        "from": "left"
+      },
+      {
+        "label": "更新预览",
+        "detail": "通知选手保存代码并安排监考，再看最新影响。",
+        "at": [525, 675],
+        "box": [470, 657, 110, 37],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-capacity-audit",
+    "title": "赛后把回执、计分和缺段分开查",
+    "caption": "示例为 8 队测试赛，下载的核对报告按岗位授权保管。",
+    "src": "rc2-reconcile.png",
+    "crop": [34, 180, 1085, 780],
+    "steps": [
+      {
+        "label": "重新核对",
+        "detail": "核对的是当前记录，切换成绩快照不会改动它。",
+        "at": [203, 302],
+        "box": [149, 284, 109, 36],
+        "from": "left"
+      },
+      {
+        "label": "分开看两项",
+        "detail": "CC 回执匹配 13 份，Hydro 计分一致 14 份。",
+        "at": [482, 494],
+        "box": [435, 457, 95, 74],
+        "from": "right"
+      },
+      {
+        "label": "查看待查原因",
+        "detail": "这份提交已经入库，等 CC 查收。",
+        "at": [899, 804],
+        "box": [827, 789, 144, 31],
+        "from": "right"
+      },
+      {
+        "label": "查录像覆盖",
+        "detail": "还有 1 处缺段，展开后按来源和时段核对。",
+        "at": [237, 922],
+        "box": [149, 906, 176, 33],
+        "from": "right"
+      }
+    ],
+    "layout": "bottom"
+  },
+  {
+    "id": "milestone-resume-watch",
+    "title": "交题恢复后再检查监看",
+    "caption": "RC2 的 Desktop「现场处置」面板，定位到「打印或监看中断」。",
+    "src": "rc2-desk-incident.png",
+    "crop": [1103, 1074, 474, 139],
+    "steps": [
+      {
+        "label": "核对机位画面",
+        "detail": "逐队检查屏幕、正面和已启用的后置。",
+        "at": [1224, 1157],
+        "box": [1122, 1125, 205, 64],
+        "from": "top"
+      },
+      {
+        "label": "核对中转",
+        "detail": "多人同时中断时再检查主备中转。",
+        "at": [1447, 1156],
+        "box": [1342, 1124, 210, 65],
+        "from": "top"
+      }
+    ]
+  },
+  {
+    "id": "milestone-resume-machine",
+    "title": "单队换机演练的五个检查点",
+    "caption": "旧机仍能操作时立即停用，记录时间和版本并交给主裁。",
+    "layout": "list",
+    "steps": [
+      {
+        "label": "保护草稿",
+        "detail": "请选手另存源码和自测输入，记下最后一次回执。",
+        "icon": "file"
+      },
+      {
+        "label": "更换机位",
+        "detail": "管理员核对队伍和座位，给这一队安排备用机。",
+        "icon": "desktop"
+      },
+      {
+        "label": "验证旧机",
+        "detail": "刷新旧机的独立榜单，确认原授权失效。",
+        "icon": "eye"
+      },
+      {
+        "label": "核对新机",
+        "detail": "原账号入场，查提交记录和授权共享来源。",
+        "icon": "team"
+      },
+      {
+        "label": "检查其他队伍",
+        "detail": "另一队照常交题，核对评测和榜单。",
+        "icon": "check"
+      }
+    ]
+  },
+  {
+    "id": "milestone-resume-team",
+    "title": "交班时留下可复查的记录",
+    "caption": "RC2 测试赛的核对面板。下载报告后按岗位授权保存。",
+    "src": "rc2-reconcile.png",
+    "crop": [56, 160, 967, 300],
+    "steps": [
+      {
+        "label": "重新核对",
+        "detail": "接班人用自己账号查看当前比赛。",
+        "at": [204, 302],
+        "box": [149, 285, 111, 34],
+        "from": "left"
+      },
+      {
+        "label": "识别差额",
+        "detail": "一份提交待核对，另有一处录像缺段。",
+        "at": [287, 376],
+        "box": [149, 361, 276, 31],
+        "from": "right"
+      },
+      {
+        "label": "登记问题",
+        "detail": "写清待查项、责任人和下一次检查时间。",
+        "at": [471, 302],
+        "box": [416, 284, 111, 36],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-settings-web",
+    "title": "RC4 在原页面准备现场服务",
+    "caption": "本场启用了零项功能，仍可访问配置入口。",
+    "src": "rc4-all-off.png",
+    "crop": [90, 64, 1030, 586],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "选择现场服务",
+        "detail": "用比赛管理员账号打开本场工作台。",
+        "at": [968, 316],
+        "box": [864, 298, 208, 36],
+        "from": "top"
+      },
+      {
+        "label": "单独开打印",
+        "detail": "点击开启文档打印，先看确认选项。",
+        "at": [746, 308],
+        "box": [680, 292, 133, 33],
+        "from": "top-left"
+      },
+      {
+        "label": "只排座位",
+        "detail": "直接分配机位，机位监控可保持关闭。",
+        "at": [567, 543],
+        "box": [515, 527, 104, 33],
+        "from": "top"
+      }
+    ]
+  },
+  {
+    "id": "milestone-settings-pause",
+    "title": "RC4 先配置打印，稍后开放",
+    "caption": "若本场改用其他方案，选择取消即可保留原设置。",
+    "src": "rc4-confirm-print.png",
+    "crop": [214, 237, 780, 350],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "取消勾选",
+        "detail": "先让选手的打印申请保持关闭。",
+        "at": [432, 404],
+        "box": [350, 393, 164, 22],
+        "from": "left"
+      },
+      {
+        "label": "确认开启",
+        "detail": "进入设备准备阶段，核对打印机和队列。",
+        "at": [795, 485],
+        "box": [742, 469, 106, 33],
+        "from": "top"
+      }
+    ]
+  },
+  {
+    "id": "milestone-settings-ready",
+    "title": "RC4 在 Desktop 预先启用打印",
+    "caption": "右边的开启文档打印适用于已经准备好的比赛。",
+    "src": "rc4-desktop-print-disabled.png",
+    "crop": [166, 87, 1444, 403],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "打开文档打印",
+        "detail": "从现场服务进入，先核对当前比赛。",
+        "at": [413, 136],
+        "box": [352, 108, 122, 57],
+        "from": "bottom-right"
+      },
+      {
+        "label": "选择先配置",
+        "detail": "本场还没开启时，先准备打印工作站。",
+        "at": [1269, 404],
+        "box": [1209, 376, 121, 57],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-settings-station",
+    "title": "RC4 连接工作站并开放申请",
+    "caption": "只准备设备时，上方应显示已暂停新申请。",
+    "src": "rc4-desktop-print-config.png",
+    "crop": [166, 324, 1444, 558],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "确认接单范围",
+        "detail": "一台电脑负责全场时选所有座位。",
+        "at": [1304, 562],
+        "box": [1230, 533, 148, 59],
+        "from": "left"
+      },
+      {
+        "label": "接入本机",
+        "detail": "核对工作站名称和范围，接入后选机试打。",
+        "at": [1475, 693],
+        "box": [1403, 665, 145, 57],
+        "from": "bottom"
+      },
+      {
+        "label": "最后开放",
+        "detail": "确认试打出纸并开始接单后再开放申请。",
+        "at": [1452, 402],
+        "box": [1352, 373, 201, 58],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-settings-record",
+    "title": "RC4 单独开启全程录制",
+    "caption": "全程录制、提交片段与直播可以分别配置。",
+    "src": "rc4-desktop-record-one.png",
+    "crop": [165, 90, 1447, 540],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "检查状态",
+        "detail": "确认实时采集状态和中继在线情况。",
+        "at": [470, 295],
+        "box": [200, 282, 540, 27],
+        "from": "right"
+      },
+      {
+        "label": "单独开启",
+        "detail": "需要留存全程录像时再打开这一项。",
+        "at": [1448, 492],
+        "box": [1350, 462, 197, 60],
+        "from": "left"
+      },
+      {
+        "label": "试录回放",
+        "detail": "核对采集授权与画质，保存后实际回放。",
+        "at": [817, 368],
+        "box": [780, 347, 74, 43],
+        "from": "bottom-right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-settings-cc",
+    "title": "仅限 RC4 的 CC 命令行授权",
+    "caption": "从 RC5 起，CC 改用页面交题与打印。",
+    "src": "rc4-venue-cc.png",
+    "crop": [100, 200, 755, 708],
+    "layout": "right",
+    "steps": [
+      {
+        "label": "开放页面打印",
+        "detail": "选手可在 CC 提交打印申请。",
+        "at": [195, 338],
+        "box": [139, 327, 112, 23],
+        "from": "top-right"
+      },
+      {
+        "label": "关闭终端打印",
+        "detail": "本例不允许通过 CC 命令行打印。",
+        "at": [213, 373],
+        "box": [139, 362, 149, 23],
+        "from": "right"
+      },
+      {
+        "label": "独立授权交题",
+        "detail": "本例允许通过 CC 命令行交题。",
+        "at": [213, 812],
+        "box": [139, 801, 149, 23],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-rooms-scenarios",
+    "title": "RC5 先预览一种比赛场景",
+    "caption": "以选手入场方式和工作人员的岗位需要选择，不会自动开启摄像头。",
+    "src": "rc5-scenarios.png",
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "XCPC 线下赛",
+        "detail": "机房用网页和 Agent，工作人员用 Desktop。",
+        "at": [96, 196],
+        "box": [16, 180, 161, 33],
+        "from": "right"
+      },
+      {
+        "label": "XCPC 网络赛",
+        "detail": "选手使用 CC，值守人员在 Desktop 工作。",
+        "at": [522, 196],
+        "box": [442, 180, 161, 33],
+        "from": "right"
+      },
+      {
+        "label": "日常线下赛",
+        "detail": "选手用网页，工作人员用 Desktop。",
+        "at": [90, 418],
+        "box": [16, 402, 148, 33],
+        "from": "right"
+      },
+      {
+        "label": "测试赛与娱乐赛",
+        "detail": "双方都用网页，默认关闭机房管理和媒体。",
+        "at": [544, 418],
+        "box": [442, 402, 204, 33],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-rooms-prepare",
+    "title": "RC5 核对排座草稿再开机位服务",
+    "caption": "机位服务关闭时，仍可维护区域、队伍和排座草稿。",
+    "src": "hcb-desktop-lab.png",
+    "crop": [0, 115, 1640, 1045],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "导入队伍",
+        "detail": "导入表格或同步报名，先看账号关联预览。",
+        "at": [371, 637],
+        "box": [250, 608, 242, 59],
+        "from": "bottom"
+      },
+      {
+        "label": "核对排座",
+        "detail": "本例有两支队伍，草稿也应排好两个座位。",
+        "at": [915, 413],
+        "box": [850, 368, 130, 90],
+        "from": "right"
+      },
+      {
+        "label": "核对校徽",
+        "detail": "第二支队伍的校徽缺失，先复核再发布。",
+        "at": [1518, 726],
+        "box": [1426, 699, 185, 54],
+        "from": "left"
+      },
+      {
+        "label": "开启机位服务",
+        "detail": "准备发布座位表、配机和放行时再开启。",
+        "at": [125, 279],
+        "box": [27, 250, 197, 58],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-rooms-waiting",
+    "title": "RC5 在候赛屏核对 A-01",
+    "caption": "配机完成后，技术员关闭配机窗口，选手入座等待放行。",
+    "src": "hcb-agent-room.png",
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "先看比赛",
+        "detail": "核对中英文比赛名称和校徽。",
+        "at": [682, 281],
+        "box": [607, 189, 151, 184],
+        "from": "left"
+      },
+      {
+        "label": "再看状态",
+        "detail": "等待裁判开放桌面时，核对开赛时间。",
+        "at": [683, 420],
+        "box": [491, 394, 384, 52],
+        "from": "right"
+      },
+      {
+        "label": "核对身份",
+        "detail": "座位和队名须与桌签、名单一致。",
+        "at": [685, 664],
+        "box": [478, 613, 414, 102],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-rooms-admit",
+    "title": "RC5 先放行一台，再验证暂缓",
+    "caption": "使用两台测试机，保留一台空闲的备用机。",
+    "layout": "list",
+    "steps": [
+      {
+        "label": "手动放行 A-01",
+        "detail": "让 A-02 保持暂缓。A-01 应从已放行待启动进入桌面。",
+        "icon": "desktop"
+      },
+      {
+        "label": "核对登录",
+        "detail": "等到已登录 Hydro，核对当前队伍和本场比赛。",
+        "icon": "team"
+      },
+      {
+        "label": "切换定时开放",
+        "detail": "设为赛前 15 分钟。到点后，暂缓的 A-02 仍应等待。",
+        "icon": "clock"
+      },
+      {
+        "label": "恢复跟随设置",
+        "detail": "让 A-02 跟随本场设置，核对登录和题目开放时间。",
+        "icon": "check"
+      }
+    ]
+  },
+  {
+    "id": "milestone-areas-sites",
+    "title": "RC6 同一考点可按分区设入口",
+    "caption": "两个分区都属于线下。RC7 起，同一考点内统一参赛方式。",
+    "src": "rc6-sites.png",
+    "crop": [35, 683, 1210, 632],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "考点内授权",
+        "detail": "为东校区单独设置考点管理员。",
+        "at": [640, 857],
+        "box": [456, 841, 368, 33],
+        "from": "top"
+      },
+      {
+        "label": "核对 A 区",
+        "detail": "东楼 301 安排 36 队，用浏览器答题。",
+        "at": [888, 948],
+        "box": [750, 931, 276, 34],
+        "from": "bottom"
+      },
+      {
+        "label": "核对 B 区",
+        "detail": "东楼 302 安排 40 队，到现场用 CC。",
+        "at": [888, 1125],
+        "box": [750, 1108, 276, 34],
+        "from": "bottom"
+      }
+    ]
+  },
+  {
+    "id": "milestone-areas-eligibility",
+    "title": "RC6 区分报名限制与线上资格",
+    "caption": "修改线上资格名单只影响后续报名。",
+    "src": "rc6-desktop.png",
+    "crop": [179, 823, 1192, 871],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "本考点限制",
+        "detail": "留空时不限用户组，设置后全队都要符合。",
+        "at": [374, 1002],
+        "box": [230, 973, 288, 58],
+        "from": "right"
+      },
+      {
+        "label": "全场线上资格",
+        "detail": "添加 Hydro 用户组，或在下方补充名单。",
+        "at": [569, 1174],
+        "box": [426, 1145, 286, 58],
+        "from": "right"
+      },
+      {
+        "label": "核对名单",
+        "detail": "本例 UID 102 出现两次，去重后共 4 人。",
+        "at": [375, 1417],
+        "box": [246, 1383, 258, 68],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-areas-signup",
+    "title": "RC6 队伍报名时选择考点",
+    "caption": "选手报名选考点，工作人员随后分配分区。",
+    "src": "rc6-signup.png",
+    "layout": "right",
+    "steps": [
+      {
+        "label": "团队参赛",
+        "detail": "选好参赛方式，核对下方队伍名称。",
+        "at": [361, 129],
+        "box": [256, 113, 211, 32],
+        "from": "top"
+      },
+      {
+        "label": "选考点",
+        "detail": "西校区只剩一个名额，确认整队资格。",
+        "at": [249, 331],
+        "box": [47, 315, 405, 33],
+        "from": "top"
+      },
+      {
+        "label": "提交报名",
+        "detail": "按比赛要求填写邀请码，再点确定。",
+        "at": [414, 516],
+        "box": [376, 500, 76, 33],
+        "from": "top"
+      }
+    ]
+  },
+  {
+    "id": "milestone-areas-assign",
+    "title": "RC6 给待安排的队伍分区",
+    "caption": "缺少考点的队伍要先指定考点。已分区队伍保留原安排。",
+    "src": "rc6-roster.png",
+    "crop": [167, 192, 1030, 571],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "看待分区数量",
+        "detail": "报名分配页显示还有一支队伍待安排。",
+        "at": [521, 293],
+        "box": [457, 279, 128, 29],
+        "from": "right"
+      },
+      {
+        "label": "核对考点",
+        "detail": "星河队已选东校区，线下参赛。",
+        "at": [402, 667],
+        "box": [223, 629, 358, 77],
+        "from": "right"
+      },
+      {
+        "label": "自动分区",
+        "detail": "已选考点的队伍可在该考点自动分区。",
+        "at": [810, 456],
+        "box": [702, 427, 216, 58],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-areas-transfer",
+    "title": "RC6 为一支队伍应急调区",
+    "caption": "确认后只让这支队伍重新入场，已接收的提交和成绩保留。",
+    "src": "rc6-transfer.png",
+    "crop": [265, 180, 750, 524],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "确认目标",
+        "detail": "从东校区 B 区换到同属线下的 A 区。",
+        "at": [639, 363],
+        "box": [405, 347, 469, 33],
+        "from": "right"
+      },
+      {
+        "label": "复核影响",
+        "detail": "看原入口、新入口、设备和预览有效期。",
+        "at": [639, 527],
+        "box": [406, 476, 467, 102],
+        "from": "left"
+      },
+      {
+        "label": "撤销原授权",
+        "detail": "提交回执都确认后，再执行调区。",
+        "at": [789, 641],
+        "box": [705, 625, 169, 33],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-areas-score",
+    "title": "RC6 在严格 IOI 成绩表核对并列",
+    "caption": "本例得分榜尚未对选手开放，导出的成绩要按权限保管。",
+    "src": "rc6-points.png",
+    "crop": [32, 58, 1216, 595],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "比较总分",
+        "detail": "这两支队伍各题得分不同，总分都是 437.5。",
+        "at": [584, 542],
+        "box": [561, 501, 47, 82],
+        "from": "left"
+      },
+      {
+        "label": "检查并列",
+        "detail": "两队并列第二，下一队的名次应为第四。",
+        "at": [195, 564],
+        "box": [153, 504, 85, 121],
+        "from": "right"
+      },
+      {
+        "label": "导出成绩",
+        "detail": "重判后先刷新，再导出全部成绩 CSV。",
+        "at": [154, 269],
+        "box": [72, 254, 164, 31],
+        "from": "bottom-right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-admit-register",
+    "title": "RC7 新用户注册时补全资料",
+    "caption": "这是 RC7 的默认注册页。本场批量创建的比赛账号免填。",
+    "src": "rc7-registration.png",
+    "crop": [215, 105, 850, 855],
+    "layout": "right",
+    "steps": [
+      {
+        "label": "先看用途",
+        "detail": "阅读资料使用、查看范围和修改记录说明。",
+        "at": [639, 249],
+        "box": [362, 210, 555, 78],
+        "from": "right"
+      },
+      {
+        "label": "核对学校",
+        "detail": "按简称搜索学校、专业，核对选中的全称。",
+        "at": [639, 664],
+        "box": [362, 645, 555, 38],
+        "from": "left"
+      },
+      {
+        "label": "完成注册",
+        "detail": "补齐个人资料和账户信息，核对后提交。",
+        "at": [639, 878],
+        "box": [363, 859, 553, 39],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-admit-edit",
+    "title": "RC7 迁移后抽查一名老用户",
+    "caption": "只有确需更正时才改资料。原账号的密码字段可留空。",
+    "src": "rc7-edit.png",
+    "crop": [238, 0, 806, 820],
+    "layout": "right",
+    "steps": [
+      {
+        "label": "核对原账号",
+        "detail": "按 UID 和账号确认正在查看的用户。",
+        "at": [473, 142],
+        "box": [391, 104, 164, 76],
+        "from": "left"
+      },
+      {
+        "label": "分清保存状态",
+        "detail": "已填六项但尚未保存时，先复核内容。",
+        "at": [596, 202],
+        "box": [525, 189, 143, 26],
+        "from": "right"
+      },
+      {
+        "label": "核对历史",
+        "detail": "展开本域资料修改记录，核对操作记录。",
+        "at": [475, 606],
+        "box": [398, 593, 155, 27],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-admit-general",
+    "title": "RC7 全场设置先定三个范围",
+    "caption": "设置完成后再逐一添加考点、分区与名额。",
+    "src": "rc7-contest-general.png",
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "全场管理员",
+        "detail": "仅管理一处机房的人员应到相应考点授权。",
+        "at": [71, 74],
+        "box": [14, 64, 114, 21],
+        "from": "right"
+      },
+      {
+        "label": "全场 CC 设置",
+        "detail": "填公开自测题与录像说明，各考点可覆盖。",
+        "at": [82, 150],
+        "box": [14, 140, 136, 20],
+        "from": "right"
+      },
+      {
+        "label": "线上资格",
+        "detail": "用户组与 UID 名单取并集，核对全队。",
+        "at": [644, 237],
+        "box": [588, 227, 112, 21],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-admit-site",
+    "title": "RC7 同一考点的机房共用入口",
+    "caption": "已有人入场时，考点性质和参赛方式会锁定。",
+    "src": "rc7-rooms.png",
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "统一入口",
+        "detail": "东校区所有分区都使用 Web 加 Agent。",
+        "at": [585, 247],
+        "box": [405, 231, 360, 32],
+        "from": "bottom"
+      },
+      {
+        "label": "允许打印",
+        "detail": "全场开放打印后，按考点确认是否允许。",
+        "at": [147, 318],
+        "box": [27, 306, 241, 24],
+        "from": "right"
+      },
+      {
+        "label": "按区填名额",
+        "detail": "A 区 37 队，B 区 10 队，合计 47 队。",
+        "at": [1014, 419],
+        "box": [876, 401, 276, 36],
+        "from": "bottom-left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-admit-roster",
+    "title": "RC7 查看本考点报名与队员资料",
+    "caption": "考点管理员只能查看获授权考点内的报名队员。",
+    "src": "rc7-roster.png",
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "排待分区队伍",
+        "detail": "先补考点，自动排区只处理待分区队伍。",
+        "at": [1084, 178],
+        "box": [1014, 162, 140, 33],
+        "from": "left"
+      },
+      {
+        "label": "确认是哪一队",
+        "detail": "星河队已入场，位于东校区 A 机房甲。",
+        "at": [501, 245],
+        "box": [434, 221, 135, 48],
+        "from": "left"
+      },
+      {
+        "label": "核对队员",
+        "detail": "只查当前队伍的资料，完成后收起。",
+        "at": [1090, 242],
+        "box": [1061, 231, 58, 22],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-admit-transfer",
+    "title": "RC7 调区前保留待上传的机位",
+    "caption": "核对提交回执和预览有效期后，再决定是否确认。",
+    "src": "rc7-transfer.png",
+    "layout": "right",
+    "steps": [
+      {
+        "label": "确认目标",
+        "detail": "东校区 A 机房甲转到 B 机房乙。",
+        "at": [254, 163],
+        "box": [22, 147, 465, 32],
+        "from": "top-right"
+      },
+      {
+        "label": "先看积压",
+        "detail": "有一台机位仍有录像待上传，先核对进度。",
+        "at": [219, 381],
+        "box": [30, 372, 378, 19],
+        "from": "bottom-right"
+      },
+      {
+        "label": "再核对授权",
+        "detail": "确认调区将撤销该队的旧入场授权。",
+        "at": [405, 470],
+        "box": [322, 455, 166, 31],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-venues-invite",
+    "title": "RC8 控制报名截止和例外邀请",
+    "caption": "邀请只允许截止后报名，不保留名额。",
+    "src": "rc8-sites.png",
+    "crop": [727, 64, 570, 503],
+    "layout": "right",
+    "steps": [
+      {
+        "label": "检查本地时间",
+        "detail": "比赛管理员设置截止时间，留空不加限制。",
+        "at": [1080, 277],
+        "box": [1018, 266, 125, 23],
+        "from": "right"
+      },
+      {
+        "label": "填写队伍 ID",
+        "detail": "使用已有 Hydro 队伍的负数 ID，逗号分隔。",
+        "at": [1130, 422],
+        "box": [1012, 400, 236, 44],
+        "from": "left"
+      },
+      {
+        "label": "保存并复查",
+        "detail": "保存设置后，请队长刷新比赛页完成报名。",
+        "at": [895, 302],
+        "box": [843, 286, 105, 32],
+        "from": "left"
+      }
+    ]
+  },
+  {
+    "id": "milestone-venues-site",
+    "title": "RC8 为体育馆单独设置入口和服务",
+    "caption": "右侧可见已报名 3 队，共 40 个名额。下方 A 区安排 20 队。",
+    "src": "rc8-sites.png",
+    "crop": [82, 335, 895, 565],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "先选考点",
+        "detail": "先点体育馆，网络考点另行设置。",
+        "at": [166, 434],
+        "box": [149, 420, 34, 28],
+        "from": "top-right"
+      },
+      {
+        "label": "选参赛方式",
+        "detail": "体育馆所有机房共用 Web 加 Agent。",
+        "at": [529, 593],
+        "box": [399, 577, 261, 32],
+        "from": "top-right"
+      },
+      {
+        "label": "允许本地打印",
+        "detail": "同时检查全场打印服务和申请是否开放。",
+        "at": [245, 662],
+        "box": [120, 651, 250, 23],
+        "from": "right"
+      },
+      {
+        "label": "选录像范围",
+        "detail": "示例只保留通过片段，须先接入 Relay。",
+        "at": [316, 751],
+        "box": [112, 735, 408, 32],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-venues-seat",
+    "title": "RC8 未绑定时先录入桌签号",
+    "caption": "技术员回到 Desktop 复核设备并批准后，机位才会绑定。",
+    "src": "milestone-release-rc8-seat.png",
+    "crop": [252, 249, 862, 446],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "先认设备",
+        "detail": "对照现场电脑的本机编号与管理端信息。",
+        "at": [682, 393],
+        "box": [616, 374, 133, 38],
+        "from": "right"
+      },
+      {
+        "label": "照抄座号",
+        "detail": "本例用 A1，旧桌签也可输入 A-01。",
+        "at": [613, 539],
+        "box": [409, 502, 409, 74],
+        "from": "bottom-left"
+      },
+      {
+        "label": "提交绑定",
+        "detail": "点击绑定或按回车，未批准时先暂存。",
+        "at": [892, 539],
+        "box": [832, 506, 121, 66],
+        "from": "bottom-right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-venues-wait",
+    "title": "RC8 绑定后先核对队伍和放行时间",
+    "caption": "本图为 RC8 发行时的原版候赛界面。",
+    "src": "milestone-release-rc8-waiting.png",
+    "crop": [83, 0, 1200, 768],
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "分清时间",
+        "detail": "桌面 08:45 开放，比赛 09:00 开始。",
+        "at": [683, 484],
+        "box": [476, 460, 415, 49],
+        "from": "left"
+      },
+      {
+        "label": "记录本机编号",
+        "detail": "若信息不符，报出设备号 XG-020。",
+        "at": [843, 542],
+        "box": [740, 520, 206, 44],
+        "from": "right"
+      },
+      {
+        "label": "比对桌签",
+        "detail": "确认 A1 是星河队，核对学校和中英文队名。",
+        "at": [683, 667],
+        "box": [481, 615, 405, 104],
+        "from": "right"
+      }
+    ]
+  },
+  {
+    "id": "milestone-venues-print",
+    "title": "RC8 验证机房专用和考点共用打印",
+    "caption": "集中取件时只配考点共用机即可。线上队伍不使用现场打印。",
+    "layout": "list",
+    "steps": [
+      {
+        "label": "开启打印",
+        "detail": "开启全场打印和选手申请，在目标考点勾选允许打印。",
+        "icon": "check"
+      },
+      {
+        "label": "分配设备",
+        "detail": "A 机房绑定专用机，B 机房留给考点共用机。",
+        "icon": "print"
+      },
+      {
+        "label": "各交一页",
+        "detail": "核对申请回执、座位、取件地点及实际纸张。",
+        "icon": "file"
+      },
+      {
+        "label": "核对故障恢复",
+        "detail": "A 区专用机离线时保留原队列，修复后查原申请。B 区仍由共用机接单。",
+        "icon": "desktop"
+      }
+    ]
+  },
+  {
+    "id": "milestone-venues-clips",
+    "title": "RC8 验证仅通过片段的结果",
+    "caption": "只开通过片段时，不应产生全程录像。",
+    "src": "recording-clips.jpg",
+    "layout": "bottom",
+    "steps": [
+      {
+        "label": "选测试队",
+        "detail": "按队伍、题目定位这次试交。",
+        "at": [544, 84],
+        "box": [248, 68, 593, 32],
+        "from": "left"
+      },
+      {
+        "label": "查评测结果",
+        "detail": "对照通过与未通过的测试提交。",
+        "at": [544, 208],
+        "box": [248, 193, 593, 31],
+        "from": "left"
+      },
+      {
+        "label": "检查回放",
+        "detail": "刷新后，检查 AC 片段是否已就绪并可查看。",
+        "at": [730, 441],
+        "box": [692, 426, 76, 30],
+        "from": "top"
+      }
+    ]
+  }
+]

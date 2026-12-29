@@ -2,6 +2,7 @@
 import hashlib
 import json
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,13 @@ class ContestImageTest(unittest.TestCase):
         self.assertEqual(policy["Homepage"], {"URL": url, "Locked": True})
         self.assertEqual(policy["Bookmarks"], [{"Title": "HCB 比赛入口", "Placement": "toolbar", "URL": url}, other])
         self.assertEqual(gdm.read_text(), "[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=contestant\n[security]\n")
+        launcher = self.root / "opt/hcb/start-room"
+        subprocess.run(["/bin/sh", "-n", str(launcher)], check=True)
+        script = launcher.read_text()
+        self.assertEqual(script.count("org.gnome.Shell OverviewActive '<false>'"), 1)
+        self.assertLess(script.index('id -un'), script.index('XDG_CURRENT_DESKTOP'))
+        self.assertLess(script.index('DBUS_SESSION_BUS_ADDRESS'), script.index('OverviewActive'))
+        self.assertTrue(script.rstrip().endswith('exec /opt/hcb/hcb-agent room --browser "$browser"'))
 
     def test_cleanup_only_agent_links(self):
         for name in ("print", "hcb-print"):

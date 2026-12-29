@@ -1,7 +1,8 @@
-import { cleanup, computed, effect, openUrl, signal, Text, View, type JSX } from 'nsh'
-import { Checkbox } from 'nsh/base'
+import { cleanup, computed, effect, openUrl, signal, View } from 'nsh'
+import { DeviceCheck } from './lab-devices-check'
+import { DeployPanel } from './deploy-panel'
 import { LabSelect } from './lab-select'
-import { Btn, Chip, fill, focus, H2, Panel, row, Small } from './kit'
+import { Btn, Chip, fill, H2, Panel, row, Small } from './kit'
 import {
   activeDevice, admissionLabel, boundDevice, bySeat, deviceIssue, deviceName, deviceStage, devicesInArea, eligible, logoDataURL, pairingOperation,
   roomPackages, roomPackageURL, sameDeviceTarget, scopeName, type LabDevice, type LabDeviceData, type LabDeviceOperation, type LabDeviceSettings,
@@ -31,25 +32,6 @@ const actions: Record<LabDeviceOperation, [string, string, string]> = {
   manual: ['允许手动登录', '本机获准入场后可手动登录，请核对账号属于该座位对应的队伍。', '已允许本机手动登录'],
 }
 
-function DeviceCheck(p: {
-  id: string
-  label: string
-  checked: boolean
-  mixed?: boolean
-  disabled?: boolean
-  set: (checked: boolean) => void
-  children?: JSX.Element
-}) {
-  return (
-    <Checkbox testID={p.id} accessibilityLabel={p.label} checked={p.checked} indeterminate={p.mixed} disabled={p.disabled}
-      class={focus} style={{ ...row, alignSelf: 'flex-start', minHeight: 32, paddingHorizontal: 5, borderRadius: 5 }}
-      indicatorClass={p.checked || p.mixed ? 'bg-primary border border-primary' : 'bg-card border border-border'}
-      indicatorStyle={{ width: 18, height: 18, borderRadius: 4, alignItems: 'center', justifyContent: 'center' }}
-      indicator={<Text class="text-primary-foreground" style={{ fontSize: 12, fontWeight: 700 }}>{p.mixed ? '−' : p.checked ? '✓' : ''}</Text>}
-      onChange={e => p.set(e.checked)}>{p.children}</Checkbox>
-  )
-}
-
 export function LabDevices(p: Props) {
   const d = p.s.d
   const data = () => d.data() as Partial<LabDeviceData>
@@ -66,6 +48,8 @@ export function LabDevices(p: Props) {
   const teamsBySeat = computed(() => new Map((published()?.teams ?? []).filter(team => team.seat).map(team => [team.seat, team])))
   const canUse = () => data().enabled !== false
   const canPair = () => canUse() && !!data().permissions?.pair
+  const canDeploy = () => canPair() && !!data().siteId && !!data().agentAreas?.length && Array.isArray(data().deployBatches)
+    && !!data().operator && data().siteRevision !== undefined
   const canRelease = () => canUse() && !!data().permissions?.release
   const blocked = () => d.busy() || d.unsaved()
   const pairing = () => (data().now ?? 0) > 0 && (data().pairingUntil ?? 0) > (data().now ?? 0)
@@ -82,6 +66,7 @@ export function LabDevices(p: Props) {
 
   const filter = signal<DeviceFilter>('all')
   const query = signal('')
+  const inspected = signal('')
   const area = signal('')
   const approvalArea = signal('')
   const at = signal(1)
@@ -93,8 +78,9 @@ export function LabDevices(p: Props) {
   const local = computed(() => devicesInArea(devices(), published(), activeArea()?.value ?? ''))
   const matches = computed(() => {
     const needle = query().trim().toLowerCase()
+    if (inspected()) return local().filter(device => device.id === inspected() && device.machineId === query())
     return local().filter(device => {
-      return !needle || [device.seat, device.host, device.os, device.ip, device.id, teamsBySeat().get(device.seat)?.name ?? '']
+      return !needle || [device.seat, device.host, device.os, device.ip, device.id, device.machineId, teamsBySeat().get(device.seat)?.name ?? '']
         .some(text => (text ?? '').toLowerCase().includes(needle))
     })
   })
@@ -155,10 +141,27 @@ export function LabDevices(p: Props) {
   const releaseTargets = computed(() => scope() === 'all' ? devices()
     : scope() === 'area' ? (activeArea() ? local() : []) : picked())
   const scopeLabel = () => scope() === 'all' ? data().siteId ? '本考点' : '全场' : scope() === 'area' ? activeArea()?.title || '当前区域' : '所选设备'
-  function targets(op: LabDeviceOperation) {
+  // Several controls refer to the same eligibility list on every render.
+  // Cache by operation so selection changes do not trigger repeated scans.
+  const eligibleTargets = Object.fromEntries((Object.keys(actions) as LabDeviceOperation[]).map(op => [op, computed(() => {
     const isPairing = pairingOperation(op)
+    const options = settings(), seats = teamsBySeat()
     return (op === 'manual' || isPairing ? picked() : releaseTargets())
-      .filter(device => eligible(device, op, settings()) && (isPairing || teamsBySeat().has(device.seat)))
+      .filter(device => eligible(device, op, options) && (isPairing || seats.has(device.seat)))
+  })]))
+  const targets = (op: LabDeviceOperation) => eligibleTargets[op]()
+
+  function inspectAgent(device: LabDevice) {
+    if (!canDeploy() || !device.machineId || byID().get(device.id)?.machineId !== device.machineId) return
+    selection.set(new Set())
+    scope.set('selected')
+    filter.set('all')
+    area.set('')
+    inspected.set(device.id)
+    query.set(device.machineId)
+    at.set(1)
+    preview.set(false)
+    source.set('')
   }
 
   function send(op: LabDeviceOperation) {
@@ -196,9 +199,11 @@ export function LabDevices(p: Props) {
   function setPairing(minutes: number) {
     const revision = data().revision
     if (!canPair() || blocked() || revision === undefined || (minutes !== 0 && (!pairingDuration() || !teamsBySeat().size))) return
+    const pending = data().deployBatches?.reduce((total, batch) => total + batch.remaining, 0) || 0
+    const detail = minutes ? '启动或更新 ' + minutes + ' 分钟配机窗口。技术员按已发布座位表在获准设备上输入完整座位号。'
+      : '结束后仅已批准的备用机可以接替故障解绑的座位，已有座位绑定继续保留。'
     confirmLab(d, revision, minutes ? '确认配机窗口' : '结束配机',
-      minutes ? '启动或更新 ' + minutes + ' 分钟配机窗口。技术员按已发布座位表在获准设备上输入完整座位号。'
-        : '结束后仅已批准的备用机可以接替故障解绑的座位，已有座位绑定继续保留。', () => {
+      detail + (pending ? '本次更改会使 ' + pending + ' 份未使用的装机授权失效，建议先撤销这些批次。' : ''), () => {
         if (!canPair() || blocked()) return
         void d.act(labPath, { revision, action: 'pairing', minutes }, minutes ? '已更新配机窗口' : '已结束配机')
       })
@@ -321,6 +326,9 @@ export function LabDevices(p: Props) {
           </If>
         </View>
       </Panel>
+      <If when={canDeploy()}>
+        <DeployPanel s={p.s} inspect={inspectAgent} />
+      </If>
       <If when={!preview() && !source()}>
         <Panel>
           <View style={{ padding: 14, gap: 10 }}>
@@ -337,8 +345,11 @@ export function LabDevices(p: Props) {
               </If>
               <View style={{ ...fill, flexBasis: 200 }}>
                 <Field id="lab-device-search" hint="搜索设备、座位、队名或 IP"
-                  value={query()} set={value => { query.set(value); at.set(1) }} />
+                  value={query()} set={value => { inspected.set(''); query.set(value); at.set(1) }} />
               </View>
+              <If when={!!inspected()}>
+                <Btn id="lab-device-inspect-clear" label="全部设备" ghost press={() => { inspected.set(''); query.set(''); at.set(1) }} />
+              </If>
             </View>
             <View style={{ ...row, flexWrap: 'wrap' }}>
               <Each of={filters.filter(([id]) => ['all', 'issue', 'opened', 'offline'].includes(id) || totals()[id] || filter() === id)} key={item => item[0]}>
@@ -387,7 +398,7 @@ export function LabDevices(p: Props) {
                   <Btn id="lab-release-selected" label="所选设备" primary={scope() === 'selected'} press={() => scope.set('selected')} />
                   <Btn id="lab-release-area" label={activeArea() ? activeArea()!.title : '所选区域'}
                     disabled={!activeArea()} primary={scope() === 'area'} press={() => scope.set('area')} />
-                  <Btn id="lab-release-all" label="全场" primary={scope() === 'all'} press={() => scope.set('all')} />
+                  <Btn id="lab-release-all" label={data().siteId ? '本考点' : '全场'} primary={scope() === 'all'} press={() => scope.set('all')} />
                 </View>
                 <View style={{ ...row, flexWrap: 'wrap' }}>
                   <Each of={['release', 'hold', 'follow'] as const}>
@@ -407,7 +418,7 @@ export function LabDevices(p: Props) {
           <Each of={visible()} key={device => device.id}>
             {item => (
               <Line title={[shortSeat(item().seat), deviceName(item()), teamLabelFor(item())].filter(Boolean).join(' · ')}
-                hint={[item().id.slice(0, 8), item().os, item().ip, item().pairArea ? '仅限 ' + item().pairArea + ' 区' : '', status(item())].filter(Boolean).join(' · ')}
+                hint={[item().id.slice(0, 8), item().machineId, item().os, item().ip, item().pairArea ? '仅限 ' + item().pairArea + ' 区' : '', status(item())].filter(Boolean).join(' · ')}
                 warn={!item().online && activeDevice(item())}>
                 <View style={{ ...row, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 1, maxWidth: 185 }}>
                   <If when={teamsBySeat().has(item().seat)}>

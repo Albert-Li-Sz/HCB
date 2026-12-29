@@ -33,6 +33,11 @@ func (b *Balancer) Destination(j Job, ps []SysPrinter, prefs map[string]Preferen
 	if j.Kind != "receipt" && j.Printer == "" {
 		return b.pick(ps, prefs)
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.restingNow(j.Printer) {
+		return "", false
+	}
 	for _, p := range ps {
 		if p.Name != j.Printer || p.Status == "offline" || p.Status == "paused" || p.Status == "error" {
 			continue

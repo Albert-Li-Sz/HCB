@@ -4,9 +4,16 @@ import (
 	"bytes"
 	"compress/zlib"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf16"
 )
+
+// A writer allocates a large compression window. A print worker borrows one
+// for its whole document, resetting it at every independent PDF stream.
+var pageCompressors = sync.Pool{New: func() any { return zlib.NewWriter(io.Discard) }}
 
 // WritePDF renders pages to a PDF using fonts every PDF reader and CUPS provide: Courier and
 // Helvetica for Latin text, and the predefined Chinese font STSong-Light (Adobe-GB1, not
@@ -19,9 +26,15 @@ func WritePDF(pages []Page, paper Paper, title string) []byte {
 		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(offsets), body)
 		return len(offsets)
 	}
+	w := pageCompressors.Get().(*zlib.Writer)
+	defer func() {
+		w.Reset(io.Discard) // let the document's output buffer go
+		pageCompressors.Put(w)
+	}()
+	var z bytes.Buffer
 	stream := func(dict string, data []byte) int {
-		var z bytes.Buffer
-		w := zlib.NewWriter(&z)
+		z.Reset()
+		w.Reset(&z)
 		w.Write(data)
 		w.Close()
 		offsets = append(offsets, out.Len())
@@ -48,9 +61,11 @@ func WritePDF(pages []Page, paper Paper, title string) []byte {
 	for _, name := range []string{"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"} {
 		fmt.Fprintf(&fontDict, "/%s %d 0 R ", name, fonts[name])
 	}
-	var kids []string
+	kids := make([]string, 0, len(pages))
+	var content []byte
+	styles := make(map[fontStyle]string)
 	for _, page := range pages {
-		content := pageContent(page, paper)
+		content = pageContent(content[:0], page, paper, styles)
 		c := stream("", content)
 		p := object(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Resources << /Font << %s>> >> /Contents %d 0 R >>", paper.Width, paper.Height, fontDict.String(), c))
 		kids = append(kids, fmt.Sprintf("%d 0 R", p))
@@ -68,37 +83,62 @@ func WritePDF(pages []Page, paper Paper, title string) []byte {
 	return out.Bytes()
 }
 
-func pageContent(page Page, paper Paper) []byte {
-	var b bytes.Buffer
+type fontStyle struct {
+	Style
+	wide bool
+}
+
+// A document has a handful of styles, reused by hundreds of tokens. Keep
+// their PDF operators local to this document, without caching any user text.
+func (s fontStyle) operators() string {
+	font := latinFont(s.Style)
+	skew := 0.0
+	mode := 0
+	if s.wide {
+		font = "F9"
+		// The Chinese font has no bold or italic: stroke for bold, slant for italic.
+		if s.Bold {
+			mode = 2
+		}
+		if s.Italic {
+			skew = 0.2
+		}
+	}
+	return fmt.Sprintf("BT %.2f g %.2f G %d Tr %.2f w /%s %.2f Tf 1 0 %.2f 1 ",
+		s.Gray, s.Gray, mode, s.Size*0.03, font, s.Size, skew)
+}
+
+func pageContent(b []byte, page Page, paper Paper, styles map[fontStyle]string) []byte {
+	if capacity := 96*len(page.Texts) + 128; cap(b) < capacity {
+		b = make([]byte, 0, capacity)
+	}
 	y := func(top float64) float64 { return paper.Height - top }
 	for _, r := range page.Rects {
-		fmt.Fprintf(&b, "0 G %.2f w %.2f %.2f %.2f %.2f re S\n", r.Width, r.X, y(r.Y+r.H), r.W, r.H)
+		b = fmt.Appendf(b, "0 G %.2f w %.2f %.2f %.2f %.2f re S\n", r.Width, r.X, y(r.Y+r.H), r.W, r.H)
 	}
 	for _, l := range page.Lines {
-		fmt.Fprintf(&b, "%.2f G %.2f w %.2f %.2f m %.2f %.2f l S\n", l.Gray, l.Width, l.X1, y(l.Y1), l.X2, y(l.Y2))
+		b = fmt.Appendf(b, "%.2f G %.2f w %.2f %.2f m %.2f %.2f l S\n", l.Gray, l.Width, l.X1, y(l.Y1), l.X2, y(l.Y2))
 	}
 	for _, t := range page.Texts {
-		font := latinFont(t.Style)
-		skew := 0.0
-		mode := 0
-		var text string
-		if t.Wide {
-			font = "F9"
-			text = cjkHex(t.Text)
-			// The Chinese font has no bold or italic: stroke for bold, slant for italic.
-			if t.Style.Bold {
-				mode = 2
-			}
-			if t.Style.Italic {
-				skew = 0.2
-			}
-		} else {
-			text = latinString(t.Text)
+		style := fontStyle{t.Style, t.Wide}
+		ops, ok := styles[style]
+		if !ok {
+			ops = style.operators()
+			styles[style] = ops
 		}
-		fmt.Fprintf(&b, "BT %.2f g %.2f G %d Tr %.2f w /%s %.2f Tf 1 0 %.2f 1 %.2f %.2f Tm %s Tj ET\n",
-			t.Style.Gray, t.Style.Gray, mode, t.Style.Size*0.03, font, t.Style.Size, skew, t.X, y(t.Y), text)
+		b = append(b, ops...)
+		b = strconv.AppendFloat(b, t.X, 'f', 2, 64)
+		b = append(b, ' ')
+		b = strconv.AppendFloat(b, y(t.Y), 'f', 2, 64)
+		b = append(b, " Tm "...)
+		if t.Wide {
+			b = appendCJK(b, t.Text)
+		} else {
+			b = appendLatin(b, t.Text)
+		}
+		b = append(b, " Tj ET\n"...)
 	}
-	return b.Bytes()
+	return b
 }
 
 func latinFont(s Style) string {
@@ -116,38 +156,34 @@ func latinFont(s Style) string {
 }
 
 // A WinAnsi string literal: Latin-1 bytes with ( ) \ escaped.
-func latinString(text string) string {
-	var b strings.Builder
-	b.WriteByte('(')
+func appendLatin(b []byte, text string) []byte {
+	b = append(b, '(')
 	for _, r := range text {
 		switch {
 		case r == '(' || r == ')' || r == '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
+			b = append(b, '\\', byte(r))
 		case r < 0x20:
-			b.WriteByte(' ')
+			b = append(b, ' ')
 		case r <= 0xFF:
-			b.WriteByte(byte(r))
+			b = append(b, byte(r))
 		default:
-			b.WriteByte('?')
+			b = append(b, '?')
 		}
 	}
-	b.WriteByte(')')
-	return b.String()
+	return append(b, ')')
 }
 
 // UCS-2 big-endian hex for the UniGB-UCS2-H encoding; characters beyond the BMP print as a full-width ？.
-func cjkHex(text string) string {
-	var b strings.Builder
-	b.WriteByte('<')
+func appendCJK(b []byte, text string) []byte {
+	const hex = "0123456789ABCDEF"
+	b = append(b, '<')
 	for _, r := range text {
 		if r > 0xFFFF {
 			r = 0xFF1F
 		}
-		fmt.Fprintf(&b, "%04X", r)
+		b = append(b, hex[r>>12], hex[r>>8&15], hex[r>>4&15], hex[r&15])
 	}
-	b.WriteByte('>')
-	return b.String()
+	return append(b, '>')
 }
 
 func pdfUTF16(text string) string {

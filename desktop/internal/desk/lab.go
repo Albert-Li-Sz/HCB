@@ -39,6 +39,7 @@ type labBridge struct {
 
 type labPermissions struct {
 	Manage     bool
+	Pair       bool
 	Terminal   bool
 	Command    bool
 	Distribute bool
@@ -49,6 +50,8 @@ func (p labPermissions) allows(permission string) bool {
 	switch permission {
 	case "manage":
 		return p.Manage
+	case "pair":
+		return p.Pair
 	case "terminal":
 		return p.Terminal
 	case "command":
@@ -65,6 +68,7 @@ type labAuthorization struct {
 	SiteID           string
 	SiteName         string
 	SiteRevision     int64
+	AgentAreas       []string
 	Permissions      labPermissions
 	Assets           []labremote.Asset
 	Operator         int
@@ -157,10 +161,12 @@ type labScope struct {
 	paths       map[string]labPick
 	rosterFile  labRosterFile
 	taskOrder   []string
+	deploy      *labDeployment
 }
 
 func (b *labBridge) clear() {
 	if b.scope != nil {
+		b.scope.disconnectDeploy()
 		b.scope.cancel()
 		b.scope = nil
 	}
@@ -254,6 +260,8 @@ func (c *client) runLab(ctx context.Context, action string, in input) response {
 		return fail("远程机房操作需要 HTTPS 或回环地址，以便安全核对设备名单", 403)
 	}
 	switch action {
+	case "labDeployConnect", "labDeployList", "labDeployEnroll", "labDeployRevoke", "labDeployDisconnect":
+		return c.runLabDeploy(ctx, s, action, in.Body)
 	case "labPickTicket":
 		return s.newPickTicket(ctx, in.Body)
 	case "labImport", "labRemap", "labExportCsv", "labExportLabels", "labTemplate", "labBadge", "labRemotePick":

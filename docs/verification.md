@@ -2,6 +2,33 @@
 
 [办赛手册](README.md) · [GitHub Actions](https://github.com/Albert-Li-Sz/HCB/actions/workflows/ci.yml) · [旧插件验收记录](archive/plugin/verification.md)
 
+## 开发版 · 从装机队列到机房放行
+
+这一节记录 RC8 之后的本地开发验证。下方各发行版保留各自验收时的代码、设备范围和已知限制。[性能数据与复测命令](performance.md) · [按组件运行测试](README.md#开发与测试)
+
+![软件回归、隔离环境联调、场馆样机三步验收，各自核对不同的证据](images/manual/guide-start-validation.png)
+
+| 怎样复验 | 需要核对的结果 | 范围 |
+| --- | --- | --- |
+| `pnpm lint`、`pnpm typecheck`、`pnpm build`、`pnpm test` | 客户端隔离、类型与构建通过。注册资料 141 项、插件 116 个测试文件共 1,167 项通过，两组均无跳过 | Linux amd64，Node.js 22.22.1、Hydro 5.1.5、MongoDB 8.0.12。启用了历史版本、原生联调、浏览器机房、监看统计与 Relay 测试。仅运行默认命令会跳过部分集成项目 |
+| `pnpm test:clients` 和 `pnpm test:ui` | 第三方客户端检查和 219 个页面视图及主要交互通过。核对弹窗、编辑、区域切换、暂停、黑屏、缩放和单屏恢复 | Linux amd64 的 Chrome，另比对四种 ICPC Tools 消息画布在 960 × 540 下的像素 |
+| `pnpm pack` 与 [安装测试](../test/install.test.ts) | 解压校验，逐个比对 Agent、打印客户端和 Relay 文件。在独立 Hydro 配置中安装、核对注册目录、卸载并回读，未重启服务 | 开发版沿用 RC8 版本号，网页静态资源目录更新至 `2.8.0-rc.8-r7`，避免升级时复用旧资源 |
+| [跨版本升级](../test/upgrade-hydro.cjs) | 在一场进行中的比赛上依次准备、升级、回退、再次升级。保留原机位、公告和录像索引。重发提交与打印时仍只有一条评测记录、两项不同的打印任务 | 取 Git 标签 V0.8.1 和 V0.9.0-rc.1 至 rc.8，分别构建历史插件。在临时 MongoDB 8.0.12 上启动独立 Hydro 进程。已发布的 RC8 与开发版插件版本号相同，另核对装机授权模块和实际加载目录 |
+| `pnpm test:desktop` 和 `pnpm test:desktop:native` | 149 项界面测试及 105 项原生测试通过。覆盖机位与考点、打印、监看、录制、导播、大屏控制与小窗口操作 | macOS arm64，隔离的工作站后台。另跑 Go 竞态检查 |
+| `pnpm test:cc` 和 `pnpm test:cc:native` | 49 项常规测试和 35 项原生测试通过。核对入场、自测、草稿、监考、打印和退出 | macOS arm64。依赖线上正式更新源的单项检查默认跳过 |
+| `pnpm test:relay` 与浏览器回归 | Go 模块校验、静态检查和竞态测试通过。浏览器核对管理面板的六种视图，覆盖检索、文件导航、清理预览、存储、配对和过期状态 | Linux amd64，管理页使用测试数据。真实场馆带宽与同时推流容量需现场压测 |
+| [媒体机打包检查](../media-worker/README.md) 与 `node desktop/scripts/check-renderer.mjs` | 完整环境运行 24 项测试。打包程序接收受保护的屏幕和摄像头片段，合成一份 1920 × 1080、30 帧的 H.264 结果并回传一次 | macOS arm64，使用 Apple 硬件编码。另有[一分钟双路素材的性能对照](performance.md#反应视频) |
+| `pnpm test:submit-client` 和 `pnpm test:print-client` | 从网页下载并安装 Agent，通过 IP 识别队伍，提交、查询、使用 `printfile` 和核对回执。打印客户端校验两个 PDF 和任务编号 | Linux amd64，临时目录与模拟队列，无实体打印机 |
+| `pnpm test:deploy:ui` | 800 个模拟设备取得 800 个不同地址和座位。Desktop 邀请全部交付，完成首启报告。授权窗口核对磁盘、过期状态与数量 | 实际 Go 控制器和 Chrome，模拟设备、传输和安装 |
+| `pnpm test:deploy:chain` | 三台设备按登记次序取得末段 101、102、103。验证重复领取、错机与跨区拒绝、撤回、手动审批和撤销已批准机器 | 临时 MongoDB、Hydro、Desktop 后台、Deploy 和 Agent 控制器。PXE 用 HTTP 请求，样本为文本 |
+| [固件引导](../deploy/internal/bootnet/testdata/verify.sh) | 独立 DHCP 和 ProxyDHCP 均进入 TFTP、HTTP 引导，iPXE 携带测试 MAC。解压交付包后按手册重建两份配置，均通过 `dnsmasq --test` | 无盘虚拟机，隔离网络。生成配置和检查语法不会启动服务 |
+| [安装探针](../deploy/boot/testdata/qemu-smoke.sh) | 低内存时拒绝安装。微型系统在校验后只领取一次写盘许可。合成克隆恢复后再次引导选择本地盘 | 微型系统使用替代的安装入口，合成克隆只验证恢复与重启 |
+| [完整 ISO 试装](../deploy/README.md#本地检查) | BIOS 与 UEFI 从网启到首启报告各用 281 秒和 272 秒。分别取得赛时地址 `10.0.2.101`，只领取一次写盘许可。虚拟键盘输入 A1 并回车，候赛页显示测试队伍，放行后 Firefox 打开比赛页，测试端确认收到一次性入场票 | 9950X，Linux KVM，2 个虚拟 CPU、安装时 13 GiB 内存、32 GiB 临时盘，逐台单播。ICPC Ubuntu 24.04.5 amd64 原始 ISO 只读。隔离网络没有授时服务。比赛入口为模拟站点，真实 Hydro 登录另测 |
+| [Firefox 入场](site/pages/deploy-handoff.md#试赛与放行) | 更新临时 Firefox 配置后，用交付包相同的 Agent 再做一次 BIOS 全新安装。280 秒收到首启报告。无需点击即可填座位号，放行后收藏栏可见，翻译提示不再遮挡比赛页面 | Firefox ESR 140.17.0，原有 Documentation 书签仍在。原版 ISO、浏览器版本与用户日常配置均保留 |
+| [单台现场样机](site/pages/deploy-handoff.md) | 核对固件、目标盘、临时租约、正式地址、Firefox 登录、黑底座位绑定、交题、打印及撤销。故障恢复后再扩批 | 需要真实交换机、网卡、打印机和经批准可清空的机器 |
+
+**验收时按批次留证。** 记下镜像摘要、机型、固件、机房、时间和失败阶段。报告不要包含管理密钥、领取令牌和选手资料。保留已授权机器的现场记录，重试前先核实原写盘许可是否已领取。
+
 ## 2026-12-29 V0.9.0-rc.8 分考点办赛与选手机
 
 [下载 RC8](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8) · [办赛指南](https://albert-li-sz.github.io/HCB/rc8/) · [Ubuntu 装机](https://albert-li-sz.github.io/HCB/contest-image/) · [流水线](https://github.com/Albert-Li-Sz/HCB/actions/runs/52391499708) · [手册部署](https://github.com/Albert-Li-Sz/HCB/actions/runs/52391499679)

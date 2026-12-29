@@ -10,14 +10,14 @@
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('hcb-docs-theme')||'auto'}catch{}</script>
   {{aliases}}
   <link rel="stylesheet" href="{{base}}site.css">
-  {{searchScript}}<script defer src="{{base}}site.js"></script>
+  <script defer src="{{base}}site.js"></script>
 </head>
-<body data-base="{{base}}" data-page="{{id}}">
+<body data-base="{{base}}" data-page="{{id}}" data-search-index="{{searchIndex}}">
   <a class="skip" href="#article">跳至正文</a>
   <header class="mobile">
     <button data-menu aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">{{icon:menu}}</button>
     <a class="brand" href="{{base}}{{indexFile}}"><img src="{{base}}images/hcb.png" alt="">HCB 文档</a>
-    <button data-search aria-label="搜索文档">{{icon:search}}</button>
+    <button data-search aria-label="搜索文档" aria-haspopup="dialog" aria-controls="search">{{icon:search}}</button>
   </header>
   <div class="layout">
     <button class="expand" data-panel aria-label="展开侧栏" title="展开侧栏">{{icon:panel}}</button>
@@ -28,12 +28,13 @@
         <button data-panel aria-label="收起侧栏" title="收起侧栏">{{icon:panel}}</button>
         <button data-menu aria-label="关闭导航">{{icon:x}}</button>
       </div>
-      <button class="search-button" data-search>{{icon:search}}搜索文档<kbd>⌘ K</kbd></button>
+      <button class="search-button" data-search aria-haspopup="dialog" aria-controls="search" aria-keyshortcuts="Control+K Meta+K /">{{icon:search}}搜索文档<kbd>⌘ K</kbd></button>
       <details class="switcher">
         <summary><span class="book">{{icon:book}}</span><span>HCB 办赛手册<small>{{edition}}</small></span>{{icon:down}}</summary>
         <div>
           <a href="{{repo}}/releases/tag/v{{version}}">下载 V{{version}} 稳定版{{icon:arrow}}</a>
-          <a href="{{base}}rc7/{{indexFile}}">V{{previewVersion}} 办赛指南{{icon:next}}</a>
+          <a href="{{base}}rc8/{{indexFile}}">V{{previewVersion}} 办赛指南{{icon:next}}</a>
+          <a href="{{base}}deploy/{{indexFile}}">HCB Deploy 开发版{{icon:next}}</a>
           <a href="{{base}}operations/{{indexFile}}">办赛工作台{{icon:next}}</a>
           <a href="{{repo}}/releases">更新日志{{icon:arrow}}</a>
           <a href="{{base}}ccs/{{indexFile}}">CCS API 文档{{icon:next}}</a>
@@ -58,7 +59,7 @@
         <nav aria-label="本页目录">{{sections}}</nav>
       </details>
       <article>
-        <div class="crumb">{{group}}</div>
+        <div class="crumb">{{group}}<span>{{edition}}</span></div>
         <h1>{{title}}</h1>
         {{html}}
       </article>
@@ -71,16 +72,29 @@
     </aside>
   </div>
   <dialog id="search" aria-label="全文搜索">
-    <div class="field">{{icon:search}}<input id="query" type="search" autocomplete="off" aria-label="搜索文档" placeholder="搜索页面、章节或命令…">
+    <div class="field">{{icon:search}}<input id="query" type="search" role="combobox" autocomplete="off" autofocus aria-autocomplete="list" aria-controls="results" aria-expanded="true" aria-label="搜索文档" placeholder="搜索页面、章节或命令…">
       <button data-close aria-label="关闭搜索">Esc</button>
     </div>
     <p id="status" role="status"></p>
-    <div id="results"></div>
+    <div id="results" role="listbox" aria-label="搜索结果"></div>
     <div class="hints"><span>↑ ↓ 选择</span><span>↵ 打开</span><span>Esc 关闭</span></div>
   </dialog>
-  <dialog id="zoom" aria-label="图片预览">
-    <div><a target="_blank" rel="noopener">查看原图{{icon:arrow}}</a><button data-close aria-label="关闭预览">{{icon:x}}</button></div>
-    <img alt="">
+  <dialog id="zoom" aria-label="图片预览" aria-describedby="zoom-help">
+    <div class="zoom-tools">
+      <a target="_blank" rel="noopener" title="在新标签打开原图" aria-label="在新标签打开原图">原图{{icon:arrow}}</a>
+      <div role="group" aria-label="缩放工具">
+        <button data-scale="minus" title="缩小 (-)" aria-label="缩小">{{icon:minus}}</button>
+        <output aria-label="当前缩放比例"></output>
+        <button data-scale="plus" title="放大 (+)" aria-label="放大">{{icon:plus}}</button>
+        <button data-scale="native" title="原始大小 (1)" aria-label="原始大小">1:1</button>
+        <button data-scale="fit" title="适应窗口 (0)" aria-label="适应窗口">{{icon:fit}}</button>
+      </div>
+      <button data-close aria-label="关闭预览" title="关闭预览 (Esc)">{{icon:x}}</button>
+    </div>
+    <div class="zoom-stage" role="region" tabindex="0" autofocus aria-label="可移动的图片" aria-describedby="zoom-help">
+      <img alt="" draggable="false">
+    </div>
+    <div class="zoom-footer"><span id="zoom-caption"></span><span id="zoom-help">轻点缩放，拖动或按方向键移动</span></div>
   </dialog>
 </body>
 </html>

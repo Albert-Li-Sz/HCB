@@ -27,9 +27,14 @@ type router struct {
 	viewers int
 	limit   int
 	rx, tx  atomic.Uint64
+	// Rebuild only when a publisher joins or leaves. A subscriber changes
+	// the counters, not the sort order. Protected by mu.
+	ordered       []*peer
+	rosterVersion uint64
 }
 type peer struct {
 	contest, device, stream, title, label string
+	sourceJSON                            atomic.Pointer[[]byte] // immutable, encoded on the first panel sample
 	rx, tx                                atomic.Uint64
 	pc                                    *webrtc.PeerConnection
 	parent                                *peer
@@ -138,6 +143,8 @@ func (r *router) detachLocked(id string, p *peer, dead []*peer) []*peer {
 		r.viewers--
 		return dead
 	}
+	r.ordered = nil
+	r.rosterVersion++
 	r.rx.Add(p.rx.Load())
 	r.tx.Add(p.tx.Load())
 	for key, sub := range p.subscribers {
@@ -277,6 +284,9 @@ func (r *router) open(ctx context.Context, c command) (reply any, err error) {
 		p.parent.listeners.Add(1)
 		r.viewers++
 		p.answerReady = true
+	} else {
+		r.ordered = nil
+		r.rosterVersion++
 	}
 	r.peers[c.ID] = p
 	r.mu.Unlock()

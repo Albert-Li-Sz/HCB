@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -40,6 +41,8 @@ type roomController struct {
 	// Serialize transitions, including both the periodic poll and local actions.
 	transition   sync.Mutex
 	registered   bool
+	enrollment   roomEnrollment
+	network      *roomSeatNetwork
 	waiting      roomWindow
 	contest      roomWindow
 	contestScope roomHandoffScope
@@ -52,6 +55,7 @@ type roomController struct {
 
 	state     sync.RWMutex
 	snapshot  roomView
+	logoPath  string
 	logoURL   string
 	logoBytes []byte
 	logoType  string
@@ -66,38 +70,60 @@ func (c *roomController) view() roomView {
 func (c *roomController) accept(reply roomReply) roomView {
 	c.binding = reply.BindingRevision
 	view := reply.roomView
+	c.enrollment.decorate(&view)
+	view.Network = c.seatNetworkStatus(reply)
+	if networkHeld(view) {
+		view.CanCorrect = false
+	}
 	if view.State != "waiting" && !enteredRoom(view) {
 		view.Seat, view.TeamName, view.TeamEnglish, view.School, view.Logo = "", "", "", "", ""
 	}
-	logoURL := sameSiteRoomLogo(c.remote.api.base, view.Logo)
-	view.Logo = ""
-	if logoURL != "" {
-		view.Logo = "/logo"
-		view.LogoVersion = roomDigest(logoURL)[:16]
-	}
 	c.state.Lock()
-	if logoURL != c.logoURL {
+	// The server is fixed for this controller. Resolve and fingerprint a new
+	// same-site path once, rather than parsing both URLs every heartbeat.
+	if view.Logo != c.logoPath {
+		c.logoPath = view.Logo
+		c.logoURL = sameSiteRoomLogo(c.remote.api.base, view.Logo)
 		c.logoBytes, c.logoType = nil, ""
+		c.snapshot.LogoVersion = ""
+		if c.logoURL != "" {
+			c.snapshot.LogoVersion = roomDigest(c.logoURL)[:16]
+		}
 	}
-	c.snapshot, c.logoURL = view, logoURL
+	view.Logo, view.LogoVersion = "", c.snapshot.LogoVersion
+	if c.logoURL != "" {
+		view.Logo = "/logo"
+	}
+	c.snapshot = view
 	c.state.Unlock()
 	return view
 }
 
 func (c *roomController) offline(err error) {
 	previous := c.view()
+	deployment := c.enrollment.status
+	var remote roomServerError
+	if !c.registered && errors.As(err, &remote) {
+		switch remote.status {
+		case http.StatusLocked:
+			deployment = "closed"
+		case http.StatusForbidden, http.StatusConflict:
+			deployment = "denied"
+		}
+	}
 	c.state.Lock()
 	defer c.state.Unlock()
 	// Preserve the contest and support short code, while clearing stale identity.
 	c.snapshot = roomView{State: previous.State, Title: previous.Title, English: previous.English, SiteID: previous.SiteID, SiteName: previous.SiteName,
-		ID: previous.ID, Error: err.Error()}
+		ID: previous.ID, Error: err.Error(), Deployment: deployment}
+	c.logoPath, c.logoURL, c.logoType, c.logoBytes = "", "", "", nil
 }
 
 func (c *roomController) bind(ctx context.Context, seat, from string) (roomView, error) {
 	c.transition.Lock()
 	defer c.transition.Unlock()
 	view := c.view()
-	if c.unlocked || c.retired || view.NeedsKiosk {
+	if c.unlocked || c.retired || view.NeedsKiosk || networkHeld(view) {
 		return view, roomServerError{status: http.StatusForbidden}
 	}
 	action, binding := "bind", ""
@@ -141,7 +167,7 @@ func (c *roomController) enter(ctx context.Context) error {
 
 func (c *roomController) enterLocked(ctx context.Context) error {
 	current := c.view()
-	if c.retired || !current.Online || !enteredRoom(current) || current.NeedsKiosk {
+	if c.retired || !current.Online || !enteredRoom(current) || current.NeedsKiosk || networkHeld(current) {
 		return roomServerError{status: http.StatusForbidden}
 	}
 	if c.unlocked && (current.ID != c.contestScope.Device || current.Seat != c.contestScope.Seat ||
@@ -156,8 +182,8 @@ func (c *roomController) enterLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c.accept(reply)
-	if !enteredRoom(reply.roomView) || reply.NeedsKiosk || reply.Seat == "" || reply.Seat != current.Seat ||
+	accepted := c.accept(reply)
+	if !enteredRoom(accepted) || networkHeld(accepted) || reply.NeedsKiosk || reply.Seat == "" || reply.Seat != current.Seat ||
 		reply.ID == "" || reply.ID != current.ID || reply.BindingRevision != expectedBinding ||
 		!roomSecretPattern.MatchString(reply.BindingRevision) {
 		return roomServerError{status: http.StatusConflict}
@@ -301,18 +327,15 @@ func (c *roomController) poll(ctx context.Context) {
 			return
 		}
 	}
-	action := "status"
-	if !c.registered {
-		action = "register"
-	}
 	if c.report.stage == "browser" && !windowRunning(c.contest) {
 		c.report = roomLaunchReport{}
 	}
-	reply, err := c.remote.request(ctx, action, "", "", c.report)
+	reply, err := c.refresh(ctx)
 	if err != nil {
 		c.offline(err)
 	} else {
 		c.registered = true
+		c.syncSeatNetwork(ctx, reply)
 		c.accept(reply)
 		// Network loss and ordinary schedule adjustments preserve a live contest
 		// browser. A new binding can reuse the exact same seat label.
@@ -456,9 +479,8 @@ func runRoom(api *apiClient, o options, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	roomKey, owner := proofFile+".room-key", tid
+	roomKey, owner := proofFile+".room-key", roomOwner(tid, siteID)
 	if siteID != "" {
-		owner += "/" + siteID
 		roomKey += "." + roomDigest(owner)[:24]
 	}
 	key, err := roomIdentity(roomKey)
@@ -498,6 +520,13 @@ func runRoom(api *apiClient, o options, out io.Writer) error {
 			go func() { <-process.Done(); _ = os.RemoveAll(profile) }()
 			return process, nil
 		},
+	}
+	c.network, err = platformSeatNetwork(c.remote)
+	if err != nil {
+		return err
+	}
+	if configured, e := serverURL(cfg.Server); e == nil && configured == api.base && cfg.Tid == tid && cfg.SiteID == siteID {
+		c.enrollment = loadRoomEnrollment(filepath.Join(filepath.Dir(proofFile), "deploy.json"), c.remote)
 	}
 	if handoff != nil {
 		// Changing GUI sessions may close the initiating HTTP connection. Bound

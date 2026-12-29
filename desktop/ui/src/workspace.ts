@@ -505,9 +505,15 @@ export function workspace(
       case 'documents':
       case 'jobs':
         return get('station')
-      case 'reactions':
-        render.set(await rpc('renderState'))
+      case 'reactions': {
+        const generation = seq, contest = owner()
+        const local = await rpc('renderState')
+        if (generation !== seq || contest !== owner() || page() !== 'reactions') return {}
+        if (local.contest && local.contest !== contest)
+          throw Error('渲染任务属于另一场比赛，请先返回原比赛停止渲染。')
+        render.set(local)
         return get('reactions/manage/data?page=' + recordingPage())
+      }
       default:
         return {}
     }

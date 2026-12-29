@@ -134,6 +134,7 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
                     if (/^(OK |Profile HTTP )/.test(line)) console.log(line);
                 }
             }
+            return stdout;
         } finally {
             await rm(home, { recursive: true, force: true });
         }
@@ -148,6 +149,8 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
         ['0.9.0-rc.4', '2.8.0-rc.4', process.env.HCB_TEST_RC4_DIR],
         ['0.9.0-rc.5', '2.8.0-rc.5', process.env.HCB_TEST_RC5_DIR],
         ['0.9.0-rc.6', '2.8.0-rc.6', process.env.HCB_TEST_RC6_DIR],
+        ['0.9.0-rc.7', '2.8.0-rc.7', process.env.HCB_TEST_RC7_DIR],
+        ['0.9.0-rc.8', '2.8.0-rc.8', process.env.HCB_TEST_RC8_DIR],
     ] as const) {
         it.runIf(!!path)(`keeps a running ${release} contest through upgrade, rollback and re-upgrade`, async () => {
             for (const phase of ['prepare', 'upgrade', 'rollback', 'resume'] as const) {
@@ -174,6 +177,17 @@ describe.skipIf(!uri)('Contest workflows on isolated MongoDB', () => {
     it('runs managed lab enrollment, concurrent seat claim, browser entry and handover on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'lab-hydro.cjs'));`, undefined, 55000);
     }, 60000);
+    it('redeems a single-use Deploy grant through Desktop and Agent on real Hydro', async () => {
+        await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'deploy-lab.cjs'));`);
+    }, 40000);
+    it.runIf(!!process.env.HCB_DEPLOY_CHAIN_BIN)('runs the native Desktop, Deploy and Agent chain on real Hydro', async () => {
+        const binaries = JSON.stringify(resolve(process.env.HCB_DEPLOY_CHAIN_BIN!));
+        const stdout = await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, data =>
+            require(fixtures + 'deploy-chain.cjs')(data, ${binaries}));`, undefined, 90000);
+        const receipt = stdout.split('\n').find(line => line.startsWith('OK native Desktop and Hydro approvals,'));
+        expect(receipt, 'the native Agent and controller did not complete the chain').toBeTruthy();
+        console.log(receipt);
+    }, 95000);
     it('creates and switches five competition scenarios on real Hydro', async () => {
         await hydroTrial(`await require(fixtures + 'desktop-hydro.cjs')(ctx, require(fixtures + 'scenario-hydro.cjs'));`);
     }, 40000);

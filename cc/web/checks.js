@@ -66,14 +66,23 @@ export function checks(s, ui) {
           ) +
           (e.testPrintEnabled ? para('测试请求只送达工作人员，不进入出纸队列。') : '')
         : '') +
-      '<p role="status">' +
+      '<p role="status" tabindex="-1">' +
       x(state.message || '') +
       '</p>'
     )
   }
-  const refresh = () => {
+  const refresh = (action) => {
     const el = document.getElementById('checks')
-    if (visible() && el) el.innerHTML = html()
+    if (!visible() || !el) return
+    const restore = el.contains(document.activeElement) && (state.busy
+      ? document.activeElement.dataset.do === action
+      : document.activeElement.matches('[role=status]'))
+    el.setAttribute('aria-busy', String(state.busy))
+    el.innerHTML = html()
+    if (restore) {
+      const selector = state.busy ? '[role=status]' : '[data-do="' + action + '"]'
+      el.querySelector(selector)?.focus({ preventScroll: true })
+    }
   }
   async function run(action) {
     if (!visible() || state.busy) return
@@ -87,8 +96,10 @@ export function checks(s, ui) {
       return result
     }
     state.busy = true
-    state.message = '正在检查…'
-    refresh()
+    state.message = action === 'trial-print' ? '正在发送测试请求…'
+      : action === 'trial-submit' ? '正在提交自测…'
+        : action === 'trial-result' ? '正在查询自测结果…' : '正在检查环境…'
+    refresh(action)
     try {
       if (action === 'diagnose') {
         state.tools = await call('tools')
@@ -138,7 +149,7 @@ export function checks(s, ui) {
     } finally {
       if (id === generation) {
         state.busy = false
-        refresh()
+        refresh(action)
         info()
       }
     }

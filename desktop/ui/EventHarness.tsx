@@ -206,7 +206,13 @@ const routes: RecordData = {
       },
     ],
   },
-  'reactions/manage/data': { videos: [], paging: { pages: 1 } },
+  'reactions/manage/data': {
+    videos: [
+      { id: 'r1', team: '云帆', problem: 'B', layoutName: '赛场横版', state: 'rendering' },
+      { id: 'r2', team: '星火', problem: 'C', layoutName: '赛场横版', state: 'ready', url: '/video/r2', durationMs: 12500 },
+      { id: 'r3', team: '远山', problem: 'A', layoutName: '赛场横版', state: 'failed', error: '片段未收齐' },
+    ], paging: { pages: 1 },
+  },
   'control/data': control,
   'control/checks': {
     report:{checkedAt:contest.beginAt,counts:{blocked:2,attention:2,unknown:0,ok:1,off:1},items:[
@@ -324,6 +330,7 @@ const routes: RecordData = {
     relay: { enabled: true, online: true, publishers: 42, viewers: 2 },
   },
   'live/api/admin/capture': { devices: [], available: true },
+  live: { runtimeJson: JSON.stringify({ overlay: '/d/test/contest/' + contest.id + '/live-overlay/fixture-only' }) },
   'live/overlays': { overlays: [{ id: 'obs', number: 1, online: true }] },
   'monitor/data': {
     summary: {
@@ -339,6 +346,7 @@ const routes: RecordData = {
 }
 function TestApp() {
   let submissions = 0
+  let rendering = true
   let trial: RecordData = { state: 'idle', text: '尚未提交测试程序' }
   const off: RecordData = JSON.parse(JSON.stringify(control))
   off.contest.allowPrint = off.balloons.enabled = false
@@ -448,8 +456,13 @@ function TestApp() {
       } })
       if (key === 'control/copy' && p.path.endsWith('?after=more')) return JSON.stringify({data:{
         targets:[{id:'target3',title:'另一场测试赛',problems:0,beginAt:contest.beginAt}], next:''}})
-      if (action === 'desk.renderState')
-        return JSON.stringify({ data: { status: 'idle', active: true, encoder: 'apple', queue: 0 } })
+      if (action === 'desk.renderStart') rendering = true
+      if (action === 'desk.renderStop') rendering = false
+      if (['desk.renderState', 'desk.renderStart', 'desk.renderStop'].includes(action)) {
+        return JSON.stringify({ data: rendering
+          ? { status: 'rendering', stage: 'composing', contest: contest.id, active: true, encoder: 'apple', queue: 1, run: '0182' }
+          : { status: 'stopped', active: false } })
+      }
       if (key.startsWith('/contest/' + 'b'.repeat(24))) {
         const route = key.split('/').slice(3).join('/')
         return JSON.stringify({ data: { ...(routes[route] || {}), jobs: ['watch'],manager:false,canGrant:false } })

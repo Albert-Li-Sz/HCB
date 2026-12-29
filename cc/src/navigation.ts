@@ -52,16 +52,17 @@ export function sharingScope(p?: SessionSummary['sharing']) {
   return JSON.stringify([p.policyId, !!p.rear, !!p.webcam, !!p.audio, !!p.recording, !!p.archive,
     !!p.clips, !!p.broadcast, !!p.relay, !!p.blocked])
 }
+export type MenuItem = [action: string, label: string, unread?: number]
 export function menu(e: SessionSummary) {
   const live = e.stage === 'running',
     active = live || e.stage === 'waiting'
-  const items: [string, string][] = []
+  const items: MenuItem[] = []
   if (active) items.push(['detail', '比赛详情'])
   if (live) items.push(['problems', '题目列表'], ['question', '答题'])
   if (e.stage === 'ended') items.push(['summary', '比赛结束'])
   if ((live || e.stage === 'ended') && e.can?.board) items.push(['board', '榜单'])
   if (live || e.stage === 'ended') items.push(['history', '提交记录'])
-  if (active && e.can?.desk) items.push(['messages', '答疑与求助' + (e.unread ? ' (' + e.unread + ')' : '')])
+  if (active && e.can?.desk) items.push(['messages', '答疑与求助', e.unread])
   if (live && e.can?.print) items.push(['print', '打印'])
   else if (live && e.can?.printStatus) items.push(['print', '打印回执'])
   if (active && e.sharing)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -116,30 +117,25 @@ func textWidth(text string, s Style) float64 {
 	return w
 }
 
-// Splits text into runs of Latin-1 and of other characters, each positioned from x.
+// Range gives byte offsets on UTF-8 boundaries. The immutable substrings can
+// be referenced directly, including mixed Latin and CJK tokens.
 func segments(page *Page, x, y float64, s Style, text string) float64 {
-	var buf []rune
-	wide := false
-	start := x
-	flush := func() {
-		if len(buf) > 0 {
-			page.Texts = append(page.Texts, TextOp{X: start, Y: y, Style: s, Text: string(buf), Wide: wide})
-			buf = buf[:0]
-		}
+	if text == "" {
+		return x
 	}
-	for _, r := range text {
+	start, left, wide := 0, x, false
+	for i, r := range text {
 		isWide := !narrow(r)
-		if len(buf) > 0 && isWide != wide {
-			flush()
-		}
-		if len(buf) == 0 {
-			start = x
+		if isWide != wide {
+			if i > start {
+				page.Texts = append(page.Texts, TextOp{X: left, Y: y, Style: s, Text: text[start:i], Wide: wide})
+			}
+			start, left = i, x
 			wide = isWide
 		}
-		buf = append(buf, r)
 		x += charWidth(r, s)
 	}
-	flush()
+	page.Texts = append(page.Texts, TextOp{X: left, Y: y, Style: s, Text: text[start:], Wide: wide})
 	return x
 }
 
@@ -155,31 +151,42 @@ var Letter = Paper{Width: 612, Height: 792, Margin: 34}
 type visualLine struct {
 	number int // 0 for a continuation
 	runs   [][2]string
+	texts  int // after splitting the tokens into Latin and CJK segments
 }
 
-func wrapLine(runs [][2]string, number int, size, width float64) []visualLine {
-	var out []visualLine
-	current := visualLine{number: number}
+func appendWrapped(out []visualLine, runs [][2]string, number int, size, width float64) []visualLine {
+	current := visualLine{number: number, runs: runs}
+	wrapped := false
 	used := 0.0
-	for _, run := range runs {
+	for token, run := range runs {
 		s := styleFor(run[0], size)
-		var piece []rune
-		for _, r := range run[1] {
+		start := 0
+		wide := false
+		for i, r := range run[1] {
 			w := charWidth(r, s)
-			if used+w > width && (used > 0 || len(piece) > 0) {
-				if len(piece) > 0 {
-					current.runs = append(current.runs, [2]string{run[0], string(piece)})
-					piece = piece[:0]
+			if used+w > width && (used > 0 || i > start) {
+				// Most lines fit as-is. Only split off tokens once there
+				// is a wrap, with a capped slice to protect the input.
+				if !wrapped {
+					current.runs = runs[:token:token]
+					wrapped = true
+				}
+				if i > start {
+					current.runs = append(current.runs, [2]string{run[0], run[1][start:i]})
 				}
 				out = append(out, current)
 				current = visualLine{}
+				start = i
 				used = 0
 			}
-			piece = append(piece, r)
+			if i == start || !narrow(r) != wide {
+				wide = !narrow(r)
+				current.texts++
+			}
 			used += w
 		}
-		if len(piece) > 0 {
-			current.runs = append(current.runs, [2]string{run[0], string(piece)})
+		if wrapped && start < len(run[1]) {
+			current.runs = append(current.runs, [2]string{run[0], run[1][start:]})
 		}
 	}
 	return append(out, current)
@@ -189,11 +196,14 @@ func truncateToWidth(text string, s Style, maxWidth float64) string {
 	if maxWidth <= 0 || textWidth(text, s) <= maxWidth {
 		return text
 	}
-	r := []rune(text)
-	for len(r) > 1 && textWidth(string(r)+"…", s) > maxWidth {
-		r = r[:len(r)-1]
+	used, suffix := 0.0, charWidth('…', s)
+	for i, r := range text {
+		used += charWidth(r, s)
+		if i > 0 && used+suffix > maxWidth {
+			return text[:i] + "…"
+		}
 	}
-	return string(r) + "…"
+	return text + "…"
 }
 
 // Layout lays a job out on pages: the header box on every page, the code below it with line
@@ -253,7 +263,7 @@ func Layout(job Job, paper Paper) []Page {
 
 	numberWidth := 0.0
 	if job.Numbers {
-		digits := len(fmt.Sprint(len(job.Lines)))
+		digits := len(strconv.Itoa(len(job.Lines)))
 		if digits < 2 {
 			digits = 2
 		}
@@ -268,8 +278,9 @@ func Layout(job Job, paper Paper) []Page {
 	if job.Lines == nil {
 		visual = []visualLine{{number: 0, runs: [][2]string{{"c", job.Message}}}}
 	} else {
+		visual = make([]visualLine, 0, len(job.Lines))
 		for index, runs := range job.Lines {
-			visual = append(visual, wrapLine(runs, index+1, size, right-codeLeft)...)
+			visual = appendWrapped(visual, runs, index+1, size, right-codeLeft)
 		}
 		if len(visual) == 0 {
 			visual = []visualLine{{number: 1}}
@@ -283,7 +294,17 @@ func Layout(job Job, paper Paper) []Page {
 	total := (len(visual) + perPage - 1) / perPage
 	pages := make([]Page, 0, total)
 	for p := 0; p < total; p++ {
-		var page Page
+		body := visual[p*perPage : min(len(visual), (p+1)*perPage)]
+		// Count mixed Latin/CJK segments on the wrapping pass. Reserve
+		// a little extra space for the header, page number and footer.
+		capacity := 16 + 4*len(job.Header.Rows)
+		if job.Numbers {
+			capacity += len(body)
+		}
+		for _, vl := range body {
+			capacity += vl.texts
+		}
+		page := Page{Texts: make([]TextOp, 0, capacity)}
 		// Header box.
 		page.Rects = append(page.Rects, RectOp{X: left, Y: top, W: width, H: headerHeight, Width: 1.4})
 		y := top + pad + 8
@@ -306,17 +327,13 @@ func Layout(job Job, paper Paper) []Page {
 			}
 		}
 		// Code.
-		end := (p + 1) * perPage
-		if end > len(visual) {
-			end = len(visual)
-		}
 		cy := codeTop
-		for _, vl := range visual[p*perPage : end] {
+		for _, vl := range body {
 			cy += lineHeight
 			baseline := cy - lineHeight*0.25
 			if job.Numbers && vl.number > 0 {
 				ns := Style{Family: FamilyMono, Size: size * 0.85, Gray: 0.4}
-				num := fmt.Sprint(vl.number)
+				num := strconv.Itoa(vl.number)
 				segments(&page, left+numberWidth-4-textWidth(num, ns), baseline, ns, num)
 			}
 			x := codeLeft

@@ -180,7 +180,13 @@ func runCommand(executable string, args []string, out io.Writer) error {
 	if o.action == "install" {
 		return install(base, o.dir, out)
 	}
+	if err := checkDeploymentReady(); err != nil {
+		return err
+	}
 	api := newClient(base)
+	if err := api.configureLAN(installedConfig()); err != nil {
+		return err
+	}
 	if o.action == "room" {
 		return runRoom(api, o, out)
 	}

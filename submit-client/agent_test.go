@@ -21,6 +21,30 @@ func isolatedAgent(t *testing.T) {
 	}
 }
 
+func TestRoomProofScopeAfterReconfiguration(t *testing.T) {
+	t.Setenv("HCB_SITE_ID", "")
+	const base = "https://hcb/d/main"
+	proof := strings.Repeat("a", 64)
+	marker := deployTestTid + "/east:" + roomDigest(proof)
+	cfg := config{Server: base, Tid: deployTestTid, SiteID: "east"}
+	if !roomProofInScope(base, proof, marker, cfg) {
+		t.Fatal("rejected a matching workstation")
+	}
+	for _, other := range []config{
+		{Server: base, Tid: cfg.Tid, SiteID: "west"},
+		{Server: base, Tid: strings.Repeat("b", 24), SiteID: cfg.SiteID},
+		{Server: "https://hcb/d/another", Tid: cfg.Tid, SiteID: cfg.SiteID},
+	} {
+		if roomProofInScope(base, proof, marker, other) {
+			t.Fatal("reused a stale room proof")
+		}
+	}
+	t.Setenv("HCB_SITE_ID", "west")
+	if roomProofInScope(base, proof, marker, cfg) || !roomProofInScope(base, strings.Repeat("c", 64), marker, cfg) {
+		t.Fatal("site override or personal login did not isolate the previous room proof")
+	}
+}
+
 func TestAgentProofScopeAndLogout(t *testing.T) {
 	isolatedAgent(t)
 	const tid = "1234567890abcdef12345678"

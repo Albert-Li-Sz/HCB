@@ -26,7 +26,7 @@ type roomBrowserProcess struct {
 }
 
 func roomFirefox(executable string) bool {
-	name := strings.ToLower(filepath.Base(executable))
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(executable)), ".exe")
 	return name == "firefox" || name == "firefox-esr"
 }
 
@@ -117,30 +117,49 @@ func makeRoomBrowserProfile(executable string) (string, error) {
 		return "", err
 	}
 	var parent string
-	if runtime.GOOS == "linux" && chromiumSnap(executable) {
+	if snap := roomBrowserSnap(executable); runtime.GOOS == "linux" && snap != "" {
 		// A strictly confined snap cannot use the Agent's normal temporary directory.
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		parent = filepath.Join(home, "snap", "chromium", "common")
+		parent = filepath.Join(home, "snap", snap, "common")
 		if err := os.MkdirAll(parent, 0700); err != nil {
 			return "", err
 		}
 	}
-	return os.MkdirTemp(parent, "hcb-room-*")
+	dir, err := os.MkdirTemp(parent, "hcb-room-*")
+	if err != nil {
+		return "", err
+	}
+	if roomFirefox(executable) {
+		// Keep the translation offer from covering the newly opened contest
+		// page. Manual translation and the user's regular profile are untouched.
+		const prefs = "user_pref(\"browser.translations.automaticallyPopup\", false);\n"
+		if err := os.WriteFile(filepath.Join(dir, "user.js"), []byte(prefs), 0600); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
-func chromiumSnap(executable string) bool {
+func roomBrowserSnap(executable string) string {
 	switch filepath.Clean(executable) {
 	case "/snap/bin/chromium", "/var/lib/snapd/snap/bin/chromium":
-		return true
+		return "chromium"
+	case "/snap/bin/firefox", "/var/lib/snapd/snap/bin/firefox":
+		return "firefox"
 	case "/usr/bin/chromium-browser":
-		_, err := exec.LookPath("/snap/bin/chromium")
-		return err == nil
-	default:
-		return false
+		if _, err := exec.LookPath("/snap/bin/chromium"); err == nil {
+			return "chromium"
+		}
+	case "/usr/bin/firefox":
+		if _, err := exec.LookPath("/snap/bin/firefox"); err == nil {
+			return "firefox"
+		}
 	}
+	return ""
 }
 
 func startRoomBrowser(ctx context.Context, spec roomBrowserSpec) (*roomBrowserProcess, error) {

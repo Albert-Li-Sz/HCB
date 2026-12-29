@@ -1,35 +1,35 @@
 import { colorScheme, reduceMotion, setTheme, Text, View, type JSX } from 'nsh'
 import { Tooltip } from 'nsh/base'
 import { Icon } from 'nsh-icon'
-import { X } from 'nsh-icon-lucide'
+import { LoaderCircle, X } from 'nsh-icon-lucide'
 
 setTheme({
   cssVars: {
     theme: { radius: '8px' },
     light: {
-      background: '#F4F4F5',
+      background: '#F3F6F8',
       foreground: '#16161A',
       card: '#FFFFFF',
-      border: '#E4E4E7',
+      border: '#DCE3E8',
       primary: '#0B6989',
       'primary-foreground': '#FFFFFF',
       'secondary-foreground': '#52525B',
-      'muted-foreground': '#71717A',
-      muted: '#F5F5F6',
-      accent: '#E6E6E9',
+      'muted-foreground': '#5F6874',
+      muted: '#F2F6F9',
+      accent: '#E1EBF0',
       destructive: '#B42318',
     },
     dark: {
-      background: '#17171A',
+      background: '#14191F',
       foreground: '#F4F4F5',
-      card: '#202024',
-      border: '#39393F',
+      card: '#1C232B',
+      border: '#34414C',
       primary: '#71D3EB',
       'primary-foreground': '#0F2A33',
       'secondary-foreground': '#C7C7CF',
       'muted-foreground': '#A7A7B2',
-      muted: '#2B2B30',
-      accent: '#393940',
+      muted: '#25303B',
+      accent: '#334453',
       destructive: '#FDA29B',
     },
   },
@@ -46,9 +46,26 @@ export const tint = () => (dark() ? '#123D4C' : '#E7F5FA')
 export const blue = () => (dark() ? '#60C2E3' : '#107B9D')
 export const mint = () => (dark() ? '#5AC7AD' : '#47B99E')
 export const warn = () => (dark() ? '#FDC67B' : '#9F550D')
-export const good = () => (dark() ? '#60D7AC' : '#0F805A')
+export const good = () => (dark() ? '#60D7AC' : '#0A7450')
 
-export const ease = { transitionProperty: 'background-color, opacity', get transitionDuration() { return reduceMotion() ? 0 : 120 } } as const
+export const ease = {
+  transitionProperty: 'background-color, opacity, border-color',
+  transitionTimingFunction: 'ease-out',
+  get transitionDuration() { return reduceMotion() ? 0 : 130 },
+} as const
+
+// Native, low-rate motion only while a real operation is pending.
+export function Busy(p: { label: string }) {
+  return (
+    <View style={{ ...row, gap: 7 }} role="status" accessibilityLabel={p.label} accessibilityLiveRegion="polite">
+      <View style={{ animationName: reduceMotion() ? 'none' : 'spin', animationIterationCount: 'infinite',
+        animationDuration: 950, animationTimingFunction: 'linear', animationFrameRate: 24 }}>
+        <Icon icon={LoaderCircle} class="text-primary" size={16} />
+      </View>
+      <Small>{p.label}</Small>
+    </View>
+  )
+}
 export function hint(label: string, key = '', side: 'bottom' | 'right' = 'bottom') {
   return (
     <Tooltip placement={side}>
@@ -86,11 +103,8 @@ export function Btn(p: {
         if (!p.disabled) p.press()
       }}
       class={
-        (p.primary
-          ? 'bg-primary hover:opacity-90 active:opacity-75'
-          : p.ghost
-            ? hover
-            : 'bg-card border border-border ' + hover) + focus
+        (p.primary ? 'bg-primary' : p.ghost ? '' : 'bg-card border border-border') +
+        (p.disabled ? '' : p.primary ? ' hover:opacity-90 active:opacity-75' + focus : ' ' + hover)
       }
       style={{
         ...row,
@@ -100,7 +114,8 @@ export function Btn(p: {
         gap: 6,
         borderRadius: 7,
         ...ease,
-        opacity: p.disabled ? 0.5 : 1,
+        opacity: p.disabled ? 0.56 : undefined,
+        cursor: p.disabled ? 'not-allowed' : 'pointer',
         flex: p.wide ? 1 : undefined,
       }}
     >
@@ -135,7 +150,7 @@ export function Tool(p: { id?: string; icon?: string; label: string; press: () =
       testID={p.id}
       onPress={p.press}
       class={hover}
-      style={{ height: 30, width: 30, justifyContent: 'center', alignItems: 'center', borderRadius: 6 }}
+      style={{ ...ease, cursor: 'pointer', height: 30, width: 30, justifyContent: 'center', alignItems: 'center', borderRadius: 6 }}
     >
       <Icon icon={p.icon || X} class="text-secondary-foreground" size={16} />
     </View>
@@ -150,7 +165,7 @@ export function Small(p: { children: JSX.Element }) {
 }
 export function H2(p: { children: JSX.Element }) {
   return (
-    <Text class="text-foreground" style={{ fontSize: 15, fontWeight: 600, ...cut }}>
+    <Text role="header" accessibilityLevel={2} class="text-foreground" style={{ fontSize: 15, fontWeight: 600, ...cut }}>
       {p.children}
     </Text>
   )
@@ -167,6 +182,7 @@ export function Chip(p: { label: string; ok?: boolean; amber?: boolean }) {
     <View style={{ ...row, gap: 5 }}>
       <View
         style={{
+          ...ease,
           height: 7,
           width: 7,
           borderRadius: 4,

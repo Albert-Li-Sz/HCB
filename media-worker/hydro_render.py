@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 FPS = 25
 FONT = Path(__file__).resolve().parent / "fonts/NotoSansSC-VF.ttf"
@@ -168,97 +168,162 @@ def has_audio(path):
     return bool(json.loads(streams)["streams"])
 
 
-def make_track(folder, kind, spans, assets, item, bg, fps=FPS):
-    w, h = item["width"], item["height"]
-    chunks = []
-    elapsed = frames = 0
-    for index, (segment, offset, length) in enumerate(spans):
+# Limit decoder surfaces, open files and command length on fragmented captures.
+# Most reactions contain a single recording (or two adjoining segments).
+DIRECT_SPANS = 8
+SAMPLE_RATE = 48000
+
+
+def frame_spans(segments, start, end, fps):
+    """Round cumulative boundaries, never each span independently."""
+    frames = elapsed = 0
+    for segment, offset, length in timeline(segments, start, end):
         elapsed += length
-        next_frames = round(elapsed * fps / 1000)
-        if next_frames == frames:
-            continue
-        seconds = (next_frames - frames) / fps
-        frames = next_frames
-        output = folder / f"{kind}-{index}.mp4"
-        args = []
-        audio = False
-        if segment:
-            path = assets[segment["url"]]
-            args += [
-                "-protocol_whitelist",
-                "file,pipe",
-                "-format_whitelist",
-                "mov,matroska,webm",
-                "-ss",
-                f"{offset / 1000:.3f}",
-                "-i",
-                path,
-            ]
-            audio = kind == "webcam" and has_audio(path)
-        else:
-            args += ["-f", "lavfi", "-i", f"color=c={bg}:s={w}x{h}:r={fps}"]
-        if not audio:
-            args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-        # Some recorder fragments end one frame earlier than their wall clock.
-        ffmpeg(
-            *args,
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0" if audio else "1:a:0",
-            "-vf",
-            f"{scale(w, h, item.get('fit'))},fps={fps},tpad=stop_mode=clone:stop_duration={seconds}",
-            "-af",
-            "apad",
-            "-t",
-            f"{seconds:.3f}",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            17,
-            "-pix_fmt",
-            "yuv420p",
-            "-ar",
-            48000,
-            "-ac",
-            2,
-            "-c:a",
-            "aac",
-            output,
-        )
-        chunks.append(output)
-    if not chunks:
-        output = folder / f"{kind}-empty.mp4"
-        ffmpeg(
-            "-f", "lavfi", "-i", f"color=c={bg}:s={w}x{h}:r={fps}",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-            "-t", f"{1 / fps:.3f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", 17, "-pix_fmt", "yuv420p",
-            "-ar", 48000, "-ac", 2, "-c:a", "aac",
-            output,
-        )
-        return output
-    manifest = folder / f"{kind}.txt"
-    manifest.write_text("".join(f"file '{p.name}'\n" for p in chunks))
-    out = folder / f"{kind}.mp4"
-    ffmpeg("-f", "concat", "-safe", "1", "-i", manifest, "-c", "copy", out)
-    return out
+        last = round(elapsed * fps / 1000)
+        if last > frames:
+            yield segment, offset, last - frames
+            frames = last
+    if not frames:
+        yield None, 0, 1
 
 
-def lettering(canvas, lines, ink, box, font_path):
-    draw = ImageDraw.Draw(canvas)
+class Composition:
+    """One FFmpeg graph. Keep each normal input in memory until final encode."""
+
+    def __init__(self, folder, assets, fps, bg):
+        self.folder = folder
+        self.assets = assets
+        self.fps = fps
+        self.bg = bg
+        self.args = []
+        self.graph = []
+        self.inputs = 0
+        self.has_audio = {}
+
+    def input(self, path, *options):
+        idx = self.inputs
+        self.inputs += 1
+        self.args += ["-protocol_whitelist", "file,pipe", *options, "-i", path]
+        return idx
+
+    def tracks(self, name, item, spans):
+        if len(spans) > DIRECT_SPANS:
+            return self._staged(name, item, spans)
+        w, h, fps = item["width"], item["height"], self.fps
+        voice = item["kind"] == "webcam"
+        video, audio = [], []
+        for index, (segment, offset, frames) in enumerate(spans):
+            label = f"{name}_{index}"
+            source_audio = None
+            if segment:
+                path = self.assets[segment["url"]]
+                src = self.input(
+                    path,
+                    "-format_whitelist", "mov,matroska,webm",
+                    "-threads", 2 if len(spans) == 1 else 1,
+                    "-ss", f"{offset / 1000:.3f}",
+                    "-t", f"{frames / fps:.6f}",
+                )
+                # Some clips end before their advertised wall time. Hold the
+                # last frame up to the exact cut; never bleed into the next clip.
+                picture = (
+                    f"[{src}:v:0]{scale(w, h, item.get('fit'))},"
+                    f"fps={fps}:start_time=0,tpad=stop_mode=clone:stop={frames}"
+                )
+                if voice:
+                    if path not in self.has_audio:
+                        self.has_audio[path] = has_audio(path)
+                    if self.has_audio[path]:
+                        source_audio = f"[{src}:a:0]aresample={SAMPLE_RATE}:first_pts=0"
+            else:
+                picture = f"color=c={self.bg}:s={w}x{h}:r={fps}"
+            video.append(f"[{label}v]")
+            self.graph.append(
+                f"{picture},trim=end_frame={frames},format=yuv420p,setpts=PTS-STARTPTS{video[-1]}"
+            )
+            if voice:
+                # Both output rates divide 48 kHz. PCM filtering avoids adding
+                # AAC encoder priming samples at every join.
+                samples = frames * SAMPLE_RATE // fps
+                audio.append(f"[{label}a]")
+                self.graph.append(
+                    (source_audio or f"anullsrc=r={SAMPLE_RATE}:cl=stereo")
+                    + f",aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_len={samples}"
+                    + f",atrim=end_sample={samples},asetpts=N/SR/TB{audio[-1]}"
+                )
+        if len(spans) == 1:
+            return video[0], audio[0] if voice else None
+
+        # concat derives a duration from timestamps and can round a one-frame
+        # splice to zero. Reassign exact PTS from the emitted frame count.
+        self.graph.append(
+            "".join(video)
+            + f"concat=n={len(video)}:v=1:a=0,settb=1/{fps},setpts=N[{name}v]"
+        )
+        if voice:
+            self.graph.append(
+                "".join(audio)
+                + f"concat=n={len(audio)}:v=0:a=1,asetpts=N/SR/TB[{name}a]"
+            )
+        return f"[{name}v]", f"[{name}a]" if voice else None
+
+    def _staged(self, name, item, spans):
+        # Bound peak memory for unusually fragmented clips. Only these need
+        # intermediate files. Names are internal, never supplied by the server.
+        manifest = self.folder / f"{name}.ffconcat"
+        lines = ["ffconcat version 1.0"]
+        for offset in range(0, len(spans), DIRECT_SPANS):
+            part = spans[offset : offset + DIRECT_SPANS]
+            batch = Composition(self.folder, self.assets, self.fps, self.bg)
+            batch.has_audio = self.has_audio
+            video, audio = batch.tracks(name, item, part)
+            out = self.folder / f"{name}-{offset}.nut"
+            ffmpeg(
+                *batch.args,
+                "-filter_complex_threads", 2,
+                "-filter_complex", ";".join(batch.graph),
+                "-map", video,
+                *(["-map", audio, "-c:a", "pcm_s16le"] if audio else []),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", 17,
+                "-pix_fmt", "yuv420p", "-r", self.fps,
+                out,
+            )
+            duration = sum(frames for _, _, frames in part) / self.fps
+            lines += [f"file '{out.name}'", f"duration {duration:.6f}"]
+        manifest.write_text("\n".join(lines) + "\n", encoding="ascii")
+        src = self.input(manifest, "-f", "concat", "-safe", "1")
+        self.graph.append(f"[{src}:v:0]settb=1/{self.fps},setpts=N[{name}v]")
+        if audio:
+            self.graph.append(f"[{src}:a:0]asetpts=N/SR/TB[{name}a]")
+        return f"[{name}v]", f"[{name}a]" if audio else None
+
+
+def lettering(canvas, text, ink, box, font_path, *, weight=400, align="left"):
+    """Fit CJK, descenders and right bearings inside the requested rectangle."""
+    text = " ".join(str(text).splitlines())[:250]
     x, y, w, h = box
-    line_h = h / max(1, len(lines))
-    for i, line in enumerate(lines):
-        text = str(line)[:250]
-        size = max(9, min(160, int(line_h * 0.64)))
+    if not text or w < 1 or h < 1:
+        return
+    draw = ImageDraw.Draw(canvas)
+    size = max(1, min(200, int(h * 0.74)))
+    while True:
         font = ImageFont.truetype(str(font_path), size)
-        measured = draw.textlength(text, font=font)
-        if measured > w:
-            font = ImageFont.truetype(str(font_path), max(5, int(size * w / measured)))
-        draw.text((x, y + (i + 0.5) * line_h), text, font=font, fill=ink, anchor="lm")
+        if font_path == FONT:
+            font.set_variation_by_axes([weight])
+        left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+        width, height = right - left, bottom - top
+        if width <= w and height <= h:
+            break
+        if size <= 1:
+            return
+        size = max(1, min(size - 1, int(size * min(w / max(width, 1), h / max(height, 1)))))
+    offset = {"left": 0, "center": (w - width) // 2, "right": w - width}[align]
+    draw.text((x + offset - left, y + (h - height) // 2 - top), text, font=font, fill=ink)
+
+
+def mix(background, foreground, amount):
+    a, b = ImageColor.getrgb(background), ImageColor.getrgb(foreground)
+    return tuple(round(x + (y - x) * amount) for x, y in zip(a, b))
 
 
 def graphic(folder, idx, item, layout, detail, logo, font, judged=True):
@@ -266,75 +331,96 @@ def graphic(folder, idx, item, layout, detail, logo, font, judged=True):
     props = item.get("props", {})
     im = Image.new("RGBA", (w, h))
     if item["kind"] == "text":
-        lettering(
-            im,
-            [props.get("text", "")],
-            color(props.get("color"), "#ffffff"),
-            (0, 0, w, h),
-            font,
-        )
+        lettering(im, props.get("text", ""), color(props.get("color"), "#ffffff"), (0, 0, w, h), font)
     else:
+        # Historical HCB layouts have field masks. Keep the fixed ICPC
+        # templates separate and never expose a hidden organisation or verdict.
         card = layout.get("card", {})
-        im.paste(color(card.get("primary")), (0, 0, w, h))
+        primary, ink = color(card.get("primary")), color(card.get("text"), "#ffffff")
+        im.paste(primary, (0, 0, w, h))
+        draw = ImageDraw.Draw(im)
         team, problem = detail["team"], detail["problem"]
         org = team.get("organization") or {}
         verdict = (detail.get("result") or {}).get("verdict") or {}
-        minute = int(detail.get("time", 0)) // 60000
-        fields = card.get("fields", ["team", "problem", "verdict", "time", "rank"])
-        margin = max(2, int(min(w, h) * 0.06))
+        fields = set(card.get("fields", ["team", "problem", "verdict", "time", "rank"]))
+        margin = max(1, int(min(w, h) * 0.0625))
+        usable = max(1, w - 2 * margin)
+        room = max(1, h - 2 * margin)
+        header = round(room * 0.20) if {"rank", "time"} & fields else 0
+        name = (team.get("displayName") or team.get("fullName")) if "team" in fields else None
+        school = (org.get("displayName") or org.get("fullName")) if "school" in fields else None
+        has_team = bool(name or school or ("logo" in fields and logo))
+        has_score = bool({"problem", "verdict"} & fields)
+        wide = w >= 1.6 * h and has_team and has_score
+        footer = round(room * 0.26) if has_score and has_team and not wide else 0
+
+        def badge(text, x, y, width, height, fill, foreground):
+            if width <= 1 or height <= 1:
+                return
+            radius = max(1, height // 5)
+            draw.rounded_rectangle((x, y, x + width - 1, y + height - 1), radius, fill=fill)
+            padding = max(1, min(height // 6, width // 8))
+            lettering(
+                im, text, foreground, (x + padding, y + padding, width - 2 * padding, height - 2 * padding),
+                font, weight=700, align="center",
+            )
+
+        if header:
+            rank_width = min(usable // 2, round(header * 3.8)) if "rank" in fields else 0
+            if rank_width:
+                before, after = team.get("rankBefore") or "–", team.get("rankAfter")
+                rank = f"#{before} → #{after}" if judged and after and before != after else f"#{before}"
+                badge(rank, margin, margin, rank_width, header, mix(primary, ink, 0.15), ink)
+            if "time" in fields:
+                seconds = max(0, int(detail.get("time", 0)) // 1000)
+                clock = f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+                clock_left = rank_width + (margin if rank_width else 0)
+                lettering(im, clock, ink, (margin + clock_left, margin, usable - clock_left, header), font, align="right")
+
+        top = margin + header + (margin if header else 0)
+        center = room - header - footer - margin * (bool(header) + bool(footer))
+        team_width = round(usable * 0.62) if wide else usable
         x = margin
-        if "logo" in fields and logo:
+        if center > 0 and "logo" in fields and logo:
             with Image.open(logo) as source:
                 icon = source.convert("RGBA")
-                icon.thumbnail((max(1, w // 4), max(1, h - 2 * margin)))
-                im.alpha_composite(icon, (margin, (h - icon.height) // 2))
+                icon.thumbnail((max(1, team_width // 4 if name or school else team_width), center))
+                im.alpha_composite(icon, (margin, top + (center - icon.height) // 2))
                 x += icon.width + margin
-        ink = color(card.get("text"), "#ffffff")
-        # Like the upstream card, the team and school sit beside the task and verdict,
-        # with the standing in a badge above them. Only selected fields occupy space.
-        rank_height = h // 4 if "rank" in fields else 0
-        if rank_height:
-            before, after = team.get("rankBefore", "–"), team.get("rankAfter", "–")
-            rank = (
-                f"#{before} → #{after}" if judged and before != after else f"#{before}"
-            )
-            lettering(
-                im, [rank], ink, (x, 0, max(1, w - x - margin), rank_height), font
-            )
-        top = rank_height + margin
-        name = [team.get("displayName", "")] if "team" in fields else []
-        if "school" in fields:
-            name.append(org.get("displayName") or org.get("fullName") or "")
-        task = [str(problem.get("letter", ""))] if "problem" in fields else []
-        if "time" in fields:
-            task.append(f"{minute // 60}:{minute % 60:02d}")
-        result = (verdict.get("shortName") or "") if judged else "评测中"
-        info = [" · ".join(task)] if task else []
-        if "verdict" in fields:
-            info.append(result)
-        usable = max(1, w - x - margin)
-        left = int(usable * 0.58) if name and info else usable if name else 0
-        lettering(im, name, ink, (x, top, left, max(1, h - top - margin)), font)
-        if info:
-            off = x + left + (margin if left else 0)
-            lettering(
-                im,
-                info,
-                ink,
-                (off, top, max(1, w - off - margin), max(1, h - top - margin)),
-                font,
-            )
-        if "problem" in fields and problem.get("color"):
-            ImageDraw.Draw(im).rectangle(
-                (0, 0, max(1, margin // 2), h), fill=color(problem["color"])
-            )
+        remaining = margin + team_width - x
+        headline = round(center * 0.64) if name and school else center if name else 0
+        if name:
+            lettering(im, name, ink, (x, top, remaining, headline), font, weight=700)
+        if school:
+            lettering(im, school, mix(primary, ink, 0.84),
+                      (x, top + headline, remaining, center - headline), font)
+        if has_score:
+            x = team_width + 2 * margin if wide else margin
+            score_width = w - margin - x
+            height = footer or min(center, max(1, round(score_width * 0.38)))
+            y = h - margin - height if footer else top + (center - height) // 2
+            problem_width = min(score_width // 3, height) if "problem" in fields else 0
+            if problem_width:
+                accent = color(problem.get("color"), ink)
+                r, g, b = ImageColor.getrgb(accent)
+                foreground = "#101c28" if 299 * r + 587 * g + 114 * b > 145000 else "#ffffff"
+                badge(problem.get("letter", ""), x, y, problem_width, height, accent, foreground)
+            if "verdict" in fields:
+                result = verdict.get("shortName", "") if judged else "评测中"
+                accepted = verdict.get("isAccepted", result == "AC")
+                fill = "#0b704f" if accepted else "#a22c42"
+                if not judged or not result:
+                    fill = "#705119"
+                x += problem_width + (margin if problem_width else 0)
+                badge(result, x, y, w - margin - x, height, fill, "#ffffff")
     out = folder / f"layer-{idx}-{int(judged)}.png"
     im.save(out)
     return out
 
 
 def render(
-    base, task, detail, work, output, encoder="cpu", font=FONT, sound=None, secret=""
+    base, task, detail, work, output, encoder="cpu", font=FONT, sound=None, secret="",
+    stage=None, asset_cache=None,
 ):
     layout = task["layout"]
     template = layout.get("template")
@@ -392,6 +478,7 @@ def render(
         urls.add(logo)
     if bg.get("image"):
         urls.add(bg["image"])
+    tracks = {}
     for item in items:
         if not all(
             isinstance(item[k], int) and 1 <= item[k] <= 7680
@@ -408,122 +495,116 @@ def render(
             or item["y"] + item["height"] > height
         ):
             raise ValueError("CUDA overlays must fit inside the canvas")
-        if item["kind"] in media:
-            urls.update(
-                s["url"]
-                for s in media[item["kind"]]["segments"]
-                if s["endMs"] > start and s["startMs"] < end
-            )
-        elif item["kind"] == "image" and item.get("props", {}).get("image"):
+        kind = item["kind"]
+        if kind in ("webcam", "screen") and kind not in tracks:
+            spans = list(frame_spans(media.get(kind, {}).get("segments", []), start, end, fps))
+            tracks[kind] = spans
+            # Overlapping captures can contain an entirely superseded file.
+            # Never fetch a signed segment that contributes no output frames.
+            urls.update(segment["url"] for segment, _, _ in spans if segment)
+        elif kind == "image" and item.get("props", {}).get("image"):
             urls.add(item["props"]["image"])
-    assets = {}
+    assets = asset_cache if asset_cache is not None else {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {
             url: pool.submit(download, base, url, work / f"input-{i}", secret=secret)
             for i, url in enumerate(sorted(urls))
+            if url not in assets
         }
         for url, job in jobs.items():
             assets[url] = job.result()
-    args = ["-f", "lavfi", "-i", f"color=c={background}:s={width}x{height}:r={fps}"]
+    if stage:
+        stage("composing")
     cuda = encoder == "nvidia_full"
-    init = ",format=yuv420p,hwupload" if cuda else ""
-    graph = [f"[0:v]setsar=1{init}[layer0]"]
-    layers = []
-    if template == "icpc-portrait" or bg.get("image"):
-        layers.append(
-            (
-                official.backdrop(work, assets.get(artwork))
-                if template
-                else assets[bg["image"]],
-                {"width": width, "height": height, "x": 0, "y": 0, "fit": "cover"},
-                True,
-            )
+    comp = Composition(work, assets, fps, "#000000" if template else background)
+    args, graph = comp.args, comp.graph
+    upload = ",hwupload" if cuda else ""
+    main = "[layer0]"
+    if template == "icpc-portrait":
+        # The opaque portrait background never changes. Decode, convert and
+        # scale once, then reuse its YUV frame, including a custom footer.
+        src = comp.input(official.backdrop(work, assets.get(artwork)), "-framerate", fps)
+        graph.append(
+            f"[{src}:v]format=yuv420p,setsar=1,loop=loop=-1:size=1:start=0,"
+            f"setpts=N/({fps}*TB){upload}{main}"
         )
+    elif template == "icpc-landscape":
+        # Official landscape starts with an opaque, full-frame webcam.
+        main = None
+    else:
+        graph.append(f"color=c={background}:s={width}x{height}:r={fps},setsar=1{upload}{main}")
+        if bg.get("image"):
+            items.insert(
+                0, {"kind": "image", "props": {"image": bg["image"]},
+                    "width": width, "height": height, "x": 0, "y": 0, "fit": "cover"}
+            )
     voice = None
-    for idx, item in enumerate(items):
+    for idx, item in enumerate(items, 1):
         kind = item["kind"]
-        # Chroma subsampling requires even rectangles for the encoded video tracks.
-        item["width"] += item["width"] % 2
-        item["height"] += item["height"] % 2
+        name = f"asset{idx}"
         if kind in ("screen", "webcam"):
-            track = make_track(
-                work,
-                kind,
-                timeline(media.get(kind, {}).get("segments", []), start, end),
-                assets,
-                item,
-                "#000000" if template else background,
-                fps,
-            )
-            if kind == "webcam":
-                voice = len(layers) + 1
-            layers.append((track, item, False))
-        elif template and kind == "card":
-            layers.append(
-                (
-                    official.animated_card(
-                        work, detail, assets.get(logo), start, duration, fps
-                    ),
-                    item,
-                    False,
+            layer, mic = comp.tracks(name, item, tracks[kind])
+            if mic:
+                if voice is not None:
+                    graph.append(f"{voice}anullsink")
+                voice = mic
+            if cuda:
+                graph.append(f"{layer}hwupload[{name}]")
+                layer = f"[{name}]"
+        else:
+            still = True
+            if template and kind == "card":
+                asset = official.animated_card(
+                    work, detail, assets.get(logo), start, duration, fps
                 )
-            )
-        elif kind in ("card", "text"):
-            final = graphic(work, idx, item, layout, detail, assets.get(logo), font)
-            reveal = max(
-                0, min(duration, (detail.get("judgedAtMs", start) - start) / 1000)
-            )
-            if kind == "card" and reveal > 0:
-                before = graphic(
-                    work,
-                    idx,
-                    item,
-                    layout,
-                    detail,
-                    assets.get(logo),
-                    font,
-                    judged=False,
-                )
-                manifest = work / f"card-{idx}.ffconcat"
-                manifest.write_text(
-                    f"ffconcat version 1.0\nfile '{before.name}'\nduration {reveal:.3f}\nfile '{final.name}'\n"
-                )
-                layers.append((manifest, item, False))
+                still = False
+            elif kind in ("card", "text"):
+                asset = graphic(work, idx, item, layout, detail, assets.get(logo), font)
+                fields = layout.get("card", {}).get("fields", ["rank", "verdict"])
+                if kind == "card" and ("rank" in fields or "verdict" in fields):
+                    # Legacy cards must not disclose the outcome even one frame
+                    # before the judge event. Round its boundary up to a frame.
+                    offset = min(end - start, detail.get("judgedAtMs", start) - start)
+                    reveal = max(0, math.ceil(offset * fps / 1000)) / fps
+                else:
+                    reveal = 0
+                if reveal > 0:
+                    before = graphic(
+                        work, idx, item, layout, detail, assets.get(logo), font, judged=False
+                    )
+                    manifest = work / f"card-{idx}.ffconcat"
+                    manifest.write_text(
+                        f"ffconcat version 1.0\nfile '{before.name}'\nduration {reveal:.3f}\nfile '{asset.name}'\n"
+                    )
+                    asset, still = manifest, False
+            elif kind in ("logo", "image"):
+                asset = assets.get(logo if kind == "logo" else item.get("props", {}).get("image"))
+                if not asset:
+                    continue
             else:
-                layers.append((final, item, True))
-        elif kind in ("logo", "image"):
-            asset = assets.get(
-                logo if kind == "logo" else item.get("props", {}).get("image")
+                continue
+            # Framesync holds the converted final frame for static overlays.
+            src = comp.input(asset, *(["-framerate", fps] if still else []))
+            fmt = ",format=yuva420p,hwupload" if cuda else ""
+            layer = f"[{name}]"
+            graph.append(
+                f"[{src}:v]{scale(item['width'], item['height'], item.get('fit'))}{fmt}{layer}"
             )
-            if asset:
-                layers.append((asset, item, True))
-    for idx, (src, item, still) in enumerate(layers, 1):
-        args += ["-protocol_whitelist", "file,pipe"]
-        if still:
-            args += ["-loop", "1", "-framerate", str(fps)]
-        args += ["-i", src]
-        upload = (
-            (
-                ",format=yuva420p,hwupload"
-                if still or (template and item.get("kind") == "card")
-                else ",format=yuv420p,hwupload"
-            )
-            if cuda
-            else ""
-        )
+        if main is None:
+            main = layer
+            continue
+        x, y = int(item["x"]), int(item["y"])
         graph.append(
-            f"[{idx}:v]{scale(item['width'], item['height'], item.get('fit'))}{upload}[asset{idx}]"
+            f"{main}{layer}{'overlay_cuda' if cuda else 'overlay'}=x={x}:y={y}:eof_action=repeat[layer{idx}]"
         )
-        graph.append(
-            f"[layer{idx - 1}][asset{idx}]{'overlay_cuda' if cuda else 'overlay'}=x={int(item['x'])}:y={int(item['y'])}:eof_action=repeat[layer{idx}]"
-        )
+        main = f"[layer{idx}]"
     aud = []
     if voice is not None:
-        aud.append(f"[{voice}:a:0]")
+        aud.append(voice)
     if sound and Path(sound).is_file():
-        args += ["-i", sound]
+        src = comp.input(sound)
         offset = max(0, min(end - start, detail.get("judgedAtMs", end) - start))
-        graph.append(f"[{len(layers) + 1}:a]adelay={int(offset)}:all=1[sfx]")
+        graph.append(f"[{src}:a]adelay={int(offset)}:all=1[sfx]")
         aud.append("[sfx]")
     if aud:
         graph.append("".join(aud) + f"amix=inputs={len(aud)}:normalize=0,apad[audio]")
@@ -539,7 +620,7 @@ def render(
     device = (
         ["-init_hw_device", "cuda=gpu:0", "-filter_hw_device", "gpu"] if cuda else []
     )
-    out_label = f"[layer{len(layers)}]"
+    out_label = main
     if encoder == "vaapi":
         device = ["-vaapi_device", "/dev/dri/renderD128"]
         graph.append(f"{out_label}format=nv12,hwupload[vaout]")

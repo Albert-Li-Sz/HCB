@@ -40,6 +40,9 @@ type input struct {
 	Body       json.RawMessage
 	NativePick string
 	NativePath string
+	// Never decoded from the renderer pipe. Only the native Deploy handoff
+	// may ask Hydro for raw, one-use Agent tickets.
+	deployIssue bool
 }
 type response struct {
 	Data  json.RawMessage `json:"data,omitempty"`
@@ -142,6 +145,7 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 		return fail("请重新授权桌面端", 401)
 	}
 	var exportKind string
+	var publicLab bool
 	switch action {
 	case "start", "poll", "end", "lens":
 		p = "/hcb-desktop/device"
@@ -150,6 +154,11 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 		u, e := url.ParseRequestURI(p)
 		if e != nil || u.Host != "" || u.Scheme != "" || u.RawPath != "" || !apiPath.MatchString(u.Path) || strings.Contains(u.Path, "//") {
 			return fail("无效的赛事接口", 400)
+		}
+		publicLab = !in.deployIssue && action == "api" &&
+			strings.HasSuffix(strings.ToLower(strings.TrimSuffix(u.Path, "/")), "/workstations/lab")
+		if publicLab && len(in.Body) > 0 && requestsDeployTickets(in.Body) {
+			return fail("请在批量装机面板选择设备并转交授权", 403)
 		}
 		// Match the relative route once. The Hydro domain itself can be named "contest".
 		if match := exportPath.FindStringSubmatch(u.Path); match != nil {
@@ -226,6 +235,9 @@ func (c *client) run(ctx context.Context, action string, in input) response {
 	}
 	if !json.Valid(body) {
 		return fail("站点未返回 HCB 数据，请检查域和插件版本", 0)
+	}
+	if publicLab && containsDeployTickets(body) {
+		return fail("已阻止将装机凭据返回界面，请核对并撤销未使用的授权", 403)
 	}
 	if action == "api" && method == "POST" && stationPath.MatchString(p) {
 		var command struct{ Action string }

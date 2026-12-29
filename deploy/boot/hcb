@@ -1,0 +1,77 @@
+#!/bin/sh
+# Sourced by the Ubuntu initramfs for boot=hcb. Let Casper set up the chosen
+# BOOTIF, its DHCP lease, overlay, squashfs layers and transition to systemd.
+export BOOT=casper
+# shellcheck disable=SC1091
+. /scripts/casper
+: "${mountpoint:?}" "${rootmnt:?}"
+
+hcb_stop() {
+    echo "HCB Deploy stopped. $*"
+    echo "Ask the venue operator to review this machine before rebooting."
+    # Returning an error from do_netmount opens Casper recovery options and
+    # can select a different local installation source. Never fall through.
+    while :; do sleep 3600; done
+}
+
+# Do not enter an interactive recovery shell carrying the boot credential
+# when Casper rejects a broken layer or cannot switch to the live overlay.
+panic() {
+    if [ -f /run/hcb/plan.json ]; then
+        /opt/hcb-boot/hcb-boot failed || :
+    fi
+    hcb_stop "Ubuntu live environment failed. $*"
+}
+
+do_netmount() {
+    [ "$NETBOOT" = hcb ] || hcb_stop "Unexpected network boot type."
+    mkdir -m 0700 /run/hcb || hcb_stop "Boot session already present."
+    mkdir /run/hcb/cache || hcb_stop "Cannot prepare RAM cache."
+    mount -t tmpfs -o size=90%,mode=0700,nodev,nosuid,noexec tmpfs /run/hcb/cache ||
+        hcb_stop "Cannot isolate RAM cache."
+    cp -a /opt/hcb-boot/package /opt/hcb-boot/iso.json /run/hcb/ || hcb_stop "Cannot stage Agent."
+    if [ -f /opt/hcb-boot/ca.pem ]; then
+        cp /opt/hcb-boot/ca.pem /run/hcb/ || hcb_stop "Cannot load deployment CA."
+    fi
+    modprobe ext4 2>/dev/null || :
+    /opt/hcb-boot/hcb-boot fetch || hcb_stop "Session ended."
+    if [ -f /run/hcb/clone-complete ]; then
+        # Let udev finish probing the freshly committed partition table.
+        # Rebooting during a probe leaves outstanding reads at shutdown.
+        udevadm settle --timeout=15 || hcb_stop "Disk discovery still busy."
+        udevadm control --exit || hcb_stop "Cannot stop disk discovery."
+        sync
+        reboot -f
+        hcb_stop "Reboot to continue."
+    fi
+
+    # As in Casper do_urlmount, only an image from this boot's ISO is valid.
+    modprobe loop 2>/dev/null || :
+    modprobe isofs 2>/dev/null || :
+    if [ -s /run/hcb/autoinstall.yaml ] &&
+            mount -o ro,loop /run/hcb/cache/image "$mountpoint" &&
+            is_casper_path "$mountpoint" && matches_uuid "$mountpoint"; then
+        return 0
+    fi
+    /opt/hcb-boot/hcb-boot failed
+    hcb_stop "Could not mount matching ISO."
+}
+
+mount_bottom() {
+    # Casper has already written the DHCP result into /run/netplan. Mark
+    # that completed pass as inactive for initramfs-tools' later network
+    # check. Otherwise it treats "done" as an interface and emits a bogus
+    # timeout whenever receiving the ISO took over 180 seconds.
+    if [ "${IP:-}" = "done" ] && [ "${IP6:-}" = "done" ] && [ -s "/run/net-${DEVICE:-}.conf" ]; then
+        export IP=off IP6=off
+    fi
+    # /run is moved to the live system intact, but mounted noexec. The two
+    # static executables run from the live overlay, never the installed disk.
+    dest="${rootmnt}/opt/hcb-boot"
+    if mkdir -p "$dest" &&
+            cp /opt/hcb-boot/hcb-boot /opt/hcb-boot/hcb-provision "$dest/"; then
+        return 0
+    fi
+    /opt/hcb-boot/hcb-boot failed
+    hcb_stop "Cannot prepare live install hooks."
+}

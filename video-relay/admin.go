@@ -323,7 +323,13 @@ func (s *server) servePanel(w http.ResponseWriter, r *http.Request) {
 	}
 	switch q.Action {
 	case "metrics":
-		respond(w, 200, s.snapshot())
+		data, err := s.snapshot()
+		if err != nil {
+			bad(w, 503, "系统采样失败，请稍后重试")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(data)
 	case "token":
 		token, err := newPairing(time.Now())
 		if err != nil {

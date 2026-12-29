@@ -21,6 +21,7 @@ const planKey = (t: Ref) => t.domainId + '/' + t.docId;
 const changed = () => new SiteError('考点或报名名单已变化，请刷新后核对', 409);
 const denied = () => new SiteError('无权管理该考点', 403);
 const isMixed = (t: Ref) => (t as Ref & { xcpcioProfile?: { kind?: string } }).xcpcioProfile?.kind === 'mixed';
+export const sitePlanRequired = (t: Ref) => isMixed(t) || !!(t as Ref & { hcbSitesRequired?: boolean }).hcbSitesRequired;
 
 // Seat and Agent utilities can be used without booting Hydro. Bind host capabilities
 // when the plugin is installed instead of loading another copy of the host here.
@@ -50,15 +51,17 @@ export function defaultSitePlan(t: Tdoc, mixed = isMixed(t)): SitePlan {
 }
 
 /** Keep the roster out of Hydro's public contest document and out of heartbeat responses. */
-export async function readSitePlan(ctx: Pick<Context, 'db'>, t: Ref, team?: number): Promise<SitePlan | null> {
+export async function readSitePlan(ctx: Pick<Context, 'db'>, t: Ref, team?: number | number[]): Promise<SitePlan | null> {
     const fields = team === undefined ? { projection: { transferHold: 0 } } : { projection: team === 0
         ? { assignments: 0, onlineGroups: 0, onlineUids: 0, transferHold: 0 }
-        : { domain: 1, tid: 1, revision: 1, admins: 1, sites: 1, ccDefaults: 1, assignments: { $elemMatch: { uid: team } } } };
+        : { domain: 1, tid: 1, revision: 1, admins: 1, sites: 1, ccDefaults: 1,
+            assignments: Array.isArray(team)
+                ? { $filter: { input: '$assignments', as: 'a', cond: { $in: ['$$a.uid', { $literal: team }] } } }
+                : { $elemMatch: { uid: team } } } };
     const doc = await ctx.db.collection('hcb.sites').findOne({ _id: planKey(t) }, fields);
     if (doc && !Array.isArray(doc.sites)) throw new SiteError('考点配置异常，请联系管理员检查考点数据', 409);
     if (!doc) {
-        if (isMixed(t) || (t as Ref & { hcbSitesRequired?: boolean }).hcbSitesRequired)
-            throw new SiteNotInitialized();
+        if (sitePlanRequired(t)) throw new SiteNotInitialized();
         return null;
     }
     // Hydro's own maintainer list is authoritative even after a native edit.

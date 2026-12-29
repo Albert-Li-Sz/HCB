@@ -31,6 +31,9 @@ func TestSFU(t *testing.T) {
 	}
 	defer r.mux.Close()
 	defer func() { r.sweep(time.Now().Add(time.Hour)) }()
+	if n := len(r.streams()); n != 0 {
+		t.Fatalf("new router reports %d streams", n)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds+15)*time.Second)
 	defer cancel()
 	started := time.Now()
@@ -241,6 +244,9 @@ func TestSFU(t *testing.T) {
 	if a, b := r.count(); a != publishers || b != len(counters) {
 		t.Fatalf("wrong live counts: publishers=%d viewers=%d", a, b)
 	}
+	if rows := r.streams(); len(rows) != publishers || rows[0].Listeners != int64(fanout) || rows[0].RX == 0 {
+		t.Fatal("active publisher snapshot is missing or stale")
+	}
 	// A failed negotiation must not leave a phantom subscriber in the index.
 	first := fmt.Sprintf("%032x", 1)
 	if _, err := r.control(ctx, command{Op: "watch", ID: fmt.Sprintf("%032x", 9999), Source: first, SDP: "bad"}); err == nil {
@@ -252,12 +258,22 @@ func TestSFU(t *testing.T) {
 	if a, b := r.count(); a != publishers || b != len(counters)-1 {
 		t.Fatalf("wrong counts after viewer disconnect: %d/%d", a, b)
 	}
+	viewers := int64(0)
+	for _, row := range r.streams() {
+		viewers += row.Listeners
+	}
+	if viewers != int64(len(counters)-1) {
+		t.Fatal("listener count cached after disconnect")
+	}
 	r.remove(first, nil)
 	if a, b := r.count(); a != publishers-1 || b != (publishers-1)*fanout {
 		t.Fatalf("publisher removal crossed streams: %d/%d", a, b)
 	}
+	if len(r.streams()) != publishers-1 {
+		t.Fatal("publisher remained in the panel after disconnect")
+	}
 	r.sweep(time.Now().Add(time.Minute))
-	if a, b := r.count(); a+b != 0 {
+	if a, b := r.count(); a+b != 0 || len(r.streams()) != 0 {
 		t.Fatal("peer leaked")
 	}
 }

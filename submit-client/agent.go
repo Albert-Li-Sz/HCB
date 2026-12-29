@@ -48,7 +48,32 @@ func deviceKey(base string) string {
 	if _, err = hex.DecodeString(string(raw)); err != nil {
 		return ""
 	}
+	if marker, err := os.ReadFile(file + ".room-owner"); err == nil {
+		if !roomProofInScope(base, string(raw), string(marker), installedConfig()) {
+			return ""
+		}
+	} else if !os.IsNotExist(err) {
+		return ""
+	}
 	return string(raw)
+}
+
+// Personal logins share the CLI proof path, but do not have a matching room
+// ownership marker. A reconfigured station must not submit as the prior site.
+func roomProofInScope(base, proof, marker string, cfg config) bool {
+	owner, fingerprint, ok := strings.Cut(marker, ":")
+	if !ok || fingerprint != roomDigest(proof) || cfg.Tid == "" {
+		return true
+	}
+	server, err := serverURL(cfg.Server)
+	if err != nil || base != server {
+		return false
+	}
+	site, err := roomSiteID("", cfg.Tid, cfg)
+	if err != nil {
+		return false
+	}
+	return owner == roomOwner(cfg.Tid, site)
 }
 
 func startWindow(url string) error {

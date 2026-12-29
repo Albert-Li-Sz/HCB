@@ -7,7 +7,7 @@ import {
   Clipboard,
   View,
   Text,
-  Image,
+  setColorScheme,
   signal,
   computed,
   mount,
@@ -19,7 +19,7 @@ import { Application, currentWindow, displays, Window } from 'nsh/desktop'
 import { Contest } from 'hcb/contest'
 import { boardBounds, canQuitFromHome, menu, recoverBoard, sharingScope, type SessionSummary } from './src/navigation'
 import { guardFor, originOf, panelNames, type Panel } from './src/internal'
-import logo from './src/brand.png'
+import { ContestHeader, ContestMenu, button } from './src/chrome'
 import { updates } from './src/updates'
 import html from './src/shell.generated'
 
@@ -59,6 +59,7 @@ const actions = new Set([
 function App() {
   const updater = updates((op, arg) => Contest.request(op, arg))
   let connecting = false
+  let dark: boolean | undefined
   const seal = crypto.randomUUID()
   const win = currentWindow()
   let captureFrame: WebViewRef | undefined
@@ -213,6 +214,10 @@ function App() {
         result = JSON.stringify(await updater.run(op, version, address))
       } else if (action === 'toolbar') {
         const v = JSON.parse(arg)
+        if (typeof v.dark === 'boolean' && dark !== v.dark) {
+          dark = v.dark
+          setColorScheme(dark ? 'dark' : 'light')
+        }
         selected.set(v.current)
         clock.set(v.clock)
         locked.set(!!v.locked)
@@ -395,22 +400,22 @@ function App() {
   })
   const active = () => ['running', 'waiting', 'ended'].includes(exam().stage || '')
   return (
-    <View style={{ flex: 1, backgroundColor: '#f4f5f7' }}>
+    <View class="bg-background" style={{ flex: 1 }}>
       <If when={!!detached()}>
         <Window id="cc-ranking" title="HCB CC · 本场榜单" defaultSize={{ width: 680, height: 720 }}
           minSize={{ width: 360, height: 280 }} restoreBounds closeOnPress closeOnEscape
           onOpenChange={e => { if (!e.open) closeBoard() }}>
-          <View style={{ flex: 1, backgroundColor: '#fff' }}>
+          <View class="bg-card" style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, height: 40 }}>
-              <Text style={{ flex: 1, fontSize: 14, fontWeight: 600, numberOfLines: 1 }}>{exam().title || '本场榜单'}</Text>
-              <View role="button" focusable accessibilityLabel="靠左" class="hover:bg-muted" onPress={() => snapBoard(false)} style={{ padding: 6 }}>
-                <Text style={{ color: '#176eb0' }}>靠左</Text>
+              <Text class="text-foreground" style={{ flex: 1, fontSize: 14, fontWeight: 600, numberOfLines: 1 }}>{exam().title || '本场榜单'}</Text>
+              <View role="button" focusable accessibilityLabel="靠左" class={button} onPress={() => snapBoard(false)} style={{ padding: 6 }}>
+                <Text class="text-primary">靠左</Text>
               </View>
-              <View role="button" focusable accessibilityLabel="靠右" class="hover:bg-muted" onPress={() => snapBoard(true)} style={{ padding: 6 }}>
-                <Text style={{ color: '#176eb0' }}>靠右</Text>
+              <View role="button" focusable accessibilityLabel="靠右" class={button} onPress={() => snapBoard(true)} style={{ padding: 6 }}>
+                <Text class="text-primary">靠右</Text>
               </View>
-              <View role="button" focusable accessibilityLabel="收起榜单" class="hover:bg-muted" onPress={() => { boardWindow()?.minimize(); win.focus() }} style={{ padding: 6 }}>
-                <Text style={{ color: '#176eb0' }}>收起</Text>
+              <View role="button" focusable accessibilityLabel="收起榜单" class={button} onPress={() => { boardWindow()?.minimize(); win.focus() }} style={{ padding: 6 }}>
+                <Text class="text-primary">收起</Text>
               </View>
             </View>
             <If when={!boardFailure()}>
@@ -422,130 +427,47 @@ function App() {
             </If>
             <If when={!!boardFailure()}>
               <View style={{ padding: 18, gap: 12, alignItems: 'flex-start' }}>
-                <Text>{boardFailure()}</Text>
+                <Text class="text-destructive">{boardFailure()}</Text>
                 <View role="button" focusable testID="retry-board" accessibilityLabel="重新连接榜单"
-                  accessibilityState={{ disabled: detaching() }} class="hover:bg-muted focus-visible:ring-2"
+                  accessibilityState={{ disabled: detaching() }} class={button}
                   onPress={() => void detachBoard(true)} style={{ padding: 8 }}>
-                  <Text style={{ color: '#176eb0' }}>{detaching() ? '正在连接…' : '重新连接榜单'}</Text>
+                  <Text class="text-primary">{detaching() ? '正在连接…' : '重新连接榜单'}</Text>
                 </View>
               </View>
             </If>
           </View>
         </Window>
       </If>
-      <View
-        style={{
-          height: 51,
-          backgroundColor: '#fff',
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-          paddingHorizontal: 16,
-          borderBottomWidth: 1,
-          borderColor: '#dae2e8',
+      <ContestHeader
+        title={[exam().title, exam().team, exam().seat].filter(Boolean).join('   /   ')}
+        sharing={sharingLabel()}
+        healthy={!!exam().sharing?.ready && !exam().mediaIssue && !exam().sharing?.health?.recordIssue}
+        canView={!locked() && !finishing()}
+        view={() => {
+          hide()
+          panel.set('capture')
+          frame?.postMessage(JSON.stringify({ seal, action: 'covered' }))
         }}
-      >
-        <Image src={logo} style={{ width: 27, height: 27 }} />
-        <Text style={{ fontSize: 16, fontWeight: 650, color: '#263442' }}>HCB CC</Text>
-        <Text style={{ flex: 1, fontSize: 13, color: '#56687a', numberOfLines: 1, textOverflow: 'ellipsis' }}>
-          {[exam().title, exam().team, exam().seat].filter(Boolean).join('   /   ') || 'Contest Center'}
-        </Text>
-        <If when={!!sharingLabel()}>
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={sharingLabel()}
-            onPress={() => {
-              if (!locked() && !finishing()) {
-                hide()
-                panel.set('capture')
-              }
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                color: exam().sharing?.ready && !exam().mediaIssue ? '#15714d' : '#a75210',
-              }}
-            >
-              {sharingLabel()}
-            </Text>
-          </View>
-        </If>
-        <Text style={{ fontSize: 15, fontWeight: 650, color: '#1566aa' }}>{clock()}</Text>
-        <If when={active()}>
-          <View
-            role="button"
-            focusable
-            testID="leave"
-            accessibilityLabel="离场"
-            class="hover:bg-muted"
-            style={{ padding: 8 }}
-            onPress={() => {
-              hide()
-              frame?.postMessage(JSON.stringify({ seal, action: 'leave' }))
-            }}
-          >
-            <Text style={{ fontSize: 13, color: '#374557' }}>离场</Text>
-          </View>
-        </If>
-      </View>
+        clock={clock()}
+        active={active()}
+        leave={() => {
+          hide()
+          frame?.postMessage(JSON.stringify({ seal, action: 'leave' }))
+        }}
+      />
       <View style={{ flex: 1, minHeight: 0, flexDirection: 'row' }}>
         <If when={items().length > 0}>
-          <View
-            style={{
-              width: 107,
-              backgroundColor: '#fff',
-              borderRightWidth: 1,
-              borderColor: '#dae2e8',
-              padding: 7,
-              gap: 3,
-            }}
-          >
-            <Each of={items()} key={(i) => i[0]}>
-              {(item) => (
-                <View
-                  role="button"
-                  testID={item()[0]}
-                  focusable
-                  accessibilityLabel={item()[0] === 'board' && detached() ? '唤回榜单' : item()[1]}
-                  accessibilityState={{ disabled: locked() }}
-                  class="hover:bg-muted focus-visible:ring-2"
-                  onPress={() => command(item()[0])}
-                  style={{
-                    paddingHorizontal: 10,
-                    height: 40,
-                    justifyContent: 'center',
-                    borderRadius: 5,
-                    opacity: locked() ? 0.6 : 1,
-                    backgroundColor: selectedItem() === item()[0] ? '#e2f1fc' : '#fff',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 550,
-                      color: selectedItem() === item()[0] ? '#0865a9' : '#304355',
-                    }}
-                  >
-                    {item()[0] === 'board' && detached() ? '唤回榜单' : item()[1]}
-                  </Text>
-                </View>
-              )}
-            </Each>
-          </View>
+          <ContestMenu items={items()} selected={selectedItem()} detached={!!detached()} locked={locked()} command={command} />
         </If>
         <View style={{ flex: 1, minWidth: 0 }}>
           <If when={!!panel()}>
             <View
+              class="bg-card border-border"
               style={{
                 height: 46,
                 gap: 14,
                 paddingHorizontal: 14,
-                backgroundColor: '#fff',
                 borderBottomWidth: 1,
-                borderColor: '#dae2e8',
                 alignItems: 'center',
                 flexDirection: 'row',
               }}
@@ -560,36 +482,37 @@ function App() {
                   hide()
                   if (sharing) frame?.postMessage(JSON.stringify({ seal, action: 'refresh' }))
                 }}
-                class="hover:bg-muted"
+                class={button}
                 style={{ padding: 7 }}
               >
-                <Text style={{ color: '#176eb0', fontSize: 14, fontWeight: 600 }}>‹ 返回</Text>
+                <Text class="text-primary" style={{ fontSize: 14, fontWeight: 600 }}>‹ 返回</Text>
               </View>
-              <Text style={{ color: '#263442', fontSize: 14, fontWeight: 600 }}>
+              <Text class="text-foreground" style={{ fontSize: 14, fontWeight: 600 }}>
                 {panelNames[panel() || 'board']}
               </Text>
               <If when={panel() === 'board'}>
                 <View testID="detach-board" role="button" focusable accessibilityLabel="独立看榜"
-                  class="hover:bg-muted" style={{ padding: 7 }} onPress={() => void detachBoard()}>
-                  <Text style={{ fontSize: 14, color: '#176eb0' }}>
+                  class={button} style={{ padding: 7 }} onPress={() => void detachBoard()}>
+                  <Text class="text-primary" style={{ fontSize: 14 }}>
                     {detaching() ? '正在打开…' : '独立看榜　' + (platform.os === 'macos' ? '⌘' : 'Ctrl') + '+Shift+B'}
                   </Text>
                 </View>
               </If>
               <If when={panel() === 'approval'}>
-                <Text style={{ fontSize: 15, color: '#1166a7' }}>授权码　{code()}</Text>
+                <Text class="text-primary" style={{ fontSize: 15 }}>授权码　{code()}</Text>
                 <View
                   role="button"
                   focusable
                   accessibilityLabel="复制授权码"
+                  class={button}
                   onPress={() => void Clipboard.writeText(code())}
                 >
-                  <Text style={{ fontSize: 13, color: '#176eb0' }}>复制授权码</Text>
+                  <Text class="text-primary" style={{ fontSize: 13 }}>复制授权码</Text>
                 </View>
               </If>
               <Text
+                class="text-secondary-foreground"
                 style={{
-                  color: '#627082',
                   fontSize: 12,
                   flex: 1,
                   numberOfLines: 1,
@@ -624,7 +547,7 @@ function App() {
             />
           </View>
           <If when={!!failure()}>
-            <Text style={{ fontSize: 15, color: '#ad3525', padding: 30 }}>{failure()}</Text>
+            <Text class="text-destructive" style={{ fontSize: 15, padding: 30 }}>{failure()}</Text>
           </If>
           <If when={!!extra() && !failure()}>
             <WebView

@@ -3,10 +3,7 @@ package engine
 import (
 	"encoding/base64"
 	"errors"
-	"os"
-	"path/filepath"
 	"regexp"
-	"strings"
 )
 
 // Balloon tickets (气球配送) for receipt printers. The server sends the lines and, for printers set
@@ -50,18 +47,17 @@ func receiptPaper(r Receipt) Paper {
 // Breaks text into pieces no wider than width at this style.
 func wrapText(text string, s Style, width float64) []string {
 	var lines []string
-	var current []rune
+	start := 0
 	used := 0.0
-	for _, r := range text {
+	for i, r := range text {
 		w := charWidth(r, s)
-		if used+w > width && len(current) > 0 {
-			lines = append(lines, string(current))
-			current, used = nil, 0
+		if used+w > width && i > start {
+			lines = append(lines, text[start:i])
+			start, used = i, 0
 		}
-		current = append(current, r)
 		used += w
 	}
-	return append(lines, string(current))
+	return append(lines, text[start:])
 }
 
 // ReceiptLayout draws the lines on one page `width` points wide (the margins from receiptPaper)
@@ -117,17 +113,23 @@ func printReceipt(printer string, job Job) error {
 		return errors.New("小票内容为空")
 	}
 	r := *job.Receipt
-	if folder != "" && strings.HasPrefix(printer, "保存到文件夹 ") {
+	if folderPrinter(printer) {
 		name := folderOutputBase(printer, job)
 		data, _ := ReceiptPDF(r, job.Title)
-		if err := os.WriteFile(filepath.Join(folder, name+".pdf"), data, 0o644); err != nil {
+		if err := saveOutput(name+".pdf", data); err != nil {
 			return err
 		}
 		if r.Raw != "" {
-			raw, _ := base64.StdEncoding.DecodeString(r.Raw)
-			return os.WriteFile(filepath.Join(folder, name+".escpos"), raw, 0o644)
+			raw, err := base64.StdEncoding.DecodeString(r.Raw)
+			if err != nil {
+				return errors.New("小票指令无效")
+			}
+			return saveOutput(name+".escpos", raw)
 		}
 		return nil
+	}
+	if folderOnly {
+		return errors.New("仅保存文件模式不能使用实体设备")
 	}
 	if r.Mode == "escpos" && r.Raw != "" {
 		raw, err := base64.StdEncoding.DecodeString(r.Raw)

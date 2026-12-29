@@ -133,7 +133,8 @@ export function applyLab(ctx: Context, invalidateSeats: InvalidateSeats) {
             if (action === 'register') await this.limitRate('hcb_room_register', 60, 1200);
             if (action === 'bind' || action === 'correct' || action === 'enter') await this.limitRate('hcb_room_binding', 60, 2400);
             const t = this.verifiedContest || await contest(this.domain._id, tid);
-            this.response.body = await roomRequest(ctx, t, roster(), this.request.body, key, this.request.ip);
+            this.response.body = await roomRequest(ctx, t, roster(), this.request.body, key, this.request.ip,
+                this.request.headers['x-hcb-enrollment']);
         }
     }
     // A computer lab can share a single outbound IP. Match the private device

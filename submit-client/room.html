@@ -9,108 +9,194 @@
         :root {
             color: #fff;
             background: #000;
-            font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
             color-scheme: dark;
+            font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+            font-variant-numeric: tabular-nums;
+            --secondary: #bdc8d4;
+            --muted: #9eabba;
+            --highlight: #7ac6ff;
+            --signal: #6de1b7;
+            --line: #263039;
         }
         *, *::before, *::after { box-sizing: border-box; }
         [hidden] { display: none !important; }
-        body { margin: 0; }
+        body, h1, p { margin: 0; }
+        h1, p, span { overflow-wrap: anywhere; }
+        [lang="en"] { color: var(--secondary); font-weight: 400; }
         .room {
-            width: min(100%, 76rem);
+            width: min(100%, 84rem);
             min-height: 100vh;
             min-height: 100svh;
             margin-inline: auto;
-            padding: clamp(1.6rem, 5.5vh, 4rem) clamp(1rem, 5vw, 3rem) clamp(1.75rem, 6vh, 4rem);
+            padding: clamp(1rem, 3.4vh, 3rem) clamp(1rem, 4.2vw, 4rem);
             display: grid;
-            grid-template-rows: auto 1fr auto;
+            grid-template-rows: auto auto 1fr auto;
+            grid-template-columns: minmax(0, 1fr);
             text-align: center;
         }
-        h1, p { margin: 0; overflow-wrap: anywhere; }
-        [lang="en"] { font-family: Georgia, "Times New Roman", serif; }
-        .contest h1 {
-            font: 700 clamp(1.65rem, 4.2vw, 3.4rem)/1.24 "Noto Serif CJK SC", "Songti SC", SimSun, serif;
+        .topline, .brand, .connection, .station {
+            display: flex;
+            align-items: center;
+            gap: .6rem;
+            line-height: 1.35;
         }
-        .contest p { margin-top: .45rem; font-size: clamp(1.15rem, 2.8vw, 2.3rem); line-height: 1.2; }
-        .contest .long { font-size: clamp(1.12rem, 3.1vw, 2.65rem); }
-        .contest p.long { font-size: clamp(1rem, 2vw, 1.75rem); }
-        #contest-site { font: 600 clamp(1rem, 1.7vw, 1.3rem)/1.3 system-ui, sans-serif; }
-        .room:has(#contest-site:not([hidden])) { padding-block: clamp(1rem, 3vh, 2rem); }
+        .topline {
+            justify-content: space-between;
+            padding-bottom: clamp(.7rem, 2vh, 1.4rem);
+            border-bottom: 1px solid var(--line);
+        }
+        .brand { font-size: 1.05rem; font-weight: 650; letter-spacing: .02em; }
+        .brand svg { width: 1.55rem; color: var(--highlight); }
+        .connection { color: var(--signal); font-size: .92rem; font-weight: 550; }
+        .connection::before {
+            content: "";
+            height: .57rem;
+            width: .57rem;
+            border-radius: 50%;
+            background: currentColor;
+        }
+        .room[data-tone="busy"] { --signal: var(--highlight); }
+        .room[data-tone="hold"] { --signal: #ffd18c; }
+        .room[data-tone="error"] { --signal: #ff9e9e; }
+        .contest { padding-top: clamp(1.15rem, 4.7vh, 4.5rem); }
+        .contest h1 {
+            font-size: clamp(1.55rem, 3.4vw, 3.5rem);
+            line-height: 1.24;
+            font-weight: 720;
+            letter-spacing: .035em;
+            text-wrap: balance;
+        }
+        .contest p { margin-top: .4rem; font-size: clamp(1rem, 1.85vw, 1.7rem); line-height: 1.3; }
+        .contest .long { font-size: clamp(1.12rem, 2.7vw, 2.65rem); }
+        .contest p.long { font-size: clamp(.92rem, 1.65vw, 1.35rem); }
+        #contest-site { font-size: clamp(.9rem, 1.3vw, 1.15rem); color: var(--highlight); }
         .center {
             display: flex;
             flex-direction: column;
             justify-content: center;
             align-items: center;
-            gap: clamp(.7rem, 2.4vh, 1.65rem);
-            padding-block: clamp(1.15rem, 3vh, 2.35rem);
+            gap: clamp(.95rem, 3.4vh, 2.8rem);
+            padding-block: clamp(1.25rem, 4vh, 3rem);
+            min-width: 0;
         }
-        .emblem {
-            display: grid;
-            place-items: center;
-            width: min(100%, 26rem);
-            min-height: clamp(5.5rem, 24vh, 15rem);
-        }
+        .center > * { max-width: 100%; }
+        .emblem { display: grid; place-items: center; }
         .emblem img {
             display: block;
-            width: clamp(5.5rem, 24vh, 15rem);
-            height: clamp(5.5rem, 24vh, 15rem);
+            width: clamp(5rem, 18.5vh, 15rem);
+            height: clamp(5rem, 18.5vh, 15rem);
             object-fit: contain;
         }
-        #school { font-size: clamp(1.2rem, 3.5vw, 2.35rem); font-weight: 700; }
-        .message { display: grid; gap: .55rem; }
-        .message p, .bind-label { font-size: clamp(1rem, 1.9vw, 1.35rem); line-height: 1.35; }
-        .message [lang="en"], .bind-label [lang="en"] { font-size: clamp(.95rem, 1.55vw, 1.2rem); }
+        #school { font-size: clamp(1.15rem, 2.6vw, 2.35rem); font-weight: 650; }
+        .identity { display: grid; justify-items: center; gap: .25rem; }
+        .identity p { font-size: clamp(1.7rem, 4.9vw, 4.7rem); font-weight: 760; line-height: 1.16; text-wrap: balance; }
+        .identity p[lang="en"] { font-size: clamp(1.15rem, 2.4vw, 2.15rem); font-weight: 450; line-height: 1.25; }
+        .identity p.long { font-size: clamp(1.15rem, 3.1vw, 2.5rem); }
+        .identity p.long[lang="en"] { font-size: clamp(1rem, 2vw, 1.75rem); }
+        .message { display: grid; gap: clamp(.55rem, 1.65vh, 1.25rem); text-wrap: balance; }
         .message span, .bind-label span, .bind-error span { display: block; }
-        #help { font-size: .9rem; }
-        .identity {
-            display: grid;
-            justify-items: center;
-            gap: .3rem;
+        .message p, .bind-label, .bind-error { font-size: clamp(1rem, 1.45vw, 1.25rem); line-height: 1.45; }
+        .message [lang="en"], .bind-label [lang="en"], .bind-error [lang="en"] {
+            margin-top: .16rem;
+            font-size: clamp(.9rem, 1.15vw, 1.05rem);
+            line-height: 1.35;
         }
-        .identity::before { content: ""; width: 2.75rem; height: 2px; background: currentColor; margin-bottom: .65rem; }
-        .identity p { font-size: clamp(1.65rem, 4.6vw, 3.1rem); font-weight: 750; line-height: 1.13; }
-        .identity p[lang="en"] { font-size: clamp(1.25rem, 3vw, 2.55rem); font-weight: 400; line-height: 1.2; }
-        .identity p.long { font-size: clamp(1.05rem, 3.15vw, 2.4rem); }
-        .identity p.long[lang="en"] { font-size: clamp(1.05rem, 2.6vw, 2.05rem); }
-        .bind { width: min(100%, 34rem); display: grid; gap: .85rem; }
-        #correct, #cancel-correction { width: auto; min-height: 2.2rem; padding: .35rem .8rem; font-size: .95rem; }
-        .bind-label { font-weight: 600; }
-        .bind-label [lang="en"] { font-weight: 400; }
-        .bind-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .65rem; }
+        #state-zh { font-size: clamp(1.3rem, 2.5vw, 2.25rem); font-weight: 650; }
+        #state-en { font-size: clamp(.98rem, 1.4vw, 1.3rem); }
+        .room:has(#identity:not([hidden])) #state-zh { font-size: clamp(1.12rem, 1.75vw, 1.55rem); }
+        .room:is([data-tone="hold"], [data-tone="error"]) #state-zh { color: var(--signal); }
+        #schedule { color: var(--highlight); font-weight: 600; }
+        #help, #maintenance { color: var(--secondary); font-size: clamp(.93rem, 1.15vw, 1.1rem); }
+        #help [lang="en"], #maintenance [lang="en"] { color: var(--muted); font-size: .9rem; }
+        .bind { width: min(100%, 36rem); display: grid; gap: .9rem; }
+        .bind-label { text-align: left; font-weight: 550; }
+        .bind-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .85rem; }
         input, button {
             width: 100%;
-            min-height: 3.3rem;
-            border: 1px solid #8291a1;
-            border-radius: .4rem;
+            min-height: 2.75rem;
+            border: 1px solid #586776;
+            border-radius: .6rem;
             color: inherit;
-            background: #14181d;
+            background: #10151b;
             font: inherit;
-            padding: .65rem .9rem;
+            padding: .6rem 1rem;
         }
-        input { text-align: center; font-size: 1.25rem; font-weight: 650; }
-        input::placeholder { color: #a4b2c1; opacity: 1; }
-        .bind-actions input { font-size: clamp(1.45rem, 3vw, 2.25rem); letter-spacing: .04em; }
-        .bind-actions button { background: #126da9; border-color: #469dda; color: #fff; padding-inline: 1.5rem; }
-        .bind-actions button:hover:enabled { background: #1376b6; }
-        .bind-actions button:disabled { background: #283849; border-color: #64829b; }
-        .bind-actions input[aria-invalid="true"] { border-color: #ff8a80; }
-        .bind-error { color: #ff9a91; line-height: 1.35; }
-        .bind-label [lang="en"] { color: #bfcbd7; }
-        .bind-actions input, .bind-actions button { min-height: 4.4rem; }
-        input:focus-visible, button:focus-visible { outline: 2px solid #6ec5ff; outline-offset: 3px; }
+        input { text-align: center; font-weight: 650; }
+        input::placeholder { color: #93a0af; opacity: 1; }
+        .bind-actions input, .bind-actions button { min-height: 4.6rem; }
+        .bind-actions input { font-size: clamp(1.55rem, 3vw, 2.35rem); letter-spacing: .06em; text-transform: uppercase; }
+        .bind-actions button { background: var(--highlight); border-color: transparent; color: #061b2d; padding-inline: 1.65rem; }
+        .bind-actions button:hover:enabled { background: #a6d9ff; }
+        .bind-actions button[disabled] { color: var(--secondary); background: #24303c; border-color: #647c92; }
+        .bind-actions button [lang="en"] { color: inherit; font-weight: 600; }
+        .bind-actions input[aria-invalid="true"] { border-color: #ff9696; outline-color: #ff9696; }
+        .bind-error { color: #ffabab; text-align: left; }
+        input:focus-visible, button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px; }
         button { cursor: pointer; font-weight: 650; }
-        button:disabled { border-style: dashed; cursor: default; }
-        @media (min-width: 900px) and (max-height: 820px) {
-            .room:has(#contest-site:not([hidden])) .center { gap: 1.5vh; padding-block: 1.6vh; }
-            .room:has(#correct:not([hidden])) .emblem { min-height: 18vh; }
-            .room:has(#correct:not([hidden])) .emblem img { width: 18vh; height: 18vh; }
+        button:hover:enabled { border-color: var(--highlight); }
+        button:disabled { cursor: default; }
+        #correct, #cancel-correction { width: auto; font-size: .95rem; }
+        #cancel-correction { justify-self: center; }
+        .room:has(#cancel-correction:not([hidden])) :is(.emblem, #schedule) { display: none; }
+        .station { justify-content: center; color: var(--muted); font-size: .9rem; min-height: 1.3rem; }
+        .station strong { font: 600 1em/1.2 ui-monospace, monospace; color: #d1d9e3; letter-spacing: .07em; }
+        @media (max-height: 860px) {
+            .room { padding-block: 2.6vh; }
+            .contest { padding-top: 3.25vh; }
+            .center { gap: 2.6vh; padding-block: 2.5vh; }
+            .room:has(#identity:not([hidden])) .message { gap: 1.25vh; }
+            .room:has(#correct:not([hidden]), #contest-site:not([hidden])) .emblem img { width: 15vh; height: 15vh; }
+            .room:has(#correct:not([hidden]), #cancel-correction:not([hidden])) .center { gap: 1.45vh; padding-block: 1.4vh; }
+            .room:has(#correct:not([hidden]), #cancel-correction:not([hidden])) .contest { padding-top: 2vh; }
+            .room:has(#cancel-correction:not([hidden])) .identity p { font-size: clamp(1rem, 2vw, 1.65rem); }
+            .room:has(#cancel-correction:not([hidden])) .bind { gap: .6rem; }
+        }
+        @media (max-width: 540px), (max-height: 690px) {
+            .topline { padding-bottom: .75rem; }
+            .brand, .connection { font-size: .85rem; gap: .42rem; }
+            .brand svg { width: 1.3rem; }
+            .center { gap: .9rem; padding-block: 1.15rem; }
+            .contest { padding-top: 1rem; }
+            .contest h1 { font-size: clamp(1.3rem, 5vw, 2rem); }
+            .contest p { font-size: 1rem; }
+            .emblem img { width: 5rem; height: 5rem; }
+            .bind { gap: .75rem; }
+            .bind-actions input, .bind-actions button { min-height: 3.5rem; }
+            .bind-actions button { padding-inline: .95rem; }
+            .station { font-size: .85rem; }
         }
         @media (max-width: 375px) {
             .bind-actions { grid-template-columns: 1fr; }
+            .bind-actions button { min-height: 3rem; }
+            .bind-label { text-align: center; }
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            @keyframes arrive { from { opacity: 0; transform: translateY(.35rem); } }
+            .identity, .bind, .emblem img, .bind-error { animation: arrive .22s ease-out; }
+            button, input { transition: background-color .14s, border-color .14s, transform .14s; }
+            button:active:enabled { transform: translateY(1px); }
+            .connection { transition: color .18s; }
+        }
+        @media (forced-colors: active) {
+            .connection::before { forced-color-adjust: none; background: CanvasText; }
+            .topline, input, button { border-color: CanvasText; }
+            input:focus-visible, button:focus-visible { outline-color: Highlight; }
+            .bind-actions input[aria-invalid="true"] { border-style: dashed; }
         }
     </style>
 </head>
 <body>
-    <main class="room">
+    <main class="room" id="room" data-tone="busy">
+        <div class="topline">
+            <div class="brand">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="1.7" y="3" width="20.6" height="15" rx="2.5"/>
+                    <path d="m6.5 7.3 3 3-3 3m6-.1h4.7M12 18v3m-4 0h8"/>
+                </svg>
+                HCB Agent
+            </div>
+            <div class="connection" id="connection">连接中</div>
+        </div>
         <header class="contest">
             <h1 id="contest-title">比赛候赛</h1>
             <p id="contest-english" lang="en">Contest waiting room</p>
@@ -120,6 +206,10 @@
             <div id="emblem" class="emblem" hidden>
                 <p id="school" hidden></p>
             </div>
+            <div class="identity" id="identity" hidden>
+                <p id="team-zh"></p>
+                <p id="team-en" lang="en"></p>
+            </div>
             <div class="message" role="status" aria-live="polite" aria-atomic="true">
                 <p><span id="state-zh">正在连接比赛服务</span><span id="state-en" lang="en">Connecting to the contest</span></p>
                 <p id="schedule" hidden><span id="schedule-zh"></span><span id="schedule-en" lang="en"></span></p>
@@ -128,22 +218,21 @@
             </div>
             <button type="button" id="correct" hidden>更正座位 <span lang="en">Correct seat</span></button>
             <form id="bind" class="bind" novalidate hidden>
-                <label class="bind-label" for="seat">
+                <label class="bind-label" id="seat-label" for="seat">
                     <span>请输入座位号，例如 A1 或 A-01</span>
                     <span lang="en">Enter your seat number, e.g. A1 or A-01</span>
                 </label>
                 <div class="bind-actions">
                     <input id="seat" name="seat" type="text" placeholder="A1" maxlength="81" autocomplete="off"
-                           autocapitalize="characters" spellcheck="false" required aria-describedby="bind-error">
-                    <button id="bind-submit" type="submit">绑定 <span lang="en">Bind</span></button>
+                           autocapitalize="characters" spellcheck="false" required aria-describedby="help bind-error">
+                    <button id="bind-submit" type="submit"><span id="submit-zh">绑定</span> <span id="submit-en" lang="en">Bind</span></button>
                 </div>
                 <p id="bind-error" class="bind-error" role="alert" hidden><span id="bind-error-zh"></span><span id="bind-error-en" lang="en"></span></p>
                 <button type="button" id="cancel-correction" hidden>保留原座位 <span lang="en">Keep current seat</span></button>
             </form>
         </section>
-        <footer class="identity" id="identity" hidden>
-            <p id="team-zh"></p>
-            <p id="team-en" lang="en"></p>
+        <footer class="station" id="station" hidden>
+            本机编号 / Device <strong id="station-id"></strong>
         </footer>
     </main>
     <script nonce="__HCB_ROOM_CSP__">
@@ -177,6 +266,8 @@
         let queued = null;
         let correcting = '';
         let setupView = null;
+        let inputDevice = '';
+        let prefilled = '';
         let allowedArea = '';
         let initializationFailed = false;
         let logoKey = '';
@@ -259,9 +350,124 @@
             setPair('schedule', zh.length ? [zh.join(' · '), en.join(' · ')] : null);
         }
 
+        function showConnection(data, state, network) {
+            let [tone, status] = ['online', '已连接'];
+            if (state === 'connecting') [tone, status] = ['busy', '连接中'];
+            else if (state === 'offline') [tone, status] = ['hold', '重新连接中'];
+            else if (state === 'mismatch' || state === 'denied') [tone, status] = ['error', '登记异常'];
+            else if (state === 'revoked') [tone, status] = ['error', '授权已撤销'];
+            else if (network === 'denied' || network === 'failed') [tone, status] = ['error', '网络异常'];
+            else if (network) [tone, status] = ['busy', '网络配置中'];
+            else if (data?.needsKiosk || state === 'held' || state === 'closed') [tone, status] = ['hold', '等待工作人员'];
+            else if (state === 'pending') [tone, status] = ['busy', '待批准'];
+            else if (state === 'ended') [tone, status] = ['busy', '比赛结束'];
+            if (element('room').dataset.tone !== tone) element('room').dataset.tone = tone;
+            setText(element('connection'), status);
+            const code = typeof data?.id === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(data.id) ? data.id.slice(0, 8) : '';
+            setText(element('station-id'), code);
+            element('station').hidden = !code;
+        }
+
+        function showMessage(data, state, seat, network) {
+            let lines = messages[state], help;
+            if (initializationFailed)
+                lines = ['请联系工作人员重新打开候赛页面', 'Ask staff to reopen this waiting room'];
+            else if (state === 'mismatch')
+                lines = ['设备登记信息不匹配，请联系技术组', 'Device enrollment does not match. Please contact staff.'];
+            else if (state === 'denied') {
+                lines = ['本机登记未获准，正在自动重试', 'Workstation registration was declined. Retrying automatically.'];
+                help = ['请工作人员核对当前考点和配机时段。', 'Ask staff to check the site and setup window.'];
+            }
+            else if (data?.needsKiosk)
+                lines = ['请技术组启动强制全屏候赛', 'Ask staff to start the managed waiting session'];
+            else if (network) {
+                if (network === 'pending') lines = ['正在配置座位网络', 'Setting up the network for your seat'];
+                else if (network === 'checking') lines = ['正在核对新连接与座位', 'Verifying your connection and seat'];
+                else {
+                    lines = ['座位网络尚未就绪', 'The seat network is unavailable'];
+                    help = ['请联系技术组核对座位和网络。本机会自动重试。', 'Ask staff to check this seat and network. This computer will retry.'];
+                }
+            } else if ((state === 'unbound' && !data.canBind) || state === 'closed') {
+                lines = ['等待工作人员开启配机', 'Waiting for staff to enable workstation setup'];
+                if (state === 'closed') help = ['本机会自动重试，无需重新启动。', 'Setup will retry automatically. No restart is needed.'];
+            } else if (state === 'unbound' && data.replacementOnly) {
+                lines = ['备用机绑定座位', 'Replacement workstation setup'];
+            } else if (state === 'pending') {
+                if (data.deployment === 'expired') help = ['登记凭据已过期，请工作人员手动批准本机。', 'Enrollment expired. Ask staff to approve this computer.'];
+                else if (data.deployment === 'invalid') help = ['请技术组核对安装配置，或手动批准本机。', 'Ask staff to check setup or approve this computer.'];
+                else if (data.deployment === 'manual') help = ['自动登记未通过，请工作人员核对本机编号并批准。', 'Ask staff to verify the device number and approve this computer.'];
+            } else if (state === 'released') {
+                if (seat && launchedSeat === seat) lines = ['比赛浏览器已启动，等待 Hydro 确认入场', 'The contest browser has started. Waiting for Hydro to confirm entry.'];
+                if (entryError) help = ['未能打开比赛，稍后自动重试。请联系工作人员。', 'Could not open the contest. Retrying shortly. Contact staff for help.'];
+                else if (data.manualLogin) help = ['请使用本队账号登录。', 'Sign in with your team account.'];
+            } else if (seat && state === 'waiting') {
+                if (correcting && data.canCorrect && correcting === seat) lines = ['更正座位', 'Correct seat'];
+                else help = ['座位或队名有误，请联系工作人员。', 'If your seat or team is incorrect, contact staff.'];
+            } else if (state === 'revoked' || state === 'held') help = ['请联系工作人员。', 'Contact staff for help.'];
+            setText(element('state-zh'), lines[0]);
+            setText(element('state-en'), lines[1]);
+            offlineSince = state === 'offline' ? offlineSince || Date.now() : 0;
+            element('maintenance').hidden = !offlineSince || Date.now() - offlineSince < 10000;
+            return help;
+        }
+
+        function updateBindControls() {
+            seatInput.disabled = binding;
+            submit.disabled = binding || !!queued;
+            element('cancel-correction').disabled = binding;
+            const pending = setupView?.state === 'pending';
+            setText(element('submit-zh'), binding ? '提交中' : queued ? '待批准' : pending ? '暂存' : '绑定');
+            setText(element('submit-en'), binding ? 'Saving' : queued ? 'Pending' : pending ? 'Save' : 'Bind');
+        }
+
+        function showSetup(data, state, seat, online, network, help) {
+            const mayCorrect = state === 'waiting' && !network && !data.needsKiosk && data.canCorrect === true && !!seat;
+            const lostCorrection = correcting && (!mayCorrect || correcting !== seat);
+            if (lostCorrection) correcting = '';
+            allowedArea = online && /^[A-Z0-9]{1,64}$/.test(data.pairArea || '') ? data.pairArea : '';
+            const pending = state === 'pending' && !data.needsKiosk && !!data.id;
+            const allowBind = pending || (state === 'unbound' && !data.needsKiosk && data.canBind === true) || !!correcting;
+            if (online && (!allowBind || queued?.device !== data.id || data.replacementOnly)) queued = null;
+            if (lostCorrection || online && (!allowBind || inputDevice !== data.id)) {
+                seatInput.value = '';
+                bindFeedback(null);
+                prefilled = '';
+            }
+            if (online) inputDevice = data.id;
+            element('correct').hidden = !mayCorrect || !!correcting;
+            element('cancel-correction').hidden = !correcting;
+            if (allowBind && data.replacementOnly) {
+                help = [
+                    allowedArea ? '请确认管理员已解绑原机。本机仅限 ' + allowedArea + ' 区。' : '请确认管理员已解绑原机。',
+                    'Enter a seat released for replacement' + (allowedArea ? ' in area ' + allowedArea : '') + '.',
+                ];
+            } else if (allowBind && !pending && !correcting) {
+                const suggestion = seatNumber(data.suggestedSeat);
+                if (suggestion && (!allowedArea || suggestion.startsWith(allowedArea + '-'))) {
+                    if (prefilled !== suggestion && !seatInput.value) seatInput.value = suggestion;
+                    prefilled = suggestion;
+                    if (seatNumber(seatInput.value) === suggestion) help = [
+                        '已填入安装时指定的座位，请核对桌签后绑定。',
+                        'Check the suggested seat against the desk label before binding.',
+                    ];
+                }
+            }
+            if (allowBind && allowedArea && !help) help = [
+                '本机只可绑定 ' + allowedArea + ' 区座位，请输入完整桌签。',
+                'Enter the full seat number for area ' + allowedArea + '.',
+            ];
+            if (queued && pending) help = ['座位已暂存，本机获批后自动绑定。修改可取消。', 'Will bind after approval. Edit to cancel.'];
+            setPair('help', help);
+            const previous = !form.hidden;
+            form.hidden = !allowBind;
+            updateBindControls();
+            if (allowBind && !previous) seatInput.focus();
+        }
+
         function show(data) {
             const online = data?.online === true && typeof data.state === 'string' && Object.hasOwn(messages, data.state);
             let state = initializationFailed ? 'revoked' : online ? data.state : 'offline';
+            if (state === 'offline' && ['closed', 'mismatch', 'denied'].includes(data?.deployment)) state = data.deployment;
             if (state === 'offline' && data?.state === 'pending' && !data.error) state = 'connecting';
             if (state === 'waiting' && data.override === 'hold') state = 'held';
             if (online) {
@@ -271,6 +477,7 @@
                 const siteName = text(data.siteName);
                 label(element('contest-site'), siteName ? '考点 / Site · ' + siteName : '', 40);
             }
+            const network = identityStates.has(state) && data.network !== 'ready' ? data.network : '';
             const seat = identityStates.has(state) ? seatNumber(data.seat) : '';
             const names = seat ? [text(data.teamName), text(data.teamEnglish)] : ['', ''];
             const displaySeat = seat.replace(/^([A-Z]+)-0?([1-9][0-9]*)$/, '$1$2');
@@ -279,68 +486,20 @@
             element('identity').hidden = !seat;
             showEmblem(seat ? data : null, seat);
             showSchedule(identityStates.has(state) ? data : {}, state);
-            let stateLines = messages[state];
-            if (initializationFailed)
-                stateLines = ['请联系工作人员重新打开候赛页面', 'Ask staff to reopen this waiting room'];
-            else if (data?.needsKiosk)
-                stateLines = ['请技术组启动强制全屏候赛', 'Ask staff to start the managed waiting session'];
-            else if (state === 'unbound' && !data.canBind)
-                stateLines = ['等待工作人员开启配机', 'Waiting for staff to enable workstation setup'];
-            else if (state === 'unbound' && data.replacementOnly)
-                stateLines = ['备用机绑定座位', 'Replacement workstation setup'];
-            else if (state === 'released' && seat && launchedSeat === seat)
-                stateLines = ['比赛浏览器已启动，等待 Hydro 确认入场', 'The contest browser has started. Waiting for Hydro to confirm entry.'];
-            setText(element('state-zh'), stateLines[0]);
-            setText(element('state-en'), stateLines[1]);
-            offlineSince = state === 'offline' ? offlineSince || Date.now() : 0;
-            element('maintenance').hidden = !offlineSince || Date.now() - offlineSince < 10000;
-
-            let help;
-            if (state === 'released' && entryError) {
-                help = ['未能打开比赛，稍后自动重试。请联系工作人员。', 'Could not open the contest. Retrying shortly. Contact staff for help.'];
-            } else if (state === 'released' && data.manualLogin) {
-                help = ['请使用本队账号登录。', 'Sign in with your team account.'];
-            } else if (['offline', 'revoked', 'held', 'pending', 'unbound'].includes(state) || seat && state === 'waiting') {
-                const code = typeof data?.id === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(data.id) ? data.id.slice(0, 8) : '';
-                help = state === 'waiting'
-                    ? ['座位或队名有误，请联系工作人员。', 'If your seat or team is incorrect, contact staff.']
-                    : ['请联系工作人员。', 'Contact staff for help.'];
-                if (state === 'pending' || state === 'unbound') help = code ? ['本机编号 ' + code, 'Device ' + code] : null;
-                else if (code) help = [help[0] + ' 本机编号 ' + code, help[1] + ' Device ' + code];
-            }
-            setPair('help', help);
-
+            showConnection(data, state, network);
+            const help = showMessage(data, state, seat, network);
             setupView = data;
-            const mayCorrect = state === 'waiting' && !data.needsKiosk && data.canCorrect === true && !!seat;
-            const lostCorrection = correcting && (!mayCorrect || correcting !== seat);
-            if (lostCorrection) correcting = '';
-            allowedArea = online && /^[A-Z0-9]{1,64}$/.test(data.pairArea || '') ? data.pairArea : '';
-            const pending = state === 'pending' && !data.needsKiosk && !!data.id;
-            const allowBind = pending || (state === 'unbound' && !data.needsKiosk && data.canBind === true) || !!correcting;
-            if (online && (!allowBind || queued?.device !== data.id || data.replacementOnly)) queued = null;
-            if (lostCorrection || online && !allowBind) {
-                seatInput.value = '';
-                bindFeedback(null);
-            }
-            element('correct').hidden = !mayCorrect || !!correcting;
-            element('cancel-correction').hidden = !correcting;
-            element('cancel-correction').disabled = binding;
-            if (allowBind && data.replacementOnly) {
-                setPair('help', [
-                    allowedArea ? '请确认管理员已解绑原机。本机仅限 ' + allowedArea + ' 区。' : '请确认管理员已解绑原机。',
-                    'Enter a seat released for replacement' + (allowedArea ? ' in area ' + allowedArea : '') + '.',
-                ]);
-            } else if (allowBind && allowedArea) setPair('help', [
-                '本机只可绑定 ' + allowedArea + ' 区座位，请输入完整桌签。',
-                'Enter the full seat number for area ' + allowedArea + '.',
-            ]);
-            const previous = !form.hidden;
-            form.hidden = !allowBind;
-            seatInput.disabled = binding;
-            submit.disabled = binding || !!queued;
-            if (queued && pending) setPair('help', ['座位已暂存，本机获批后自动绑定。修改可取消。', 'Will bind after approval. Edit to cancel.']);
-            if (allowBind && !previous) seatInput.focus();
-            return { state, seat };
+            showSetup(data, state, seat, online, network, help);
+            return { state, seat, network };
+        }
+
+        // During a long wait, only the server clock usually changes. Keep the
+        // form, focus, logo, and live region untouched. Never skip entry retries,
+        // queued actions, loss of connectivity or the offline help timer.
+        function unchangedView(data) {
+            if (!data?.online || !setupView?.online || binding || queued || data.state === 'released' || data.state === 'opened') return false;
+            const keys = Object.keys(data);
+            return keys.length === Object.keys(setupView).length && keys.every(key => key === 'now' || data[key] === setupView[key]);
         }
 
         function request(path, body) {
@@ -386,10 +545,11 @@
                 if (!reply.ok) throw new Error();
                 initializationFailed = false;
                 const data = await reply.json();
-                const { state, seat } = show(data);
+                if (unchangedView(data)) return;
+                const { state, seat, network } = show(data);
                 if (queued && state === 'unbound' && data.canBind && !binding) {
                     queued = null;
-                    submit.disabled = false;
+                    updateBindControls();
                     form.requestSubmit();
                 }
                 if (['revoked', 'unbound', 'ended'].includes(state) || seat && launchedSeat && seat !== launchedSeat) {
@@ -397,7 +557,7 @@
                     retryEntryAt = 0;
                     entryError = false;
                 }
-                if ((state === 'released' || state === 'opened') && !data.needsKiosk && seat && seat !== launchedSeat && !binding && Date.now() >= retryEntryAt)
+                if ((state === 'released' || state === 'opened') && !network && !data.needsKiosk && seat && seat !== launchedSeat && !binding && Date.now() >= retryEntryAt)
                     await enter(data, seat);
             } catch {
                 show(null);
@@ -413,7 +573,7 @@
         }
 
         seatInput.addEventListener('input', () => {
-            if (queued) {
+            if (queued || prefilled) {
                 queued = null;
                 show(setupView);
             }
@@ -458,7 +618,9 @@
                 element('cancel-correction').click();
                 return;
             }
-            binding = seatInput.disabled = submit.disabled = true;
+            binding = true;
+            updateBindControls();
+            form.setAttribute('aria-busy', 'true');
             bindFeedback(null);
             try {
                 const reply = await request('/bind', correcting ? { seat, fromSeat: correcting } : { seat });
@@ -478,7 +640,9 @@
             } catch {
                 bindFeedback(networkError);
             } finally {
-                binding = seatInput.disabled = submit.disabled = false;
+                binding = false;
+                updateBindControls();
+                form.removeAttribute('aria-busy');
                 if (!form.hidden) seatInput.focus();
                 schedulePoll(0);
             }

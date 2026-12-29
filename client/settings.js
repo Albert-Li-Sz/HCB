@@ -1,4 +1,4 @@
-import { bulkSelection, fieldValues, filterMembers, normalize } from './member-filter.mjs';
+import { bulkSelection, createMemberSearch, fieldValues, normalize } from './member-filter.mjs';
 
 const root = document.getElementById('xp-settings');
 if (root) {
@@ -503,28 +503,41 @@ if (root) {
         label.append(control);
         return label;
     }
+    const teamById = new Map(teams.map((team) => [team.team_id, team]));
+    const searchMembers = createMemberSearch(teams);
+    const fieldChoices = new Map();
+    const collator = new Intl.Collator('zh-CN');
+    function optionsFor(field) {
+        if (!fieldChoices.has(field)) {
+            const values = new Set(teams.flatMap(team => fieldValues(team, field)).filter(Boolean));
+            fieldChoices.set(field, [...values].sort(collator.compare));
+        }
+        return fieldChoices.get(field);
+    }
     function addBoard(board) {
-        const card = make('div', undefined, 'xp-board');
+        const card = make('div', undefined, 'xp-board section__body');
         const title = make('div', undefined, 'xp-line xp-board-header');
         const name = make('input', undefined, 'textbox xp-board-title');
         name.type = 'text'; name.required = true; name.maxLength = 64;
         name.placeholder = '例如：新生榜'; name.setAttribute('aria-label', '分榜名称'); name.value = board.name;
-        const remove = make('button', '删除分榜', 'xp-delete'); remove.type = 'button';
+        const remove = make('button', '删除分榜', 'xp-delete xc-danger'); remove.type = 'button';
         const editor = { board, card, name };
         remove.addEventListener('click', () => {
             const label = name.value.trim() || '未命名分榜';
             if (selected.size && !confirm(`删除“${label}”及其 ${selected.size} 名成员？保存后生效。`)) return;
-            editors.splice(editors.indexOf(editor), 1); card.remove(); markDirty(); updateAddButton(); checkNames(); refreshAwardEditors(); refreshSpecialBoards();
+            const index = editors.indexOf(editor);
+            editors.splice(index, 1); card.remove(); markDirty(); updateAddButton(); checkNames(); refreshAwardEditors(); refreshSpecialBoards();
+            (editors[index]?.name || editors[index - 1]?.name || addButton).focus();
         });
-        title.append(name, remove);
+        const nameLabel = make('label', '分榜名称');
+        nameLabel.append(name);
+        title.append(nameLabel, remove);
         const details = make('details', undefined, 'xp-member-picker'); details.open = !board.name;
         const summary = make('summary');
-        const knownIds = new Set(teams.map((team) => team.team_id));
         // Members who left the contest are dropped on save; say so instead of listing them as choices.
-        const stale = board.teamIds.filter((id) => !knownIds.has(id));
-        let selected = new Set(board.teamIds.filter((id) => knownIds.has(id)));
-        const choices = teams;
-        let matches = choices;
+        const stale = board.teamIds.filter((id) => !teamById.has(id));
+        let selected = new Set(board.teamIds.filter((id) => teamById.has(id)));
+        let matches = teams;
         editor.hasMember = id => selected.has(id);
         const updateSummary = () => {
             summary.textContent = `选择成员（已选 ${selected.size} 人）`;
@@ -534,47 +547,86 @@ if (root) {
         const search = make('input', undefined, 'textbox xp-search'); search.type = 'search'; search.placeholder = '搜索姓名、学校、用户 ID 或其他字段'; search.setAttribute('aria-label', '搜索参赛选手');
         const filterPanel = make('div', undefined, 'xp-filter-panel');
         const filterHeader = make('div', undefined, 'xp-line');
-        const modeLabel = make('label', '组合条件：');
+        const modeLabel = make('label', '组合条件');
         const mode = make('select'); mode.setAttribute('aria-label', '组合条件');
         for (const [value, text] of [['all', '满足全部条件'], ['any', '满足任一条件']]) { const option = make('option', text); option.value = value; mode.append(option); }
         modeLabel.append(mode);
         const addFilter = make('button', '＋ 添加筛选条件'); addFilter.type = 'button';
         const onlySelected = make('input'); onlySelected.type = 'checkbox';
         const onlySelectedLabel = make('label', undefined, 'checkbox'); onlySelectedLabel.append(onlySelected, document.createTextNode('只看已选成员'));
-        filterHeader.append(modeLabel, addFilter, onlySelectedLabel);
+        const clearFilters = make('button', '重置筛选'); clearFilters.type = 'button';
+        filterHeader.append(onlySelectedLabel, addFilter, modeLabel, clearFilters);
         const conditions = make('div'); const filters = [];
         const filterCount = make('p', undefined, 'xp-muted'); filterCount.setAttribute('aria-live', 'polite');
         filterPanel.append(filterHeader, conditions, filterCount);
         const list = make('div', undefined, 'xp-members');
+        list.setAttribute('role', 'group'); list.setAttribute('aria-label', '分榜候选成员');
         const inputs = new Map();
         const bulkButtons = [];
-        for (const team of choices) {
-            const label = make('label', undefined, 'checkbox xp-member');
-            const input = make('input'); input.type = 'checkbox'; input.checked = selected.has(team.team_id);
-            const text = `${team.name} · ${team.organization || '未填写学校'} · ID ${team.team_id} · ${team.group.includes('official') ? '正式' : '非正式'}`;
-            input.setAttribute('aria-label', text);
-            input.addEventListener('change', () => { if (input.checked) selected.add(team.team_id); else selected.delete(team.team_id); updateSummary(); });
-            const info = make('span', undefined, 'xp-member-info');
-            info.append(make('strong', team.name), make('span', `${team.organization || '未填写学校'} · ID ${team.team_id} · ${team.group.includes('official') ? '正式' : '非正式'}`, 'xp-muted'));
-            label.append(input, info); list.append(label);
-            inputs.set(team.team_id, { label, input });
+        const emptyList = make('p', '没有匹配的选手，请调整筛选条件。', 'xp-empty');
+        function mountList() {
+            if (!details.open || emptyList.isConnected) return;
+            const rows = document.createDocumentFragment();
+            for (const team of teams) {
+                const label = make('label', undefined, 'checkbox xp-member');
+                const input = make('input'); input.type = 'checkbox'; input.checked = selected.has(team.team_id); input.value = team.team_id;
+                const description = `${team.organization || '未填写学校'} · ID ${team.team_id} · ${team.group.includes('official') ? '正式' : '非正式'}`;
+                input.setAttribute('aria-label', `${team.name} · ${description}`);
+                const info = make('span', undefined, 'xp-member-info');
+                info.append(make('strong', team.name), make('span', description, 'xp-muted'));
+                label.append(input, info); rows.append(label);
+                inputs.set(team.team_id, { label, input });
+            }
+            list.append(rows, emptyList);
+            applyFilters();
         }
-        const emptyList = make('p', '没有匹配的选手，请调整筛选条件。', 'xp-empty'); list.append(emptyList);
+        // Membership and validation work even when the list has never been expanded.
+        // A contest with 800 competitors and 20 boards should not create 16,000 checkboxes.
+        details.addEventListener('toggle', mountList);
+        list.addEventListener('change', ({ target }) => {
+            const id = target.value;
+            if (target.checked) selected.add(id); else selected.delete(id);
+            undo.disabled = true;
+            updateSummary();
+            if (onlySelected.checked) {
+                const index = matches.findIndex(team => team.team_id === id);
+                applyFilters();
+                if (!target.checked) {
+                    const next = matches[index] || matches[index - 1];
+                    (next ? inputs.get(next.team_id).input : onlySelected).focus();
+                }
+            }
+        });
         function applyFilters() {
-            matches = filterMembers(choices, { query: search.value, mode: mode.value, rules: filters.map((filter) => filter.read()) });
+            matches = searchMembers({ query: search.value, mode: mode.value, rules: filters.map((filter) => filter.read()) });
             if (onlySelected.checked) matches = matches.filter((team) => selected.has(team.team_id));
             const ids = new Set(matches.map((team) => team.team_id));
-            for (const [id, entry] of inputs) entry.label.hidden = !ids.has(id);
-            filterCount.textContent = `当前匹配 ${matches.length} 人 / 共 ${choices.length} 人`;
+            for (const [id, entry] of inputs) {
+                const hidden = !ids.has(id);
+                if (entry.label.hidden !== hidden) entry.label.hidden = hidden;
+            }
+            filterCount.textContent = `当前匹配 ${matches.length} 人 / 共 ${teams.length} 人`;
             emptyList.hidden = matches.length > 0;
-            for (const [button, title] of bulkButtons) button.textContent = `${title}（${matches.length}）`;
+            clearFilters.disabled = !filters.length && !search.value && !onlySelected.checked;
+            modeLabel.hidden = filters.length < 2;
+            for (const [button, title] of bulkButtons) {
+                button.textContent = `${title}（${matches.length}）`;
+                button.disabled = !matches.length;
+            }
         }
+        clearFilters.addEventListener('click', () => {
+            search.value = ''; onlySelected.checked = false; mode.value = 'all';
+            filters.length = 0; conditions.replaceChildren(); applyFilters(); search.focus();
+        });
+        details.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && !event.isComposing && event.target.matches('.xp-search,.xp-value-search,.xp-filter-text')) event.preventDefault();
+        });
         function addCondition() {
             const row = make('div', undefined, 'xp-filter-row');
             const field = make('select'); field.setAttribute('aria-label', '筛选字段');
             for (const definition of filterFields) { const option = make('option', definition.label); option.value = definition.key; field.append(option); }
             const operator = make('select'); operator.setAttribute('aria-label', '匹配方式');
-            for (const [value, text] of [['is', '属于任一选中值'], ['not', '不属于选中值'], ['contains', '包含关键词'], ['empty', '未填写'], ['not-empty', '已填写']]) {
+            for (const [value, text] of [['is', '属于选中值'], ['not', '排除选中值'], ['contains', '包含关键词'], ['empty', '未填写'], ['not-empty', '已填写']]) {
                 const option = make('option', text); option.value = value; operator.append(option);
             }
             const values = make('div', undefined, 'xp-filter-values'); values.setAttribute('role', 'group'); values.setAttribute('aria-label', '筛选取值');
@@ -583,6 +635,7 @@ if (root) {
             const valueCount = make('p', undefined, 'xp-muted xp-value-count');
             const noValues = make('p', '没有匹配的取值', 'xp-muted xp-value-empty');
             const selectedValues = new Set();
+            const valueLabels = new Map();
             values.append(valueSearch, valueOptions, valueCount);
             const text = make('input', undefined, 'textbox xp-filter-text'); text.type = 'text'; text.placeholder = '多个值用逗号分隔'; text.setAttribute('aria-label', '筛选关键词');
             const remove = make('button', '删除条件', 'xp-delete'); remove.type = 'button';
@@ -591,9 +644,10 @@ if (root) {
                 values: values.hidden ? text.value.split(/[,，;；\n]/).map((value) => value.trim()).filter(Boolean) : [...selectedValues],
             }) };
             function filterValues() {
+                const keyword = normalize(valueSearch.value);
                 let count = 0;
-                for (const option of valueOptions.querySelectorAll('label')) {
-                    option.hidden = !normalize(option.textContent).includes(normalize(valueSearch.value));
+                for (const [option, value] of valueLabels) {
+                    option.hidden = !value.includes(keyword);
                     if (!option.hidden) count++;
                 }
                 noValues.hidden = count > 0;
@@ -605,15 +659,15 @@ if (root) {
                 values.hidden = empty || !categorical || operator.value === 'contains';
                 text.hidden = empty || !values.hidden;
                 if (reset) {
-                    valueOptions.replaceChildren(); selectedValues.clear(); text.value = ''; valueSearch.value = '';
-                    const options = [...new Set(choices.flatMap((team) => fieldValues(team, field.value)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-                    for (const value of options) {
+                    valueOptions.replaceChildren(); valueLabels.clear(); selectedValues.clear(); text.value = ''; valueSearch.value = '';
+                    for (const value of categorical ? optionsFor(field.value) : []) {
                         const label = make('label', undefined, 'checkbox'); const input = make('input'); input.type = 'checkbox'; input.value = value;
                         input.addEventListener('change', () => {
                             if (input.checked) selectedValues.add(value); else selectedValues.delete(value);
                             valueCount.textContent = `已选 ${selectedValues.size} 个值，可连续点选`;
                             applyFilters();
                         });
+                        valueLabels.set(label, normalize(value));
                         label.append(input, make('span', value)); valueOptions.append(label);
                     }
                     valueOptions.append(noValues); valueCount.textContent = '可勾选多个值'; filterValues();
@@ -623,14 +677,19 @@ if (root) {
             field.addEventListener('change', () => { operator.value = ['name', 'username', 'id'].includes(field.value) ? 'contains' : 'is'; updateValues(true); });
             operator.addEventListener('change', () => updateValues());
             text.addEventListener('input', applyFilters);
-            remove.addEventListener('click', () => { filters.splice(filters.indexOf(filter), 1); row.remove(); applyFilters(); });
+            remove.addEventListener('click', () => { filters.splice(filters.indexOf(filter), 1); row.remove(); applyFilters(); addFilter.focus(); });
             filters.push(filter); row.append(field, operator, values, text, remove); conditions.append(row); updateValues(true);
+            field.focus();
         }
         addFilter.addEventListener('click', addCondition); mode.addEventListener('change', applyFilters); onlySelected.addEventListener('change', applyFilters); search.addEventListener('input', applyFilters);
         const bulk = make('div', undefined, 'xp-line xp-bulk');
         const undo = make('button', '撤销批量操作'); undo.type = 'button'; undo.disabled = true;
         let beforeBulk;
-        const show = () => { for (const [id, entry] of inputs) entry.input.checked = selected.has(id); updateSummary(); markDirty(); };
+        const show = () => {
+            for (const [id, entry] of inputs) entry.input.checked = selected.has(id);
+            updateSummary(); markDirty();
+            if (onlySelected.checked) applyFilters();
+        };
         for (const [operation, title] of [['add', '勾选筛选结果'], ['remove', '取消勾选筛选结果'], ['replace', '替换为筛选结果']]) {
             const button = make('button', title); button.type = 'button';
             button.addEventListener('click', () => {
@@ -641,7 +700,7 @@ if (root) {
         undo.addEventListener('click', () => { selected = beforeBulk; undo.disabled = true; show(); });
         bulk.append(undo);
         if (stale.length) card.append(make('blockquote', `${stale.length} 名成员已不在参赛名单（ID ${stale.join(', ')}），保存后将从此分榜移除。`, 'warn'));
-        details.append(summary, search, filterPanel, bulk, list); card.append(settingsTable(settingsRow('分榜名称', title), settingsRow('成员', details))); container.append(card); applyFilters();
+        details.append(summary, search, filterPanel, bulk, list); card.append(title, details); container.append(card); mountList();
         editor.read = () => ({ id: board.id, name: name.value.trim(), teamIds: [...selected], ...(board.identityOnly ? { identityOnly: true } : {}) });
         editors.push(editor); name.addEventListener('input', () => { checkNames(); refreshAwardEditors(); });
     }
@@ -674,7 +733,6 @@ if (root) {
     const specialList = document.getElementById('xp-specials');
     const addSpecialButton = document.getElementById('xp-add-special');
     const teamLabel = (team) => `${team.name}${team.organization && team.organization !== '未填写学校' ? ` · ${team.organization}` : ''}`;
-    const teamById = new Map(teams.map((team) => [team.team_id, team]));
     const teamChoices = make('datalist');
     teamChoices.id = 'xp-special-team-choices';
     for (const team of teams) teamChoices.append(new Option(teamLabel(team), `${teamLabel(team)} #${team.team_id}`));

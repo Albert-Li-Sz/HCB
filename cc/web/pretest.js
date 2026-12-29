@@ -3,7 +3,7 @@ import { createElement as h, useLayoutEffect, useMemo, useRef, useState } from '
 import { useSelector, useDispatch } from 'react-redux'
 import Panel from '@hydrooj/ui-default/components/scratchpad/PanelComponent'
 import DataInput from '@hydrooj/ui-default/components/scratchpad/DataInputComponent'
-import { outputDiff } from '../src/compare'
+import { outputPages } from '../src/compare'
 import { Output, OutputLines } from './output'
 import { post } from './scratchpad-adapter'
 
@@ -38,8 +38,9 @@ export function Pretest() {
   const [spaces, setSpaces] = useState(true)
   const [from, setFrom] = useState(1)
   const comparing = !!row && !outdated && !isRunning && row.input === input && !row.reason && !!expected
-  const diff = useMemo(() => outputDiff(row?.out || '', comparing ? expected : undefined, trim, from),
-    [row, expected, comparing, trim, from])
+  const reference = comparing ? expected : undefined
+  const page = useMemo(() => outputPages(row?.out || '', reference, trim), [row, reference, trim])
+  const diff = useMemo(() => page(from), [page, from])
   useLayoutEffect(() => { setFrom(1) }, [row, expected, trim, comparing])
   const [start, setStart] = useState(0)
   const scroll = useRef(null), standard = useRef(null)

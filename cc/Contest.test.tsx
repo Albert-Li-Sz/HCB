@@ -1,11 +1,32 @@
-import { test, expect } from 'nsh/test'
+import { test, expect, open } from 'nsh/test'
 import { permittedPaths } from './src/internal'
 import { boardBounds, canQuitFromHome, menu, recoverBoard } from './src/navigation'
 import { callHint, localHints } from './src/completion'
-import { compare, outputDiff } from './src/compare'
+import { compare, outputDiff, outputPages } from './src/compare'
 import { createContest, duration, type Request } from './src/model'
 import { practice } from './src/practice'
 import { updates } from './src/updates'
+
+test('native menu keeps the contest clock, sharing state and exit available at the minimum window size', async () => {
+  const app = await open('./Chrome.fixture.tsx', { width: 840, height: 590, colorScheme: 'dark', reducedMotion: true })
+  await app.setViewport(840, 590)
+  for (const id of ['cc-clock', 'leave', 'messages', 'share']) {
+    const frame = app.layout('id:' + id)!
+    expect(frame.hidden || frame.clipped || frame.x + frame.width > 840 || frame.y + frame.height > 590).toBe(false)
+  }
+  expect(app.texts()).toContain('00:00:59')
+  expect(app.texts()).toContain('唤回榜单')
+  expect(app.texts()).toContain('答疑与求助')
+  expect(app.texts()).toContain('12')
+  expect(app.accessibility('id:messages')?.label).toBe('答疑与求助，未读 12 条')
+  await app.press('id:messages')
+  expect(app.texts()).toContain('messages')
+  await app.press('id:question')
+  expect(app.texts()).toContain('question')
+  await app.press('id:leave')
+  expect(app.texts()).toContain('exit')
+  expect(app.enabled('id:question')).toBe(false)
+})
 
 test('only an idle home window can quit without waiting for the embedded page', () => {
   const idle = { base: '', connecting: false, applying: false, locked: false, finishing: false }
@@ -474,6 +495,39 @@ test('custom output comparison skips omitted expectations and reports the first 
   expect(page.rows.length).toBe(1)
   expect(page.previous).toBe(1)
   expect(page.next).toBe(5)
+})
+
+test('page navigation preserves nearby and distant differences without leaking previous output', () => {
+  const expected = Array.from({ length: 1600 }, (_, i) => i + '😀2')
+  const actual = expected.slice()
+  const errors = [1, 128, 129, 512, 1537]
+  for (const line of errors) actual[line - 1] = actual[line - 1].slice(0, -1) + '3'
+  const pages = outputPages(actual.join('\r\n'), expected.join('\n'))
+  for (const from of [512, 1, 120, 128, 129, 130, 1599, 1537, 659, 15, 256, 2048, 128]) {
+    const p = pages(from)
+    expect(p.first).toBe(1)
+    expect(p.total).toBe(1600)
+    expect(p.count).toBe(errors.length)
+    expect(p.next).toBe(errors.find(n => n > from) || 0)
+    expect(p.previous).toBe(errors.filter(n => n < from).at(-1) || 0)
+    expect(p.rows.length).toBe(Math.max(0, Math.min(60, 1601 - from)))
+    for (const r of p.rows) {
+      expect(r.actual).toBe(actual[r.line - 1])
+      expect(r.expected).toBe(expected[r.line - 1])
+      expect(r.column).toBe(errors.includes(r.line) ? String(r.line - 1).length + 2 : 0)
+    }
+  }
+  const noStandard = outputPages('\n'.repeat(20000))
+  expect(noStandard(129).total).toBe(20000)
+  expect(noStandard(20000).rows[0].actual).toBe('')
+  expect(noStandard(71).next).toBe(0)
+  const empty = outputPages('', '')
+  expect(empty().rows.length).toBe(0)
+  expect(empty(2).count).toBe(0)
+  const trimmed = outputPages('a \n'.repeat(256), 'a\n'.repeat(256), true)
+  expect(trimmed().count).toBe(0)
+  expect(trimmed(257).previous).toBe(0)
+  expect(trimmed(129).rows[0].note).toBe('忽略行尾空白后相同')
 })
 
 test('Hydro pretest sends just the typed case, including empty stdin, even with Hydro samples', async () => {

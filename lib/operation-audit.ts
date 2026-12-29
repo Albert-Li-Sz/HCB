@@ -175,9 +175,16 @@ export function auditDetail(
             join: '分配区域', 'random-area': '区内随机排座', 'random-all': '全场随机排座', fixed: '调整固定座位',
             undo: '撤销草稿修改', publish: '发布座位表', unpublish: '撤下座位表', settings: '调整候赛设置',
             pairing: input.minutes === 0 ? '关闭配机' : '开启配机', replace: '更换备用机', assets: '维护远程资产',
+            'deploy-issue': '签发装机配机凭据', 'deploy-revoke': '撤销装机配机凭据',
             approve: '批准设备', revoke: '撤销设备', unbind: '设备解绑', hold: '暂缓放行', release: '立即放行', follow: '恢复放行计划',
         };
         const label = typeof op === 'string' && Object.hasOwn(labActions, op) ? labActions[op] : '更改机房设置';
+        if (op === 'deploy-issue' || op === 'deploy-revoke') {
+            const id = op === 'deploy-issue' ? response?.batchId : input.batchId;
+            const count = op === 'deploy-issue' && Array.isArray(input.machineIds) ? input.machineIds.length + ' 台' : '';
+            const target = [typeof id === 'string' && /^[a-f0-9]{24}$/.test(id) ? id : '', count].filter(Boolean).join(' · ');
+            return { scope: 'seats', action: label, target: target || undefined };
+        }
         const target = Array.isArray(input.ids) ? input.ids.length + ' 台设备' : undefined;
         return { scope: 'seats', action: label, target };
     }

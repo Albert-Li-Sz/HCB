@@ -14,7 +14,9 @@ test('a worker warning has one title-bar target and preserves restart', async ()
   expect(app.shows('id:restart')).toBe(false)
   await app.press('id:service-alerts')
   await app.press('id:restart')
-  await app.waitFor('id:service-alerts')
+  // The same dot is present before and after reconnecting. Wait for the
+  // new notice before pinning it, since a changed notice closes the panel.
+  await app.waitUntil(() => !!app.accessibility('id:service-alerts')?.label?.includes('授权已失效'))
   await app.press('id:service-alerts')
   await app.waitFor('id:alert-devices')
   await app.press('id:alert-devices')

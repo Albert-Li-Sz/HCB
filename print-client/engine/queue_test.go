@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -56,8 +57,16 @@ func TestFailedPrinterRestsInsteadOfBurningTheQueue(t *testing.T) {
 	os.WriteFile(blocker, nil, 0o644)
 	folder, folderCount = blocker, 1
 	defer func() { folder, folderCount = "", 1 }()
-	go run(&Client{conn: Connection{URL: server.URL, ID: "id", Token: "t"}, http: server.Client()}, A4)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, &Client{conn: Connection{URL: server.URL, ID: "id", Token: "t"}, http: server.Client()}, A4)
+	}()
 	time.Sleep(time.Second)
+	cancel()
+	if err := <-done; err != context.Canceled {
+		t.Fatalf("queue did not stop: %v", err)
+	}
 	hydro.mu.Lock()
 	defer hydro.mu.Unlock()
 	if hydro.nexts != 1 || hydro.reports["failed"] != 1 || hydro.reports["released"] != 0 {

@@ -1,8 +1,9 @@
+import { reactionState, RendererPanel } from './render-status'
 import { CoveragePanel } from './coverage'
 import { EnableService } from './service-access'
 import { copyText } from './clipboard'
 import { WallEditor, WallRemote, wallRequest, wallHint, layouts } from './screen-wall'
-import { cleanup, computed, effect, Storage, Scroll, signal, Text, View, WebView } from 'nsh'
+import { cleanup, computed, effect, linkedSignal, Storage, Scroll, signal, Text, View, WebView } from 'nsh'
 import { Dialog } from 'nsh/base'
 import { configurable, Highlights, Materials, TeamMixer, WidgetSettings } from './director'
 import { guard, layoutKey, screenNumber } from './display'
@@ -629,6 +630,7 @@ export function Broadcast(props: Props) {
       <If when={s.area() === 'obs'}>
         <Head title="OBS 浏览器源" hint="地址含画面访问凭证。只粘贴到受信任的 OBS 浏览器源中。">
           <Btn
+            id="obs-copy"
             label="复制浏览器源"
             primary
             disabled={!src()}
@@ -788,7 +790,11 @@ function Surface(p: Props & { content: string; replay: boolean }) {
   const d = p.s.d,
     ready = signal(false),
     error = signal(''),
-    time = signal('')
+    time = linkedSignal(() => {
+      // Switching the active clip invalidates the previous playhead.
+      void p.content
+      return ''
+    })
   let frame: { postMessage: (data: string) => void } | undefined,
     closed = false
   cleanup(() => {
@@ -799,10 +805,7 @@ function Surface(p: Props & { content: string; replay: boolean }) {
     frame?.postMessage(JSON.stringify({ control: command, seconds: command === 'seek' ? seconds : null }))
   }
   effect(() => {
-    if (ready()) {
-      frame?.postMessage(p.content)
-      time.set('')
-    }
+    if (ready()) frame?.postMessage(p.content)
   })
   const message = async (data: string) => {
     try {
@@ -967,23 +970,6 @@ function Replay(props: Props) {
     v = d.data,
     selected = signal(''),
     reaction = () => s.area() === 'reactions'
-  const renderNames: Record<string, string> = {
-    probe: '正在检测编码器',
-    idle: '等待新任务',
-    rendering: '渲染中',
-    complete: '已回传成片',
-    retry: '连接中断，正在重试',
-    fallback: '已切换至 CPU',
-    failed: '渲染进程已退出，请检查连接和安装文件',
-    stopped: '已停止',
-  }
-  const encoders: Record<string, string> = {
-    cpu: 'CPU · x264',
-    apple: 'Apple VideoToolbox',
-    nvidia: 'NVIDIA NVENC',
-    qsv: 'Intel Quick Sync',
-    amd: 'AMD AMF',
-  }
   const items = computed(() => rows(reaction() ? v().videos : v().segments))
   const kind = () => (reaction() ? 'reactions/manage/video' : 'live/capture/recordings/media')
   const change = (x: RecordData, action: string, label: string) =>
@@ -998,7 +984,7 @@ function Replay(props: Props) {
         title={reaction() ? 'Reaction' : '录像回放'}
         hint={
           reaction()
-            ? '使用本机渲染并回传。多个工作站可分担队列，硬件编码不可用时自动使用 CPU。'
+            ? '多台工作站可分担任务。硬件编码不可用时自动切换至 CPU。'
             : '按队伍和时间查看归档，播放默认静音。'
         }
       >
@@ -1007,40 +993,22 @@ function Replay(props: Props) {
         </If>
       </Head>
       <If when={reaction()}>
-        <Panel>
-          <Line
-            title={'本机渲染  ·  ' + (renderNames[d.render().status] || '未启用')}
-            hint={[
-              encoders[d.render().encoder],
-              d.render().active ? '已领取 ' + (d.render().queue || 0) + ' 项' : '',
-              d.render().run,
-            ]
-              .filter(Boolean)
-              .join('  ·  ')}
-            warn={d.render().status === 'failed'}
-          >
-            <Btn
-              id="render-service"
-              primary={!d.render().active}
-              label={d.render().active ? '停止本机渲染' : '启用本机渲染'}
-              disabled={d.busy()}
-              press={() => void d.rendering(!d.render().active)}
-            />
-          </Line>
-        </Panel>
+        <RendererPanel d={d} />
       </If>
       <If when={selected()}>
         <Surface s={s} replay content={JSON.stringify({ file: '/' + kind() + '/' + selected() })} />
       </If>
-      <Pager
-        at={d.recordingPage()}
-        next={d.recordingPage() < (reaction() ? v().paging?.pages : v().teamPages)}
-        set={(n) => {
-          selected.set('')
-          d.recordingPage.set(n)
-          void d.refresh()
-        }}
-      />
+      <If when={d.recordingPage() > 1 || (reaction() ? v().paging?.pages : v().teamPages) > 1}>
+        <Pager
+          at={d.recordingPage()}
+          next={d.recordingPage() < (reaction() ? v().paging?.pages : v().teamPages)}
+          set={(n) => {
+            selected.set('')
+            d.recordingPage.set(n)
+            void d.refresh()
+          }}
+        />
+      </If>
       <If when={!reaction() && rows(v().integrity).length > 0}>
         <Panel>
           <H2>录像完整性</H2>
@@ -1074,7 +1042,14 @@ function Replay(props: Props) {
           </Table>
         </Panel>
       </If>
-      <Table items={items()} hint="搜索队名、编号或时间" empty="本页没有可用的录制记录">
+      <If when={reaction()}>
+        <View style={row}>
+          <H2>本场成片</H2>
+          <Small>{'本页 ' + items().length + ' 项'}</Small>
+        </View>
+      </If>
+      <Table items={items()} hint={reaction() ? '查找本页的队名、题号或模板' : '搜索队名、编号或时间'}
+        empty={reaction() ? '本页暂无成片。收到可用的提交片段后，渲染任务会在这里显示。' : '本页没有可用的录制记录'}>
         {(x) => (
           <Line
             title={
@@ -1089,7 +1064,7 @@ function Replay(props: Props) {
             }
             hint={
               reaction()
-                ? [x().state, x().hidden ? '已隐藏' : '', x().error].filter(Boolean).join(' · ')
+                ? reactionState(x())
                 : Math.round((+new Date(x().endAt) - +new Date(x().startAt)) / 1000) + ' 秒'
             }
           >

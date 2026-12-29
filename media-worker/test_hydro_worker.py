@@ -1,4 +1,5 @@
 import base64
+import copy
 import importlib.util
 import json
 import os
@@ -7,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from array import array
 from contextlib import chdir
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -49,6 +51,103 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(worker.selected_jobs(tasks, 1, 0, "west"), [tasks[2], tasks[0]])
         self.assertEqual(len(worker.selected_jobs(tasks, 1, 0)), 4)
         self.assertEqual(worker.selected_jobs(tasks, 1, 0, "other"), [])
+        with patch.object(worker, "partition", side_effect=AssertionError("unnecessary hash")):
+            self.assertEqual(worker.selected_jobs(tasks, 1, 0), [tasks[2], tasks[1], tasks[3], tasks[0]])
+        split = [worker.selected_jobs(tasks, 2, i) for i in range(2)]
+        self.assertCountEqual(split[0] + split[1], tasks)
+
+    def test_backlog_refreshes_priority_without_the_idle_poll_delay(self):
+        stop = threading.Event()
+        tasks = [
+            {"runId": rid, "layoutId": "portrait", "priority": 1, "generation": 1}
+            for rid in ("a", "b")
+        ]
+        seen = []
+
+        def request(method, url, **kwargs):
+            reply = {}
+            if url.endswith("layouts.json"):
+                reply = {
+                    "layouts": [{"id": "portrait"}],
+                    "tasks": [t for t in tasks if t["runId"] not in seen],
+                }
+            elif url.endswith("/worker") and kwargs["json"].get("claim"):
+                reply = {"lease": "a" * 32}
+            elif method == "PUT":
+                seen.append(url.split("/")[-2])
+                if len(seen) == 1:
+                    tasks.append({**tasks[0], "runId": "priority", "priority": 0})
+                if len(seen) == 3:
+                    stop.set()
+            return Mock(json=lambda: reply)
+
+        def render(base, task, detail, work, output, encoder, **kwargs):
+            kwargs["stage"]("composing")
+            output.write_bytes(b"local mock")
+            return 1000
+
+        def idle(_seconds):
+            if not stop.is_set():
+                self.fail("Unexpected idle delay with remaining work")
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(worker, "request", request),
+            patch.object(worker, "render", render),
+            patch.object(stop, "wait", side_effect=idle),
+            patch.object(worker, "report") as reports,
+        ):
+            worker.process_partition(worker.Connection("https://example.invalid"), folder, 0, 1, shutdown=stop)
+        self.assertEqual(seen, ["a", "priority", "b"])
+        self.assertEqual(
+            [c.kwargs["stage"] for c in reports.call_args_list if c.args[0] == "rendering"],
+            ["downloading", "composing", "uploading"] * 3,
+        )
+        self.assertEqual(
+            [c.kwargs["queue"] for c in reports.call_args_list if c.args[0] == "complete"],
+            [1, 1, 0],
+        )
+
+    def test_rediscovery_preserves_another_tasks_retry_deadline(self):
+        stop = threading.Event()
+        polls, claimed = [], []
+
+        def request(method, url, **kwargs):
+            data = {}
+            if url.endswith("layouts.json"):
+                polls.append(None)
+                ids = {1: ["busy", "a"], 2: ["b", "busy"], 3: ["busy"]}.get(len(polls))
+                if ids is None:
+                    stop.set()
+                    ids = []
+                data = {
+                    "layouts": [{"id": "portrait"}],
+                    "tasks": [
+                        {"runId": rid, "layoutId": "portrait", "priority": 1, "generation": 1}
+                        for rid in ids
+                    ],
+                }
+            elif url.endswith("/worker") and kwargs["json"].get("claim"):
+                rid = kwargs["json"]["current"]["runId"]
+                claimed.append(rid)
+                if rid == "busy":
+                    raise requests.ConnectionError("temporary")
+                data = {"lease": "b" * 32}
+            return Mock(json=lambda: data)
+
+        def render(_base, _task, _detail, _work, output, _encoder, **kwargs):
+            output.write_bytes(b"local mock")
+            return 1000
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(worker, "request", request),
+            patch.object(worker, "render", render),
+            patch.object(worker.time, "monotonic", return_value=1000),
+            patch.object(stop, "wait", return_value=False),
+        ):
+            worker.process_partition(worker.Connection("https://example.invalid"), folder, 0, 1, shutdown=stop)
+        self.assertEqual(claimed, ["busy", "a", "b"])
 
     def test_desktop_control_is_private_and_eof_stops_the_worker(self):
         read_end, write_end = os.pipe()
@@ -121,6 +220,37 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(info["streams"][0]["codec_name"], "h264")
             self.assertEqual(int(info["streams"][0]["nb_read_frames"]), media.FPS)
             print("Encoder probe:", hardware, "fault injection:", codecs, "decoded frames:", media.FPS)
+
+    def test_fallback_reuses_only_this_tasks_downloads(self):
+        def fetch(_base, _url, dest, **_kwargs):
+            dest.write_bytes(b"original")
+            return dest
+
+        def encode(*args):
+            self.assertEqual(args[args.index("-i") + 1].read_bytes(), b"original")
+            if "h264_videotoolbox" in args:
+                raise RuntimeError("VideoToolbox device lost")
+            args[-1].write_bytes(b"complete")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(worker, "_current_encoder", "apple"),
+            patch.object(media, "download", side_effect=fetch) as downloads,
+            patch.object(media, "ffmpeg", side_effect=encode) as encodes,
+        ):
+            task = {"layout": {
+                "canvas": {"width": 64, "height": 64},
+                "items": [{"kind": "screen", "x": 0, "y": 0, "width": 64, "height": 64, "z": 1}],
+            }}
+            detail = {"reactionVideos": [{"hydro": {
+                "stream": "screen", "windowStartMs": 0, "windowEndMs": 1000,
+                "segments": [{"url": "screen", "startMs": 0, "endMs": 1000}],
+            }}]}
+            folder = Path(tmp)
+            for _ in range(2):
+                worker.render_auto("", task, detail, folder, folder / "result.mp4", "auto")
+            self.assertEqual(downloads.call_count, 2)
+            self.assertEqual(encodes.call_count, 3)
 
     def test_new_connection_file_and_legacy_environment(self):
         base = "https://hydro.example" + API_PATH
@@ -196,6 +326,39 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(rendered.getpixel((0, 1728)), (0, 255, 255))
 
     @unittest.skipUnless(importlib.util.find_spec("reactions_generator"), "requires the packaged upstream renderer")
+    def test_sparse_icpc_animation_keeps_every_frame_at_its_original_time(self):
+        from reactions_generator import hydro_template as template
+
+        start, fps, reveal = 1000, 30, 71
+        detail = {
+            "team": {"displayName": "示例队", "rankBefore": 123, "rankAfter": 4},
+            "problem": {"letter": "C"}, "time": 1360,
+            "judgedAtMs": start + round(reveal * 1000 / fps),
+            "result": {"verdict": {"shortName": "AC", "isAccepted": True}},
+        }
+        card = template.submission_card(detail, None, reveal, fps)
+        self.assertEqual(card.time_to_string(0), "00:00:00")
+        self.assertEqual(card.time_to_string(reveal), "00:00:01")
+        sequence = template.CardFrames(card, reveal + 10)
+        self.assertLess(len(sequence.frames), (reveal + 11) // 2)
+        previous = None
+        for frame in range(reveal + 11):
+            pixels = card.render_frame(frame).tobytes()
+            if frame not in sequence.frames:
+                self.assertEqual(pixels, previous)
+            previous = pixels
+        with tempfile.TemporaryDirectory() as tmp:
+            result = template.animated_card(Path(tmp), detail, None, start, 3, fps)
+            frames = json.loads(media.run([
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "frame=pts_time", "-of", "json", str(result)
+            ]))["frames"]
+            self.assertEqual(
+                [round(float(frame["pts_time"]) * fps) for frame in frames],
+                sequence.frames,
+            )
+
+    @unittest.skipUnless(importlib.util.find_spec("reactions_generator"), "requires the packaged upstream renderer")
     def test_fixed_templates_encode_both_sources_and_the_upstream_card(self):
         import io
 
@@ -250,6 +413,126 @@ class WorkerTests(unittest.TestCase):
             list(media.timeline([c, b, a], 1000, 2000)),
             [(a, 100, 400), (b, 50, 100), (None, 0, 200), (c, 0, 300)],
         )
+
+    def test_short_spans_round_only_the_cumulative_cut_points(self):
+        parts = [{"startMs": i, "endMs": i + 11} for i in range(0, 1000, 11)]
+        for fps in (25, 30):
+            spans = list(media.frame_spans(parts, 0, 1000, fps))
+            self.assertEqual(sum(length for _, _, length in spans), fps)
+            self.assertEqual(list(media.frame_spans([], 0, 1, fps)), [(None, 0, 1)])
+
+    def test_overlaps_and_fractional_slivers_do_not_download_unused_media(self):
+        task = {"layout": {
+            "canvas": {"width": 320, "height": 180},
+            "items": [{"kind": "screen", "x": 0, "y": 0, "width": 320, "height": 180, "z": 1}],
+        }}
+        detail = {"reactionVideos": [{"hydro": {
+            "stream": "screen", "windowStartMs": 0, "windowEndMs": 1000,
+            "segments": [
+                {"url": "before", "startMs": -1000, "endMs": -10},
+                {"url": "uses", "startMs": 0, "endMs": 990},
+                {"url": "overlap", "startMs": 20, "endMs": 970},
+                {"url": "tiny", "startMs": 990, "endMs": 1000},
+            ],
+        }}]}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(media, "download", return_value=Path("clip")) as download,
+            patch.object(media, "ffmpeg") as encode,
+        ):
+            media.render("", task, detail, Path(tmp), Path(tmp) / "sample.mp4")
+            self.assertEqual([c.args[1] for c in download.call_args_list], ["uses"])
+            encode.assert_called_once()
+
+    def test_historical_card_respects_field_mask_and_exact_verdict_boundary(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            item = {"kind": "card", "x": 0, "y": 0, "width": 240, "height": 150, "z": 0}
+            layout = {
+                "canvas": {"width": 240, "height": 150}, "items": [item],
+                "card": {"fields": ["team", "verdict"]},
+            }
+            detail = {
+                "team": {"displayName": "示例", "rankBefore": 10, "rankAfter": 3},
+                "problem": {"letter": "F"}, "judgedAtMs": 401,
+                "result": {"verdict": {"shortName": "AC", "isAccepted": True}},
+                "reactionVideos": [{"hydro": {
+                    "stream": "screen", "windowStartMs": 0, "windowEndMs": 1000, "segments": [],
+                }}],
+            }
+            masked = copy.deepcopy(detail)
+            masked["team"].update(rankAfter=13, organization={"displayName": "hidden"})
+            masked["problem"] = {"letter": "B", "color": "#00ff00"}
+            masked["time"] = 1234000
+            def pixels(data, index):
+                path = media.graphic(folder, index, item, layout, data, folder / "absent.png", media.FONT)
+                with Image.open(path) as image:
+                    return image.tobytes()
+
+            self.assertEqual(pixels(masked, 1), pixels(detail, 2))
+            out = folder / "card.mp4"
+            media.render("", {"layout": layout}, detail, folder, out)
+            colors = media.ffmpeg(
+                "-i", out, "-vf", "format=rgb24,crop=1:1:164:75", "-f", "rawvideo", "pipe:1"
+            )
+            # A result at 401 ms must first appear at frame 11 (440 ms).
+            self.assertEqual([r < g for r, g in zip(colors[::3], colors[1::3])],
+                             [False] * 11 + [True] * 14)
+
+    def test_mixed_audio_one_frame_splice_gap_and_short_fragment(self):
+        # Red has no audio. Blue is shorter than the second advertised shot,
+        # so its last frame must hold while its sound falls back to silence.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("red", "blue"):
+                sound = ["-f", "lavfi", "-i", "sine=sample_rate=44100:duration=0.2"]
+                media.ffmpeg(
+                    "-f", "lavfi", "-i", f"color=c={name}:s=96x54:r=25:d=0.2",
+                    *(sound if name == "blue" else []),
+                    "-c:v", "libx264", "-c:a", "aac", folder / f"{name}.mp4"
+                )
+            task = {"layout": {
+                "canvas": {"width": 96, "height": 54},
+                "background": {"color": "#000000"},
+                "items": [{"kind": "webcam", "x": 0, "y": 0, "width": 96, "height": 54, "z": 1}],
+            }}
+            detail = {"reactionVideos": [{"hydro": {
+                "stream": "webcam", "windowStartMs": 0, "windowEndMs": 1000,
+                "segments": [
+                    {"url": "blue", "startMs": 0, "endMs": 200},
+                    {"url": "red", "startMs": 200, "endMs": 240},
+                    {"url": "blue", "startMs": 400, "endMs": 800},
+                    {"url": "red", "startMs": 800, "endMs": 1000},
+                ],
+            }}]}
+            for limit in (media.DIRECT_SPANS, 2):
+                output = folder / f"joined-{limit}.mp4"
+                with (
+                    self.subTest(batch=limit),
+                    patch.object(media, "DIRECT_SPANS", limit),
+                    patch.object(media, "download", side_effect=lambda _, url, dest, **kw: folder / f"{url}.mp4"),
+                    patch.object(media, "has_audio", wraps=media.has_audio) as probes,
+                ):
+                    media.render("", task, detail, folder, output)
+                    self.assertEqual(probes.call_count, 2)
+                    pixels = media.ffmpeg(
+                        "-i", output, "-vf", "format=rgb24,crop=1:1:32:32",
+                        "-an", "-f", "rawvideo", "pipe:1"
+                    )
+                    sequence = "".join(
+                        "r" if r > 175 else "b" if b > 175 else "-"
+                        for r, b in zip(pixels[::3], pixels[2::3])
+                    )
+                    self.assertEqual(sequence, "bbbbb" + "r" + "----" + "b" * 10 + "r" * 5)
+                    samples = array("h", media.ffmpeg(
+                        "-i", output, "-vn", "-ac", 1, "-ar", 48000, "-f", "s16le", "pipe:1"
+                    ))
+                    for ms, expected in ((100, True), (300, False), (500, True), (700, False), (900, False)):
+                        at = ms * 48
+                        amplitude = max(abs(v) for v in samples[at - 1000:at + 1000])
+                        self.assertEqual(amplitude > 300, expected, (ms, amplitude))
 
     def test_partition(self):
         self.assertEqual(worker.partition("abc", 3), worker.partition("abc", 3))

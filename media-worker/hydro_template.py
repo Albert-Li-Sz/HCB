@@ -77,6 +77,14 @@ def backdrop(folder, artwork):
 def submission_card(detail, logo_path, reveal, fps):
     from reactions_generator.card import Card
 
+    class ContestCard(Card):
+        def time_to_string(self, frame):
+            # A lead-in for a submission near the start of the contest can
+            # precede 00:00:00. Negative modulo would display 00:59:59.
+            if self.time * self.fps < (self.animation_start - frame) * 1000:
+                return "00:00:00"
+            return super().time_to_string(frame)
+
     team = detail["team"]
     org = team.get("organization") or {}
     verdict = (detail.get("result") or {}).get("verdict") or {}
@@ -85,7 +93,7 @@ def submission_card(detail, logo_path, reveal, fps):
         with Image.open(logo_path) as source:
             logo = source.convert("RGBA")
     hashtag = team.get("hashTag") or ""
-    return Card(
+    return ContestCard(
         title=team.get("displayName") or team.get("fullName") or "",
         subtitle=(team.get("customFields") or {}).get("clicsTeamFullName")
         or org.get("fullName")
@@ -106,12 +114,48 @@ def submission_card(detail, logo_path, reveal, fps):
     )
 
 
+class CardFrames:
+    """Send only changing ICPC card frames, retaining the exact presentation times."""
+
+    def __init__(self, card, last):
+        self.card = card
+        self.frames = []
+        previous = None
+        for frame in range(last + 1):
+            # In the pinned layout only the clock, ellipsis and background
+            # change before the 15-frame lead-in to the moving rank badge.
+            state = (
+                card.time_to_string(frame),
+                card.outcome_animation(frame),
+                card.color_animation(frame),
+            )
+            if frame >= card.animation_start - 15 or previous != state:
+                self.frames.append(frame)
+            previous = state
+
+    def render_frame(self, index):
+        return self.card.render_frame(self.frames[index])
+
+    def pts(self, start, stop):
+        # A balanced lookup keeps expression nesting bounded even on 120 s
+        # clips. Represent consecutive equally-spaced frames with one line.
+        frames = self.frames
+        if stop == start + 1:
+            return str(frames[start])
+        step = frames[start + 1] - frames[start]
+        if all(frames[i] - frames[i - 1] == step for i in range(start + 2, stop)):
+            return f"{frames[start]}+(N-{start})*{step}"
+        middle = (start + stop) // 2
+        return f"if(lt(N,{middle}),{self.pts(start, middle)},{self.pts(middle, stop)})"
+
+
 def animated_card(folder, detail, logo, start, duration, fps):
     from reactions_generator.rendering import run_card_command
 
     last_frame = max(0, round(duration * fps) - 1)
     reveal = max(0, round((detail.get("judgedAtMs", start) - start) * fps / 1000))
     card = submission_card(detail, logo, reveal, fps)
+    samples = CardFrames(card, min(last_frame, reveal + 10))
     target = folder / "card.mov"
     run_card_command(
         [
@@ -130,14 +174,18 @@ def animated_card(folder, detail, logo, start, duration, fps):
             "-i",
             "pipe:0",
             "-an",
+            "-vf",
+            f"setpts='{samples.pts(0, len(samples.frames))}'",
+            "-fps_mode",
+            "passthrough",
             "-c:v",
             "qtrle",
             "-pix_fmt",
             "argb",
             str(target),
         ],
-        card,
-        min(last_frame, reveal + 10),
+        samples,
+        len(samples.frames) - 1,
         str(target),
         False,
     )

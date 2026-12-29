@@ -109,7 +109,7 @@ export async function buildShell(inputs) {
     metafile: !!inputs,
     entryPoints: ['web/app.css'],
     bundle: true,
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.png': 'dataurl' },
     minify: true,
     write: false,
   })
@@ -122,10 +122,11 @@ export async function buildShell(inputs) {
   }
   const meta = JSON.parse(file('nsh.json'))
   const hash = createHash('sha256')
+  hash.update(readFileSync(path.join(dir, 'src/brand.png')))
   // A source fingerprint shared by all OS targets, even with CRLF checkouts.
   for (const name of ['App.tsx','Cargo.toml','Cargo.lock','nsh.json','nsh.lock','bundle.mjs',
     ...['src','web'].flatMap(d => readdirSync(path.join(dir,d)).sort()
-      .filter(n => /\.(js|css|ts|rs|html)$/.test(n) && !n.endsWith('.generated.ts')).map(n => d+'/'+n))])
+      .filter(n => /\.(js|css|ts|tsx|rs|html)$/.test(n) && !n.endsWith('.generated.ts')).map(n => d+'/'+n))])
     hash.update(name+'\0'+fingerprintText(name, file(name))+'\0')
   const buildId = meta.build + '.' + hash.digest('hex').slice(0,12)
   const html = file('web/index.html')

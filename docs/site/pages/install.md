@@ -1,40 +1,55 @@
 # 安装 HCB Plugin
 
-在 **Hydro 服务器** 上完成安装。HCB Web 和服务端随插件一起加载，无需另外部署 Web、数据库或 Docker。
+在 Hydro 服务器安装一次插件，网页和服务端就会随 Hydro 加载。无需为它另建数据库、部署独立 Web 服务或启动 Docker。
 
-本页默认安装 V0.8.1 稳定版。试办多考点或 IOI 比赛时，请先完成安装前检查，再在独立测试站[试装预览版](install.md#试装预览版)。
+| 目标 | 选择 |
+| --- | --- |
+| 新建稳定站 | 按下文固定安装 [V0.8.1](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1)，插件版本为 2.7.1 |
+| 已经装过插件 | 先看[升级与回滚](maintenance.md)，记录当前版本和备份位置 |
+| 在独立站试办多考点或 IOI | [试装预览版](install.md#试装预览版)，V0.9.0-rc.8 对应插件 2.8.0-rc.8 |
+| 服务器不通外网 | 携带同一版本的完整安装包和校验文件，[离线安装](install.md#离线安装) |
 
 ## 安装前检查
 
-本教程适用于[按官方方式部署的 Hydro 5.x](https://docs.hydro.ac/zh/docs/Hydro/install)。切换到平时运行 Hydro 和 PM2 的系统账号，在同一个终端里执行以下命令。
+以下步骤适用于[按官方方式部署的 Hydro 5.x](https://docs.hydro.ac/zh/docs/Hydro/install)。用平时启动 Hydro 和 PM2 的系统账号登录，后续操作沿用这个终端和站点配置。
+
+![先核对运行账号和站点配置，记下 PM2 服务和实例数，再决定安装还是升级](../../images/manual/guide-ops-install-route.png)
 
 ```bash
 node -v
+printf 'HYDRO_PROFILE=%s\n' "$HYDRO_PROFILE"
 hydrooj addon list
 pm2 list
 command -v curl tar
 ```
 
-确认 Node.js 至少为 22，插件列表能正常读取，PM2 中的 Hydro 进程处于 `online` 状态，最后两项都能找到路径。多配置站点先核对 `HYDRO_PROFILE`。默认 PM2 进程名为 `hydrooj`。
+- Node.js 需要 **22 或以上**。最后一行应分别打印 `curl` 和 `tar` 的路径。
+- `HYDRO_PROFILE` 为空时选用默认配置。多站点主机先确认配置名称、插件清单和 PM2 服务属于同一站点。
+- 记下 PM2 服务名和实例数，确认每个实例都为 `online`。下文使用默认服务名 `hydrooj`。自定义目录或服务请先看[参数表](install.md#指定版本与目录)。
+- 插件列表里如果已有 `hydro-scoreboard-xcpcio-plus` 或指向它的路径，先查版本。发现重复加载、目录混用或实例掉线时，先[排查安装环境](faq.md#安装脚本找不到-hydro-或-pm2)。
 
 ## 一键安装
 
 > [!WARNING]
-> 安装和升级都会重启 Hydro。脚本不会检查是否正在比赛。请先安排好维护时间。
+> 安装和升级都会重启 Hydro。明确写出操作名会直接执行，脚本不检查是否正在比赛。请先备份数据库，选好维护时段。
 
-在自己的工作目录下载独立脚本，保留 `hcb.sh` 供以后管理。下载成功后再执行脚本。
+在插件目录和 HCB 源码树之外准备一个工作目录。下面的命令下载独立管理脚本，随后安装指定稳定版。保留 `hcb.sh` 供下次查询和维护。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Albert-Li-Sz/HCB/main/install.sh -o hcb.sh &&
-  bash hcb.sh
+  bash hcb.sh install --version v0.8.1
 ```
 
-首次运行时输入 `1` 并回车。输入 `0` 可退出。脚本下载 GitHub 最新稳定版，核对 SHA-256 和包内资源，注册插件并重启 Hydro。若看到升级菜单，说明当前配置已有安装，请先看[升级与回滚](maintenance.md)。
+脚本从发行页下载插件，校验 SHA-256 和包内资源，备份并替换文件，注册插件，最后重启 Hydro。记下终端打印的**备份目录**。出现错误时保留输出，先查状态，避免重复执行。
+
+想跟随 GitHub 最新稳定版时，下载后也可直接运行 `bash hcb.sh`，在首次安装菜单输入 `1` 回车。固定版本和交互安装只选一种。
 
 ```text
 1 安装    0 退出
 选择操作 [0] >
 ```
+
+如果首项显示「升级」，按 `0` 退出，先走[既有站点检查](maintenance.md#检查当前版本)。单独保存的脚本每次都会联网取得管理程序，包括检查状态时。内网请改用下文的包内脚本。
 
 ## 确认安装成功
 
@@ -44,73 +59,83 @@ hydrooj addon list
 pm2 list
 ```
 
-1. 找到 `hydro-scoreboard-xcpcio-plus`。这是 HCB Plugin 在 Hydro 中的注册名。HCB V0.8.1 对应插件 2.7.1。
-2. 确认所有相关 PM2 实例均为 `online`，刷新 Hydro 首页。
-3. 用比赛管理员账号进入一场 ACM 比赛，打开 **比赛配置与工作台**。检查榜单和功能设置，再用普通账号核对公开范围。
+1. 对照「插件」「注册」两行。按上面的版本安装应显示 **2.7.1**，`hydro-scoreboard-xcpcio-plus` 只加载一次。注册项可以是完整安装路径。
+2. 核对所有相关 PM2 实例均为 `online`，数量与操作前一致。刷新 Hydro 首页，确认可以登录。
+3. 用比赛管理员账号进入一场 ACM 测试赛，打开「比赛配置与工作台」。核对比赛标题和时间，查看「赛制与计分」，再到「赛事总览」查看待核对项目。尚未配置的现场设备可按实际办赛需求处理。
+4. 用普通账号在另一个浏览器窗口打开同一场比赛，检查公开榜单、题目开放时间和可见范围。若管理员入口也没显示，先核对比赛、权限和插件注册。
 
-![Hydro 比赛配置与工作台中的赛事检查](../../images/manual/control.png)
+![在比赛配置与工作台核对比赛时间、赛制与计分，并展开总览里的待核对项](../../images/manual/guide-ops-install-ui.png)
+
+只办网页周赛时，到这里就可以[准备第一场比赛](first-contest.md)。需要值班、监考或现场配机，再按岗位部署 [Desktop](desktop.md) 等组件。
 
 ## 试装预览版
 
-[V0.9.0-rc.8 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8) 配套 HCB Plugin 2.8.0-rc.8。先备份数据库，避开比赛时段。RC8 默认对新用户启用全站六项必填，已安装 NianWise Tools 的站点请先看[迁移独立插件](registration.md#迁移独立插件)。已有插件的测试站把下方的 `install --version` 改为 `upgrade --version`。操作会重启 Hydro。
+先在独立测试站备份数据库并检查账号注册策略。[V0.9.0-rc.8 预览版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.9.0-rc.8) 默认要求新注册用户填写全站六项资料。已使用 NianWise Tools 的站点请先[迁移独立插件设置](registration.md#迁移独立插件)。
+
+在测试站的独立工作目录执行以下命令。已有插件时把 `install --version` 换成 `upgrade --version`，两种操作都会重启 Hydro。
 
 ```bash
 curl -fsSL -o hcb.sh \
   https://github.com/Albert-Li-Sz/HCB/releases/download/v0.9.0-rc.8/install.sh &&
-  bash hcb.sh install --version v0.9.0-rc.8
-bash hcb.sh status
+  bash hcb.sh install --version v0.9.0-rc.8 &&
+  bash hcb.sh status
 ```
 
-确认插件版本为 **2.8.0-rc.8** 后，从同一发行页按需下载 Desktop 和 CC **0.9.0-rc.8**。按[多考点指南](rc8.md)核对报名、入场和计分。
+确认插件显示 **2.8.0-rc.8**。从同一发行页按需下载 Desktop 和 CC **0.9.0-rc.8**。启用中转时固定 [Relay 镜像版本](relay.md#固定镜像版本)为 **0.9.0-rc.8**。现场考点先在 Desktop 选定比赛和考点，再[下载本场 Agent](agent.md#获取本场安装包) **2.8.0-rc.8**。按[多考点指南](rc8.md)验证报名、配机、入场和计分。开发版的 [Deploy 批量装机](deploy.md)单独演练。
 
 ## 指定版本与目录
 
-需要固定到稳定版时，可用下面的命令代替交互安装。已安装的站点改用 `upgrade`。
+`--version` 使用 **HCB 发行标签**。下面两条命令展示非默认目录与 PM2 服务的写法，仅在对应站点首次安装时运行。请替换示例路径和服务名。
 
 ```bash
-bash hcb.sh install --version v0.8.1
+bash hcb.sh install --version v0.8.1 --dir /srv/hcb/plugin --service hydro-contest
+bash hcb.sh status --dir /srv/hcb/plugin --service hydro-contest
 ```
 
-| 参数 | 用途 |
+| 参数 | 何时使用 |
 | --- | --- |
-| `--version v0.8.1` | 指定 HCB 发行标签，插件包版本由脚本匹配 |
-| `--dir /绝对路径` | 指定插件目录，后续维护沿用相同参数 |
-| `--service 名称` | 设置实际 PM2 进程名，默认 `hydrooj` |
-| `--latest` | 获取最新稳定版 |
+| `--version v0.8.1` | 固定到指定发行版，脚本查找该版配套的插件包 |
+| `--latest` | 从 GitHub 获取最新稳定版，无需同时指定 `--version` |
+| `--dir /绝对路径` | 自定义插件位置，使用空目录或现有的同一插件目录 |
+| `--service 名称` | 指定实际运行 Hydro 的 PM2 进程名，默认为 `hydrooj` |
 
-默认安装到 `~/.hydro/addons/hydro-scoreboard-xcpcio-plus`。使用 `HYDRO_PROFILE` 时，目录在相应的 `~/.hydro/profiles/<名称>/` 下。
+默认目录为 `~/.hydro/addons/hydro-scoreboard-xcpcio-plus`。指定 `HYDRO_PROFILE` 后使用 `~/.hydro/profiles/<名称>/addons/hydro-scoreboard-xcpcio-plus`。后续查询、升级、回滚和卸载都要用同一账号、配置、目录和服务名。
 
 ## 版本升级
 
-[V0.8.1 稳定版](https://github.com/Albert-Li-Sz/HCB/releases/tag/v0.8.1) 配套 HCB Plugin **2.7.1**。先升级插件，再更新 Relay 和客户端。升级会重启 Hydro，请安排维护时段。
-
-已有插件的站点使用上面下载的脚本升级。首次安装时将 `upgrade` 换为 `install`。
+先按[维护步骤](maintenance.md#升级站点)暂停接单和输出、备份数据。在维护窗口内把已有稳定站升级到示例版本时，执行以下命令。
 
 ```bash
-bash hcb.sh upgrade --version v0.8.1
+bash hcb.sh upgrade --version v0.8.1 &&
+  bash hcb.sh status
 ```
 
-运行 `bash hcb.sh status`，确认插件显示 **2.7.1** 且 Hydro 正常运行。再按本站使用的组件完成升级。
+确认插件为 **2.7.1** 且所有 Hydro 实例在线，再更新本场使用的组件。
 
-| 使用场景 | 还需更新或检查 |
+| 顺序 | 实际验收 |
 | --- | --- |
-| 直播或录像经过中转 | 逐台更新 [Relay](relay.md#固定镜像版本)，在测试赛试录并回放 |
-| 工作人员使用桌面端 | 更新 [Desktop](desktop.md#比赛配置与录像设置)，核查设备和[导出空间](exports.md#桌面端导出限制) |
-| 选手使用答题客户端 | 更新 [CC 和机房脚本](cc-setup.md#批量铺机与回退)，先用一台电脑验证入场 |
-| 接入外部榜单或滚榜工具 | 确认[公开事件流](ccs.md#断线与资格变更)断开后能从最后收到的事件续传 |
+| 1. 中转 | 逐台更新 [Relay](relay.md#固定镜像版本)。需要录像时，先试录，再用测试赛中正式留存的分段验收回放 |
+| 2. 工作站 | 用 [Desktop](desktop.md#比赛配置与录像设置) 检查授权、打印设备、录像权限和[导出空间](exports.md#桌面端导出限制) |
+| 3. 选手机 | 现场网页赛试一台 [Agent](agent.md)，监考网赛试一台 [CC](cc-setup.md#批量铺机与回退)。核对入场、交题和打印后再批量更新 |
+| 4. 外部系统 | 在测试赛断开并恢复[公开事件流](ccs.md#断线与资格变更)，确认榜单或滚榜工具从最后收到的事件续传 |
 
-Linux 机房从旧版升级时，建议直接下载同一发行页的新版安装包和脚本，核对校验值后由管理员安装。[查看 Linux 更新说明](linux.md#更新时的系统授权)。
+旧版 Linux 机房请从目标发行页重新取得安装包和脚本，校验后由管理员按 [Linux 更新说明](linux.md#更新时的系统授权)安装。
 
 ## 离线安装
 
-从同一发行页下载 [插件包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/hydro-scoreboard-xcpcio-plus-2.7.1.tgz) 和 [SHA-256 校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/hydro-scoreboard-xcpcio-plus-2.7.1.tgz.sha256)，放到服务器的同一目录。核验通过后解压到空目录，并运行包内脚本。
+![同一发行页取插件包与校验文件，在内网校验后解压并执行包内安装脚本](../../images/manual/guide-ops-offline.png)
+
+1. 在联网电脑下载 [V0.8.1 插件包](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/hydro-scoreboard-xcpcio-plus-2.7.1.tgz) 和[同名校验文件](https://github.com/Albert-Li-Sz/HCB/releases/download/v0.8.1/hydro-scoreboard-xcpcio-plus-2.7.1.tgz.sha256)。保留原文件名，把两份文件转到 Hydro 主机的同一工作目录。
+2. 在该目录运行下列命令。安装目标应位于解压目录之外。已有插件的站点把第一条 `install.sh` 命令末尾的 `install` 改成 `upgrade`。
 
 ```bash
 pkg=hydro-scoreboard-xcpcio-plus-2.7.1.tgz
 sha256sum -c "$pkg.sha256" &&
   work=$(mktemp -d) &&
   tar -xzf "$pkg" -C "$work" &&
-  bash "$work/package/install.sh" install
+  bash "$work/package/install.sh" install &&
+  bash "$work/package/install.sh" status
 ```
 
-如果校验失败，重新下载同一发行版的两个文件。安装完成后按上文核对站点。接下来可以[办第一场比赛](first-contest.md)，或给工作人员[安装 Desktop](desktop.md)。
+3. 校验失败时停止操作，重新取得同一发行版的两个文件。成功后按[安装验收](install.md#确认安装成功)核对 PM2、注册项和测试赛。
+4. 留存原包和校验文件，离线维护时可再次校验并解压到新目录。运行解压出的 `package/install.sh`，不要附加 `--version` 或 `--latest`，这两个参数会触发联网下载。

@@ -1,7 +1,7 @@
 import { computed, effect, Scroll, signal, Text, View, type JSX, type ScrollRef } from 'nsh'
 import { Icon } from 'nsh-icon'
 import { Input, TextView } from 'nsh/base'
-import { body, Btn, cut, dark, fill, H2, Panel, row, Small, tint } from './kit'
+import { body, Btn, cut, dark, ease, fill, H2, Panel, row, Small, tint } from './kit'
 import type { Store } from './model'
 import type { RecordData } from './workspace'
 export type Props = { s: Store }
@@ -25,7 +25,7 @@ export function Head(p: { title: string; hint?: string; children?: JSX.Element }
   return (
     <View style={{ ...row, gap: 12 }}>
       <View style={{ ...fill, gap: 5 }}>
-        <Text class="text-foreground" style={{ ...cut, fontSize: 20, fontWeight: 650 }}>
+        <Text role="header" accessibilityLevel={1} class="text-foreground" style={{ ...cut, fontSize: 20, fontWeight: 650 }}>
           {p.title}
         </Text>
         <If when={p.hint}>
@@ -40,7 +40,7 @@ export function Head(p: { title: string; hint?: string; children?: JSX.Element }
 }
 export function Note(p: { text: string; warn?: boolean }) {
   return (
-    <View style={{ backgroundColor: p.warn ? (dark() ? '#452522' : '#FFF1EF') : tint(), paddingHorizontal: 14, paddingVertical: 12, borderRadius: 8 }}>
+    <View role={p.warn ? 'alert' : 'status'} accessibilityLiveRegion="polite" style={{ backgroundColor: p.warn ? (dark() ? '#452522' : '#FFF1EF') : tint(), paddingHorizontal: 14, paddingVertical: 12, borderRadius: 8 }}>
       <Text class={p.warn ? 'text-destructive' : 'text-primary'} style={{ fontSize: 13, lineHeight: 19 }}>
         {p.text}
       </Text>
@@ -80,7 +80,7 @@ export function Stats(p: { items: [string, unknown, string?][] }) {
                 </If>
                 <Small>{r()[0]}</Small>
               </View>
-              <Text class="text-foreground" style={{ ...cut, fontSize: 23, fontWeight: 600 }}>
+              <Text class="text-foreground" style={{ ...cut, fontSize: 23, fontWeight: 650 }}>
                 {String(r()[1] ?? '—')}
               </Text>
             </View>
@@ -177,6 +177,7 @@ export function Field(p: {
       class="border border-border focus-within:border-primary"
       style={{
         ...row,
+        ...ease,
         height: 36,
         paddingHorizontal: 10,
         borderRadius: 7,

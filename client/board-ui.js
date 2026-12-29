@@ -14,7 +14,9 @@ if (app) {
     // The contest's own medal names; before they arrive, the defaults of lib/settings.ts.
     const citationOf = (tier) => awardRules?.[`${tier}Citation`] || { gold: '金奖', silver: '银奖', bronze: '铜奖' }[tier];
     window.addEventListener('hydro-xcpcio-awards', (event) => {
+        const previous = awardRules;
         awardRules = event.detail.rules;
+        if (['goldCitation', 'silverCitation', 'bronzeCitation', 'hiddenFrom'].some(k => previous?.[k] !== awardRules?.[k])) schedule(true);
         const podium = document.getElementById('xp-podium');
         if (podium) {
             podium.hidden = !event.detail.podium.length;
@@ -43,7 +45,7 @@ if (app) {
     });
     // Below this width identity and score share one column (see enhanced.css).
     const mobile = matchMedia('(max-width: 1023px)');
-    let scheduled = false;
+    let frame = 0;
     let overlays;
     let statisticsId = 0;
     const modalFocus = new Map();
@@ -109,16 +111,52 @@ if (app) {
         new MutationObserver(() => { if (document.title !== hostTitle) document.title = hostTitle; })
             .observe(titleElement, { childList: true, characterData: true, subtree: true });
     }
-    const observer = new MutationObserver(() => {
-        if (scheduled) return;
-        scheduled = true;
-        requestAnimationFrame(decorate);
+    // Clock ticks and single-cell results are frequent. Keep a per-table
+    // renderer for the current header layout. A new row, modal, tab, header
+    // or other structural change always takes the full discovery path.
+    const rowRenderers = new WeakMap();
+    const changedRows = new Map();
+    const elapsedLabels = new Set();
+    let refreshAll = false;
+    function recordChange(record) {
+        const target = record.target.nodeType === Node.TEXT_NODE ? record.target.parentElement : record.target;
+        if (!target || record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType !== Node.TEXT_NODE)) return false;
+        if (record.type !== 'attributes') {
+            if (target.matches('.xp-contest-clock > .font-bold:not(.xp-timeline) > .float-left')) {
+                elapsedLabels.add(target);
+                return true;
+            }
+            if (target.matches('.xp-contest-clock > .font-bold:not(.xp-timeline) > .float-right, .xp-contest-clock .am-progress .tooltip-inner')) return true;
+        }
+        const row = target.closest('tr');
+        if (!row?.classList.contains('xp-team-row')) return false;
+        const table = row.closest('table');
+        if (!rowRenderers.has(table)) return false;
+        if (!changedRows.has(table)) changedRows.set(table, new Set());
+        changedRows.get(table).add(row);
+        return true;
+    }
+    function translateElapsed(item) {
+        const text = item.firstChild;
+        if (text?.nodeType === Node.TEXT_NODE && text.nodeValue.includes('当前时间')) text.nodeValue = text.nodeValue.replace('当前时间', '已用时间');
+    }
+    function schedule(full) {
+        refreshAll ||= full;
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; decorate(refreshAll); });
+    }
+    const observer = new MutationObserver(records => {
+        if (!refreshAll) schedule(!records.every(recordChange));
     });
     const observe = () => observer.observe(app, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-    function decorate() {
-        scheduled = false;
+    function decorate(full = true) {
+        if (frame) { cancelAnimationFrame(frame); frame = 0; }
         observer.disconnect();
         try {
+            if (!full) {
+                for (const item of elapsedLabels) translateElapsed(item);
+                for (const [table, rows] of changedRows) rowRenderers.get(table)(rows);
+                return;
+            }
             const contestTitle = app.querySelector('div.title');
             const meta = contestTitle?.nextElementSibling;
             meta?.classList.add('xp-board-meta');
@@ -152,10 +190,7 @@ if (app) {
                 }
             }
             // Upstream labels the elapsed contest time as the current time.
-            for (const item of app.querySelectorAll('.xp-contest-clock .float-left')) {
-                const text = item.firstChild;
-                if (text?.nodeType === Node.TEXT_NODE && text.nodeValue.includes('当前时间')) text.nodeValue = text.nodeValue.replace('当前时间', '已用时间');
-            }
+            for (const item of app.querySelectorAll('.xp-contest-clock .float-left')) translateElapsed(item);
             const states = { PENDING: '未开始', RUNNING: '进行中', FROZEN: '封榜中', FINISHED: '已结束', PAUSED: '已暂停' };
             for (const dot of app.querySelectorAll('.xp-timeline .label')) {
                 const label = dot.nextElementSibling;
@@ -308,7 +343,7 @@ if (app) {
                 const translations = ['名次', ...(hasSchool ? ['学校'] : []), hasSchool ? `${who} / 学校` : who, '过题', '罚时'];
                 headers.slice(0, names.length).forEach((header, index) => {
                     header.classList.add(`xp-col-${names[index]}`);
-                    if (header.childElementCount === 0) header.textContent = translations[index];
+                    if (!header.childElementCount && header.textContent !== translations[index]) header.textContent = translations[index];
                 });
                 for (const [column, header] of headers.slice(names.length, -2).entries()) {
                     header.classList.add('xp-col-problem');
@@ -335,92 +370,127 @@ if (app) {
                 }
                 table.style.setProperty('--xp-problems', String(Math.max(0, headers.length - names.length - 2)));
                 table.classList.toggle('xp-no-school', !hasSchool);
-                noteTexts([...(table.tBodies[0]?.rows || [])].filter((row) => row.querySelector('td.stnd.relative')).map((row) => ({
-                    name: row.querySelector('.xp-col-team [line-clamp-2]')?.textContent.trim(),
-                    school: hasSchool ? row.cells[1]?.textContent.trim() : '',
-                    star: !!row.querySelector('[class~="i-line-md:star-alt-filled"]'),
-                })));
-                const content = `${Math.ceil(Math.min(280, Math.max(96, widestText + 6)))}px`;
-                if (widestText && table.style.getPropertyValue('--xp-team-content') !== content) table.style.setProperty('--xp-team-content', content);
-                for (const row of table.tBodies[0]?.rows || []) {
-                    const cells = [...row.cells];
-                    if (row.querySelector('td.stnd.relative')) {
-                        row.classList.add('xp-team-row');
-                        names.forEach((name, index) => cells[index]?.classList.add(`xp-col-${name}`));
-                        const rank = cells[0];
-                        const medal = ['gold', 'silver', 'bronze'].find((name) => rank.classList.contains(name));
-                        const citation = medal && citationOf(medal);
-                        const place = row.querySelector('[class~="i-line-md:star-alt-filled"]') ? '打星队' : `第 ${rank.textContent.trim()} 名`;
-                        rank.setAttribute('aria-label', citation ? `${citation}，${place}` : place);
-                        rank.title = citation || '';
-                        const team = cells[names.indexOf('team')];
-                        const schoolAction = hasSchool ? cells[1]?.querySelector('.cursor-pointer, [cursor-pointer]') : null;
-                        const schoolName = schoolAction?.textContent.trim() || '';
-                        const teamName = team?.querySelector('[line-clamp-2]')?.textContent.trim() || '';
-                        const members = teamMembers?.get(teamName);
-                        team?.querySelector('.cursor-pointer, [cursor-pointer]')?.setAttribute('title', members ? `${teamName}\n队员：${members.join('、')}` : teamName);
-                        const star = team?.querySelector('[class~="i-line-md:star-alt-filled"]');
-                        if (star) { star.title = '打星选手'; star.setAttribute('aria-label', '打星选手'); }
-                        let school = team?.querySelector('.xp-mobile-school');
-                        if (hasSchool && team && !school) {
-                            school = document.createElement('button'); school.type = 'button'; school.className = 'xp-mobile-school';
-                            school.addEventListener('click', () => row.cells[1]?.querySelector('.cursor-pointer, [cursor-pointer]')?.click()); team.append(school);
-                        }
-                        // Name on the first line, school on the second; unofficial (打星) participants get
-                        // a star after the school instead of after the name.
-                        const unofficial = !!star;
-                        if (rank.textContent.trim() === 'DQ') {
-                            rank.setAttribute('aria-label', 'DQ，取消资格');
-                            rank.title = '取消资格，不计入成绩';
-                        } else if (unofficial) {
-                            if (rank.textContent.trim() !== '*') rank.textContent = '*';
-                            rank.setAttribute('aria-label', '打星选手');
-                        }
-                        const label = `${schoolName}${unofficial ? ' ★' : ''}`;
-                        if (school && school.dataset.xpName !== label) {
-                            school.dataset.xpName = label;
-                            school.replaceChildren(document.createTextNode(schoolName));
-                            if (unofficial) {
-                                const mark = document.createElement('span'); mark.className = 'xp-star'; mark.textContent = '★';
-                                mark.title = '打星选手'; school.append(mark);
-                            }
-                            school.title = unofficial ? `${schoolName}（打星）` : schoolName;
-                            school.setAttribute('aria-label', `查看学校：${schoolName}${unofficial ? '，打星选手' : ''}`);
-                        }
-                        setLogo(row, hasSchool ? schoolName : '');
-                        let result = team?.querySelector('.xp-mobile-result');
-                        if (team && !result) {
-                            result = document.createElement('div'); result.className = 'xp-mobile-result';
-                            result.append(document.createElement('strong'), document.createElement('span'));
-                            team.append(result);
-                        }
-                        if (result) {
-                            const solved = cells[names.indexOf('solved')].textContent.trim();
-                            const penalty = cells[names.indexOf('penalty')].textContent.trim();
-                            result.firstElementChild.textContent = `${solved} 题`;
-                            result.lastElementChild.textContent = `${penalty} 罚时`;
-                        }
-                        for (const cell of row.querySelectorAll('td[aria-label^="首次通过"]:not(.first-solve)')) cell.removeAttribute('aria-label');
-                        for (const cell of row.querySelectorAll('td.first-solve')) {
-                            cell.setAttribute('aria-label', `首次通过，${cell.textContent.trim().replace(/\s+/g, ' ')}`);
-                        }
-                    } else {
-                        // Keep problem statistics aligned when identity and
-                        // score columns are combined on small screens.
-                        const span = row.querySelector('[colspan]');
-                        if (span) {
-                            span.dataset.xpColspan ||= span.getAttribute('colspan');
-                            span.colSpan = Number(span.dataset.xpColspan) - (mobile.matches ? (hasSchool ? 3 : 2) : 0);
-                        }
-                        const label = cells[1]?.querySelector('b');
-                        if (label && statistics[label.textContent.trim()]) label.textContent = statistics[label.textContent.trim()];
+                const render = rows => renderRows(table, rows, names, hasSchool, statistics);
+                rowRenderers.set(table, render);
+                render(table.tBodies[0]?.rows || []);
+            }
+        } finally {
+            refreshAll = false;
+            changedRows.clear();
+            elapsedLabels.clear();
+            observe();
+        }
+    }
+    function setAttribute(el, key, value) {
+        if (el.getAttribute(key) !== value) el.setAttribute(key, value);
+    }
+    function renderRows(table, rows, names, hasSchool, statistics) {
+        const teamIndex = names.indexOf('team');
+        const entries = [];
+        for (const row of rows) {
+            const cells = row.cells;
+            if (row.querySelector('td.stnd.relative')) {
+                if (!row.classList.contains('xp-team-row')) row.classList.add('xp-team-row');
+                names.forEach((name, index) => {
+                    const cls = `xp-col-${name}`;
+                    if (cells[index] && !cells[index].classList.contains(cls)) cells[index].classList.add(cls);
+                });
+                const rank = cells[0];
+                const medal = ['gold', 'silver', 'bronze'].find((name) => rank.classList.contains(name));
+                const citation = medal && citationOf(medal);
+                const place = `第 ${rank.textContent.trim()} 名`;
+                let rankLabel = citation ? `${citation}，${place}` : place;
+                let rankTitle = citation || '';
+                const team = cells[teamIndex];
+                const schoolAction = hasSchool ? cells[1]?.querySelector('.cursor-pointer, [cursor-pointer]') : null;
+                const schoolName = schoolAction?.textContent.trim() || '';
+                const teamName = team?.querySelector('[line-clamp-2]')?.textContent.trim() || '';
+                const members = teamMembers?.get(teamName);
+                const profile = team?.querySelector('.cursor-pointer, [cursor-pointer]');
+                if (profile) {
+                    setAttribute(profile, 'title', members ? `${teamName}\n队员：${members.join('、')}` : teamName);
+                    if (!profile.matches('button, a[href]')) {
+                        setAttribute(profile, 'role', 'button');
+                        setAttribute(profile, 'tabindex', '0');
+                        setAttribute(profile, 'aria-haspopup', 'dialog');
                     }
                 }
+                const star = team?.querySelector('[class~="i-line-md:star-alt-filled"]');
+                if (star) { setAttribute(star, 'title', '打星选手'); setAttribute(star, 'aria-label', '打星选手'); }
+                let school = team?.querySelector('.xp-mobile-school');
+                if (hasSchool && team && !school) {
+                    school = document.createElement('button'); school.type = 'button'; school.className = 'xp-mobile-school';
+                    school.addEventListener('click', () => row.cells[1]?.querySelector('.cursor-pointer, [cursor-pointer]')?.click()); team.append(school);
+                }
+                // Name on the first line, school on the second; unofficial (打星) participants get
+                // a star after the school instead of after the name.
+                const unofficial = !!star;
+                entries.push({ name: teamName, school: schoolName, star: unofficial });
+                if (rank.textContent.trim() === 'DQ') {
+                    rankLabel = 'DQ，取消资格';
+                    rankTitle = '取消资格，不计入成绩';
+                } else if (unofficial) {
+                    if (rank.textContent.trim() !== '*') rank.textContent = '*';
+                    rankLabel = '打星选手';
+                }
+                setAttribute(rank, 'aria-label', rankLabel);
+                setAttribute(rank, 'title', rankTitle);
+                const label = `${schoolName}${unofficial ? ' ★' : ''}`;
+                if (school && school.dataset.xpName !== label) {
+                    school.dataset.xpName = label;
+                    school.replaceChildren(document.createTextNode(schoolName));
+                    if (unofficial) {
+                        const mark = document.createElement('span'); mark.className = 'xp-star'; mark.textContent = '★';
+                        mark.title = '打星选手'; school.append(mark);
+                    }
+                    school.title = unofficial ? `${schoolName}（打星）` : schoolName;
+                    school.setAttribute('aria-label', `查看学校：${schoolName}${unofficial ? '，打星选手' : ''}`);
+                }
+                setLogo(row, hasSchool ? schoolName : '');
+                let result = team?.querySelector('.xp-mobile-result');
+                if (team && !result) {
+                    result = document.createElement('div'); result.className = 'xp-mobile-result';
+                    result.append(document.createElement('strong'), document.createElement('span'));
+                    team.append(result);
+                }
+                if (result) {
+                    const solved = `${cells[teamIndex + 1].textContent.trim()} 题`;
+                    const penalty = `${cells[teamIndex + 2].textContent.trim()} 罚时`;
+                    if (result.firstElementChild.textContent !== solved) result.firstElementChild.textContent = solved;
+                    if (result.lastElementChild.textContent !== penalty) result.lastElementChild.textContent = penalty;
+                }
+                for (const cell of row.querySelectorAll('td[aria-label^="首次通过"]:not(.first-solve)')) cell.removeAttribute('aria-label');
+                for (const cell of row.querySelectorAll('td.first-solve')) {
+                    setAttribute(cell, 'aria-label', `首次通过，${cell.textContent.trim().replace(/\s+/g, ' ')}`);
+                }
+            } else {
+                // The upstream virtual list reuses a team tr as an empty spacer
+                // after a viewport change. Clear only our own row decoration.
+                if (row.classList.contains('xp-team-row')) {
+                    row.classList.remove('xp-team-row');
+                    setLogo(row, '');
+                }
+                // Keep problem statistics aligned when identity and
+                // score columns are combined on small screens.
+                const span = row.querySelector('[colspan]');
+                if (span) {
+                    span.dataset.xpColspan ||= span.getAttribute('colspan');
+                    span.colSpan = Number(span.dataset.xpColspan) - (mobile.matches ? (hasSchool ? 3 : 2) : 0);
+                }
+                const label = cells[1]?.querySelector('b');
+                if (label && statistics[label.textContent.trim()]) label.textContent = statistics[label.textContent.trim()];
             }
-        } finally { observe(); }
+        }
+        noteTexts(entries);
+        const content = `${Math.ceil(Math.min(280, Math.max(96, widestText + 6)))}px`;
+        if (widestText && table.style.getPropertyValue('--xp-team-content') !== content) table.style.setProperty('--xp-team-content', content);
     }
     app.addEventListener('keydown', (event) => {
         const modal = overlays?.lastElementChild;
+        if (event.key === 'Escape' && modal && !event.defaultPrevented && modal.contains(event.target)) {
+            modal.querySelector('button[ml-auto]')?.click();
+            return;
+        }
         if (event.key === 'Tab' && modal) {
             const focusable = [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]')]
                 .filter((element) => !element.disabled && element.getClientRects().length);
@@ -430,10 +500,10 @@ if (app) {
             }
         }
         if (!['Enter', ' '].includes(event.key)) return;
-        const item = event.target.closest('.second-level-menu-item');
+        const item = event.target.closest('.second-level-menu-item, .xp-team-row .xp-col-team [role="button"][aria-haspopup="dialog"]');
         if (item && event.target === item) { event.preventDefault(); item.click(); }
     });
-    mobile.addEventListener('change', decorate);
+    mobile.addEventListener('change', () => decorate());
     decorate();
     // Size the name column from every participant, not only the rows rendered so far.
     if (typeof window.DATA_SOURCE === 'string') {
@@ -442,12 +512,12 @@ if (app) {
                 const withMembers = Array.isArray(board?.teams) ? board.teams.filter((team) => Array.isArray(team.members) && team.members.length) : [];
                 if (withMembers.length) {
                     teamMembers = new Map(withMembers.map((team) => [String(team.name ?? ''), team.members.map(String)]));
-                    decorate();
                 }
-                if (Array.isArray(board?.teams) && noteTexts(board.teams.map((team) => ({
+                const widthChanged = Array.isArray(board?.teams) && noteTexts(board.teams.map((team) => ({
                     name: String(team.name ?? ''), school: board.contest?.options?.enable_organization === false ? '' : String(team.organization ?? ''),
                     star: Array.isArray(team.group) && team.group.includes('unofficial'),
-                })))) decorate();
+                })));
+                if (withMembers.length || widthChanged) schedule(true);
             }).catch(() => {});
     }
     fetch('/xcpcio-school-logos/index.json').then(response => { if (!response.ok) throw new Error(); return response.json(); })

@@ -8,14 +8,32 @@ on:
       - 'docs/site/**'
       - 'docs/images/**'
       - 'docs/favicon.png'
+      - 'docs/index.html'
+      - 'docs/media-worker.html'
+      - 'docs/manual.*'
       - 'scripts/build-pages.mjs'
+      - 'scripts/check-pages.mjs'
+      - 'scripts/manual-figures.mjs'
+      - 'scripts/manual-figures/**'
       - '.github/workflows/pages.yml'
   pull_request:
     paths:
+      - 'README.md'
+      - 'cc/README.md'
+      - 'desktop/README.md'
+      - 'deploy/README.md'
+      - 'media-worker/README.md'
+      - 'docs/*.md'
       - 'docs/site/**'
       - 'docs/images/**'
       - 'docs/favicon.png'
+      - 'docs/index.html'
+      - 'docs/media-worker.html'
+      - 'docs/manual.*'
       - 'scripts/build-pages.mjs'
+      - 'scripts/check-pages.mjs'
+      - 'scripts/manual-figures.mjs'
+      - 'scripts/manual-figures/**'
       - '.github/workflows/pages.yml'
 
 permissions:
@@ -42,6 +60,13 @@ jobs:
         run: |
           node --check docs/site/site.js
           node scripts/build-pages.mjs
+          node scripts/build-pages.mjs --offline
+      - name: Test online and offline handbook interactions
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          node --test scripts/manual-figures/*.test.mjs
+          node scripts/manual-figures.mjs --check
+          node scripts/check-pages.mjs --all
       - uses: actions/upload-pages-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:

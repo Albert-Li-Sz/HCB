@@ -6,6 +6,7 @@ package engine
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -16,17 +17,19 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // Set at build time (scripts/build-print-client.mjs) to the plugin version.
 var version = "dev"
+var currentSystem = sync.OnceValue(systemName)
 
 // A printer as the operating system reports it.
 type SysPrinter struct {
@@ -86,10 +89,9 @@ func parseCode(code string) (Connection, error) {
 func configPath() string {
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
-		probe := filepath.Join(dir, ".hydro-print-write-test")
-		if f, err := os.Create(probe); err == nil {
+		if f, err := os.CreateTemp(dir, ".hydro-print-write-test-*"); err == nil {
 			f.Close()
-			os.Remove(probe)
+			os.Remove(f.Name())
 			return filepath.Join(dir, "hydro-print-client.json")
 		}
 	}
@@ -113,10 +115,6 @@ func loadConfig(path string) (Config, bool) {
 func saveConfig(path string, c Config) error {
 	data, _ := json.MarshalIndent(c, "", "  ")
 	return os.WriteFile(path, data, 0o600)
-}
-
-func logf(format string, args ...any) {
-	fmt.Printf("%s  %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
 }
 
 // ---------------------------------------------------------------- Hydro
@@ -209,11 +207,17 @@ type Balancer struct {
 	resting map[string]time.Time // printers that just failed sit out a minute
 }
 
+// Caller holds b.mu.
+func (b *Balancer) restingNow(name string) bool {
+	until, resting := b.resting[name]
+	return resting && time.Now().Before(until)
+}
+
 func (b *Balancer) pick(printers []SysPrinter, prefs map[string]Preference) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.current == nil {
-		b.current, b.resting = map[string]int{}, map[string]time.Time{}
+		b.current = map[string]int{}
 	}
 	total, best := 0, ""
 	for _, p := range printers {
@@ -221,7 +225,7 @@ func (b *Balancer) pick(printers []SysPrinter, prefs map[string]Preference) (str
 		if !ok || !pref.documents() || p.Status == "offline" || p.Status == "error" || p.Status == "paused" {
 			continue
 		}
-		if until, resting := b.resting[p.Name]; resting && time.Now().Before(until) {
+		if b.restingNow(p.Name) {
 			continue
 		}
 		weight := pref.Weight
@@ -251,7 +255,7 @@ func (b *Balancer) available(printers []SysPrinter, prefs map[string]Preference)
 		if !ok || !pref.documents() || p.Status == "offline" || p.Status == "error" || p.Status == "paused" {
 			continue
 		}
-		if until, resting := b.resting[p.Name]; resting && time.Now().Before(until) {
+		if b.restingNow(p.Name) {
 			continue
 		}
 		n++
@@ -291,11 +295,15 @@ func usable(printers []SysPrinter, prefs map[string]Preference) int {
 
 // ---------------------------------------------------------------- Running
 
-func run(client *Client, paper Paper) error {
+func run(ctx context.Context, client *Client, paper Paper) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	host, _ := os.Hostname()
-	system := systemName()
+	system := currentSystem()
 	var (
 		stateMu  sync.Mutex
+		beatMu   sync.Mutex
 		printers []SysPrinter
 		reply    heartbeatReply
 		balancer Balancer
@@ -303,14 +311,29 @@ func run(client *Client, paper Paper) error {
 		lastWarn string
 	)
 	beat := func() error {
+		// A poll and the heartbeat timer may coincide. Scan the spooler
+		// once and publish one complete snapshot, even on a slow driver.
+		beatMu.Lock()
+		defer beatMu.Unlock()
+		if time.Since(lastBeat) < 10*time.Second {
+			return nil
+		}
 		list, err := allPrinters()
 		stateMu.Lock()
+		prevCount := len(printers)
+		prevDocs := usable(printers, reply.Preferences)
+		prevReceipts := receiptPrinters(printers, reply.Preferences)
 		if err != nil {
 			if err.Error() != lastWarn {
-				logf("读取打印机失败：%v", err)
+				display.line(failed, "读取打印机失败：%v", err)
 				lastWarn = err.Error()
 			}
+			// Do not dispatch against a stale "ready" snapshot.
+			for i := range printers {
+				printers[i].Status = "offline"
+			}
 		} else {
+			lastWarn = ""
 			printers = list
 		}
 		currentPrinters := append([]SysPrinter(nil), printers...)
@@ -323,12 +346,20 @@ func run(client *Client, paper Paper) error {
 		if err := client.call("heartbeat", map[string]any{"version": version, "host": host, "os": system, "printers": currentPrinters, "capabilities": []string{"receipt"}}, &next); err != nil {
 			return err
 		}
-		if next.Name != prevReply.Name || next.Enabled != prevReply.Enabled || firstBeat {
+		docs := usable(currentPrinters, next.Preferences)
+		receipts := receiptPrinters(currentPrinters, next.Preferences)
+		if next.Name != prevReply.Name || next.Enabled != prevReply.Enabled || firstBeat ||
+			len(currentPrinters) != prevCount || docs != prevDocs || receipts != prevReceipts {
 			state := "已启用"
+			level := ready
 			if !next.Enabled {
 				state = "已在管理页停用，暂不领取打印请求"
+				level = warning
+			} else if docs+receipts == 0 {
+				state = "暂无可用设备，请检查打印队列和用途"
+				level = warning
 			}
-			logf("已连接打印服务器“%s”（%s），本机 %d 台打印机，%d 台参与打印，%d 台小票机", next.Name, state, len(currentPrinters), usable(currentPrinters, next.Preferences), receiptPrinters(currentPrinters, next.Preferences))
+			display.line(level, "已连接打印服务器“%s”（%s），本机 %d 台打印机，%d 台参与打印，%d 台小票机", next.Name, state, len(currentPrinters), docs, receipts)
 		}
 		stateMu.Lock()
 		reply = next
@@ -341,9 +372,14 @@ func run(client *Client, paper Paper) error {
 	}
 	// Keep heartbeats flowing while long print/report batches run so Hydro does not mark this PC offline.
 	stopBeat := make(chan struct{})
+	beatDone := make(chan struct{})
 	unauthCh := make(chan error, 1)
-	defer close(stopBeat)
+	defer func() {
+		close(stopBeat)
+		<-beatDone
+	}()
 	go func() {
+		defer close(beatDone)
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -351,12 +387,6 @@ func run(client *Client, paper Paper) error {
 			case <-stopBeat:
 				return
 			case <-ticker.C:
-				stateMu.Lock()
-				stale := time.Since(lastBeat) >= 10*time.Second
-				stateMu.Unlock()
-				if !stale {
-					continue
-				}
 				if err := beat(); errors.Is(err, errUnauthorized) {
 					select {
 					case unauthCh <- err:
@@ -367,9 +397,23 @@ func run(client *Client, paper Paper) error {
 			}
 		}
 	}()
+	wait := func(delay time.Duration) error {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-unauthCh:
+			return err
+		case <-timer.C:
+			return nil
+		}
+	}
 	failures := 0
 	for {
 		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case err := <-unauthCh:
 			return err
 		default:
@@ -383,8 +427,10 @@ func run(client *Client, paper Paper) error {
 					return err
 				}
 				failures++
-				logf("%v（%d 秒后重试）", err, min(30, failures*3))
-				time.Sleep(time.Duration(min(30, failures*3)) * time.Second)
+				display.line(retry, "%v（%d 秒后重试）", err, min(30, failures*3))
+				if err := wait(time.Duration(min(30, failures*3)) * time.Second); err != nil {
+					return err
+				}
 				continue
 			}
 		}
@@ -400,103 +446,112 @@ func run(client *Client, paper Paper) error {
 		// Only printers that can print now: one resting after a failure takes no new jobs.
 		slots := balancer.available(currentPrinters, currentReply.Preferences)
 		// Receipt printers take balloon tickets also when no printer is free for printouts.
-		if !currentReply.Enabled || (slots == 0 && receiptPrinters(currentPrinters, currentReply.Preferences) == 0) {
-			time.Sleep(poll)
+		receipts := receiptPrinters(currentPrinters, currentReply.Preferences) > 0
+		if !currentReply.Enabled || (slots == 0 && !receipts) {
+			if err := wait(poll); err != nil {
+				return err
+			}
 			continue
 		}
 		var next struct {
 			Jobs []Job `json:"jobs"`
 		}
-		if err := client.call("next", map[string]any{"slots": slots, "receipts": true}, &next); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := client.call("next", map[string]any{"slots": slots, "receipts": receipts}, &next); err != nil {
 			if errors.Is(err, errUnauthorized) {
 				return err
 			}
 			failures++
-			logf("领取打印请求失败：%v", err)
-			time.Sleep(time.Duration(min(30, failures*3)) * time.Second)
+			display.line(retry, "领取打印请求失败：%v（%d 秒后重试）", err, min(30, failures*3))
+			if err := wait(time.Duration(min(30, failures*3)) * time.Second); err != nil {
+				return err
+			}
 			continue
 		}
 		failures = 0
-		released := false
-		type assignedJob struct {
-			printer string
-			job     Job
-		}
-		byPrinter := map[string][]assignedJob{}
-		var printerOrder []string
-		addAssigned := func(printer string, job Job) {
-			if _, ok := byPrinter[printer]; !ok {
-				printerOrder = append(printerOrder, printer)
-			}
-			byPrinter[printer] = append(byPrinter[printer], assignedJob{printer: printer, job: job})
-		}
-		for _, job := range next.Jobs {
-			if job.Kind == "receipt" {
-				addAssigned(job.Printer, job)
-				continue
-			}
-			printer := job.Printer
-			if printer == "" || !hasPrinter(currentPrinters, printer) {
-				var ok bool
-				if printer, ok = balancer.pick(currentPrinters, currentReply.Preferences); !ok {
-					// Not this request's fault: hand it back without using up one of its attempts.
-					released = true
-					report(client, map[string]any{"id": job.ID, "status": "released", "message": "没有可用的打印机"})
-					continue
-				}
-			}
-			addAssigned(printer, job)
-		}
-		// Dispatch distinct printers concurrently while keeping each individual printer serialized.
-		var wg sync.WaitGroup
-		for _, pName := range printerOrder {
-			batch := byPrinter[pName]
-			wg.Add(1)
-			go func(items []assignedJob) {
-				defer wg.Done()
-				for _, item := range items {
-					job := item.job
-					if job.Kind == "receipt" {
-						result := map[string]any{"id": job.ID, "printer": job.Printer, "status": "printed"}
-						start := time.Now()
-						var err error
-						if !hasPrinter(currentPrinters, job.Printer) {
-							err = fmt.Errorf("本机没有小票机 %s", job.Printer)
-						} else {
-							err = printReceipt(job.Printer, job)
-						}
-						if err != nil {
-							result["status"], result["message"] = "failed", err.Error()
-							logf("小票打印失败  %s → %s：%v", job.Title, job.Printer, err)
-						} else {
-							logf("已打印小票  %s → %s（%.1f 秒）", job.Title, job.Printer, time.Since(start).Seconds())
-						}
-						if err := report(client, result); err != nil {
-							logf("回报结果失败：%v", err)
-						}
-						continue
-					}
-					start := time.Now()
-					err := printTo(item.printer, job, paper)
-					result := map[string]any{"id": job.ID, "printer": item.printer, "status": "printed"}
-					if err != nil {
-						balancer.rest(item.printer)
-						result["status"], result["message"] = "failed", err.Error()
-						logf("打印失败  %s → %s：%v", job.Title, item.printer, err)
-					} else {
-						logf("已打印  %s → %s（%.1f 秒）", job.Title, item.printer, time.Since(start).Seconds())
-					}
-					if err := report(client, result); err != nil {
-						logf("回报结果失败：%v", err)
-					}
-				}
-			}(batch)
-		}
-		wg.Wait()
+		released := dispatch(client, paper, next.Jobs, currentPrinters, currentReply.Preferences, &balancer)
 		if len(next.Jobs) == 0 || released {
-			time.Sleep(poll)
+			if err := wait(poll); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+// Keep an explicitly routed document or ticket on the correct device.
+// Release unavailable destinations without spending one of the job's attempts.
+func dispatch(client *Client, paper Paper, jobs []Job, printers []SysPrinter, prefs map[string]Preference, balancer *Balancer) bool {
+	if len(jobs) == 0 {
+		return false
+	}
+	display.start(len(jobs))
+	released := false
+	byPrinter := make(map[string][]Job)
+	for _, job := range jobs {
+		printer, ok := balancer.Destination(job, printers, prefs)
+		if !ok {
+			// Keep returns on their own queue; a report retry must not
+			// stall submissions for other printers in this batch.
+			released = true
+			printer = ""
+		}
+		byPrinter[printer] = append(byPrinter[printer], job)
+	}
+	// Distinct devices run concurrently. Within one device, preserve order.
+	var wg sync.WaitGroup
+	for printer, batch := range byPrinter {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, job := range batch {
+				if printer == "" {
+					display.line(warning, "暂时没有可用的目标设备，退回任务  %s", job.Title)
+					if err := report(client, map[string]any{"id": job.ID, "status": "released", "message": "没有可用的打印机"}); err != nil {
+						display.line(failed, "回报结果失败：%v", err)
+					}
+					display.advance()
+					continue
+				}
+				start := time.Now()
+				var err error
+				kind := ""
+				switch {
+				case job.Kind == "receipt":
+					kind = "小票"
+					err = printReceipt(printer, job)
+				case job.Receipt != nil:
+					err = errors.New("任务类型与内容不一致")
+				default:
+					err = printTo(printer, job, paper)
+				}
+				result := map[string]any{"id": job.ID, "printer": printer, "status": "printed"}
+				if err != nil {
+					if job.Kind != "receipt" {
+						balancer.rest(printer)
+					}
+					result["status"], result["message"] = "failed", err.Error()
+					display.line(failed, "%s打印失败  %s → %s：%v", kind, job.Title, printer, err)
+				} else {
+					verb := "已打印" + kind
+					if display.interactive {
+						verb = kind + "已交给系统队列"
+						if folderPrinter(printer) {
+							verb = "已保存" + kind + " PDF"
+						}
+					}
+					display.line(sent, "%s  %s → %s（%.1f 秒）", verb, job.Title, printer, time.Since(start).Seconds())
+				}
+				if err := report(client, result); err != nil {
+					display.line(failed, "回报结果失败：%v", err)
+				}
+				display.advance()
+			}
+		}()
+	}
+	wg.Wait()
+	return released
 }
 
 // reportRetries spaces the attempts to report a result. A printout whose result never reaches Hydro
@@ -513,7 +568,7 @@ func report(client *Client, body map[string]any) error {
 		if errors.Is(err, errUnauthorized) || errors.As(err, &refused) || attempt >= len(reportRetries) {
 			return err
 		}
-		logf("回报结果失败：%v（%d 秒后重试）", err, int(reportRetries[attempt].Seconds()))
+		display.line(retry, "回报结果失败：%v（%d 秒后重试）", err, int(reportRetries[attempt].Seconds()))
 		time.Sleep(reportRetries[attempt])
 	}
 }
@@ -522,6 +577,19 @@ func report(client *Client, body map[string]any) error {
 // setup without paper, or keeping copies.
 var folder string
 var folderCount int
+var folderOnly bool
+
+func folderPrinter(printer string) bool {
+	return folder != "" && strings.HasPrefix(printer, "保存到文件夹 ")
+}
+
+func saveOutput(name string, data []byte) error {
+	mode := os.FileMode(0o644)
+	if folderOnly {
+		mode = 0o600
+	}
+	return os.WriteFile(filepath.Join(folder, name), data, mode)
+}
 
 func folderPrinters() []SysPrinter {
 	var list []SysPrinter
@@ -532,6 +600,9 @@ func folderPrinters() []SysPrinter {
 }
 
 func allPrinters() ([]SysPrinter, error) {
+	if folderOnly {
+		return folderPrinters(), nil
+	}
 	list, err := listPrinters()
 	if folder != "" {
 		return append(list, folderPrinters()...), nil
@@ -546,29 +617,42 @@ func folderOutputBase(printer string, job Job) string {
 	if tag == "" {
 		tag = fmt.Sprintf("n%d", folderSeq.Add(1))
 	}
-	return safeName.ReplaceAllString(fmt.Sprintf("%s-%s-%s-%s", time.Now().Format("150405"), strings.TrimPrefix(printer, "保存到文件夹 "), tag, job.Title), "_")
+	name := safeName.ReplaceAllString(fmt.Sprintf("%s-%s-%s-%s", time.Now().Format("150405"), strings.TrimPrefix(printer, "保存到文件夹 "), tag, job.Title), "_")
+	// The server's 120-character title can exceed a filesystem's 255-byte
+	// component limit. Keep the leading job ID and leave room for .escpos.
+	if len(name) > 240 {
+		end := 240
+		for !utf8.RuneStart(name[end]) {
+			end--
+		}
+		name = name[:end]
+	}
+	return name
 }
 
 func printTo(printer string, job Job, paper Paper) error {
-	if folder != "" && strings.HasPrefix(printer, "保存到文件夹 ") {
+	if folderPrinter(printer) {
 		name := folderOutputBase(printer, job)
-		return os.WriteFile(filepath.Join(folder, name+".pdf"), WritePDF(Layout(job, paper), paper, job.Title), 0o644)
+		return saveOutput(name+".pdf", WritePDF(Layout(job, paper), paper, job.Title))
+	}
+	if folderOnly {
+		return errors.New("仅保存文件模式不能使用实体设备")
 	}
 	return printOn(printer, job, paper)
 }
 
-func hasPrinter(printers []SysPrinter, name string) bool {
-	for _, p := range printers {
-		if p.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
 func prompt(reader *bufio.Reader) (Connection, error) {
+	if display.interactive {
+		fmt.Println(display.paint("1", "\n连接打印服务器"))
+		fmt.Println("  打开「打印服务器管理」，复制完整的 hydro-print: 连接信息。")
+		fmt.Println("  连接信息含有凭据，请勿截图或发给他人。")
+	}
 	for {
-		fmt.Print("\n请粘贴“打印服务器管理”中复制的连接信息，然后按回车：\n> ")
+		if display.interactive {
+			fmt.Print("\n粘贴后按回车  › ")
+		} else {
+			fmt.Print("\n请粘贴“打印服务器管理”中复制的连接信息，然后按回车：\n> ")
+		}
 		line, err := reader.ReadString('\n')
 		if strings.TrimSpace(line) == "" && err != nil {
 			return Connection{}, errors.New("没有输入连接信息")
@@ -591,10 +675,12 @@ func RunCLI(buildVersion string) {
 	paperName := flag.String("paper", "", "纸张：A4（默认）或 Letter，仅 macOS、Linux；Windows 使用打印机的纸张")
 	insecure := flag.Bool("insecure", false, "不校验 HTTPS 证书（自签名证书时使用）")
 	showVersion := flag.Bool("version", false, "显示版本")
+	plain := flag.Bool("plain", false, "使用纯文本日志，关闭终端颜色和进度提示")
 	flag.StringVar(&folder, "to-folder", "", "另外提供“保存到文件夹”打印机，把打印内容存为 PDF（试运行或留档）")
 	flag.IntVar(&folderCount, "folder-printers", 1, "“保存到文件夹”打印机的数量（试验负载均衡）")
+	flag.BoolVar(&folderOnly, "folder-only", false, "只使用 --to-folder 输出，不连接实体打印机，不读写已保存的连接信息。仍会领取任务，请使用演练服务器")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Hydro 打印客户端 %s\n\n直接运行，按提示粘贴连接信息即可。可选参数：\n", version)
+		fmt.Fprintf(os.Stderr, "Hydro 打印客户端 %s\n\n直接运行，按提示粘贴连接信息即可。\n\n  查看设备    --printers\n  离线样张    --sample sample.pdf\n  文件演练    --folder-only --to-folder ./training --folder-printers 2\n\n可选参数：\n", version)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -602,15 +688,36 @@ func RunCLI(buildVersion string) {
 		fmt.Println(version)
 		return
 	}
-	fmt.Printf("Hydro 打印客户端 %s · %s · %s/%s\n", version, systemName(), runtime.GOOS, runtime.GOARCH)
+	display = newConsole(os.Stdout, *plain)
+	display.header(version, currentSystem())
 	exit := func(code int) {
 		waitBeforeExit()
 		os.Exit(code)
 	}
+	if folderOnly && (folder == "" || *samplePrint != "" || *reset) {
+		fmt.Println("--folder-only 需搭配 --to-folder，不能同时使用 --print-sample 或 --reset")
+		exit(1)
+	}
 	if folder != "" {
-		if err := os.MkdirAll(folder, 0o755); err != nil {
+		if folderCount < 1 || folderCount > 50 {
+			fmt.Println("--folder-printers 需为 1 至 50")
+			exit(1)
+		}
+		mode := os.FileMode(0o755)
+		if folderOnly {
+			mode = 0o700
+		}
+		if err := os.MkdirAll(folder, mode); err != nil {
 			fmt.Println(err)
 			exit(1)
+		}
+		if folderOnly {
+			display.line(warning, "仅保存文件 · %d 台文件夹打印机 · 不使用实体设备", folderCount)
+			if !*list && *sample == "" {
+				display.line(warning, "仍会领取并回报任务。请使用演练服务器，本次连接不会保存。")
+			}
+		} else if display.interactive {
+			display.line(warning, "文件夹打印机与实体设备同时可用。仅保存文件请加 --folder-only。")
 		}
 	}
 	if *list {
@@ -622,17 +729,21 @@ func RunCLI(buildVersion string) {
 		if len(printers) == 0 {
 			fmt.Println("本机没有打印机。请先在系统设置中添加打印机。")
 		}
+		if display.interactive && len(printers) > 0 {
+			fmt.Printf("\n本机打印队列 · %d 台\n", len(printers))
+		}
 		for _, p := range printers {
-			mark := ""
-			if p.IsDefault {
-				mark = "（默认）"
-			}
-			fmt.Printf("  %s%s  状态 %s  排队 %d  %s\n", p.Name, mark, p.Status, p.Queue, p.Message)
+			display.printer(p)
 		}
 		exit(0)
 	}
-	path := configPath()
-	config, saved := loadConfig(path)
+	var path string
+	var config Config
+	var saved bool
+	if !folderOnly {
+		path = configPath()
+		config, saved = loadConfig(path)
+	}
 	// Flags override the saved choices and are saved with them.
 	changed := false
 	if *paperName != "" {
@@ -677,7 +788,10 @@ func RunCLI(buildVersion string) {
 		exit(0)
 	}
 	if *reset {
-		os.Remove(path)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			fmt.Println("无法清除连接信息：", err)
+			exit(1)
+		}
 		fmt.Println("已清除连接信息")
 		exit(0)
 	}
@@ -709,17 +823,35 @@ func RunCLI(buildVersion string) {
 				return http.ErrUseLastResponse
 			},
 		}}
-		if !saved || changed {
+		if !folderOnly && (!saved || changed) {
 			if err := saveConfig(path, config); err == nil {
 				fmt.Println("连接信息已保存到", path)
 				saved, changed = true, false
+			} else {
+				display.line(warning, "无法保存连接信息，重启后请重新连接：%v", err)
 			}
 		}
-		fmt.Printf("连接 %s …\n", config.URL)
-		err := run(client, paper)
+		fmt.Printf("连接 %s …\n", logText(config.URL))
+		if display.interactive {
+			fmt.Println("Ctrl+C 停止接单，已领取的任务将继续处理。")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		// The first interrupt drains claimed work. Restore normal signal
+		// handling while it drains, in case a driver is stuck.
+		removeHook := context.AfterFunc(ctx, stop)
+		err := run(ctx, client, paper)
+		interrupted := ctx.Err() != nil
+		removeHook()
+		stop()
+		transport.CloseIdleConnections()
+		if interrupted {
+			return
+		}
 		if errors.Is(err, errUnauthorized) {
 			fmt.Println("连接信息无效或已在管理页重新生成。")
-			os.Remove(path)
+			if !folderOnly {
+				os.Remove(path)
+			}
 			conn, perr := prompt(reader)
 			if perr != nil {
 				exit(1)
@@ -727,7 +859,7 @@ func RunCLI(buildVersion string) {
 			config.Connection, saved = conn, false
 			continue
 		}
-		fmt.Println(err)
+		fmt.Println(logText(err.Error()))
 		fmt.Println("10 秒后重新连接…")
 		time.Sleep(10 * time.Second)
 	}

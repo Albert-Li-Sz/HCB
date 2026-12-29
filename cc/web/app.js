@@ -1,4 +1,4 @@
-import { prefs, settings, splitter, compare, confirmRestore, confirmPrintResolved, forgetRecords } from './preferences'
+import { prefs, setDark, settings, splitter, compare, confirmRestore, confirmPrintResolved, forgetRecords } from './preferences'
 import { mountBook, stopBook } from './pdf'
 import { rearControl } from './rear'
 import { createContest, printLabel, time } from '../src/model'
@@ -8,6 +8,7 @@ import { checks } from './checks'
 import { sampleCode } from '../src/practice'
 import { request, nonce } from './runtime'
 import { escape as x, pages, markup, richText } from './pages'
+setDark(prefs.dark)
 const s = createContest(request, nonce),
   lab = s.lab
 const syncRear = rearControl(s, request)
@@ -20,6 +21,7 @@ const button = (action, text, arg = '', cls = '', disabled = false) =>
   '" class="' +
   cls +
   '" ' +
+  (['focus', 'question', 'pick-demo'].includes(action) ? 'aria-pressed="' + (cls === 'sel') + '" ' : '') +
   (disabled ? 'disabled' : '') +
   '>' +
   x(text) +
@@ -216,6 +218,7 @@ function info() {
   const current = s.page() === 'work' ? route : s.page()
   const toolbar = JSON.stringify({
     current,
+    dark: prefs.dark,
     clock: running() || status() === 'waiting' ? s.left() : status() === 'ended' ? '已结束' : '',
     locked: s.busy() || s.page() === 'exit' || s.consentRequired(),
   })
@@ -230,18 +233,30 @@ const plainHttp = (address) => /^http:\/\//i.test(address.trim())
 function updateAddress(address) {
   s.address.set(address)
   if ($('clear-address')) $('clear-address').hidden = !address
+  $('address')?.removeAttribute('aria-invalid')
+  if ($('address-error')) $('address-error').hidden = true
   if ($('http-warning')) $('http-warning').hidden = !plainHttp(address)
 }
+const entryDetail = (label, value) => '<div><dt>' + label + '</dt><dd>' + x(value) + '</dd></div>'
+const themeLabel = () => prefs.dark ? '切换到浅色模式' : '切换到深色模式'
+const themeIcon = () => prefs.dark
+  ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>'
+  : '<path d="M20.6 14.4a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z"/>'
+const icon = (svg) => '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + svg + '</svg>'
 function welcome(e) {
   if (status() === 'home')
     return center(
-      '<div class="cc-connect"><h1>连接比赛</h1>' +
+      '<div class="cc-connect"><div class="entry-heading"><h1>连接比赛</h1>' +
+        '<button type="button" data-do="theme" title="' + themeLabel() + '" aria-label="' + themeLabel() + '">' +
+        icon(themeIcon()) + '</button></div>' +
         para('粘贴 Hydro 比赛链接。连接后先核对队伍和座位，再确认入场。') +
         '<label for="address">比赛链接</label><div class="address-field">' +
-        '<input id="address" aria-describedby="http-warning" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://oj.example.com/contest/…" value="' +
+        icon('<path d="m9 15 6-6m-4 1 3-3a4 4 0 0 1 6 6l-3 3m-4-2-3 3a4 4 0 0 1-6-6l3-3"/>') +
+        '<input id="address" aria-describedby="http-warning address-error" inputmode="url" enterkeyhint="go" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://oj.example.com/contest/…" value="' +
         x(s.address()) +
         '"><button type="button" id="clear-address" data-do="clear-address" aria-label="清空链接"' +
         (s.address() ? '' : ' hidden') + '>×</button></div>' +
+        '<div id="address-error" role="alert" hidden>请先粘贴完整的 Hydro 比赛链接。</div>' +
         '<div class="http-warning" id="http-warning" role="status"' + (plainHttp(s.address()) ? '' : ' hidden') +
         '>HTTP 明文连接，登录信息和代码可能被读取或篡改。仅在可信内网使用，监考采集请使用 HTTPS。</div>' +
         actions(primary('connect', '连接比赛'), button('manual', '使用账号授权')) +
@@ -252,35 +267,36 @@ function welcome(e) {
       title('确认参赛账号') +
         (plainHttp(s.address()) ? '<div class="http-warning">即将通过 HTTP 明文登录，请确认已连接可信内网。</div>' : '') +
         para('在客户端内登录 Hydro，用下方授权码确认本机。授权成功后自动返回。') +
-        line(
-          '<span class="code">' + x(s.auth()) + '</span>',
-          button('copy', '复制授权码'),
-          '<span id="countdown">' + s.countdown() + '</span>',
-        ) +
+        '<div class="entry-code"><span class="code">' + x(s.auth()) + '</span>' +
+          button('copy', '复制授权码') +
+          '<span id="countdown" aria-label="授权剩余时间">' + s.countdown() + '</span></div>' +
         actions(primary('approve', '打开授权页'), button('refresh', '检查授权'), button('quit', '取消')),
     )
+  const media = e.mediaUnavailable ? (s.shareReady()
+    ? '共享服务暂不可用。可先入场，服务恢复后请重新确认共享。'
+    : '共享服务暂不可用。请刷新重试或联系工作人员。')
+    : s.sharing() && !s.shareReady() ? '请先检查共享，按本场要求完成设备预览后再入场。'
+    : e.sharing && (!e.sharing.ready || e.sharing.blocked)
+      ? '共享尚未就绪。可先入场答题和交题，画面缺失时会提醒考点管理员。请尽快恢复共享。' : ''
   return center(
     '<div class="kicker">核对参赛信息</div>' +
       title(e.title) +
-      item('参赛账号　' + x([e.account, e.team].filter(Boolean).join(' · '))) +
-      item('机房座位　' + x(e.seat || '未分配')) +
-      item('交题方式　Hydro 在线编程，可输入或粘贴代码') +
-      (e.sharing?.rear ? item('后置机位　入场后在底栏扫码，手机单独授权。仅用于实时监考。') : '') +
-      (e.mediaUnavailable ? para(s.shareReady()
-        ? '共享服务暂不可用。可先入场，服务恢复后请重新确认共享。'
-        : '共享服务暂不可用。请刷新重试或联系工作人员。')
-        : s.sharing() && !s.shareReady() ? para('下一步请先检查共享。核对本场要求并完成设备预览后，就能确认入场。')
-        : e.sharing && (!e.sharing.ready || e.sharing.blocked)
-          ? para('共享尚未就绪。可先入场，比赛中可继续答题和交题。画面缺失时系统会提醒考点管理员，请尽快恢复共享。')
+      '<dl class="entry-details">' +
+        entryDetail('参赛账号', [e.account, e.team].filter(Boolean).join(' · ')) +
+        entryDetail('机房座位', e.seat || '未分配') +
+        entryDetail('交题方式', 'Hydro 在线编程，可输入或粘贴代码') +
+        (e.sharing?.rear ? entryDetail('后置机位', '入场后在底栏扫码，手机单独授权。仅用于实时监考。') : '') +
+      '</dl>' +
+      (media ? '<p class="entry-callout">' + media + '</p>'
         : para('草稿只保留到离场或关闭。可从提交记录下载 Hydro 允许查看的本人代码。')) +
-      (e.takeover ? para('接替后原电脑会离场并清除未提交的代码。请先核对原电脑的提交记录。') : '') +
+      (e.takeover ? '<p class="http-warning">接替后原电脑会离场并清除未提交的代码。请先核对原电脑的提交记录。</p>' : '') +
       actions(
         s.sharing() && !s.shareReady() ? primary('share', s.shareTitle()) : '',
         button('enter', e.takeover ? '确认接替原机位' : '确认入场', '', s.shareReady() ? 'primary' : '', !s.shareReady()),
         button('practice', '赛前自测'),
         s.sharing() && s.shareReady() ? button('share', s.shareTitle()) : '',
         button('refresh', '刷新'),
-        button('quit', '返回'),
+        button('quit', '返回', '', 'push'),
       ),
   )
 }
@@ -336,24 +352,23 @@ function syncConsent() {
   dialog.showModal()
 }
 function sharing(p) {
+  const online = status() === 'confirm' ? '预览已就绪' : '已共享'
+  const device = (name, ready) => '<div><dt>' + name + '</dt><dd class="device-state' +
+    (ready ? ' ready' : '') + '">' + (ready ? online : '等待授权') + '</dd></div>'
   return center(
     title('本机共享') +
       para('在客户端内授权共享比赛屏幕。返回答题时，已开启的共享将继续。') +
-      (s.exam().mediaIssue ? item(x(s.exam().mediaIssue)) : '') +
-      item('屏幕　' + (p.screenOn ? (status() === 'confirm' ? '预览已就绪' : '已共享') : '等待授权')) +
-      (p.webcam
-        ? item(
-            '电脑摄像头　' + (p.webcamOn ? (status() === 'confirm' ? '预览已就绪' : '已共享') : '等待授权'),
-          )
-        : '') +
-      item(
-        [
+      (s.exam().mediaIssue ? '<p class="http-warning">' + x(s.exam().mediaIssue) + '</p>' : '') +
+      '<dl class="entry-details">' + device('屏幕', p.screenOn) +
+        (p.webcam ? device('电脑摄像头', p.webcamOn) : '') +
+        (p.audio ? device('麦克风', p.audioOn) : '') +
+        entryDetail('共享范围', [
           p.audio ? '含音频' : '无音频',
           p.broadcast ? '允许直播' : '不公开直播',
           p.recording ? '本场录像' : '本场不录像',
           p.relay ? '经过 Relay' : '直连',
-        ].join(' · '),
-      ) +
+        ].join(' · ')) +
+      '</dl>' +
       disclosure(p) +
       (p.blocked ? para('中转服务暂时不可用，请联系工作人员。') : '') +
       actions(
@@ -872,6 +887,9 @@ function switchWorkspace() {
 function render(switched = false) {
   info()
   const page = s.page()
+  const scene = status() + '-' + page
+  $('root').toggleAttribute('data-transition', $('root').dataset.scene !== scene)
+  $('root').dataset.scene = scene
   $('root').toggleAttribute(
     'data-local',
     ['practice', 'summary', 'exit'].includes(page) || s.revoked(),
@@ -945,12 +963,17 @@ function paintKey() {
 async function admission(task) {
   const note = '正在核验 HCB CC 版本并连接比赛…'
   s.notice.set(note)
-  for (const button of $('root').querySelectorAll('button')) button.disabled = true
+  $('root').setAttribute('aria-busy', 'true')
+  const enabled = $('root').querySelectorAll('button:enabled')
+  for (const button of enabled) button.disabled = true
   if ($('address')) $('address').readOnly = true
   info()
   try {
     await task
   } finally {
+    $('root').removeAttribute('aria-busy')
+    for (const button of enabled) button.disabled = false
+    if ($('address')) $('address').readOnly = false
     if (s.notice() === note) s.notice.set('')
   }
 }
@@ -1048,9 +1071,26 @@ async function go(a, b = '') {
       $('address').focus()
       return
     }
+    if (a === 'theme' && $('address')) {
+      setDark(!prefs.dark)
+      const toggle = document.querySelector('[data-do=theme]')
+      toggle.title = themeLabel()
+      toggle.setAttribute('aria-label', themeLabel())
+      toggle.innerHTML = icon(themeIcon())
+      info()
+      return
+    }
     if (a === 'update' && status() === 'home') return updater.open()
     if (a === 'connect' || a === 'manual') {
-      s.address.set($('address').value)
+      const field = $('address')
+      if (!field) return
+      if (!field.value.trim()) {
+        field.setAttribute('aria-invalid', 'true')
+        $('address-error').hidden = false
+        field.focus()
+        return
+      }
+      s.address.set(field.value)
       await admission(s.connect(a === 'manual'))
     } else if (a === 'copy') {
       await request('copy', JSON.stringify({ value: s.auth() }))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,122 @@ import (
 	"testing"
 	"time"
 )
+
+func TestPanelStreamEncoding(t *testing.T) {
+	// Exercise escaping, omitted labels, huge counter values, viewers and
+	// publication ordering against the previous encoding/json response shape.
+	type entry struct {
+		Contest   string `json:"contest"`
+		Device    string `json:"device"`
+		Title     string `json:"title,omitempty"`
+		Label     string `json:"label,omitempty"`
+		Stream    string `json:"stream"`
+		Listeners int64  `json:"viewers"`
+		RX        uint64 `json:"rx"`
+		TX        uint64 `json:"tx"`
+	}
+	a := &peer{contest: "甲", device: "A01", title: "</script> & \"\u2028\n", label: "一号机", stream: "screen"}
+	b := &peer{contest: "甲", device: "A01", stream: "webcam"}
+	c := &peer{contest: "B", device: "C01", stream: "screen"}
+	viewer := &peer{parent: a}
+	a.listeners.Store(1)
+	a.rx.Store(^uint64(0))
+	b.tx.Store(1 << 55)
+	r := &router{peers: map[string]*peer{"c": c, "a": a, "b": b, "v": viewer}, viewers: 1}
+	m := sampler{}
+	check := func(want ...*peer) {
+		t.Helper()
+		rows := make([]entry, 0, len(want))
+		for _, p := range want {
+			rows = append(rows, entry{p.contest, p.device, p.title, p.label, p.stream, p.listeners.Load(), p.rx.Load(), p.tx.Load()})
+		}
+		expected, err := json.Marshal(map[string]any{"at": 42, "streams": rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := m.encode(map[string]any{"at": 42}, r.streams())
+		if err != nil || !bytes.Equal(bytes.TrimSpace(data), expected) {
+			t.Fatalf("unexpected panel JSON: %s, want %s, err %v", data, expected, err)
+		}
+	}
+	check(c, a, b)
+	a.tx.Add(4096)
+	b.rx.Add(512)
+	check(c, a, b)
+	r.detachLocked("v", viewer, nil)
+	check(c, a, b)
+	r.detachLocked("a", a, nil)
+	check(c, b)
+	r.detachLocked("b", b, nil)
+	r.detachLocked("c", c, nil)
+	check()
+}
+
+func TestPanelRefreshPreservesPreviousSample(t *testing.T) {
+	store, err := newStorage(t.TempDir(), "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &peer{contest: "contest", device: "A01", stream: "webcam"}
+	s := &server{storage: store, router: &router{peers: map[string]*peer{"p": p}}}
+	data, err := s.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := bytes.Clone(data)
+	p.rx.Add(12345)
+	if same, err := s.snapshot(); err != nil || !bytes.Equal(same, original) {
+		t.Fatal("one-second sample window changed")
+	}
+	s.panel.metrics.last = time.Time{}
+	fresh, err := s.snapshot()
+	if err != nil || !bytes.Contains(fresh, []byte(`"rx":12345`)) || !bytes.Equal(data, original) {
+		t.Fatal("stale sample or previous response mutated")
+	}
+}
+
+func TestPanelReadersDuringPublisherDisconnect(t *testing.T) {
+	r, publishers := venueRouter()
+	start := make(chan struct{})
+	done := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			var m sampler
+			<-start
+			for i := range 5 {
+				rows := r.streams()
+				if len(rows) < 800 || len(rows) > 1600 {
+					t.Errorf("invalid roster size: %d", len(rows))
+				}
+				if _, err := m.encode(map[string]any{"at": i}, rows); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	close(start)
+	for i, p := range publishers {
+		if i%2 == 0 {
+			p.rx.Add(1200)
+			continue
+		}
+		r.mu.Lock()
+		r.detachLocked(fmt.Sprintf("%032x", i), p, nil)
+		r.mu.Unlock()
+	}
+	<-done
+	<-done
+	rows := r.streams()
+	if len(rows) != 800 {
+		t.Fatalf("stale roster retained: %d", len(rows))
+	}
+	for _, row := range rows {
+		if row.publisher.stream != "screen" {
+			t.Fatal("a detached camera stream remained in the roster")
+		}
+	}
+}
 
 func TestPanelHandshake(t *testing.T) {
 	store, err := newStorage(t.TempDir(), "", 1)

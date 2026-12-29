@@ -104,6 +104,21 @@ def stage(package: Path, target: Path, user: str, autologin=False):
 set -eu
 [ "$(id -un)" = "{user}" ] || exit 0
 browser=$(command -v firefox-esr || command -v firefox)
+# GNOME can leave the first fullscreen Firefox window in the Activities
+# overview after automatic login. Dismiss that startup view once, without
+# changing shell preferences or delaying Agent registration.
+case ":${{XDG_CURRENT_DESKTOP:-}}:" in
+    *:GNOME:*)
+        if [ -x /usr/bin/gdbus ] && [ -n "${{DBUS_SESSION_BUS_ADDRESS:-}}" ]; then
+            (
+                sleep 3
+                /usr/bin/gdbus call --session --timeout 3 --dest org.gnome.Shell \\
+                    --object-path /org/gnome/Shell --method org.freedesktop.DBus.Properties.Set \\
+                    org.gnome.Shell OverviewActive '<false>'
+            ) >/dev/null 2>&1 &
+        fi
+        ;;
+esac
 exec /opt/hcb/hcb-agent room --browser "$browser"
 """, 0o755)
     write("etc/xdg/autostart/hcb-agent.desktop", """[Desktop Entry]

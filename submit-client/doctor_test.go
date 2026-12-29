@@ -54,6 +54,28 @@ func TestRoomDoctorCommands(t *testing.T) {
 	}
 }
 
+func TestRoomCommandComparesFullCopies(t *testing.T) {
+	dir := t.TempDir()
+	data := bytes.Repeat([]byte("a"), 2*(128<<10)+13)
+	paths := []string{filepath.Join(dir, "submit"), filepath.Join(dir, "printfile")}
+	exe := filepath.Join(dir, "hcb-agent")
+	for _, path := range []string{exe, paths[0], paths[1]} {
+		if err := os.WriteFile(path, data, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, offset := range []int{0, 128<<10 - 1, 128 << 10, len(data) - 1} {
+		data[offset] = 'b'
+		if err := os.WriteFile(paths[0], data, 0700); err != nil {
+			t.Fatal(err)
+		}
+		data[offset] = 'a'
+		if got := matchingRoomCommands(exe, paths); got[0] || !got[1] {
+			t.Fatalf("missed a byte at %d or rejected an identical second command", offset)
+		}
+	}
+}
+
 func TestRoomDoctorReportsSeveralProblemsWithoutDisclosingBadConfiguration(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HYDRO_SUBMIT_SERVER", "https://foo:private@oj.example.org/")

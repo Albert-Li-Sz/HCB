@@ -2,10 +2,11 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,37 +29,75 @@ func (r *router) totals() (int, int, uint64, uint64) {
 	return len(r.peers) - r.viewers, r.viewers, rx, tx
 }
 
-type streamInfo struct {
-	Contest   string `json:"contest"`
-	Device    string `json:"device"`
-	Title     string `json:"title,omitempty"`
-	Label     string `json:"label,omitempty"`
-	Stream    string `json:"stream"`
-	Listeners int64  `json:"viewers"`
-	RX        uint64 `json:"rx"`
-	TX        uint64 `json:"tx"`
+type streamSource struct {
+	Contest string `json:"contest"`
+	Device  string `json:"device"`
+	Title   string `json:"title,omitempty"`
+	Label   string `json:"label,omitempty"`
+	Stream  string `json:"stream"`
 }
 
-func (r *router) streams() []streamInfo {
+type streamInfo struct {
+	publisher *peer
+	Listeners int64
+	RX, TX    uint64
+}
+
+func (p *peer) sourcePrefix() ([]byte, error) {
+	if stored := p.sourceJSON.Load(); stored != nil {
+		return *stored, nil
+	}
+	data, err := json.Marshal(streamSource{Contest: p.contest, Device: p.device, Title: p.title, Label: p.label, Stream: p.stream})
+	if err != nil {
+		return nil, err
+	}
+	data = data[:len(data)-1]
+	p.sourceJSON.Store(&data)
+	return data, nil
+}
+
+// The publisher names are immutable. Snapshot the pointers under the router
+// lock, then sort and read their atomic counters outside it. Never publish an
+// old roster if a negotiation completed while the list was being sorted.
+func (r *router) publishers() []*peer {
 	r.mu.Lock()
-	entries := make([]streamInfo, 0, len(r.peers)-r.viewers)
+	if ordered := r.ordered; ordered != nil {
+		r.mu.Unlock()
+		return ordered
+	}
+	version := r.rosterVersion
+	ordered := make([]*peer, 0, len(r.peers)-r.viewers)
 	for _, p := range r.peers {
 		if p.parent == nil {
-			entries = append(entries, streamInfo{Contest: p.contest, Device: p.device, Title: p.title, Label: p.label,
-				Stream: p.stream, Listeners: p.listeners.Load(), RX: p.rx.Load(), TX: p.tx.Load()})
+			ordered = append(ordered, p)
 		}
 	}
 	r.mu.Unlock()
-	sort.Slice(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if a.Contest != b.Contest {
-			return a.Contest < b.Contest
+	slices.SortFunc(ordered, func(a, b *peer) int {
+		if a.contest != b.contest {
+			return strings.Compare(a.contest, b.contest)
 		}
-		if a.Device != b.Device {
-			return a.Device < b.Device
+		if a.device != b.device {
+			return strings.Compare(a.device, b.device)
 		}
-		return a.Stream < b.Stream
+		return strings.Compare(a.stream, b.stream)
 	})
+	r.mu.Lock()
+	if r.rosterVersion == version {
+		r.ordered = ordered
+	}
+	r.mu.Unlock()
+	return ordered
+}
+func (r *router) streams() []streamInfo {
+	ordered := r.publishers()
+	entries := make([]streamInfo, len(ordered))
+	for i, p := range ordered {
+		entries[i] = streamInfo{
+			publisher: p,
+			Listeners: p.listeners.Load(), RX: p.rx.Load(), TX: p.tx.Load(),
+		}
+	}
 	return entries
 }
 
@@ -67,7 +106,40 @@ type sampler struct {
 	last        time.Time
 	process     int64
 	total, idle uint64
-	snapshot    map[string]any
+	snapshot    []byte
+}
+
+// The same Chinese labels and device IDs often survive thousands of samples.
+// Let encoding/json handle every string and omit-empty rule once per change.
+// Only the three integer counters need formatting on every tick. The immutable
+// output can still be in use by slower writers when the next sample is built.
+func (m *sampler) encode(facts map[string]any, rows []streamInfo) ([]byte, error) {
+	header, err := json.Marshal(facts)
+	if err != nil {
+		return nil, err
+	}
+	body := make([]byte, 0, max(len(m.snapshot), len(header)+len(rows)*220+16))
+	body = append(body, header[:len(header)-1]...)
+	body = append(body, `,"streams":[`...)
+	for i := range rows {
+		row := &rows[i]
+		prefix, err := row.publisher.sourcePrefix()
+		if err != nil {
+			return nil, err
+		}
+		if i > 0 {
+			body = append(body, ',')
+		}
+		body = append(body, prefix...)
+		body = append(body, `,"viewers":`...)
+		body = strconv.AppendInt(body, row.Listeners, 10)
+		body = append(body, `,"rx":`...)
+		body = strconv.AppendUint(body, row.RX, 10)
+		body = append(body, `,"tx":`...)
+		body = strconv.AppendUint(body, row.TX, 10)
+		body = append(body, '}')
+	}
+	return append(body, ']', '}', '\n'), nil
 }
 
 func num(s string) uint64 { x, _ := strconv.ParseUint(s, 10, 64); return x }
@@ -135,12 +207,15 @@ func memory() (uint64, uint64) {
 	runtime.ReadMemStats(&m)
 	return m.Alloc, 0
 }
-func (s *server) snapshot() map[string]any {
+
+// Every panel request must still verify its own Hydro grant. Only the
+// resulting read-only node sample is shared during the one-second window.
+func (s *server) snapshot() ([]byte, error) {
 	m := &s.panel.metrics
 	m.Lock()
 	defer m.Unlock()
 	if time.Since(m.last) < time.Second {
-		return m.snapshot
+		return m.snapshot, nil
 	}
 	now := time.Now()
 	total, idle := procCPU()
@@ -164,15 +239,20 @@ func (s *server) snapshot() map[string]any {
 	if !network {
 		_, _, rx, tx = s.totals()
 	}
-	free, err := s.free()
-	m.snapshot = map[string]any{
+	free, diskErr := s.free()
+	data, err := m.encode(map[string]any{
 		"at": now.UnixMilli(), "cpu": cpu, "processCPU": total == 0, "cores": runtime.NumCPU(), "used": used, "ram": ram,
-		"rx": rx, "tx": tx, "network": network, "free": free, "diskOK": err == nil, "reserve": s.reserve,
-		"streams": s.streams(), "pending": s.pending.Load(), "failed": s.failed.Load(), "copied": s.copied.Load(),
+		"rx": rx, "tx": tx, "network": network, "free": free, "diskOK": diskErr == nil, "reserve": s.reserve,
+		"pending": s.pending.Load(), "failed": s.failed.Load(), "copied": s.copied.Load(),
 		"storage": s.publicDestination(), "node": s.panel.base, "hydro": s.origin,
 		"uptime": fmt.Sprint(time.Since(started).Round(time.Second)),
+	}, s.streams())
+	if err != nil {
+		m.last = time.Time{}
+		return nil, err
 	}
-	return m.snapshot
+	m.snapshot = data
+	return data, nil
 }
 
 var started = time.Now()

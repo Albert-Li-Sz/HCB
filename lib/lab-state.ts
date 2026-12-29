@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { desktopSecret } from './desktop-access';
+import type { DeployGrant, DeployReceipt } from './deploy-enrollment';
 import { type LabDraft, type LabTeam, LabSeatingError, arrangeDraft, labSeat, validateDraft } from './lab-seating';
 import type { Job, Venue } from './workstations';
 
@@ -23,10 +24,12 @@ export interface LabAsset {
     seat: string;
 }
 
-// Only pseudonymous IDs live in the venue. Never store the device's private key,
-// login ticket, browser cookie or CLI proof here, nor accept a host as an SSH asset.
+// A verified Deploy machine retains its inventory ID and a hashed receipt.
+// Never store a private key, login ticket, cookie or CLI proof in the venue,
+// nor accept an Agent-reported host as an SSH asset.
 export interface LabDevice {
     id: string;
+    enrollment?: DeployReceipt;
     siteVersion?: number;
     host: string;
     os: string;
@@ -63,6 +66,7 @@ export interface LabReplacement {
 }
 export interface LabState {
     replacements?: LabReplacement[];
+    deploy?: Record<string, DeployGrant>;
     settings: LabSettings;
     draft: LabDraft;
     undo?: LabDraft;
@@ -120,7 +124,8 @@ export function mayChangeLab(access: LabAccess, action: unknown, op: unknown, ac
     if (action === 'devices' && typeof op === 'string') {
         return active && ((labPairOps.includes(op) && access.pair) || (labReleaseOps.includes(op) && access.release));
     }
-    if (action === 'replace' || action === 'repair' || action === 'pairing') return active && access.pair;
+    if (action === 'replace' || action === 'repair' || action === 'pairing'
+        || action === 'deploy-issue' || action === 'deploy-revoke') return active && access.pair;
     if (action === 'logo') return access.manage || access.pair || access.release;
     if (action === 'publish') return active && access.manage;
     return access.manage;
@@ -212,6 +217,7 @@ export function correctSeat(lab: LabState, device: LabDevice, label: unknown, cl
 
 function resetDevice(device: LabDevice, status: LabDevice['status']): LabDevice {
     return { ...deviceIdentity(device.id, device.host, device.os), status,
+        ...(status === 'approved' && device.enrollment ? { enrollment: device.enrollment } : {}),
         ...(status === 'approved' && device.pairArea ? { pairArea: device.pairArea } : {}) };
 }
 
@@ -287,7 +293,10 @@ export function editLab(lab: LabState, input: Record<string, unknown>, clock: La
             if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 0 || minutes > 180)
                 throw new LabSeatingError('请填 1 至 180 分钟，填 0 关闭配机');
             if (minutes && (!lab.published || clock.now >= clock.endAt)) throw new LabSeatingError('请先发布本场座位表并核对结束时间');
-            return { ...lab, pairingUntil: minutes ? Math.min(clock.now + minutes * 60000, clock.endAt) : 0 };
+            const next = { ...lab, pairingUntil: minutes ? Math.min(clock.now + minutes * 60000, clock.endAt) : 0 };
+            // Closing or replacing the window must never revive an old installer.
+            delete next.deploy;
+            return next;
         }
         case 'settings': {
             const fields = input.settings as Partial<LabSettings> | undefined;

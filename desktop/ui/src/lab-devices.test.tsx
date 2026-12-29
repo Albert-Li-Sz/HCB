@@ -78,6 +78,7 @@ test('requests the selected school emblem and previews bilingual published ident
   const app = await open(fixture, { width: 425, height: 980 })
   await app.press('id:lab-devices-preview')
   await app.waitFor('id:lab-waiting-preview-screen')
+  expect(app.viewStyle('id:lab-waiting-preview-screen')?.backgroundColor).toBe('#000000ff')
   expect(app.texts()).toContain('样例比赛')
   expect(app.texts()).toContain('Testing Contest')
   expect(app.texts()).toContain('A1   甲队')

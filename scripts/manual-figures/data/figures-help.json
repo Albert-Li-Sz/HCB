@@ -1,0 +1,25 @@
+[
+  {
+    "id": "figures-help",
+    "title": "让箭头停在控件边缘",
+    "caption": "用原图坐标标记目标，裁切后无需重新测量。",
+    "src": "rc8-seat.png",
+    "crop": [215, 225, 940, 475],
+    "steps": [
+      {
+        "at": [615, 540],
+        "box": [405, 498, 420, 83],
+        "from": "bottom-left",
+        "label": "框住整个输入框",
+        "detail": "用 `box` 标出外边界，保留座位号 A1。"
+      },
+      {
+        "at": [892, 540],
+        "box": [829, 503, 127, 73],
+        "from": "bottom-right",
+        "label": "从右下方指向按钮",
+        "detail": "把 `at` 放在按钮内，`from` 填 `bottom-right`。"
+      }
+    ]
+  }
+]

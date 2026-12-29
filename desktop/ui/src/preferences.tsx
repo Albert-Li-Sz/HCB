@@ -1,10 +1,10 @@
-import { openUrl, Scroll, Text, View, type JSX } from 'nsh'
+import { openUrl, reduceMotion, Scroll, Text, View, type JSX } from 'nsh'
 import { Icon } from 'nsh-icon'
 import { ArrowUpRight, Download, Laptop, Moon, Power, RefreshCw, Sun, Unplug } from 'nsh-icon-lucide'
 import { linux } from './linux'
 import { blockUpdate, type Store, type Theme } from './model'
 import { Toggle } from './home'
-import { blue, body, Btn, fill, H2, hover, Panel, row, Small } from './kit'
+import { blue, body, Btn, ease, fill, H2, hover, Panel, row, Small } from './kit'
 
 function Line(p: { title: string; hint: string; children: JSX.Element }) {
   return (
@@ -34,14 +34,18 @@ export function Switch(p: { id: string; value: boolean; name: string; press: () 
         ' focus-visible:ring-2 focus-visible:ring-primary hover:opacity-90'
       }
       style={{
+        ...ease,
+        cursor: 'pointer',
         height: 23,
         width: 41,
         borderRadius: 14,
         padding: 3,
-        alignItems: p.value ? 'flex-end' : 'flex-start',
+        alignItems: 'flex-start',
       }}
     >
-      <View class="bg-card" style={{ height: 17, width: 17, borderRadius: 9 }} />
+      <View class="bg-card" style={{ height: 17, width: 17, borderRadius: 9,
+        transform: p.value ? 'translateX(18px)' : 'translateX(0px)', transitionProperty: 'transform',
+        transitionDuration: reduceMotion() ? 0 : 150, transitionTimingFunction: 'ease-out' }} />
     </View>
   )
 }
@@ -131,8 +135,10 @@ function Updates(props: { s: Store }) {
         </View>
       </If>
       <If when={stage() === 'loading'}>
-        <View class="bg-muted" style={{ height: 3 }}>
-          <View style={{ width: `${s.progress()}%`, height: 3, backgroundColor: blue() }} />
+        <View class="bg-muted" role="progressbar" accessibilityLabel="下载更新"
+          accessibilityValue={{ min: 0, max: 100, now: s.progress(), text: label() }} style={{ height: 3 }}>
+          <View style={{ clipPath: 'inset(0 ' + (100 - s.progress()) + '% 0 0)', height: 3, backgroundColor: blue(),
+            transitionProperty: 'clip-path', transitionDuration: reduceMotion() ? 0 : 140, transitionTimingFunction: 'linear' }} />
         </View>
       </If>
       <If when={s.update()?.notes && stage() !== 'failed'}>

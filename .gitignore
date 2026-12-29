@@ -39,3 +39,18 @@ video-relay/dist/
 /cc/.nsh/
 /cc/target/
 /cc/src/shell.generated.ts
+
+# Local installation media, controller credentials, and generated boot files.
+*.hcbimg
+*.iso
+admin.key
+ledger.key
+operations.bin
+/deploy/data/
+/deploy/boot-dir/
+/deploy/bin/
+/deploy/hcb-deploy
+/deploy/hcb-provision
+/deploy/hcb-boot
+/deploy/hcb-bootnet
+/deploy/hcb-image

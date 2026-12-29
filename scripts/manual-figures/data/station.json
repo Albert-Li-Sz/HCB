@@ -1,0 +1,295 @@
+[
+  {
+    "id": "station-media",
+    "title": "一份原盘，按考点准备安装介质",
+    "caption": "同一考点统一使用一份公开配置。每台机器在安装后独立登记。",
+    "layout": "path",
+    "steps": [
+      {"icon":"package","label":"核对原盘","detail":"验证原 ISO 的 SHA-256，保留未改动的原文件。"},
+      {"icon":"file","label":"放入机房包","detail":"加入 Linux x64 Agent、本站配置和安装脚本。"},
+      {"icon":"check","label":"先在样机验证","detail":"核对黑底候赛、Firefox 收藏栏和终端命令。"}
+    ]
+  },
+  {
+    "id": "station-grub",
+    "title": "从 UEFI 菜单启动自动安装",
+    "caption": "已核准整盘清空的样机才能继续。下面是本地安装盘的实际引导菜单。",
+    "src": "station-grub.png",
+    "crop": [106,48,388,140],
+    "steps": [
+      {"label":"先停在菜单","detail":"默认项只进入普通安装。用方向键停止倒计时。","at":[165,89],"box":[121,84,88,11],"from":"right"},
+      {"label":"核对第三项","detail":"确认目标盘已备份且其他数据盘已断开，再选 Automated Install 并回车。","at":[155,107],"box":[121,102,69,10],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-package",
+    "title": "按考点和机器架构选包",
+    "caption": "Desktop 选好考点后，打开「配机和放行」，点「下载本场 Agent」。",
+    "src": "station-desk-setup.png",
+    "crop": [18,215,1240,564],
+    "steps": [
+      {"label":"核对考点","detail":"安装包指向图中的东校区。其他考点另取对应的包。","at":[595,348],"box":[542,332,100,35],"from":"right"},
+      {"label":"选择系统","detail":"制作 Ubuntu amd64 镜像请选 Ubuntu x64。","at":[423,416],"box":[285,387,205,65],"from":"top-right"},
+      {"label":"更新或结束配机","detail":"时间不足可延长。确认全部机器完成配机后再结束。","at":[530,711],"box":[373,668,385,77],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-pending",
+    "title": "设备待批准时可以先记下座位",
+    "caption": "先让工作人员核验机器。自动登记未通过时仍可走人工审批。",
+    "src": "station-room-approval.png",
+    "crop": [250,270,866,498],
+    "steps": [
+      {"label":"核对本机编号","detail":"把底部编号交给技术组，与 Desktop 上的设备逐台比对。","at":[682,737],"box":[588,725,188,25],"from":"left"},
+      {"label":"填桌签号","detail":"核对考点，按桌签填写完整号码。","at":[612,566],"box":[388,522,449,88],"from":"left"},
+      {"label":"暂存直到批准","detail":"批准后自动尝试绑定。批准前改动输入可取消暂存。","at":[908,566],"box":[843,528,130,76],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-bind",
+    "title": "预填的机位也要核对桌签",
+    "caption": "开发版通过装机邀请取得的座位仅作建议，现场人员需要确认。",
+    "src": "station-room-assigned.png",
+    "crop": [247,66,872,615],
+    "steps": [
+      {"label":"核对考点","detail":"异地考点可以有相同座号，先确认这里是哪一站。","at":[683,202],"box":[586,188,194,28],"from":"left"},
+      {"label":"对照桌签","detail":"示例为 A 区第 1 桌，短号 A1 与 A-01 相同。","at":[614,581],"box":[389,537,451,88],"from":"left"},
+      {"label":"确认绑定","detail":"点「绑定」或按回车，再核对队名和学校。","at":[908,581],"box":[844,542,129,78],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-wait",
+    "title": "队伍坐下后，核对三处信息",
+    "caption": "座号对应的是当前考点的已发布名单。遇到不符先联系现场工作人员。",
+    "src": "station-room-verified.png",
+    "crop": [246,63,874,705],
+    "steps": [
+      {"label":"座位与队伍","detail":"桌签 A-01 在本屏显示为 A1，确认队名和学校。","at":[683,384],"box":[436,349,494,71],"from":"left"},
+      {"label":"两个时间","detail":"本例 08:45 开放桌面，09:00 正式开赛。","at":[683,565],"box":[550,551,266,29],"from":"right"},
+      {"label":"配机期可更正","detail":"工作人员在允许更正时操作，选手可报下方本机编号。","at":[682,690],"box":[588,666,189,49],"from":"left"}
+    ]
+  },
+  {
+    "id": "station-hold",
+    "title": "看见暂缓提示时应联系裁判",
+    "caption": "本机已绑定，仍需由有权限的工作人员检查放行范围。",
+    "src": "station-room-hold.png",
+    "crop": [274,366,818,402],
+    "steps": [
+      {"label":"先核对绑定","detail":"确认屏幕上的机位和选手队名。","at":[682,417],"box":[437,382,491,71],"from":"left"},
+      {"label":"识别暂缓状态","detail":"请操作者检查单机暂缓和放行计划。","at":[683,536],"box":[486,522,394,28],"from":"right"},
+      {"label":"上报机器编号","detail":"保留候赛会话，无需反复启动程序。","at":[682,737],"box":[587,725,190,25],"from":"left"}
+    ]
+  },
+  {
+    "id": "station-offline",
+    "title": "断线时先保留本机会话",
+    "caption": "先观察重连状态，若多台同时失联，应先排查该区域到比赛站点的连接。",
+    "src": "station-room-offline.png",
+    "crop": [225,311,916,457],
+    "steps": [
+      {"label":"等待自动重连","detail":"先看本机网线与交换机连接，保持候赛页打开。","at":[683,412],"box":[439,391,489,42],"from":"left"},
+      {"label":"提供机器编号","detail":"若长时间未恢复，向技术组报告所在考点、桌签和本机编号。","at":[683,737],"box":[588,725,190,25],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-network",
+    "title": "已绑定，座位网络仍未就绪",
+    "caption": "仅在 Linux 开发版预设了按座位切换地址的机房使用。",
+    "src": "station-room-network-failed.png",
+    "crop": [250,362,866,406],
+    "steps": [
+      {"label":"确认绑定结果","detail":"核对现场桌签和屏幕上的座位、队名。","at":[682,417],"box":[437,382,491,71],"from":"left"},
+      {"label":"检查地址切换","detail":"请技术组核对预留地址、网卡及服务连通性。","at":[684,534],"box":[584,520,201,28],"from":"right"},
+      {"label":"等待复核","detail":"本机会重试，复核通过后才能按计划入场。","at":[675,663],"box":[505,650,341,27],"from":"left"}
+    ]
+  },
+  {
+    "id": "station-spare",
+    "title": "志愿者如何操作备用机",
+    "caption": "只接替已经完成故障解绑的机位。",
+    "src": "station-room-spare.png",
+    "layout": "bottom",
+    "crop": [250,270,866,498],
+    "steps": [
+      {"label":"核对可用区域","detail":"图中的备用机仅限 A 区，不能接替 B 区。","at":[683,409],"box":[528,398,308,25],"from":"right"},
+      {"label":"填写原桌签","detail":"请按故障机的原座位填写，不使用备用机编号。","at":[610,563],"box":[389,521,449,89],"from":"left"},
+      {"label":"交回技术组核对","detail":"绑定后核对队伍、放行与登录状态。","at":[907,565],"box":[843,528,129,76],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-kiosk",
+    "title": "在 Desktop 预设候赛与放行",
+    "caption": "先把一台样机的独立会话、浏览器和维护账户验收通过。",
+    "src": "station-desk-kiosk.png",
+    "crop": [10,270,1860,682],
+    "steps": [
+      {"label":"登录方式","detail":"按座位自动登录，也可为混合模式下的指定电脑允许手动登录。","at":[216,374],"box":[52,339,329,70],"from":"right"},
+      {"label":"要求强制全屏","detail":"仅放行已在本机进入受管候赛的设备。","at":[378,508],"box":[275,474,206,68],"from":"right"},
+      {"label":"核准时间并保存","detail":"填 0 表示开赛时开放。核对预计时刻，再保存设置。","at":[630,791],"box":[392,755,477,73],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-release",
+    "title": "只给核对过的那台设备提前放行",
+    "caption": "先勾选一台已绑定的设备，再检查放行范围。",
+    "src": "station-desk-release.png",
+    "crop": [29,883,723,406],
+    "steps": [
+      {"label":"清除误选","detail":"「已选」应为 1 台。数量不对时先取消勾选，再单选样机。","at":[597,930],"box":[535,900,125,57],"from":"right"},
+      {"label":"限定范围","detail":"保留「所选设备」，避免误放行整个考点。","at":[269,1118],"box":[162,1083,160,70],"from":"top"},
+      {"label":"立即放行","detail":"确认 1 台。随后检查「已登录 Hydro」计数。","at":[154,1199],"box":[52,1164,206,63],"from":"bottom"}
+    ]
+  },
+  {
+    "id": "station-replace",
+    "title": "换机时选择一种交接方式",
+    "caption": "在故障机一行点「换机」。两条处理路径任选其一。",
+    "src": "station-desk-replace.png",
+    "crop": [8,597,1460,532],
+    "steps": [
+      {"label":"核对原机","detail":"原座位 B-04，机器为 HCB-B004，先保护本地文件。","at":[185,712],"box":[51,695,268,35],"from":"right"},
+      {"label":"志愿者现场换机","detail":"故障解绑后，在已批准的备用机填写 B-04。","at":[938,832],"box":[738,813,400,39],"from":"right"},
+      {"label":"指定新机换机","detail":"已知备用机时直接核对短号，选择设备后点「确认换机」。","at":[333,965],"box":[52,930,563,70],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-role",
+    "title": "按工作内容给账号分配岗位",
+    "caption": "在 Hydro 选择本场比赛，打开「工作站与机位」中的工作人员权限。",
+    "src": "workstations.png",
+    "crop": [102,113,1229,695],
+    "steps": [
+      {"label":"找到账号","detail":"按用户名或 UID 查找，核对将要授权的人。","at":[211,364],"box":[153,348,115,33],"from":"right"},
+      {"label":"选择必要岗位","detail":"导播要做成片时，同时选「导播与 OBS」和「Reaction 渲染」。","at":[962,496],"box":[854,449,217,94],"from":"right"},
+      {"label":"保存并试登录","detail":"用被授权账号打开 Desktop，确认本场可用的入口。","at":[690,745],"box":[633,725,114,40],"from":"left"}
+    ]
+  },
+  {
+    "id": "station-print-files",
+    "title": "不连接实体设备也能做的两项检查",
+    "caption": "独立打印客户端开发版。两条命令均在本机执行后退出。",
+    "src": "station-print-devices.png",
+    "steps": [
+      {"label":"生成样张","detail":"打开 sample.pdf，检查中文字体、换行与分页。","at":[549,58],"box":[396,36,306,44],"from":"right"},
+      {"label":"只用文件设备","detail":"列出两个文件设备后退出，不接单。","at":[496,246],"box":[393,224,207,45],"from":"top"},
+      {"label":"检查数量","detail":"核对应有两个文件设备，保存目录都是 ./training。","at":[285,534],"box":[52,432,467,204],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-print-receipt",
+    "title": "打印遇到中断，先查原回执",
+    "caption": "开发版的 printfile 在发送前先显示回执，操作员可据此核对队列。",
+    "layout": "path",
+    "steps": [
+      {"icon":"file","label":"保存完整回执","detail":"记录比赛编号和后半段随机号，保留中间的连字符。"},
+      {"icon":"terminal","label":"查原申请","detail":"用 `printfile status` 加完整回执号，等待入队结果。"},
+      {"icon":"print","label":"对照实际出纸","detail":"查不到或失败时把回执交给工作人员，避免直接重发。"}
+    ]
+  },
+  {
+    "id": "station-handoff",
+    "title": "校方跨账户交接的确认顺序",
+    "caption": "校方适配器应先核对操作号。同一绑定重试时，返回本次尝试的回执。",
+    "layout": "list",
+    "steps": [
+      {"icon":"server","label":"收到当前放行","detail":"Hydro 给已批准、已绑座的本机签发一次性入场地址。"},
+      {"icon":"desktop","label":"交给本机适配器","detail":"Agent 通过标准输入发送操作号、尝试号、截止时间和入场地址。"},
+      {"icon":"check","label":"核实两个会话","detail":"确认比赛账户已打开浏览器，五秒内回报两个不同的会话标识。"},
+      {"icon":"team","label":"核对登录身份","detail":"Desktop 中核对「已登录 Hydro」，再检查终端与采集授权。"}
+    ]
+  },
+  {
+    "id": "station-boot-verify",
+    "title": "封装之前核对三组文件",
+    "caption": "原盘和自定义安装文件分开保管。将公开配置与用户凭据分开。",
+    "layout": "list",
+    "steps": [
+      {"icon":"package","label":"保留安装源","detail":"保留 EFI、内核和 casper 目录下的全部安装层。"},
+      {"icon":"file","label":"替换自动安装配置","detail":"更新 autoinstall/default.yaml，使用标准桌面安装源。"},
+      {"icon":"terminal","label":"放入 Agent 与脚本","detail":"将可执行文件、安装脚本和本站配置放进 hcb 目录。"},
+      {"icon":"check","label":"检查实际介质","detail":"在 U 盘运行脚本的 --check 模式，再核实考点和比赛编号。"}
+    ]
+  },
+  {
+    "id": "station-legacy-ip",
+    "title": "旧机位表改动后如何恢复授权",
+    "caption": "适用于尚未发布受管座位表的比赛。接替前先保护原机文件。",
+    "layout": "path",
+    "steps": [
+      {"icon":"team","label":"核对原账号","detail":"按 UID 核对座位、IP 和生效中的登录方式。"},
+      {"icon":"network","label":"修改并保存","detail":"变更账号、IP 或实际登录方式后，旧授权失效。"},
+      {"icon":"check","label":"重新确认身份","detail":"按本场模式登录，必要时重新执行 `submit login`。"}
+    ]
+  },
+  {
+    "id": "station-print-check",
+    "title": "测试页出纸后再开始接单",
+    "caption": "在 Desktop 的「文档打印」展开设备设置。暂停接单时，试打也会出纸。",
+    "src": "station-print-check.png",
+    "crop": [1541,320,830,384],
+    "steps": [
+      {"label":"重新扫描","detail":"新增或调整设备后，先刷新本机队列。","at":[2243,393],"box":[2141,357,205,73],"from":"left"},
+      {"label":"核对用途并试打","detail":"启用文档打印机，点「试打」，核对纸张、方向和出纸地点。","at":[2214,527],"box":[2158,496,155,63],"from":"top-left"},
+      {"label":"核对后再接单","detail":"点「已核对，开始接单」，确认后积压任务可能立即出纸。","at":[2012,632],"box":[1882,598,260,69],"from":"left"}
+    ]
+  },
+  {
+    "id": "station-print-scan",
+    "title": "本机已识别，为什么还不能试打",
+    "caption": "「打印机管理」同时列出操作系统的设备和设备在本场的状态。",
+    "src": "station-print-scan.png",
+    "crop": [164,266,1443,452],
+    "steps": [
+      {"label":"重新扫描","detail":"新增打印机后重新读取系统队列。","at":[1483,330],"box":[1384,297,198,66],"from":"left"},
+      {"label":"核对默认设备","detail":"这台电脑的默认 A4 设备已就绪。","at":[485,463],"box":[332,420,307,87],"from":"right"},
+      {"label":"确认接入状态","detail":"两台均未接入本场，需先接入本机，再设置用途。","at":[1270,630],"box":[1190,607,160,47],"from":"left"}
+    ]
+  },
+  {
+    "id": "station-print-tickets",
+    "title": "把 A 题的小票送到指定设备",
+    "caption": "在「现场服务 → 气球小票」添加规则。先写清规则名称，再检查以下三项。",
+    "src": "station-print-tickets.png",
+    "crop": [179,549,1413,633],
+    "steps": [
+      {"label":"座位前缀","detail":"输入座区前缀，如 A、B。留空或填 `*` 均为不限座区。","at":[1225,762],"box":[894,724,662,77],"from":"left"},
+      {"label":"选题目","detail":"本例只勾选 A 题。没有勾选时包含全部题目。","at":[489,882],"box":[469,844,69,67],"from":"bottom-right"},
+      {"label":"选小票机","detail":"本例选择东区 Thermal，确认设备后保存规则。","at":[1477,1091],"box":[1424,1056,107,71],"from":"left"}
+    ]
+  },
+  {
+    "id": "station-balloons",
+    "title": "按考场和题目查待送气球",
+    "caption": "本例使用 Hydro 配送页的演示数据。座区名称和题号都可能是 A。",
+    "src": "balloons-dispatch.jpg",
+    "crop": [144,224,740,441],
+    "steps": [
+      {"label":"看待送总数","detail":"本例尚有 18 只气球待送。","at":[240,308],"box":[174,283,118,39],"from":"top-right"},
+      {"label":"按行和列查找","detail":"A 考场与 A 题橙色列交叉处是 4，点数字查看队伍。","at":[326,497],"box":[294,478,65,39],"from":"right"}
+    ]
+  },
+  {
+    "id": "station-printers",
+    "title": "两种打印范围如何配合",
+    "caption": "示例为东校区的三个机房。先设专用范围，再用实际桌签核对。",
+    "layout": "path",
+    "steps": [
+      {"icon":"print","label":"A 设专用机","detail":"A 机房任务只分给指定设备。"},
+      {"icon":"team","label":"B、C 走共用机","detail":"两间教室未设专用机，由考点共用机接单。"},
+      {"icon":"check","label":"同号分站验收","detail":"在东、西校区的 A1 各试一份，核对出纸地点。"}
+    ]
+  },
+  {
+    "id": "station-print-review",
+    "title": "在本机待处理列表核对原设备",
+    "caption": "打开「文档打印」中的「待处理」，按任务或设备查找，先排除重复出纸。",
+    "src": "station-print-review.png",
+    "crop": [1058,326,1318,300],
+    "steps": [
+      {"label":"查原记录","detail":"按任务、编号或打印机名称定位这次操作。","at":[2072,387],"box":[1801,351,543,72],"from":"left"},
+      {"label":"找到打印机","detail":"本例为 A4 · 西区。请看该设备的系统队列和出纸口。","at":[1355,575],"box":[1294,551,123,48],"from":"right"},
+      {"label":"处理待核对","detail":"先到现场确认出纸情况，再按事实登记。","at":[1951,574],"box":[1894,551,115,46],"from":"left"}
+    ]
+  }
+]

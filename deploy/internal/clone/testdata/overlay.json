@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "internal/clone/qemu_fixture_linux_test.go": "internal/clone/testdata/qemu_fixture_linux_test.go"
+  }
+}

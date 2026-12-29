@@ -1,16 +1,13 @@
 import { computed, signal, View } from 'nsh'
 import { Btn, row, Small } from './kit'
+import { seatOrder } from './seat-order'
 import {
-  shortSeat, completeSeat, confirmLab, labData, labPath, seatLabel, teamLabel,
+  shortSeat, completeSeat, compareSeating, confirmLab, labData, labPath, seatLabel, teamLabel,
   type LabArea, type LabDraft, type LabLegacyLabel, type LabTeam,
 } from './lab-model'
 import { Head, Line, Note, Table, type Props } from './parts'
 
-const compareTeam = (team: LabTeam) => JSON.stringify([
-  team.area, team.seat, team.fixed, team.name, team.english, team.school, team.uid, team.team, team.username, team.members, team.coach, team.emblem,
-])
 const position = (team: LabTeam) => shortSeat(team.seat) || (team.area ? team.area + ' · 待排座' : '待分区')
-const seatOrder = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
 function legacySuggestions(label: string, areas: LabArea[]) {
   const normalized = label.trim().toUpperCase()
@@ -64,29 +61,17 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
   const legacy = computed(() => migrationRows(data().legacyLabels ?? [], draft()?.areas ?? []))
   const reviewed = () => labelsReady() && review()?.owner === d.owner() && review()?.revision === data().revision
   const shown = () => readPublished() && published() ? published() : draft()
-  const assigned = () => draft()?.teams.filter(team => !!team.seat).length ?? 0
-  const unseated = () => (draft()?.teams.length ?? 0) - assigned()
-  const state = computed(() => {
-    const oldTeams = new Map(published()?.teams.map(team => [team.id, team]))
-    const currentTeams = new Map(draft()?.teams.map(team => [team.id, team]))
-    let added = 0, changed = 0, removed = 0
-    for (const [id, team] of currentTeams) {
-      const old = oldTeams.get(id)
-      if (!old) added++
-      else if (compareTeam(old) !== compareTeam(team)) changed++
-    }
-    for (const id of oldTeams.keys()) if (!currentTeams.has(id)) removed++
-    const areaChanges = JSON.stringify(draft()?.areas) !== JSON.stringify(published()?.areas)
-    return { oldTeams, currentTeams, added, changed, removed, areaChanges }
-  })
+  const state = computed(() => compareSeating(draft(), published()))
+  const assigned = () => state().assigned
+  const unseated = () => state().currentTeams.size - assigned()
   const pending = () => state().added + state().changed + state().removed > 0 || state().areaChanges
-  const rows = computed(() => {
+  const preview = computed(() => {
     const showingOld = !!(readPublished() && published())
-    const { oldTeams, currentTeams } = state()
+    const { oldTeams, currentTeams, changes } = state()
     return (shown()?.teams ?? []).map(team => {
       const other = (showingOld ? currentTeams : oldTeams).get(team.id)
       const change = !other ? showingOld ? '草稿已移除' : '草稿新增'
-        : compareTeam(other) !== compareTeam(team)
+        : changes.has(team.id)
           ? '草稿和发布表有差异' + (position(other) !== position(team) ? ' · 另一版本 ' + position(other) : '')
           : ''
       return {
@@ -135,11 +120,10 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
     const { siteRevision, siteId } = data()
     if (!plan || !id || d.busy() || !canManage() || (data().needsRepublish && plan === published())
       || (labels && (!readPublished() || plan !== published() || !version))) return
-    const rows = plan.teams.filter(team => !!team.seat).map(team => ({
+    const rows = preview().filter(row => !!row.team.seat).map(({team}) => ({
       area: team.area, seat: team.seat, name: team.name,
       english: team.english, school: team.school,
     }))
-    rows.sort((a, b) => seatOrder(a.seat, b.seat))
     if (!rows.length) return
     exported.set('')
     void d.perform(async () => {
@@ -188,7 +172,7 @@ export function LabSeatPreview(p: Props & { onDevices: () => void }) {
             primary={reviewed()} disabled={d.busy() || !labelsReady()} press={acknowledge} />
         </View>
       </If>
-      <Table items={rows()} empty="尚无队伍可预览" hint="搜索队伍、学校、区域或完整座位号">
+      <Table items={preview()} empty="尚无队伍可预览" hint="搜索队伍、学校、区域或完整座位号">
         {(item) => (
           <Line title={position(item().team) + ' · ' + teamLabel(item().team)}
             hint={[item().team.english, item().team.school, item().change].filter(Boolean).join(' · ')} />

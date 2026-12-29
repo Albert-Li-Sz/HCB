@@ -11,12 +11,13 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
     const previous = phase === 'prepare' || phase === 'rollback';
     // The unreleased development tree and the most recent release can have
     // the same semver. Still prove that we loaded the intended implementation.
-    if (baseline === candidate) assert.equal(require('node:fs').existsSync(root + '/lib/registration-plugin.ts'), !previous);
+    if (baseline === candidate) assert.equal(require('node:fs').existsSync(root + '/lib/deploy-enrollment.ts'), !previous);
     assert.equal(version, previous ? baseline : candidate);
     const [client, build] = {
         '2.7.1': ['0.8.1', 14], '2.8.0-rc.1': ['0.9.0-rc.1', 15], '2.8.0-rc.2': ['0.9.0-rc.2', 16],
         '2.8.0-rc.3': ['0.9.0-rc.3', 17], '2.8.0-rc.4': ['0.9.0-rc.4', 18], '2.8.0-rc.5': ['0.9.0-rc.5', 19],
         '2.8.0-rc.6': ['0.9.0-rc.6', 20],
+        '2.8.0-rc.7': ['0.9.0-rc.7', 21], '2.8.0-rc.8': ['0.9.0-rc.8', 22],
     }[baseline];
     const supportsCliPrint = build >= 15 && build < 19;
     const { segmentId } = require(root + '/lib/recording-store');
@@ -108,7 +109,7 @@ module.exports = async function upgrade(ctx, phase, baseline, candidate) {
         assert.equal(participation.cliSubmit === true, false);
         const segment = await segments.findOne({ contestKey: domain + '/' + state.tid, _id: segmentId(state.segment) });
         assert.deepEqual(segment, state.segment);
-        assert.equal(participation.contact, previous ? '找现场裁判' : undefined);
+        assert.equal(participation.contact, previous && build < 21 ? '找现场裁判' : undefined);
         assert.equal(participation.revision, state.entry);
         assert.equal(services.current.kind, 'onsite');
         const clock = await cc('status');

@@ -60,6 +60,79 @@ async function boardResultColors(page, base) {
     await check('dark');
 }
 
+async function memberPickerCheck(page, base) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base + '/contest/demo/xcpcio-settings#manual-boards');
+    await page.locator('#xp-add').click();
+    await page.locator('#xp-boards .xp-board-title').last().fill('新生榜');
+    const picker = page.locator('#xp-boards .xp-member-picker').last();
+    const visible = picker.locator('.xp-member:visible');
+    const total = await visible.count();
+    assert.ok(total > 1);
+    const search = picker.getByLabel('搜索参赛选手');
+    await search.fill('no-such-preview-participant');
+    await picker.getByText('没有匹配的选手', { exact: false }).waitFor();
+    assert.equal(await visible.count(), 0, 'Hydro checkbox styles must not override hidden rows');
+    await search.press('Enter');
+    assert.equal(await page.locator('#xp-payload').inputValue(), '', 'a member search must never submit the settings');
+    await search.clear();
+    await picker.getByRole('button', { name: /添加筛选条件/ }).click();
+    await picker.getByLabel('筛选字段').selectOption('profile:grade');
+    await picker.getByLabel('搜索筛选取值').fill('2026');
+    assert.equal(await picker.locator('.xp-value-options label:visible').count(), 1);
+    await picker.getByRole('checkbox', { name: '2026级' }).check();
+    const matched = await visible.count();
+    assert.ok(matched > 1 && matched < total);
+    await picker.getByRole('button', { name: /^勾选筛选结果/ }).click();
+    await picker.getByLabel('只看已选成员').check();
+    await visible.first().getByRole('checkbox').uncheck();
+    assert.equal(await visible.count(), matched - 1);
+    await picker.getByRole('button', { name: /^取消勾选筛选结果/ }).click();
+    assert.equal(await visible.count(), 0);
+    await picker.getByRole('button', { name: '撤销批量操作' }).click();
+    assert.equal(await visible.count(), matched - 1);
+    await picker.getByRole('button', { name: '重置筛选' }).click();
+    assert.equal(await visible.count(), total);
+    assert.equal(await visible.locator('input:checked').count(), matched - 1, 'reset must retain selection');
+    await page.close();
+}
+
+// The virtual table may recycle a team row as a blank spacer on resize. Test
+// both directions after scrolling, while the original rows are off screen.
+async function resizedVenueRows(page, base) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + '/contest/demo/xcpcio-public?fixture=venue&running=1');
+    const rows = page.locator('tbody .xp-team-row');
+    await rows.nth(10).locator('.xp-col-team').waitFor();
+    const last = await rows.last().locator('.xp-col-team').innerText();
+    await page.locator('.xp-table-scroll').first().evaluate(el => {
+        el.scrollTop = el.scrollHeight;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await page.waitForFunction(initial => {
+        const current = Array.from(document.querySelectorAll('tbody .xp-team-row .xp-col-team')).at(-1);
+        return current && current.innerText !== initial;
+    }, last);
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForFunction(narrow => {
+            const cells = document.querySelectorAll('tbody .xp-team-row .xp-mobile-result');
+            return cells.length > 10 && !!cells[0].getClientRects().length === narrow;
+        }, width < 600);
+        // Allow the upstream layout and the following decoration frame to settle.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        const mismatch = await rows.evaluateAll(items => items.filter(row => {
+            const solved = row.querySelector('.xp-col-solved');
+            const penalty = row.querySelector('.xp-col-penalty');
+            return !solved || !penalty
+                || row.querySelector('.xp-mobile-result strong')?.textContent !== solved.textContent.trim() + ' 题'
+                || row.querySelector('.xp-mobile-result span')?.textContent !== penalty.textContent.trim() + ' 罚时';
+        }).length);
+        assert.equal(mismatch, 0, 'every decorated team must have its own score at ' + width + 'px');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+}
+
 /** Drive the enhanced board's real XCPCIO table so projection, ranks and medals are checked together. */
 export async function boardFilterCheck(browser, base) {
     const context = await browser.newContext();
@@ -140,6 +213,24 @@ export async function boardFilterCheck(browser, base) {
         await panel.getByText('清除筛选', { exact: true }).click();
         await rows.filter({ hasText: '星火队' }).waitFor();
         assert.equal(await rows.count(), all);
+        await pattern.fill('[');
+        await pattern.press('Enter');
+        assert.equal(await pattern.getAttribute('aria-invalid'), 'true');
+        assert.equal(await rows.count(), all);
+        await pattern.fill('晓庄');
+        await pattern.press('Enter');
+        await panel.getByText('筛选已应用').waitFor();
+        await pattern.press('Escape');
+        assert.equal(await panel.locator('summary').evaluate(el => el === document.activeElement), true);
+        const profile = matches.locator('[aria-haspopup="dialog"]');
+        await profile.press('Enter');
+        const dialog = page.getByRole('dialog', { name: '破晓队' });
+        await dialog.waitFor();
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-haspopup') === 'dialog');
+        await memberPickerCheck(await context.newPage(), base);
+        await resizedVenueRows(await context.newPage(), base);
         const control = await context.newPage();
         await control.goto(base + '/contest/demo/control?phase=sealed#rules');
         const minutes = control.getByLabel('结束后自动解封（分钟）');

@@ -12,49 +12,117 @@ import (
 	"strings"
 )
 
+// Open exactly the regular file we inspected, never a replacement.
+func openRoomCommand(path string, expected os.FileInfo) *os.File {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	current, err := file.Stat()
+	if err != nil || !os.SameFile(current, expected) || current.Size() != expected.Size() {
+		file.Close()
+		return nil
+	}
+	return file
+}
+
+func sameRoomCommand(exe, command string) bool {
+	return matchingRoomCommands(exe, []string{command})[0]
+}
+
 // The installer copies the executable under several names. Another copy on
 // PATH can be identical yet refer to a different contest via submit-server.json.
 // Never probe an unfamiliar program by executing it.
-func sameRoomCommand(exe, command string) bool {
-	if !filepath.IsAbs(command) {
-		return false
-	}
+func matchingRoomCommands(exe string, commands []string) []bool {
+	matched := make([]bool, len(commands))
 	dir, err := os.Stat(filepath.Dir(exe))
 	if err != nil {
-		return false
-	}
-	other, err := os.Stat(filepath.Dir(command))
-	if err != nil || !os.SameFile(dir, other) {
-		return false
+		return matched
 	}
 	src, err := os.Lstat(exe)
 	if err != nil || !src.Mode().IsRegular() {
-		return false
+		return matched
 	}
-	dst, err := os.Lstat(command)
-	if err != nil || !dst.Mode().IsRegular() || src.Size() != dst.Size() {
-		return false
+	copies := make([]*os.File, len(commands))
+	pending := 0
+	for i, path := range commands {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		other, err := os.Stat(filepath.Dir(path))
+		if err != nil || !os.SameFile(dir, other) {
+			continue
+		}
+		dst, err := os.Lstat(path)
+		if err != nil || !dst.Mode().IsRegular() || src.Size() != dst.Size() {
+			continue
+		}
+		if os.SameFile(src, dst) {
+			matched[i] = true
+		} else if file := openRoomCommand(path, dst); file != nil {
+			defer file.Close()
+			copies[i] = file
+			pending++
+		}
 	}
-	if os.SameFile(src, dst) {
-		return true
+	if pending == 0 {
+		return matched
 	}
-	a, err := os.ReadFile(exe)
-	if err != nil {
-		return false
+	source := openRoomCommand(exe, src)
+	if source == nil {
+		return matched
 	}
-	b, err := os.ReadFile(command)
-	return err == nil && bytes.Equal(a, b)
+	defer source.Close()
+	// Read the original once. Compare every byte, including a partial final
+	// block and EOF, without retaining several executable-sized allocations.
+	var left, right [128 << 10]byte
+	for remaining := src.Size(); remaining > 0; {
+		n := min(remaining, int64(len(left)))
+		if _, err := io.ReadFull(source, left[:n]); err != nil {
+			return matched
+		}
+		for i, file := range copies {
+			if file == nil {
+				continue
+			}
+			if _, err := io.ReadFull(file, right[:n]); err != nil || !bytes.Equal(left[:n], right[:n]) {
+				copies[i] = nil
+				pending--
+			}
+		}
+		if pending == 0 {
+			return matched
+		}
+		remaining -= n
+	}
+	if _, err := source.Read(left[:1]); err != io.EOF {
+		return matched
+	}
+	for i, file := range copies {
+		if file != nil {
+			_, err := file.Read(right[:1])
+			matched[i] = err == io.EOF
+		}
+	}
+	return matched
 }
 
 func roomCommandCheck(exe string, out io.Writer) bool {
-	valid := true
-	for _, name := range agentCommands {
+	var paths [len(agentCommands)]string
+	for i, name := range agentCommands {
 		path, err := exec.LookPath(name)
 		// The Ubuntu image links all three commands to /opt/hcb/hcb-agent.
 		if err == nil {
-			path, err = filepath.EvalSymlinks(path)
+			if resolved, err := filepath.EvalSymlinks(path); err == nil {
+				paths[i] = resolved
+			}
 		}
-		if err == nil && sameRoomCommand(exe, path) {
+	}
+	matches := matchingRoomCommands(exe, paths[:])
+	valid := true
+	for i, name := range agentCommands {
+		path := paths[i]
+		if matches[i] {
 			fmt.Fprintf(out, "已核对 · %s → %s\n", name, path)
 			continue
 		}

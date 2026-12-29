@@ -15,6 +15,51 @@ UPSTREAM = "https://github.com/icpc/reactions-generator.git"
 HERE = Path(__file__).resolve().parent
 
 
+def prepare(source, modules=HERE):
+    """Use the same pinned templates and fonts for builds and local measurements."""
+    pkg = source / "reactions_generator"
+    for name in [
+        "hydro_connection.py",
+        "hydro_render.py",
+        "hydro_template.py",
+        "hydro_worker.py",
+    ]:
+        shutil.copy2(modules / name, pkg)
+
+    shutil.copy2(HERE / "LICENSE-upstream-MIT.txt", source / "LICENSE")
+    (pkg / "fonts").mkdir()
+    shutil.copy2(
+        HERE.parent / "resolver/public/assets/font/NotoSansSC-VF.ttf", pkg / "fonts"
+    )
+    shutil.copy2(HERE.parent / "licenses/Noto-Sans-SC-OFL.txt", pkg / "fonts")
+    (pkg / "templates").mkdir()
+    shutil.copy2(
+        HERE.parent / "resolver/public/assets/reaction-template/portrait.png",
+        pkg / "templates",
+    )
+    card = pkg / "card.py"
+    card_source = card.read_text()
+    headline = "                load_bold(10),"
+    caption = "                load_regular(10),"
+    assert card_source.count(headline) == 2 and card_source.count(caption) == 1
+    card.write_text(
+        card_source.replace(
+            "from reactions_generator.colors import Colors",
+            "from reactions_generator.colors import Colors\nfrom reactions_generator.hydro_template import label_font",
+        )
+        .replace(
+            headline,
+            "                label_font(self.title, load_bold(10), 700),",
+            1,
+        )
+        .replace(
+            caption,
+            '                label_font(f"{self.subtitle} {self.hashtag}", load_regular(10), 400),',
+        )
+    )
+    return pkg
+
+
 def build(output, checkout):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -38,47 +83,8 @@ def build(output, checkout):
         (source / ".dockerignore").write_text(
             ".env\n.env.*\nout/\n.git/\n.venv/\n__pycache__/\n"
         )
-        pkg = source / "reactions_generator"
-        for name in [
-            "hydro_connection.py",
-            "hydro_render.py",
-            "hydro_template.py",
-            "hydro_worker.py",
-        ]:
-            shutil.copy2(HERE / name, pkg)
+        pkg = prepare(source)
         shutil.copy2(HERE / "test_hydro_worker.py", source / "tests")
-
-        shutil.copy2(HERE / "LICENSE-upstream-MIT.txt", source / "LICENSE")
-        (pkg / "fonts").mkdir()
-        shutil.copy2(
-            HERE.parent / "resolver/public/assets/font/NotoSansSC-VF.ttf", pkg / "fonts"
-        )
-        shutil.copy2(HERE.parent / "licenses/Noto-Sans-SC-OFL.txt", pkg / "fonts")
-        (pkg / "templates").mkdir()
-        shutil.copy2(
-            HERE.parent / "resolver/public/assets/reaction-template/portrait.png",
-            pkg / "templates",
-        )
-        card = pkg / "card.py"
-        card_source = card.read_text()
-        headline = "                load_bold(10),"
-        caption = "                load_regular(10),"
-        assert card_source.count(headline) == 2 and card_source.count(caption) == 1
-        card.write_text(
-            card_source.replace(
-                "from reactions_generator.colors import Colors",
-                "from reactions_generator.colors import Colors\nfrom reactions_generator.hydro_template import label_font",
-            )
-            .replace(
-                headline,
-                "                label_font(self.title, load_bold(10), 700),",
-                1,
-            )
-            .replace(
-                caption,
-                '                label_font(f"{self.subtitle} {self.hashtag}", load_regular(10), 400),',
-            )
-        )
         # Run against this exact pinned renderer and its fonts, including real two-track encoding.
         subprocess.run(
             [

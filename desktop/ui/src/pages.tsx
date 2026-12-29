@@ -4,7 +4,7 @@ import { ContestSetup, Publication } from './contest-setup'
 import { ScenarioCards, type Scenario, type ScenarioId } from './contest-scenarios'
 import { Recording } from './recording'
 import { copyText } from './clipboard'
-import { computed, Image, openUrl, Scroll, signal, Text, View } from 'nsh'
+import { computed, Image, openUrl, reduceMotion, Scroll, signal, Text, View } from 'nsh'
 import brand from './brand.png'
 import { Dialog } from 'nsh/base'
 import { Icon } from 'nsh-icon'
@@ -28,7 +28,7 @@ import {
   Bell,
   ListChecks,
 } from 'nsh-icon-lucide'
-import { Btn, body, Chip, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
+import { Btn, body, Busy, Chip, ease, fill, good, H2, hover, Panel, row, Small, tint, warn } from './kit'
 import { Field, Head, Line, Markdown, Note, Pager, PageScroll, Pick, Stats, type Props } from './parts'
 import { Connect, Toggle } from './home'
 import { configurationPage, groupFor, defaultKeys, destinations, needs, rebindKeys, type Page } from './navigation'
@@ -85,6 +85,7 @@ export function Confirm(props: Props) {
   return (
     <Dialog
       open
+      animation={reduceMotion() ? 'none' : 'fade'}
       class="bg-card border border-border"
       style={{
         width: 455,
@@ -224,9 +225,10 @@ function Events(props: Props) {
   const creating = signal(false)
   const scenarios = () => rows(d.data().scenarios) as Scenario[]
   const canCreate = () => d.data().canCreate === true && scenarios().length > 0
-  const matches = computed(() =>
-    d.list().filter((v) => (v.title + v.id).toLowerCase().includes(s.query().trim().toLowerCase())),
-  )
+  const matches = computed(() => {
+    const query = s.query().trim().toLowerCase()
+    return query ? d.list().filter(v => (v.title + v.id).toLowerCase().includes(query)) : d.list()
+  })
   return (
     <View style={{ gap: 14 }}>
       <Head title="比赛列表" hint={d.user() + ' · ' + d.base() + ' · 有权限管理的比赛'}>
@@ -246,7 +248,10 @@ function Events(props: Props) {
           hint="搜索本页的比赛名称或编号"
         />
       </View>
-      <If when={!d.loading() && !d.list().length}>
+      <If when={d.loading() && !d.list().length}>
+        <Busy label="正在读取比赛列表…" />
+      </If>
+      <If when={!d.loading() && !d.list().length && !d.error()}>
         <Note text="没有找到可管理的比赛，请确认账号和域。" />
       </If>
       <If when={!d.loading() && d.list().length > 0 && matches().length === 0}>
@@ -331,6 +336,7 @@ function CreateContest(p: Props & { scenarios: Scenario[]; close: () => void }) 
   return (
     <Dialog
       open
+      animation={reduceMotion() ? 'none' : 'fade'}
       class="bg-card border border-border"
       backdropStyle={{ backgroundColor: '#00000055' }}
       style={{ width: 600, alignSelf: 'center', marginVertical: 'auto', borderRadius: 14, padding: 20, gap: 12 }}
@@ -520,7 +526,7 @@ function Summary(props: Props) {
                 {(x) => (
                   <View
                     class={'border-b border-border ' + (available(targets[x()[0]]) ? hover : '')}
-                    style={{ ...row, paddingHorizontal: 14, minHeight: 44, paddingVertical: 8 }}
+                    style={{ ...row, ...ease, paddingHorizontal: 14, minHeight: 44, paddingVertical: 8 }}
                     role={available(targets[x()[0]]) ? 'button' : undefined}
                     focusable={available(targets[x()[0]])}
                     testID={'inspect-' + targets[x()[0]] + '-' + x()[0]}
@@ -556,10 +562,11 @@ function Summary(props: Props) {
                   />
                   <H2>{all().length - alerts().length + ' / ' + all().length + ' 项正常'}</H2>
                 </View>
-                <View style={{ height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: warn() }}>
-                  <View
-                    style={{ height: 6, width: (percent() + '%') as `${number}%`, backgroundColor: good() }}
-                  />
+                <View role="progressbar" accessibilityLabel="比赛检查正常比例"
+                  accessibilityValue={{ min: 0, max: 100, now: percent(), text: percent() + '%' }}
+                  style={{ height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: warn() }}>
+                  <View style={{ height: 6, backgroundColor: good(), clipPath: 'inset(0 ' + (100 - percent()) + '% 0 0)',
+                    transitionProperty: 'clip-path', transitionDuration: reduceMotion() ? 0 : 200, transitionTimingFunction: 'ease-out' }} />
                 </View>
                 <Text class="text-secondary-foreground" style={{ fontSize: 12, lineHeight: 19 }}>
                   {alerts().length
@@ -762,7 +769,7 @@ function WorkspaceContent(props: Props & { mode: string }) {
           <BlockedService d={d} />
         </If>
         <If when={mode() === 'data' && !d.updated() && d.loading()}>
-          <Small>正在读取比赛数据…</Small>
+          <Busy label="正在读取比赛数据…" />
         </If>
         <If when={mode() === 'data' && !!d.updated()}>
           <If when={p() === 'preflight'}><Preflight s={s} /></If>

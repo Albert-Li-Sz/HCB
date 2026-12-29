@@ -17,6 +17,7 @@ type renderState struct {
 	Active  bool   `json:"active"`
 	Contest string `json:"contest"`
 	Status  string `json:"status"`
+	Stage   string `json:"stage,omitempty"`
 	Encoder string `json:"encoder"`
 	Run     string `json:"run"`
 	Queue   int    `json:"queue"`

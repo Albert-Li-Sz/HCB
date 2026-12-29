@@ -165,7 +165,7 @@ func TestLayoutRepeatsHeaderAndNumbersPages(t *testing.T) {
 
 func TestWrapKeepsEveryCharacter(t *testing.T) {
 	runs := [][2]string{{"", strings.Repeat("a", 150)}, {"c", "// 中文注释"}}
-	lines := wrapLine(runs, 7, 10, 300)
+	lines := appendWrapped(nil, runs, 7, 10, 300)
 	if len(lines) < 2 || lines[0].number != 7 || lines[1].number != 0 {
 		t.Fatalf("long line should wrap with the number on its first part: %+v", lines)
 	}

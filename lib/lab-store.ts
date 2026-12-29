@@ -2,6 +2,7 @@ import type { Context, Tdoc } from 'hydrooj';
 import { entryOf } from './contest-entry';
 import { enabled } from './contest-features';
 import { desktopSecret } from './desktop-access';
+import { deployBatches, issueDeploy, revokeDeploy } from './deploy-enrollment';
 import { buildLabPublication } from './lab-publication';
 import { type createLabRoster, LabRosterError, type LabRosterPreviewRow } from './lab-roster';
 import { checkRosterSeats, mergeLabTeams } from './lab-roster-merge';
@@ -67,7 +68,9 @@ export function currentLab(t: Tdoc, venue: Venue): LabState {
     if (venue.lab.epoch === epoch) return venue.lab;
     // A whole-contest handover retires all old device secrets. A change to the
     // public start time does not cause a handover and must not reset a session.
-    return { ...venue.lab, epoch, pairingUntil: 0, devices: [], replacements: [] };
+    const next = { ...venue.lab, epoch, pairingUntil: 0, devices: [], replacements: [] };
+    delete next.deploy;
+    return next;
 }
 
 function readable(draft: LabDraft, manage: boolean) {
@@ -103,6 +106,7 @@ export async function labView(ctx: Context, t: Tdoc, venue: Venue, permissions: 
         const launch = state === 'released' && live?.launch && live.launch.session === d.session ? live.launch.stage : undefined;
         return {
             id: d.id, host: d.host, os: d.os, ip: live?.ip || '', seat: d.seat, lastSeen, pairArea: d.pairArea || '',
+            ...(permissions.pair && d.status === 'approved' && d.enrollment ? { machineId: d.enrollment.machineId } : {}),
             state, launch, online: lastSeen > clock.now - 30000,
             guard: live?.guard || '', needsKiosk: !!lab.settings.kiosk && !live?.guard && !d.opened,
             override: d.override, manual: d.manual, loggedIn: d.opened,
@@ -112,6 +116,7 @@ export async function labView(ctx: Context, t: Tdoc, venue: Venue, permissions: 
     return {
         revision: venue.revision, operator, enabled: labActive(t, site), permissions, draft, published, ...clock, ...labSiteFields(site),
         ...(stale ? { needsRepublish: true } : {}),
+        ...(permissions.pair && site ? { deployBatches: deployBatches(lab, clock, site) } : {}),
         recoverySeats: showDevices ? (lab.replacements || []).map(row => row.seat) : [],
         mode, canUndo: permissions.manage && !!lab.undo, settings: lab.settings, logos, publishedLogos, devices,
         publishedVersion: lab.publishedVersion, pairingUntil: lab.pairingUntil, assets: showAssets ? lab.assets : [],
@@ -184,6 +189,23 @@ export async function changeLab(
         return { revision: preview.revision, rows: checked(preview.rows) };
     }
     const metadata = { updatedAt: new Date(), updatedBy: operator };
+    if (action === 'deploy-issue' || action === 'deploy-revoke') {
+        if (!site || input.siteId !== site.id) throw new LabSeatingError('请明确选择使用 Agent 的考点', 403);
+        if (action === 'deploy-issue' && lab.published && needsRepublish(site, lab.published, sitePublication(site, lab.published)))
+            throw new LabSeatingError('考点分区或队伍已变化，请重新发布座位表', 409);
+        const { deploy, delivery } = action === 'deploy-issue'
+            ? issueDeploy(original, venue._id, input, operator, clock, site)
+            : { deploy: revokeDeploy(original, input.batchId), delivery: undefined };
+        const result = await collection.updateOne({ ...match, ...free, 'lab.epoch': original.epoch,
+            ...(delivery ? { labPublished: true, 'lab.pairingUntil': { $gt: Date.now() } } : {}) }, {
+            $set: { 'lab.deploy': deploy, ...metadata }, $inc: { revision: 1 },
+        }).catch((error: { code?: number }) => {
+            if (error.code === 10334 || error.code === 17419) throw new LabSeatingError('本场机房数据过大，请减少本批设备数量');
+            throw error;
+        });
+        if (!result.matchedCount) throw labConflict();
+        return { ok: true, revision: venue.revision + 1, ...delivery };
+    }
     // Reserve the venue before touching another collection. Heartbeats can
     // continue, so commits under this lease only write the draft and undo.
     async function claimDraft() {
@@ -253,10 +275,12 @@ export async function changeLab(
             return team && team.uid === row.uid && team.team === row.team && team.siteVersion === row.siteVersion;
         });
         next = { ...lab, previous, published, replacements, publishedVersion: lab.publishedVersion + 1 };
+        delete next.deploy;
         Object.assign(fields, publication, { labPublished: true });
     } else if (action === 'unpublish') {
         if (!lab.published || locked.length) throw new LabSeatingError('请先解绑已配机的座位，再撤下座位表', 409);
         next = { ...lab, published: null, pairingUntil: 0, replacements: [], publishedVersion: lab.publishedVersion + 1 };
+        delete next.deploy;
         delete next.previous;
         Object.assign(fields, lab.previous || { seats: [], layout: [], policy: 'manual', hasLoginOverrides: false }, { labPublished: false });
     } else {

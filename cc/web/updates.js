@@ -21,6 +21,8 @@ export function updateDialog(s, { x, button, line }) {
   }
   function paint(message = '') {
     if (!home()) return
+    const restoreFocus = dialog.open && dialog.contains(document.activeElement)
+    dialog.setAttribute('aria-busy', String(!!pending))
     const { version, notes, channel, ready, format } = value
     const preview = channel === 'preview'
     const act = (id, title, primary = false) =>
@@ -63,6 +65,8 @@ export function updateDialog(s, { x, button, line }) {
           : act('check', '检查更新', true),
         '<button type="button" data-close>返回连接页</button>',
       )
+    // Avoid activating a different update action on a repeated Enter.
+    if (restoreFocus) dialog.querySelector('[data-close]').focus()
   }
   async function exec(op, quiet = false) {
     if (!home() || pending) return

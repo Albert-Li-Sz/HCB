@@ -1,12 +1,15 @@
 import { type ConnectionHandler, type Context, ForbiddenError, type Handler, PERM, PRIV, type Tdoc, UserModel } from 'hydrooj';
+import { appendAudit } from './audit-routes';
 import { entryEpoch, entryOf, sameEntry } from './contest-entry';
 import { desktopId, desktopSecret, isSecret } from './desktop-access';
+import { checkDeployReceipt, deployApproval, deployClaim, enrollmentDenied, type DeployClaim } from './deploy-enrollment';
 import { LabRosterError } from './lab-roster';
+import { pollRoom, presenceWriter } from './lab-poll';
 import { LabSeatingError, seatKey } from './lab-seating';
 import { bindSeat, canCorrectSeat, canRecover, correctSeat, deviceIdentity, deviceState, roomGuard, type LabDevice, type LabState, unlockAt } from './lab-state';
 import { labLogo } from './lab-emblems';
 import { labActive, labClock, labConflict, labKey, type LabRoster, type LabSession } from './lab-store';
-import { currentApproval, roomAssignment, roomSite } from './lab-site';
+import { currentApproval, roomAssignment, roomSite, type LabSite } from './lab-site';
 import { readSitePlan } from './site-store';
 import { normalizeIp } from './onsite';
 
@@ -23,9 +26,9 @@ export const roomDeviceId = (t: Tdoc, secret: string, siteId?: string) =>
     desktopId('HCB room/' + labKey(t, siteId) + '/' + secret).slice(0, 24);
 const current = (t: Tdoc, siteId?: string) => ({ _id: labKey(t, siteId), labPublished: true, 'lab.epoch': entryOf(t).epoch || 0 });
 
-// A polling Agent gets one binding and, at most, one team. Large rosters,
-// previous drafts, remote assets and other devices stay on the database server.
-async function snapshot(ctx: Context, t: Tdoc, id: string, siteId?: string, label?: string) {
+// Binding, login and enrollment always read their own documents independently.
+// Large rosters, previous drafts and remote assets stay on the database server.
+async function snapshot(ctx: Context, t: Tdoc, id: string, siteId?: string, label?: string, claim?: DeployClaim) {
     const filter = { $filter: { input: '$lab.devices', as: 'd', cond: { $eq: ['$$d.id', { $literal: id }] } } };
     const seat = label !== undefined ? { $literal: label } :
         { $let: { vars: { device: { $arrayElemAt: [filter, 0] } }, in: '$$device.seat' } };
@@ -41,6 +44,7 @@ async function snapshot(ctx: Context, t: Tdoc, id: string, siteId?: string, labe
     } }, 1] } } };
     const row = await ctx.db.collection('hcb.venues').findOne(current(t, siteId), {
         projection: {
+            ...(claim ? { ['lab.deploy.' + claim.machineId]: 1 } : {}),
             'lab.settings': 1, 'lab.replacements': replacements, 'lab.pairingUntil': 1, 'lab.publishedVersion': 1, 'lab.devices': filter,
             'lab.published.teams': { $let: { vars: { seat }, in: { $filter: {
                 input: '$lab.published.teams', as: 'team',
@@ -50,6 +54,35 @@ async function snapshot(ctx: Context, t: Tdoc, id: string, siteId?: string, labe
     });
     const lab = row?.lab;
     return { lab, device: lab?.devices.find(d => d.id === id) };
+}
+
+// The room key identifies the installation. A MAC-derived inventory label, host
+// or IP alone is never sufficient for approval. Check and consume on the same
+// venue write so concurrent boots cannot claim a grant for different room keys.
+async function enroll(ctx: Context, t: Tdoc, lab: LabState, site: LabSite | undefined, claim: DeployClaim,
+    before: LabDevice | undefined, candidate: LabDevice) {
+    const approved = deployApproval(lab, claim, candidate, labClock(t), site);
+    const { machineId, digest } = claim;
+    const path = 'lab.deploy.' + machineId;
+    const now = Date.now();
+    if (now >= +t.endAt) throw enrollmentDenied();
+    const result = await ctx.db.collection('hcb.venues').updateOne({
+        ...current(t, site?.id), 'lab.publishedVersion': lab.publishedVersion, 'lab.pairingUntil': { $gt: now },
+        [path + '.digest']: digest, [path + '.expiresAt']: { $gt: now },
+        'lab.devices.enrollment.machineId': { $ne: machineId },
+        ...(before ? { 'lab.devices': { $elemMatch: { id: before.id, status: 'pending' as const, seat: '' } } }
+            : { 'lab.devices.id': { $ne: candidate.id }, 'lab.devices.4999': { $exists: false } }),
+    }, {
+        $unset: { [path]: '' }, $inc: { revision: 1 },
+        ...(before ? { $set: { 'lab.devices.$': approved } } : { $push: { 'lab.devices': approved } }),
+    });
+    if (!result.matchedCount) return;
+    const grant = lab.deploy![machineId];
+    await appendAudit(ctx, {
+        domain: t.domainId, tid: String(t.docId), uid: grant.operator, device: 'Agent ' + approved.id,
+        scope: 'seats', action: '使用装机凭据批准设备', target: grant.batchId + ' · ' + grant.pairArea, status: 200, outcome: 'ok',
+    });
+    return approved;
 }
 
 // Match the previously seen binding and its admission state, not a global
@@ -78,7 +111,8 @@ async function replaceDevice(ctx: Context, t: Tdoc, lab: LabState, before: LabDe
     if (!result.matchedCount) throw labConflict();
 }
 
-async function observe(ctx: Context, t: Tdoc, device: LabDevice, ip: string, input: Record<string, unknown>, siteId?: string) {
+async function observe(ctx: Context, t: Tdoc, device: LabDevice, ip: string, input: Record<string, unknown>, siteId?: string,
+    report = presenceWriter(ctx)) {
     const at = Date.now();
     const { id, session } = device;
     const _id = labKey(t, siteId) + '/' + id;
@@ -88,10 +122,10 @@ async function observe(ctx: Context, t: Tdoc, device: LabDevice, ip: string, inp
     const launch = input.action === 'status' && session && input.attempt === session
         && (stage === 'browser' || stage === 'desktop' || stage === 'failed') ? { session, stage } as const : null;
     // Expire stale network metadata independently of the contest seating plan.
-    await ctx.db.collection('hcb.lab.presence').updateOne({ _id }, { $set: {
+    await report({ _id,
         domain: t.domainId, tid: String(t.docId), ...(siteId ? { siteId } : {}), id, ip, launch, lastSeen: new Date(at), expires: new Date(at + 86400000),
         guard: roomGuard(device.os, input.guard),
-    } }, { upsert: true });
+    });
 }
 
 async function issue(ctx: Context, t: Tdoc, roster: LabRoster, lab: LabState, d: LabDevice, ip: string, guarded: boolean, siteId?: string) {
@@ -122,7 +156,8 @@ async function issue(ctx: Context, t: Tdoc, roster: LabRoster, lab: LabState, d:
     return { ticket, ...(proof ? { proof } : {}) };
 }
 
-export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, input: Record<string, unknown>, secret: string, address: string) {
+export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, input: Record<string, unknown>, secret: string, address: string,
+    enrollment?: unknown) {
     const requestedSite = roomSiteId(input.siteId);
     const id = roomDeviceId(t, secret, requestedSite);
     const { action } = input;
@@ -131,15 +166,19 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
     const inactive = { id, ...(requestedSite ? { siteId: requestedSite } : {}), state: clock.now >= clock.endAt ? 'ended' : 'revoked',
         canBind: false, now: clock.now, beginAt: clock.beginAt };
     if (!isSecret(secret) || !ip) throw denied();
+    if (input.observe !== undefined && (action !== 'status' || typeof input.observe !== 'boolean')) throw denied();
+    const claim = deployClaim(labKey(t, requestedSite), input, enrollment, secret);
+    const readOnly = action === 'status' && input.observe === false;
     const pairing = action === 'bind' || action === 'correct';
     const label = pairing && typeof input.seat === 'string' ? seatKey(input.seat) : undefined;
-    let { lab, device } = await snapshot(ctx, t, id, requestedSite, label);
+    const poll = action === 'status' ? await pollRoom(ctx, t, current(t, requestedSite), id) : undefined;
+    let { lab, device } = poll || await snapshot(ctx, t, id, requestedSite, label, claim);
     if (pairing && device?.status !== 'approved') throw denied();
     // The public site ID only selects the physical machine namespace. The authenticated
     // device and its exact published seat determine the team checked against the plan.
     const occupant = lab?.published?.teams.find(row => row.seat === (label ?? device?.seat));
     // A correction must check the previous assignment as well as the target.
-    const plan = await readSitePlan(ctx, t, action === 'correct' ? undefined : occupant?.team || 0);
+    const plan = poll ? poll.plan : await readSitePlan(ctx, t, action === 'correct' ? undefined : occupant?.team || 0);
     let site: ReturnType<typeof roomSite>;
     let bindingVersion: number | undefined;
     try {
@@ -155,8 +194,9 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
         throw error;
     }
     const siteId = site?.id;
-    const display = site ? { siteId, siteName: site.name } : {};
+    const display = site ? { siteId, ...(readOnly ? {} : { siteName: site.name }) } : {};
     if (clock.now >= clock.endAt || !labActive(t, site)) {
+        if (claim) throw enrollmentDenied();
         if (action === 'status' || action === 'register') return inactive;
         throw denied();
     }
@@ -164,7 +204,19 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
         if (action === 'status') return inactive;
         throw denied();
     }
-    if (!device && action === 'register') {
+    if (claim) {
+        if (!device || device.status === 'pending') {
+            const candidate = device || deviceIdentity(id, input.host, input.os);
+            device = await enroll(ctx, t, lab, site, claim, device, candidate);
+            if (!device) {
+                // A lost response or duplicate boot can acknowledge the same
+                // approved key, but cannot approve another one or revive a revocation.
+                ({ lab, device } = await snapshot(ctx, t, id, siteId));
+                if (site && device?.seat) throw labConflict();
+            }
+        }
+        checkDeployReceipt(device, claim);
+    } else if (!device && action === 'register') {
         const candidate = deviceIdentity(id, input.host, input.os);
         const result = await ctx.db.collection('hcb.venues').updateOne({
             ...current(t, siteId), 'lab.pairingUntil': { $gt: Date.now() }, 'lab.devices.id': { $ne: id },
@@ -187,12 +239,15 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
         throw denied();
     }
     const guarded = !!roomGuard(device.os, input.guard);
+    const identity = device.enrollment ? { machineId: device.enrollment.machineId, ...(claim ? { enrolled: true } : {}) } : {};
+    if (readOnly && (!device.enrollment || device.status !== 'approved')) throw denied();
     // Changing the requirement never dislodges a team that is already in Hydro.
     // Pairing and newly issued tickets must always satisfy the current setting.
     if (lab.settings.kiosk && !guarded && (!device.opened || pairing || action === 'enter')) {
         if (pairing || action === 'enter') throw new LabSeatingError('本场需要强制全屏候赛，请联系技术组重新启动机房会话', 403);
-        await observe(ctx, t, device, ip, input, siteId);
-        return { id, ...display, state: 'pending', title: lab.settings.title || t.title, english: lab.settings.english, needsKiosk: true,
+        if (readOnly) return { id, ...identity, ...display, state: 'pending', needsKiosk: true };
+        await observe(ctx, t, device, ip, input, siteId, poll?.report);
+        return { id, ...identity, ...display, state: 'pending', title: lab.settings.title || t.title, english: lab.settings.english, needsKiosk: true,
             canBind: false, canCorrect: false, now: clock.now, beginAt: clock.beginAt };
     }
     if (pairing) {
@@ -209,11 +264,17 @@ export async function roomRequest(ctx: Context, t: Tdoc, roster: LabRoster, inpu
     }
     const team = device.seat && lab.published?.teams.find(row => row.seat === device!.seat);
     if (device.seat && (!team || team.uid !== device.uid || team.team !== device.team)) throw denied();
+    // A local network helper can check one live seat binding without forging
+    // a heartbeat, changing the Agent IP or issuing a browser/CLI session.
+    if (readOnly) return {
+        id, ...identity, ...display, state: deviceState(device, lab.settings, clock),
+        ...(team && device.binding ? { seat: team.seat, bindingRevision: desktopId(device.binding) } : {}),
+    };
     const tokens = action === 'enter' ? await issue(ctx, t, roster, lab, device, ip, guarded, siteId) : {};
-    await observe(ctx, t, device, ip, input, siteId);
+    await observe(ctx, t, device, ip, input, siteId, poll?.report);
     const replacementOnly = lab.pairingUntil <= clock.now && canRecover(lab, device);
     return {
-        id, ...display, state: deviceState(device, lab.settings, clock), title: lab.settings.title || t.title, english: lab.settings.english,
+        id, ...identity, ...display, state: deviceState(device, lab.settings, clock), title: lab.settings.title || t.title, english: lab.settings.english,
         beginAt: clock.beginAt, unlockAt: unlockAt(lab.settings, clock.beginAt), now: clock.now,
         canBind: replacementOnly || (device.status === 'approved' && !device.seat && lab.pairingUntil > clock.now),
         ...(replacementOnly ? { replacementOnly } : {}),

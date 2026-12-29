@@ -1,7 +1,7 @@
 import { copyText } from './clipboard'
 import { currentWindow } from 'nsh/desktop'
 import { linux } from './linux'
-import { computed, openUrl, Scroll, keymap, platform, signal, Text, View } from 'nsh'
+import { computed, openUrl, Scroll, keymap, platform, reduceMotion, signal, Text, View } from 'nsh'
 import { Dialog, Input } from 'nsh/base'
 import { Icon } from 'nsh-icon'
 import {
@@ -17,7 +17,7 @@ import {
   Unplug,
 } from 'nsh-icon-lucide'
 import { labels, time, type Store } from './model'
-import { Btn, body, cut, fill, H2, hover, row, Small, tint, Tool } from './kit'
+import { Btn, body, cut, ease, fill, H2, hover, row, Small, tint, Tool } from './kit'
 
 import { groupFor, nav, pageNames, taskSections, taskTerms } from './navigation'
 export const mod = platform.os === 'macos' ? '⌘' : 'Ctrl + '
@@ -90,7 +90,12 @@ function Palette(props: { s: Store }) {
       item.run()
     }
   }
-  keymap.bind({ up: () => move(-1), down: () => move(1) }, { when: 'always' })
+  keymap.bind({
+    up: () => move(-1),
+    down: () => move(1),
+    pageup: () => index.set(Math.max(0, index() - 9)),
+    pagedown: () => index.set(Math.max(0, Math.min(list().length - 1, index() + 9))),
+  }, { when: 'always' })
   return (
     <View style={{ gap: 7 }}>
       <View
@@ -100,6 +105,7 @@ function Palette(props: { s: Store }) {
         <Icon icon={Search} size={17} class="text-muted-foreground" />
         <Input
           testID="search"
+          accessibilityLabel="搜索页面或操作"
           autoFocus
           placeholder="搜索页面或操作，如打印队列、延时"
           style={{ ...fill, fontSize: 15, height: 40 }}
@@ -118,10 +124,13 @@ function Palette(props: { s: Store }) {
           <View
             role="button"
             testID={'cmd-' + item().title}
+            accessibilityLabel={item().title}
+            accessibilityState={{ selected: i() === Math.min(index(), 8) }}
             onPress={() => choose(i() + Math.max(0, index() - 8))}
             class={hover}
             style={{
               ...row,
+              ...ease,
               paddingHorizontal: 12,
               height: 35,
               borderRadius: 6,
@@ -145,8 +154,13 @@ function Palette(props: { s: Store }) {
           <Small>{s.d.station() ? '当前岗位没有匹配项，切换岗位可查看更多页面' : '没有匹配项，试试更短的词，如打印或答疑'}</Small>
         </View>
       </If>
-      <View class="border-t border-border" style={{ padding: 9 }}>
-        <Small>↑ ↓ 选择　　 ↵ 执行　　 Esc 关闭</Small>
+      <View class="border-t border-border" style={{ ...row, padding: 9 }}>
+        <Small>↑ ↓ 选择　 PgUp / PgDn 翻页　 ↵ 执行　 Esc 关闭</Small>
+        <View style={fill} />
+        <If when={!!list().length}>
+          <Text testID="command-position" accessibilityLiveRegion="polite" class="text-secondary-foreground"
+            style={{ fontSize: 12 }}>{(index() + 1) + ' / ' + list().length}</Text>
+        </If>
       </View>
     </View>
   )
@@ -294,7 +308,7 @@ export function Popup(props: { s: Store }) {
   return (
     <Dialog
       open
-      animation="fade"
+      animation={reduceMotion() ? 'none' : 'fade'}
       backdropStyle={{ backgroundColor: '#00000050' }}
       class="bg-card border border-border"
       style={{ width: 500, alignSelf: 'center', marginVertical: 'auto', padding: 12, borderRadius: 14 }}

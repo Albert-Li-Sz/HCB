@@ -1,0 +1,57 @@
+[
+  {
+    "id": "start-dashboard",
+    "title": "开赛前先看这三个位置",
+    "caption": "示例中仍有一块大屏和两台采集设备需要核对。",
+    "src": "start-dashboard.png",
+    "crop": [0,0,2400,1080],
+    "steps": [
+      {"label":"核对比赛","at":[425,250],"box":[197,227,450,48],"from":"right","detail":"比对比赛名称和开赛时间，避免操作同名测试赛。"},
+      {"label":"一键检查","at":[1815,274],"box":[1738,240,156,66],"from":"left","detail":"查看评测、机位和设备检查项，确认哪些需要人工处理。"},
+      {"label":"定位异常","at":[1820,909],"box":[1698,894,242,50],"from":"top-right","detail":"从现场状态找到待核对项，再到设备状态逐台排查。"}
+    ]
+  },
+  {
+    "id":"start-trial",
+    "title":"两支队伍跑完一场小型彩排",
+    "caption":"测试赛使用独立账号和样题。留到赛后再清空演练资料。",
+    "steps":[
+      {"icon":"server","label":"建测试赛","detail":"在 Hydro 选择赛制、场景和一题已知答案的样题。"},
+      {"icon":"team","label":"分别入场","detail":"用两支队伍核对报名和资格。混合赛各选一个考点。"},
+      {"icon":"terminal","label":"各交一次","detail":"一队提交正确解，另一队制造错误，记下两个回执号。"},
+      {"icon":"eye","label":"比对视角","detail":"比较选手、观众、裁判所见的判题结果与封榜状态。"},
+      {"icon":"print","label":"验证现场","detail":"按需试打一页，测试大屏、气球和录像片段。"},
+      {"icon":"file","label":"生成归档","detail":"导出两队成绩，复核排名和代码后结束测试赛。"}
+    ]
+  },
+  {
+    "id":"start-installation",
+    "title":"把装机交给技术组，把入场交给赛务",
+    "layout":"list",
+    "steps":[
+      {"icon":"network","label":"技术组准备机房","detail":"Deploy 登记网卡和硬盘。两人复核清盘范围、地址和控制器上的镜像。"},
+      {"icon":"desktop","label":"赛务发邀请","detail":"用 Desktop 选择已发布的赛点和分区，按机器签发短期配机邀请。"},
+      {"icon":"download","label":"批量安装","detail":"技术组确认目标盘。赛机校验镜像、领取一次性许可并安装。"},
+      {"icon":"check","label":"核对机位","detail":"在新系统核对正式地址和自检，按桌签填座位号，确认队名。"},
+      {"icon":"clock","label":"按计划放行","detail":"赛务确认选手端准备好，再从 Desktop 放行进入比赛。"}
+    ]
+  },
+  {
+    "id":"start-handbook",
+    "title":"把同一份手册带到离线机房",
+    "steps":[
+      {"icon":"file","label":"核对版本","detail":"确认插件和各端版本，选择对应的手册源码或发行版压缩包。"},
+      {"icon":"package","label":"准备整份目录","detail":"构建或解压离线手册，保留图片、索引和所有章节子目录。"},
+      {"icon":"desktop","label":"离线试读","detail":"双击首页，搜索“机位”，打开一张配图并测试放大和返回。"}
+    ]
+  },
+  {
+    "id":"start-validation",
+    "title":"从软件回归到场馆验收",
+    "steps":[
+      {"icon":"terminal","label":"自动化检查","detail":"验证同一份源码的构建、接口、并发、权限与异常处理。"},
+      {"icon":"desktop","label":"隔离演练","detail":"在临时数据库、浏览器和虚拟机中走通真实操作。"},
+      {"icon":"network","label":"现场样机","detail":"换成比赛使用的交换机、赛机和打印机，复核启动与恢复路径。"}
+    ]
+  }
+]

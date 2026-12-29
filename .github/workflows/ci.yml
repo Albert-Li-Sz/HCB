@@ -59,10 +59,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.x'
-          cache-dependency-path: video-relay/go.sum
-      - name: MongoDB and relay commit, cleanup and transport pinning
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            video-relay/go.sum
+            desktop/go.sum
+      - name: MongoDB, Relay and native Desktop to Agent deployment
         run: |
+          export HCB_DEPLOY_CHAIN_BIN="$RUNNER_TEMP/hcb-chain"
+          mkdir -m 700 "$HCB_DEPLOY_CHAIN_BIN"
+          (cd desktop && go build -mod=readonly -o "$HCB_DEPLOY_CHAIN_BIN/hcb-worker" .)
+          (cd deploy && go build -mod=readonly -o "$HCB_DEPLOY_CHAIN_BIN/hcb-deploy" ./cmd/hcb-deploy)
+          (cd submit-client && go test -mod=readonly -c -o "$HCB_DEPLOY_CHAIN_BIN/hcb-agent-chain.test" .)
           (cd video-relay && go build -mod=readonly -o "$RUNNER_TEMP/hcb-relay" .)
           CHROME_PATH="$(command -v google-chrome)"
           export CHROME_PATH
@@ -104,6 +111,34 @@ jobs:
           cache: false
       - run: go vet ./...
       - run: go test -race -count=1 -v ./...
+
+  deploy:
+    name: Isolated deployment controller and local rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate the controller and build the matching Linux binaries
+        run: |
+          shellcheck scripts/build-deploy.sh scripts/check-deploy-chain.sh scripts/launch-deploy-demo.command deploy/boot/testdata/qemu-smoke.sh
+          python3 -m py_compile deploy/boot/testdata/qemu.py
+          pnpm test:deploy
+          pnpm build:deploy "$RUNNER_TEMP/hcb-deploy"
+          (cd "$RUNNER_TEMP/hcb-deploy" && sha256sum -c SHA256SUMS)
+      - name: Exercise the in-memory console with 800 simulated devices
+        run: |
+          export HCB_BROWSER="$(command -v google-chrome)"
+          pnpm test:deploy:ui
 
   integration:
     name: ${{ matrix.check }}

@@ -98,7 +98,7 @@ export function desktopMutation(path: string, body: Record<string, unknown>) {
                 && ['approve', 'revoke', 'unbind', 'release', 'hold', 'follow', 'manual'].includes(body.deviceAction) && Array.isArray(body.ids);
             return op === undefined && ['areas', 'team', 'remove-team', 'sync', 'roster-preview', 'roster-apply', 'manual', 'join',
                 'random-area', 'random-all', 'fixed', 'undo', 'publish', 'unpublish', 'settings', 'pairing', 'replace', 'repair',
-                'logo', 'logo-search', 'logo-set', 'assets'].includes(body.action);
+                'logo', 'logo-search', 'logo-set', 'assets', 'deploy-issue', 'deploy-revoke'].includes(body.action);
         case 'presence/data':
             return op === undefined && body.action === 'review' && typeof body.ref === 'string' && /^[a-f0-9]{24}$/.test(body.ref);
         case 'control':

@@ -104,11 +104,16 @@ try {
   proc = spawn(renderer, [], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 120000 })
   const closed = once(proc, 'close')
   const events = []
+  const stages = []
   const log = createInterface({ input: proc.stdout })
   proc.stderr.on('data', (b) => process.stderr.write(b.toString().replaceAll(proof, '[redacted]')))
   log.on('line', (line) => {
-    const { status, encoder } = JSON.parse(line)
-    console.log(elapsed(), status, encoder || '')
+    const { status, encoder, stage, queue } = JSON.parse(line)
+    if (status === 'rendering') {
+      assert.equal(queue, 1)
+      if (stages.at(-1) !== stage) stages.push(stage)
+    } else if (status === 'complete') assert.equal(queue, 0)
+    console.log(elapsed(), status, stage || '', encoder || '')
     events.push(status)
     if (status === 'complete' || status === 'retry') proc.stdin.end()
   })
@@ -116,6 +121,7 @@ try {
   const [code, signal] = await closed
   assert.equal(code, 0, 'Renderer exit ' + (signal ?? code) + ' after ' + elapsed() + ', events: ' + events.join(', '))
   assert.ok(complete && events.includes('complete'))
+  assert.deepEqual(stages, ['downloading', 'composing', 'uploading'])
   const meta = JSON.parse(
     execFileSync('ffprobe', [
       '-loglevel',
