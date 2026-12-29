@@ -15,7 +15,8 @@ const endpoint = base + '/sites';
 describe.skipIf(!chrome)('报名队伍资料', () => {
     let browser: Browser;
     let page: Page;
-    beforeAll(async () => { browser = await chromium.launch({ executablePath: chrome }); });
+    // Let Playwright report launch failures before Vitest times out a cold Chromium start.
+    beforeAll(async () => { browser = await chromium.launch({ executablePath: chrome, timeout: 30_000 }); }, 35_000);
     afterEach(async () => { await page?.close(); });
     afterAll(async () => { await browser?.close(); });
 

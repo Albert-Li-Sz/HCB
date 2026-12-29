@@ -17,7 +17,8 @@ describe.skipIf(!chrome)('用户管理中的注册资料', () => {
     let browser: Browser;
     let page: Page;
     let errors: string[];
-    beforeAll(async () => { browser = await chromium.launch({ executablePath: chrome }); });
+    // Let Playwright report launch failures before Vitest times out a cold Chromium start.
+    beforeAll(async () => { browser = await chromium.launch({ executablePath: chrome, timeout: 30_000 }); }, 35_000);
     afterEach(async () => { await page?.close(); expect(errors).toEqual([]); });
     afterAll(async () => { await browser?.close(); });
 

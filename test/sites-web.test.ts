@@ -39,7 +39,8 @@ describe.skipIf(!chrome)('考点与分区 Web 管理', () => {
     let browser: Browser;
     let page: Page;
     let errors: string[];
-    beforeAll(async () => { browser = await chromium.launch({ executablePath: chrome }); });
+    // Let Playwright report launch failures before Vitest times out a cold Chromium start.
+    beforeAll(async () => { browser = await chromium.launch({ executablePath: chrome, timeout: 30_000 }); }, 35_000);
     afterEach(async () => { await page?.close(); expect(errors).toEqual([]); });
     afterAll(async () => { await browser?.close(); });
 
