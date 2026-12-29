@@ -105,7 +105,7 @@ bash hcb.sh
 
 Linux 图形版正在测试。x86_64 和 ARM64 均提供 DEB、RPM、AppImage 和 tar.gz。Ubuntu / Debian 推荐 DEB，Fedora 推荐 RPM，临时工作站可使用便携版。实体屏幕、打印机和视频设备仍需在 Linux 工作站上验收。详见 [Linux 安装和验证](desktop/README.md#linux-图形版开发测试)。
 
-**[HCB Agent](docs/site/pages/agent.md)**　XCPC 现场赛可由技术组向选手机部署。网页场次允许终端交题或打印时，可按本场配置使用 `submit` 和 `print`。日常线下赛和普通测试赛默认直接使用网页。
+**[HCB Agent](docs/site/pages/agent.md)**　XCPC 现场赛可由技术组向选手机部署。网页场次允许终端交题或打印时，可按本场配置使用 `submit` 和 `printfile`。日常线下赛和普通测试赛默认直接使用网页。
 
 **[HCB Relay](docs/relay.md)**　在已有 Docker 和 Compose 的服务器执行下面的命令。同一站点可接入多台中转。每台安装完成后，系统管理员把一次性 Token 粘贴到 Hydro 的 **系统管理 → HCB 视频中转**，比赛管理员再为本场选择一台。使用发行版时请查阅对应版本的安装说明。
 

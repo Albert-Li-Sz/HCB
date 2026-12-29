@@ -86,7 +86,7 @@ UID,机房,座区,座位,IP,计算机名,登录方式
 
 ## 安装 HCB Agent
 
-多考点比赛先在 Desktop 选对考点。在「配机和放行」下载对应的 Windows 或 Ubuntu 包，也可以从本场网页下载 Windows 或 Linux 的 x64 或 ARM64 包。解压后保留程序旁的 `submit-server.json`。在终端执行 `./hcb-agent install`，Windows 用 `.\hcb-agent.exe install`。安装器提供 `hcb-agent`、`submit`、`print` 和 `hcb-print`。遇到同名系统命令时请用 `hcb-print`。
+多考点比赛先在 Desktop 选对考点。在「配机和放行」下载对应的 Windows 或 Ubuntu 包，也可以从本场网页下载 Windows 或 Linux 的 x64 或 ARM64 包。解压后保留程序旁的 `submit-server.json`。在终端执行 `./hcb-agent install`，Windows 用 `.\hcb-agent.exe install`。安装器提供 `hcb-agent`、`submit` 和 `printfile`。
 
 | 命令 | 适用情况 |
 | --- | --- |
@@ -95,7 +95,7 @@ UID,机房,座区,座位,IP,计算机名,登录方式
 | `submit login` | 仅授权命令行，适合不采集的比赛。已运行 Agent 时可复用本机授权 |
 | `submit info` | 核对比赛、题目及能否打印。已在本机进入比赛且 IP 唯一匹配时，可按比赛策略自动识别 |
 | `submit A.cpp`、`submit status` | 交题和查询提交 |
-| `print A.cpp`、`print status <回执号>` | 申请打印和查询打印回执，兼容 `submit print A.cpp` |
+| `printfile A.cpp`、`printfile status <回执号>` | 申请打印和查询打印回执 |
 | `submit logout` | 结束本机 Agent 授权并清除本机凭据 |
 
 独立采集窗口复用本机 Firefox ESR、Chrome、Edge 或 Chromium 的媒体能力。没有可用运行环境时，打开比赛的浏览器采集页。屏幕、摄像头和声音仍需选手明确授权。关闭采集窗口即可停止共享。停止 Agent 心跳用 Ctrl+C。

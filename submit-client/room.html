@@ -7,10 +7,10 @@
     <title>比赛候赛 · Contest waiting room</title>
     <style nonce="__HCB_ROOM_CSP__">
         :root {
-            color: #000;
-            background: #fff;
+            color: #fff;
+            background: #000;
             font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
-            color-scheme: light;
+            color-scheme: dark;
         }
         *, *::before, *::after { box-sizing: border-box; }
         [hidden] { display: none !important; }
@@ -66,7 +66,7 @@
             justify-items: center;
             gap: .3rem;
         }
-        .identity::before { content: ""; width: 2.75rem; height: 2px; background: #000; margin-bottom: .65rem; }
+        .identity::before { content: ""; width: 2.75rem; height: 2px; background: currentColor; margin-bottom: .65rem; }
         .identity p { font-size: clamp(1.65rem, 4.6vw, 3.1rem); font-weight: 750; line-height: 1.13; }
         .identity p[lang="en"] { font-size: clamp(1.25rem, 3vw, 2.55rem); font-weight: 400; line-height: 1.2; }
         .identity p.long { font-size: clamp(1.05rem, 3.15vw, 2.4rem); }
@@ -79,27 +79,26 @@
         input, button {
             width: 100%;
             min-height: 3.3rem;
-            border: 1px solid #000;
+            border: 1px solid #8291a1;
             border-radius: .4rem;
-            color: #000;
-            background: #fff;
+            color: inherit;
+            background: #14181d;
             font: inherit;
             padding: .65rem .9rem;
         }
         input { text-align: center; font-size: 1.25rem; font-weight: 650; }
-        input::placeholder { color: #8192a5; opacity: 1; }
-        .bind-actions input { border-color: #91a6ba; font-size: clamp(1.45rem, 3vw, 2.25rem); letter-spacing: .04em; }
-        .bind-actions button { background: #186da8; border-color: #186da8; color: white; padding-inline: 1.5rem; }
-        .bind-actions button:hover:enabled { background: #105582; }
-        .bind-actions button:disabled { background: #526e87; }
-        .bind-actions input[aria-invalid="true"] { border-color: #ad241a; }
-        .bind-error { color: #982118; }
-        .bind-label [lang="en"] { color: #526270; }
+        input::placeholder { color: #a4b2c1; opacity: 1; }
+        .bind-actions input { font-size: clamp(1.45rem, 3vw, 2.25rem); letter-spacing: .04em; }
+        .bind-actions button { background: #126da9; border-color: #469dda; color: #fff; padding-inline: 1.5rem; }
+        .bind-actions button:hover:enabled { background: #1376b6; }
+        .bind-actions button:disabled { background: #283849; border-color: #64829b; }
+        .bind-actions input[aria-invalid="true"] { border-color: #ff8a80; }
+        .bind-error { color: #ff9a91; line-height: 1.35; }
+        .bind-label [lang="en"] { color: #bfcbd7; }
         .bind-actions input, .bind-actions button { min-height: 4.4rem; }
-        input:focus-visible, button:focus-visible { outline: 2px solid #186da8; outline-offset: 3px; }
+        input:focus-visible, button:focus-visible { outline: 2px solid #6ec5ff; outline-offset: 3px; }
         button { cursor: pointer; font-weight: 650; }
         button:disabled { border-style: dashed; cursor: default; }
-        .bind-error { line-height: 1.35; }
         @media (min-width: 900px) and (max-height: 820px) {
             .room:has(#contest-site:not([hidden])) .center { gap: 1.5vh; padding-block: 1.6vh; }
             .room:has(#correct:not([hidden])) .emblem { min-height: 18vh; }

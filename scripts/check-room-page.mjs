@@ -77,6 +77,10 @@ try {
     await page.goto(origin + '/#' + token);
     await initialStatus;
     await see('正在连接比赛服务');
+    assert.deepEqual(await page.locator('html').evaluate(node => {
+        const { backgroundColor, color, colorScheme } = getComputedStyle(node);
+        return [backgroundColor, color, colorScheme];
+    }), ['rgb(0, 0, 0)', 'rgb(255, 255, 255)', 'dark']);
     await change({ ...contest, state: 'pending' }, '等待工作人员批准本机');
     assert.equal(initializations, 1);
     assert.equal(new URL(page.url()).hash, '');

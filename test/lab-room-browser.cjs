@@ -55,7 +55,7 @@ module.exports = async function labRoomBrowser({ ctx, tid, host, read, change, g
     const doctor = await promisify(execFile)(binary, ['doctor', '--browser', shim], { cwd: profile, env, timeout: 5000 });
     assert.ok(doctor.stdout.includes(String(tid)) && doctor.stdout.includes(host + '/d/trial'));
     assert.match(doctor.stdout, /已核对 · submit/);
-    assert.match(doctor.stdout, /已核对 · print/);
+    assert.match(doctor.stdout, /已核对 · printfile/);
     assert.equal(await waiting(), '', 'offline check must not launch the browser');
     assert.equal(await admission(), '');
     const wait = async (fn, message) => {
@@ -130,17 +130,17 @@ module.exports = async function labRoomBrowser({ ctx, tid, host, read, change, g
             args, { cwd: bin, env, timeout: 4500 })).stdout;
         assert.match(await run('submit', 'info'), /Alpha/);
         assert.match(await run('submit', 'A.cpp'), /已提交 A [a-f0-9]{24}/);
-        const printed = await run('print', 'A.cpp');
+        const printed = await run('printfile', 'A.cpp');
         const receipt = printed.match(/打印回执：([a-f0-9]{24}-[a-f0-9]{32})/)?.[1];
         assert.ok(receipt && receipt.startsWith(String(tid)));
         assert.match(printed, /星河队 · 座位：A-01/);
-        assert.match(await run('print', 'status', receipt), /已入队/);
+        assert.match(await run('printfile', 'status', receipt), /已入队/);
         await group('revoke', [device.id]);
         await assert.rejects(run('submit', 'info'));
-        await assert.rejects(run('print', 'status', receipt));
+        await assert.rejects(run('printfile', 'status', receipt));
         await player.reload();
         assert.equal((await player.request.get(target, { headers: { accept: 'application/json' } })).status(), 403);
-        console.log('OK Go room launch → school seat → bilingual page → real Hydro HTTP, submit, print and revocation');
+        console.log('OK Go room launch → school seat → bilingual page → real Hydro HTTP, submit, printfile and revocation');
     } finally {
         if (agent.exitCode === null) agent.kill('SIGTERM');
         await Promise.all([browser.close(), stopped]);

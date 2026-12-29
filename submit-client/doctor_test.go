@@ -24,28 +24,30 @@ func TestRoomDoctorCommands(t *testing.T) {
 		return file
 	}
 	exe := write(bin, "hcb-agent", "local")
-	for _, name := range []string{"print", "submit", "hcb-print"} {
+	for _, name := range []string{"submit", "printfile"} {
 		write(bin, name, "local")
 	}
 	t.Setenv("PATH", old+string(os.PathListSeparator)+bin)
 	var report bytes.Buffer
-	if !roomCommandCheck(exe, &report) || strings.Count(report.String(), "已核对 ·") != 4 {
+	if !roomCommandCheck(exe, &report) || strings.Count(report.String(), "已核对 ·") != 3 {
 		t.Fatal(report.String())
 	}
-	// Same binary with another configuration cannot stand in for our print.
-	report.Reset()
-	write(old, "print", "local")
-	if !roomCommandCheck(exe, &report) || !strings.Contains(report.String(), "同名冲突 · print") ||
-		!strings.Contains(report.String(), "hcb-print A.cpp") {
-		t.Fatal(report.String())
-	}
-	report.Reset()
-	write(bin, "hcb-print", "stale")
-	if roomCommandCheck(exe, &report) || !strings.Contains(report.String(), "submit print A.cpp") {
-		t.Fatal(report.String())
-	}
-	report.Reset()
+	// The previous aliases cannot mask a missing or shadowed printfile.
+	write(old, "print", "other")
 	write(bin, "hcb-print", "local")
+	report.Reset()
+	write(old, "printfile", "local")
+	if roomCommandCheck(exe, &report) || !strings.Contains(report.String(), "同名冲突 · printfile") {
+		t.Fatal(report.String())
+	}
+	t.Setenv("PATH", bin)
+	report.Reset()
+	write(bin, "printfile", "stale")
+	if roomCommandCheck(exe, &report) || !strings.Contains(report.String(), "同名冲突 · printfile") {
+		t.Fatal(report.String())
+	}
+	report.Reset()
+	write(bin, "printfile", "local")
 	write(bin, "submit", "other")
 	if roomCommandCheck(exe, &report) || !strings.Contains(report.String(), "同名冲突 · submit") {
 		t.Fatal(report.String())
@@ -75,5 +77,25 @@ func TestRoomDoctorReportsSeveralProblemsWithoutDisclosingBadConfiguration(t *te
 		if _, err := parseArgs(args); err == nil {
 			t.Fatal("unexpected flag accepted", args)
 		}
+	}
+}
+
+func TestRoomDoctorImageLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Ubuntu image")
+	}
+	bin, agent := t.TempDir(), filepath.Join(t.TempDir(), "hcb-agent")
+	if err := os.WriteFile(agent, []byte("agent"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"submit", "hcb-agent", "printfile"} {
+		if err := os.Symlink(agent, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	var report bytes.Buffer
+	if !roomCommandCheck(agent, &report) {
+		t.Fatal(report.String())
 	}
 }

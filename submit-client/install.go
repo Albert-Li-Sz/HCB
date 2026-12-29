@@ -14,12 +14,14 @@ import (
 
 const configName = "submit-server.json"
 
+var agentCommands = [...]string{"submit", "hcb-agent", "printfile"}
+
 type config struct {
-	Server        string `json:"server"`
-	Tid           string `json:"tid,omitempty"`
-	SiteID        string `json:"siteId,omitempty"`
-	Room          bool   `json:"room,omitempty"`
-	PrintCommands bool   `json:"printCommands,omitempty"`
+	Server              string `json:"server"`
+	Tid                 string `json:"tid,omitempty"`
+	SiteID              string `json:"siteId,omitempty"`
+	Room                bool   `json:"room,omitempty"`
+	LegacyPrintCommands bool   `json:"printCommands,omitempty"`
 }
 
 func configuredServer(explicit string) (string, error) {
@@ -213,7 +215,8 @@ func install(base, requested string, out io.Writer) error {
 	}
 	knownInstall := json.Unmarshal(raw, &prior) == nil && prior.Server != ""
 	var updates []string
-	for index, name := range []string{"submit", "hcb-agent", "print", "hcb-print"} {
+	installedAgent := filepath.Join(dir, "hcb-agent"+suffix)
+	for _, name := range agentCommands {
 		target := filepath.Join(dir, name+suffix)
 		dest, err := os.Lstat(target)
 		if os.IsNotExist(err) {
@@ -232,10 +235,22 @@ func install(base, requested string, out io.Writer) error {
 				continue
 			}
 		}
-		if !dest.Mode().IsRegular() || !knownInstall || (index >= 2 && !prior.PrintCommands) {
+		if !dest.Mode().IsRegular() || !knownInstall || (name == "printfile" && !sameRoomCommand(installedAgent, target)) {
 			return fmt.Errorf("安装目录已有同名程序 %s，请用 --dir 选择其他目录", target)
 		}
 		updates = append(updates, target)
+	}
+	// The legacy installer copied the Agent under both names. Check ownership
+	// against the previous binary before replacing it. Never touch system print.
+	if knownInstall && prior.LegacyPrintCommands {
+		for _, name := range []string{"print", "hcb-print"} {
+			old := filepath.Join(dir, name+suffix)
+			if sameRoomCommand(installedAgent, old) {
+				if err := os.Remove(old); err != nil {
+					return fmt.Errorf("清理旧打印命令 %s 失败：%w", old, err)
+				}
+			}
+		}
 	}
 	for _, target := range updates {
 		if err := atomicCopy(target, bytes.NewReader(executable), 0755); err != nil {
@@ -243,7 +258,7 @@ func install(base, requested string, out io.Writer) error {
 		}
 	}
 	cfg := installedConfig()
-	raw, err = json.Marshal(config{Server: base, Tid: cfg.Tid, SiteID: cfg.SiteID, Room: cfg.Room, PrintCommands: true})
+	raw, err = json.Marshal(config{Server: base, Tid: cfg.Tid, SiteID: cfg.SiteID, Room: cfg.Room})
 	if err != nil {
 		return err
 	}
@@ -251,20 +266,20 @@ func install(base, requested string, out io.Writer) error {
 		return err
 	}
 	if err := addUserPath(dir); err != nil {
-		return fmt.Errorf("HCB Agent、submit 与 print 已安装到 %s，添加到 PATH 失败：%w", dir, err)
+		return fmt.Errorf("HCB Agent、submit 与 printfile 已安装到 %s，添加到 PATH 失败：%w", dir, err)
 	}
-	fmt.Fprintf(out, "HCB Agent、submit 与 print 已安装到 %s\n服务器：%s\n", dir, base)
+	fmt.Fprintf(out, "HCB Agent、submit 与 printfile 已安装到 %s\n服务器：%s\n", dir, base)
 	if !inPath(dir) {
 		fmt.Fprintln(out, "请重新打开终端。")
 	}
 	fmt.Fprintln(out, "配机前运行 hcb-agent doctor，离线检查比赛配置、浏览器和终端命令。")
-	printCommand := filepath.Join(dir, "hcb-print"+suffix)
+	printCommand := filepath.Join(dir, "printfile"+suffix)
 	if runtime.GOOS == "windows" {
-		fmt.Fprintln(out, "在 PowerShell 中用 Get-Command print -All 核对命令，在 cmd 中用 where print 核对命令。")
-		fmt.Fprintf(out, "遇到 Windows 同名命令时，请用 hcb-print。也可在 PowerShell 中运行 & '%s'，在 cmd 中运行 \"%s\"。\n",
+		fmt.Fprintln(out, "在 PowerShell 中用 Get-Command printfile -All 核对命令，在 cmd 中用 where printfile 核对命令。")
+		fmt.Fprintf(out, "也可在 PowerShell 中运行 & '%s'，在 cmd 中运行 \"%s\"。\n",
 			strings.ReplaceAll(printCommand, "'", "''"), printCommand)
 	} else {
-		fmt.Fprintln(out, "用 type -a print 核对命令。若 zsh 内建命令或其他程序优先，请用 hcb-print。")
+		fmt.Fprintln(out, "用 type -a printfile 核对命令。")
 		fmt.Fprintf(out, "比赛打印的完整路径为 '%s'。\n", strings.ReplaceAll(printCommand, "'", "'\"'\"'"))
 	}
 	return nil

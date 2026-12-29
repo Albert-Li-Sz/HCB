@@ -35,7 +35,7 @@ def inspect_package(package: Path, user: str):
     agent = (package / "hcb-agent").read_bytes()
     if agent[:6] != b"\x7fELF\x02\x01" or agent[18:20] != b"\x3e\x00":
         raise ValueError("Expected the Linux x86-64 hcb-agent")
-    config = dict(server=server, tid=config["tid"], siteId=config["siteId"], room=True, printCommands=True)
+    config = dict(server=server, tid=config["tid"], siteId=config["siteId"], room=True)
 
     return config, agent, contest
 
@@ -65,7 +65,7 @@ def stage(package: Path, target: Path, user: str, autologin=False):
     # Avoid changing unrelated tools, including any pre-existing /usr/bin/print.
     links = {}
     path("usr/local/bin").mkdir(parents=True, exist_ok=True)
-    for name in ("hcb-agent", "submit", "print", "hcb-print", "printfile"):
+    for name in ("hcb-agent", "submit", "printfile"):
         link = target / "usr/local/bin" / name
         if link.is_symlink() and os.readlink(link) == "/opt/hcb/hcb-agent":
             continue
@@ -114,6 +114,10 @@ Terminal=false
 X-GNOME-Autostart-enabled=true
 """)
     write(policies_file, doc)
+    for name in ("print", "hcb-print"):
+        legacy = target / "usr/local/bin" / name
+        if legacy.is_symlink() and os.readlink(legacy) == "/opt/hcb/hcb-agent":
+            legacy.unlink()
     for link in links.values():
         if link.exists():
             # Checked above. Retain an offline copy for the venue operator.

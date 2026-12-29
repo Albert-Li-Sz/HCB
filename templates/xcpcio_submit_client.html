@@ -6,7 +6,7 @@
   <div class="medium-9 columns">
     <section class="section visible">
       <div class="section__header"><h1 class="section__title">HCB Agent、交题和打印</h1></div>
-      <div class="section__body"><p>安装机位程序及 <code>submit</code>、<code>print</code> 命令。只使用网页参赛时无需安装。</p></div>
+      <div class="section__body"><p>安装机位程序及 <code>submit</code>、<code>printfile</code> 命令。只使用网页参赛时无需安装。</p></div>
     </section>
     <section class="section visible" id="install" data-section-view="install">
       <div class="section__header"><h2 class="section__title">下载安装包</h2></div>
@@ -30,11 +30,11 @@
         <tr><th scope="row"><code>submit info</code></th><td>确认本机账号、进行中的比赛和可用语言。</td></tr>
         <tr><th scope="row"><code>submit a.cpp</code></th><td>按文件名识别题号和语言。也可以执行 <code>submit solution.cpp -p B -l cpp</code>。</td></tr>
         <tr><th scope="row"><code>submit status</code></th><td>查看本队最近 10 次提交。</td></tr>
-        <tr><th scope="row"><code>print a.cpp</code></th><td>申请打印源文件，显示队伍、座位和回执号。也可使用原有的 <code>submit print a.cpp</code>。</td></tr>
-        <tr><th scope="row"><code>print status &lt;回执号&gt;</code></th><td>查询该申请的状态。连接中断后先按原回执号查收，以免重复发送。</td></tr>
+        <tr><th scope="row"><code>printfile a.cpp</code></th><td>申请打印源文件，显示队伍、座位和回执号。</td></tr>
+        <tr><th scope="row"><code>printfile status &lt;回执号&gt;</code></th><td>查询该申请的状态。连接中断后先按原回执号查收，以免重复发送。</td></tr>
       </tbody></table></div>
       <div class="section__body typo">
-        <p>同时参加多场比赛时，交题或申请打印时可加 <code>--tid 比赛编号</code>。Windows 或 zsh 的同名命令优先时，请把 <code>print</code> 换成 <code>hcb-print</code>，也可使用安装器显示的完整路径。</p>
+        <p>同时参加多场比赛时，交题或申请打印时可加 <code>--tid 比赛编号</code>。打印前可用 <code>hcb-agent doctor</code> 核对命令路径。</p>
       </div>
     </section>
   </div>

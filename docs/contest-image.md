@@ -7,7 +7,7 @@
 以 `ubuntu-24.04.5-icpc2026-amd64.iso` 为底盘，SHA-256 为 `374394f68ba0fb595ed0f6277c99c70e92ed08bc6a308cc206524062466ed5ed`。先按 [Hydro Contest OS 安装说明](https://contest.hydro.ac/zh/contest-os/install/) 核对适用机型和介质。此版安装源为 `icpc-ubuntu-desktop`，包含 IDE。沿用原版引导、内核、SquashFS、编译器和 Firefox ESR。不升级软件，不安装 CC、Desktop 或 Docker，也不自动调整网卡。
 
 - [自动安装配置](../scripts/contest-image.yaml) 只用于原盘的 Automated Install 菜单。使用原来的标准安装源和整盘布局，去掉额外安装的 `hydro-machine-tools`，不沿用公开的默认管理账号。新建无 sudo 权限的 `contestant`，每台机生成独立随机密码，启用 GDM 自动登录。按学校规定另行配置运维账号和恢复方式。
-- [安装脚本](../scripts/install-contest-agent.py) 首先核对配置、比赛和考点编号格式以及 Agent 的平台。安装结束前按 [Ubuntu 的 late-commands 约定](https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html#late-commands) 写入离线目标 `/target`，拒绝操作运行中的系统根目录。用 SHA-256 确认本版自带的 `submit`、`printfile` 后先备份至 `/opt/hcb/original/`，再与 `hcb-agent`、`print`、`hcb-print` 一并链接到 Agent。遇到其他同名文件会停止。
+- [安装脚本](../scripts/install-contest-agent.py) 首先核对配置、比赛和考点编号格式以及 Agent 的平台。安装结束前按 [Ubuntu 的 late-commands 约定](https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html#late-commands) 写入离线目标 `/target`，拒绝操作运行中的系统根目录。用 SHA-256 确认本版自带的 `submit`、`printfile` 后先备份至 `/opt/hcb/original/`，再将 `submit`、`printfile`、`hcb-agent` 链接到 Agent。遇到其他同名文件会停止。
 - 安装时保留现有 Firefox 策略和文档书签，将原 DOMjudge 首页及比赛书签指向 `<server>/contest/<tid>`。使用 [Bookmarks](https://firefox-admin-docs.mozilla.org/reference/policies/bookmarks/) 和 [DisplayBookmarksToolbar](https://firefox-admin-docs.mozilla.org/reference/policies/displaybookmarkstoolbar/) 显示「HCB 比赛入口」。未配置内网域名时直接使用该书签。
 
 ## 制作可写 U 盘
@@ -61,6 +61,6 @@ sha256sum "$out" > "$out.sha256"
 
 ## 上场前验收
 
-**Automated Install 会清空目标磁盘。** 先备份并断开其他磁盘。用空白样机试装，核对 IDE、编译器及 Firefox 版本。使用 `type -a submit print printfile hcb-print` 和 `readlink -f /usr/local/bin/submit` 确认命令来源。检查 Firefox 的 `about:policies` 和收藏栏，在演练赛走一遍配机、登录、交题、打印和换机。
+**Automated Install 会清空目标磁盘。** 先备份并断开其他磁盘。用空白样机试装，核对 IDE、编译器及 Firefox 版本。使用 `type -a submit printfile hcb-agent` 和 `readlink -f /usr/local/bin/submit` 确认命令来源。检查 Firefox 的 `about:policies` 和收藏栏，在演练赛走一遍配机、登录、交题、打印和换机。
 
 RC8 本地验证覆盖 BIOS / UEFI 到 GRUB、原盘安装层校验、离线目标配置、重复安装和 Linux amd64 命令启动。尚未进行实体机整盘安装。普通全屏候赛可以退出。需要限制切换应用时请单独部署[受管会话](site/pages/agent-lab-platforms.md)。浏览器采集仍受[安全上下文限制](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security)。

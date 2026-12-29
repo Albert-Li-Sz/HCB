@@ -39,7 +39,8 @@ class ContestImageTest(unittest.TestCase):
         with patch.dict(installer["STOCK"], submit=hashlib.sha256(b"old").hexdigest()):
             stage(self.pkg, self.root, "contestant", True)
             stage(self.pkg, self.root, "contestant", True)
-        for name in ("submit", "print", "printfile", "hcb-print", "hcb-agent"):
+        self.assertEqual({p.name for p in self.commands.iterdir()}, {"submit", "printfile", "hcb-agent"})
+        for name in ("submit", "printfile", "hcb-agent"):
             self.assertEqual(str((self.commands / name).readlink()), "/opt/hcb/hcb-agent")
         self.assertEqual((self.root / "opt/hcb/original/submit").read_bytes(), b"old")
         self.assertNotIn("secret", json.loads((self.root / "opt/hcb/submit-server.json").read_text()))
@@ -48,6 +49,18 @@ class ContestImageTest(unittest.TestCase):
         self.assertEqual(policy["Homepage"], {"URL": url, "Locked": True})
         self.assertEqual(policy["Bookmarks"], [{"Title": "HCB 比赛入口", "Placement": "toolbar", "URL": url}, other])
         self.assertEqual(gdm.read_text(), "[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=contestant\n[security]\n")
+
+    def test_cleanup_only_agent_links(self):
+        for name in ("print", "hcb-print"):
+            (self.commands / name).symlink_to("/opt/hcb/hcb-agent")
+        stage(self.pkg, self.root, "contestant")
+        for name in ("print", "hcb-print"):
+            self.assertFalse((self.commands / name).is_symlink())
+        (self.commands / "print").write_bytes(b"local")
+        (self.commands / "hcb-print").symlink_to("/usr/bin/other")
+        stage(self.pkg, self.root, "contestant")
+        self.assertEqual((self.commands / "print").read_bytes(), b"local")
+        self.assertEqual(str((self.commands / "hcb-print").readlink()), "/usr/bin/other")
 
     def test_stop_before_writes(self):
         for bad in [dict(tid="0" * 24), dict(server="https://user@hcb"), dict(siteId="../")]:

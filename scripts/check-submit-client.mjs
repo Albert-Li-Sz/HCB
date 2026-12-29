@@ -47,6 +47,9 @@ try {
     assert.equal((await fetch(base + navScript)).status, 200);
     assert.equal((page.match(/href="[^"]+\/submit-client\/(?:windows|linux)-/g) || []).length, 4);
     assert.doesNotMatch(page, /submit-client\/darwin-/);
+    assert.match(page, /<code>printfile a\.cpp<\/code>/);
+    assert.match(page, /<code>printfile status /);
+    assert.doesNotMatch(page, /<code>(?:submit print|print|hcb-print)\b/);
     if (process.platform === 'darwin') {
         assert.equal((await fetch(base + downloadPage + '/linux-amd64')).status, 200);
         console.log('已检查四种 Agent 下载。请在 Linux 或 Windows 验证命令行。');
@@ -75,18 +78,21 @@ func main(){z,e:=zip.OpenReader(os.Args[1]);if e!=nil{panic(e)};defer z.Close();
         const submit = await cli('B.cpp', '-l', 'cpp');
         const rid = submit.match(/已提交 B ([a-f0-9]{24})/)?.[1]; assert.ok(rid, submit);
         assert.match(await cli('status'), new RegExp(rid + '  B  cc.cc17o2  WAIT'));
-        assert.match(await cli('print', 'B.cpp'), /已加入打印队列：B.cpp/);
-        const print = async (name, ...args) => (await execute(path.join(bin, binary.replace('submit', name)), args, options)).stdout;
-        const printed = await print('print', 'B.cpp');
+        await assert.rejects(cli('print', 'B.cpp'), /printfile/);
+        for (const retired of ['print', 'hcb-print']) {
+            await assert.rejects(readFile(path.join(bin, binary.replace('submit', retired))), { code: 'ENOENT' });
+        }
+        const printfile = async (...args) => (await execute(path.join(bin, binary.replace('submit', 'printfile')), args, options)).stdout;
+        const printed = await printfile('B.cpp');
         const receipt = printed.match(/打印回执：([a-f0-9]{24}-[a-f0-9]{32})/)?.[1];
         assert.ok(receipt, printed);
         assert.match(printed, /已加入打印队列：B\.cpp/);
-        assert.match(await print('hcb-print', 'status', receipt), /已入队，等待打印/);
+        assert.match(await printfile('status', receipt), /已入队，等待打印/);
         const cookie = await fetch(base + domain + '/xcpcio-submit/info', { headers: { Cookie: 'sid=browser' } }); assert.equal(cookie.status, 403);
         const wrongContest = await fetch(base + domain + '/xcpcio-submit/status?tid=aaaaaaaaaaaaaaaaaaaaaaaa'); assert.equal(wrongContest.status, 403);
         const other = await start('192.0.2.5'); servers.push(other.proc);
         await assert.rejects(cli('info', '--server', other.base + domain), /HTTP 403/);
-        console.log('submit E2E passed: download and preconfigured install, IP-only identity, submission receipt, team status, standalone print and receipt lookup, unbound host and cookie refusal.');
+        console.log('submit E2E passed: download and preconfigured install, IP-only identity, submission receipt, team status, printfile and receipt lookup, unbound host and cookie refusal.');
     }
 } finally {
     for (const server of servers) {

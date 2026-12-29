@@ -14,7 +14,7 @@ import (
 
 // The installer copies the executable under several names. Another copy on
 // PATH can be identical yet refer to a different contest via submit-server.json.
-// Never probe an unfamiliar program by executing it (especially Windows print).
+// Never probe an unfamiliar program by executing it.
 func sameRoomCommand(exe, command string) bool {
 	if !filepath.IsAbs(command) {
 		return false
@@ -27,7 +27,7 @@ func sameRoomCommand(exe, command string) bool {
 	if err != nil || !os.SameFile(dir, other) {
 		return false
 	}
-	src, err := os.Stat(exe)
+	src, err := os.Lstat(exe)
 	if err != nil || !src.Mode().IsRegular() {
 		return false
 	}
@@ -47,29 +47,30 @@ func sameRoomCommand(exe, command string) bool {
 }
 
 func roomCommandCheck(exe string, out io.Writer) bool {
-	valid := make(map[string]bool)
-	for _, name := range []string{"hcb-agent", "submit", "print", "hcb-print"} {
+	valid := true
+	for _, name := range agentCommands {
 		path, err := exec.LookPath(name)
+		// The Ubuntu image links all three commands to /opt/hcb/hcb-agent.
+		if err == nil {
+			path, err = filepath.EvalSymlinks(path)
+		}
 		if err == nil && sameRoomCommand(exe, path) {
-			valid[name] = true
 			fmt.Fprintf(out, "已核对 · %s → %s\n", name, path)
-		} else if path != "" {
+			continue
+		}
+		valid = false
+		if path != "" {
 			fmt.Fprintf(out, "同名冲突 · %s → %s，与本场安装不一致\n", name, path)
 		} else {
 			fmt.Fprintf(out, "未找到 · %s，请核对安装目录和 PATH\n", name)
 		}
 	}
 	if runtime.GOOS == "windows" {
-		fmt.Fprintln(out, "在当前 PowerShell 用 Get-Command print -All 核对，在 cmd 用 where print 核对。")
+		fmt.Fprintln(out, "在当前 PowerShell 用 Get-Command printfile -All 核对，在 cmd 用 where printfile 核对。")
 	} else {
-		fmt.Fprintln(out, "请在实际终端用 type -a print 核对。别名和 zsh 内建命令可能优先于 PATH。")
+		fmt.Fprintln(out, "请在实际终端用 type -a printfile 核对。")
 	}
-	if valid["hcb-print"] {
-		fmt.Fprintln(out, "遇到同名命令时，比赛打印可用 hcb-print A.cpp。")
-	} else if valid["submit"] {
-		fmt.Fprintln(out, "也可用 submit print A.cpp 申请打印。")
-	}
-	return valid["hcb-agent"] && valid["submit"] && (valid["print"] || valid["hcb-print"])
+	return valid
 }
 
 // This check must work before any device is registered. No network requests,

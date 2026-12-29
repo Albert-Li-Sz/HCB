@@ -44,13 +44,10 @@ func TestPrintCommandAndReceiptWithHTTP(t *testing.T) {
 	if err := os.WriteFile(file, []byte("int main(){}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{{"print", []string{file}}, {"printfile", []string{file}}, {"hcb-print.exe", []string{file}}, {"submit", []string{"print", file}}} {
+	for _, name := range []string{"printfile", "printfile.exe"} {
 		var out bytes.Buffer
-		if err := runCommand(tc.name, append(tc.args, "--server", srv.URL), &out); err != nil {
-			t.Fatal(tc.name, err)
+		if err := runCommand(name, []string{file, "--tid", tid, "--server", srv.URL}, &out); err != nil {
+			t.Fatal(name, err)
 		}
 		first, _, _ := strings.Cut(out.String(), "\n")
 		receipt := strings.TrimPrefix(first, "打印回执：")
@@ -58,7 +55,7 @@ func TestPrintCommandAndReceiptWithHTTP(t *testing.T) {
 			t.Fatal(out.String())
 		}
 		out.Reset()
-		if err := runCommand("hcb-print", []string{"status", receipt, "--server", srv.URL}, &out); err != nil {
+		if err := runCommand(name, []string{"status", receipt, "--server", srv.URL}, &out); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(out.String(), "打印服务已报告完成") || !strings.Contains(out.String(), receipt) {
@@ -91,9 +88,32 @@ func TestPrintingResponseLostKeepsReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err := runCommand("print", []string{file, "--server", srv.URL}, &out)
+	err := runCommand("printfile", []string{file, "--server", srv.URL}, &out)
 	receipt := strings.TrimPrefix(strings.TrimSpace(out.String()), "打印回执：")
-	if err == nil || !printReceiptPattern.MatchString(receipt) || !strings.Contains(err.Error(), "hcb-print status "+receipt) {
+	if err == nil || !printReceiptPattern.MatchString(receipt) || !strings.Contains(err.Error(), "printfile status "+receipt) {
 		t.Fatal(out.String(), err)
+	}
+}
+
+func TestRetiredPrintAliasesDoNotSubmitOrPrint(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"print", []string{"A.cpp"}},
+		{"hcb-print.exe", []string{"A.cpp"}},
+		{"submit", []string{"print", "A.cpp"}},
+		{"hcb-agent", []string{"print", "status", "receipt"}},
+	} {
+		var out bytes.Buffer
+		err := runCommand(tc.name, tc.args, &out)
+		if err == nil || !strings.Contains(err.Error(), "printfile") || out.Len() != 0 {
+			t.Fatalf("retired command %v: %v, %q", tc, err, out.String())
+		}
+	}
+	for _, args := range [][]string{{"status", "invalid"}, {"A.cpp", "-l", "cpp"}, {"A.cpp", "B.cpp"}} {
+		if _, err := parsePrintArgs(args); err == nil {
+			t.Fatalf("accepted printfile %v", args)
+		}
 	}
 }

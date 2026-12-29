@@ -22,9 +22,7 @@ hcb-agent room [--kiosk] [--tid 比赛编号] [--site-id 考点编号] [--server
 --kiosk 仅在授权机房使用。Windows 使用独立候赛桌面，Ubuntu 从 GDM 的 HCB 会话启动。
 submit login [--tid 比赛编号] | submit logout
 submit 文件 [-p 题号] [-l 语言] [--tid 比赛编号]
-print 文件 [--tid 比赛编号] | print status <回执号>
-hcb-print 文件 | hcb-print status <回执号>
-submit print 文件 [--tid 比赛编号]（兼容旧命令）
+printfile 文件 [--tid 比赛编号] | printfile status <回执号>
 submit info | submit status [--tid 比赛编号]
 submit install [--server 比赛站点地址] [--dir 安装目录]`
 
@@ -39,13 +37,11 @@ func parseArgs(args []string) (options, error) {
 		return o, errors.New(usage)
 	}
 	switch args[0] {
-	case "info", "status", "print", "install", "start", "login", "logout", "room", "doctor":
+	case "print", "printfile", "hcb-print":
+		return o, errors.New("请直接运行 printfile 文件或 printfile status <回执号>")
+	case "info", "status", "install", "start", "login", "logout", "room", "doctor":
 		o.action = args[0]
 		args = args[1:]
-		if o.action == "print" && len(args) != 0 && args[0] == "status" {
-			o.action = "print-status"
-			args = args[1:]
-		}
 	case "help", "-h", "--help":
 		o.action = "help"
 		return o, nil
@@ -53,6 +49,24 @@ func parseArgs(args []string) (options, error) {
 		o.action = "version"
 		return o, nil
 	}
+	return parseOptions(o, args)
+}
+
+func parsePrintArgs(args []string) (options, error) {
+	if len(args) == 0 {
+		return options{action: "help"}, nil
+	}
+	switch args[0] {
+	case "help", "-h", "--help", "--version":
+		return parseArgs(args)
+	case "status":
+		return parseOptions(options{action: "print-status"}, args[1:])
+	default:
+		return parseOptions(options{action: "print"}, args)
+	}
+}
+
+func parseOptions(o options, args []string) (options, error) {
 	flags := map[string]*string{"-p": &o.problem, "-l": &o.lang, "--tid": &o.tid, "--dir": &o.dir, "--server": &o.server, "--browser": &o.browser, "--site-id": &o.siteID}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -90,7 +104,7 @@ func parseArgs(args []string) (options, error) {
 	}
 	if o.action == "print-status" {
 		if o.tid != "" || !printReceiptPattern.MatchString(o.file) {
-			return o, errors.New("请使用 print status <完整回执号>，回执号中已包含比赛编号")
+			return o, errors.New("请使用 printfile status <完整回执号>，回执号中已包含比赛编号")
 		}
 		o.receipt, o.file = o.file, ""
 	}
@@ -134,21 +148,18 @@ func agentDefaultAction(platform string, cfg config) string {
 
 func runCommand(executable string, args []string, out io.Writer) error {
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(executable)), ".exe")
-	if name == "print" || name == "printfile" || name == "hcb-print" {
-		if len(args) == 0 {
-			args = []string{"help"}
-		} else {
-			switch args[0] {
-			case "help", "-h", "--help", "--version":
-			default:
-				args = append([]string{"print"}, args...)
-			}
-		}
+	parse := parseArgs
+	switch name {
+	case "printfile":
+		parse = parsePrintArgs
+	case "print", "hcb-print":
+		// A stale link must never fall through to code submission.
+		return errors.New("打印命令已改为 printfile")
 	}
 	if len(args) == 0 && strings.HasPrefix(name, "hcb-agent") {
 		args = []string{agentDefaultAction(runtime.GOOS, installedConfig())}
 	}
-	o, err := parseArgs(args)
+	o, err := parse(args)
 	if err != nil {
 		return err
 	}

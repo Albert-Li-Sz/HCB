@@ -1,6 +1,6 @@
 # 安装 HCB Agent
 
-Agent 用于学校管理的线下机房。选手可以用本地 IDE 写代码、在 Hydro 网页交题，也可以按本场权限使用 `submit` 和 `print`。只用网页的比赛和 CC 网络赛可以跳过本页。
+Agent 用于学校管理的线下机房。选手可以用本地 IDE 写代码、在 Hydro 网页交题，也可以按本场权限使用 `submit` 和 `printfile`。只用网页的比赛和 CC 网络赛可以跳过本页。
 
 RC8 Agent 提供 Windows 和 Linux 的 x64、ARM64 包。现场统一装机可用[Ubuntu 竞赛系统](contest-image.md)。未绑定的电脑可以先填座位，待技术组核对并批准后自动绑定。
 
@@ -72,15 +72,15 @@ submit info
 | `submit A.cpp` | 向当前比赛提交代码，会产生真实提交 |
 | `submit main.cpp -p B -l cpp` | 指定题号和语言，请核对本场可用的语言标识 |
 | `submit status` | 查询提交状态 |
-| `print A.cpp` | 申请打印，显示队伍、座位、文件及回执号。原有的 `submit print A.cpp` 同样可用 |
-| `print status <回执号>` | 查询该打印申请。发送中断后先用原回执号查询，以免重复打印 |
+| `printfile A.cpp` | 申请打印，显示队伍、座位、文件及回执号 |
+| `printfile status <回执号>` | 查询该打印申请。发送中断后先用原回执号查询，以免重复打印 |
 | `submit logout` | 结束交题和打印授权并清除本机凭据 |
 
 ### 打印前核对同名命令
 
-`hcb-agent doctor` 显示本机读取的站点、比赛编号和浏览器路径，并核对 PATH 里的四个程序是否来自同一份安装。它不会访问比赛站点、注册设备、启动浏览器或发送打印请求。遇到「同名冲突」时核对实际路径。装了多场比赛的电脑要确认默认站点与本场一致。
+`hcb-agent doctor` 显示本机读取的站点、比赛编号和浏览器路径，并核对 PATH 里的三个程序是否来自同一份安装。它不会访问比赛站点、注册设备、启动浏览器或发送打印请求。遇到「同名冲突」时核对实际路径。装了多场比赛的电脑要确认默认站点与本场一致。
 
-PowerShell 用 `Get-Command print -All`、cmd 用 `where print`、Bash 或 zsh 用 `type -a print` 检查当前终端里的同名命令。别名和内建命令可能优先于 PATH。若 `print` 被占用，使用自检已核对的 `hcb-print`，也可使用安装器显示的完整路径。
+PowerShell 用 `Get-Command printfile -All`、cmd 用 `where printfile`、Bash 或 zsh 用 `type -a printfile` 检查实际路径。同名程序优先时，请使用安装器显示的完整路径。
 
 ## 换机或离场
 

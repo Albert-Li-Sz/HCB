@@ -89,10 +89,10 @@ func runPrint(api *apiClient, o options, out io.Writer) error {
 	}
 	data := map[string]string{"tid": selected.Tid, "nonce": identifier, "filename": filepath.Base(o.file), "code": code}
 	if err := api.request("print", "", data, &result); err != nil {
-		return fmt.Errorf("%w。请先用 hcb-print status %s 查收", err, receipt)
+		return fmt.Errorf("%w。请先用 printfile status %s 查收", err, receipt)
 	}
 	if result.Receipt != receipt || !result.Queued {
-		return fmt.Errorf("打印队列尚未确认，请先用 hcb-print status %s 查收", receipt)
+		return fmt.Errorf("打印队列尚未确认，请先用 printfile status %s 查收", receipt)
 	}
 	seat := printText(result.Seat)
 	if seat == "" {

@@ -20,12 +20,21 @@ if [ -e "$dir" ]; then
         [ -f "$dir/owner" ] && [ "$(cat "$dir/owner")" = "$marker" ] || die "Refusing an unrelated directory."
 fi
 if [ -e "$entry" ]; then
-    [ -f "$entry" ] && grep -Fxq "X-HCB-Owner=$marker" "$entry" || die "Refusing an unrelated GDM entry."
+    if [ ! -f "$entry" ] || ! grep -Fxq "X-HCB-Owner=$marker" "$entry"; then
+        die "Refusing an unrelated GDM entry."
+    fi
 fi
+# Previous sessions used hard links. Leave unrelated commands alone.
+remove_legacy_commands() {
+    for old in "$dir/print" "$dir/hcb-print"; do
+        if [ ! -L "$old" ] && [ "$old" -ef "$dir/hcb-agent" ]; then rm -f "$old"; fi
+    done
+}
 if [ "$1" = remove ]; then
     rm -f "$entry"
     if [ -d "$dir" ]; then
-        for name in hcb-agent print submit hcb-print submit-server.json start owner; do rm -f "$dir/$name"; done
+        remove_legacy_commands
+        for name in hcb-agent submit printfile submit-server.json start owner; do rm -f "$dir/$name"; done
         rmdir "$dir" || die "Unexpected files preserved in $dir."
     fi
     echo 'Removed the HCB login choice. User files and other sessions are unchanged.'
@@ -55,7 +64,7 @@ trap 'rm -rf "$stage"; rm -f "$desktop"' EXIT
 printf '%s\n' "$marker" > "$stage/owner"
 install -m 0755 hcb-agent "$stage/hcb-agent"
 install -m 0644 submit-server.json "$stage/submit-server.json"
-for name in submit print hcb-print; do ln "$stage/hcb-agent" "$stage/$name"; done
+for name in submit printfile; do ln "$stage/hcb-agent" "$stage/$name"; done
 cat > "$stage/start" <<'LAUNCH'
 #!/bin/sh
 set -eu
@@ -77,6 +86,7 @@ DesktopNames=ubuntu;GNOME;
 X-HCB-Owner=$marker
 DESKTOP
 chmod 0644 "$desktop"
-for name in owner hcb-agent print submit hcb-print submit-server.json start; do mv -fT "$stage/$name" "$dir/$name"; done
+remove_legacy_commands
+for name in owner hcb-agent submit printfile submit-server.json start; do mv -fT "$stage/$name" "$dir/$name"; done
 mv -fT "$desktop" "$entry"
 echo 'In GDM select HCB Contest Waiting Room for the standard lab account. Keep an independent administrator login.'

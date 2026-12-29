@@ -305,7 +305,7 @@ export function LabDevices(p: Props) {
             </View>
             <Small>1. 解压全部文件。Windows 运行 .\hcb-agent.exe install，Ubuntu 运行 ./hcb-agent install。</Small>
             <If when={!!settings().kiosk}><Small>Ubuntu 管理员需预装 Cage，核对 HTTPS 下载来源后运行 sudo sh ./hcb-session install，保留独立维护账户。</Small></If>
-            <Small>2. 新开终端运行 hcb-agent doctor，核对比赛、浏览器和命令。遇到 print 同名冲突，可用 hcb-print。</Small>
+            <Small>2. 新开终端运行 hcb-agent doctor，核对比赛、浏览器和 submit、printfile 的安装路径。</Small>
             <Small>{settings().kiosk ? '3. 开始配机后，Windows 普通账户运行 hcb-agent room --kiosk。Ubuntu 在登录界面选择「HCB 机房候赛」。'
               : '3. 开始配机后运行 hcb-agent room。普通全屏允许切换应用。'}</Small>
             <Small>4. 按短号批准设备，在选手电脑上输入完整桌签。备用机提前批准，留空座位号。</Small>

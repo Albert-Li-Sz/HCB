@@ -145,7 +145,7 @@ func TestInstallInExistingPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
-	for _, name := range []string{"submit", "hcb-agent", "print", "hcb-print"} {
+	for _, name := range []string{"submit", "hcb-agent", "printfile"} {
 		if _, err := os.Stat(filepath.Join(dir, name+suffix)); err != nil {
 			t.Fatal(err)
 		}
@@ -164,18 +164,54 @@ func TestInstallInExistingPath(t *testing.T) {
 	if err := install("https://oj.example/d/demo", unrelated, io.Discard); err == nil {
 		t.Fatal("replaced unrelated executable")
 	}
-	upgrade := t.TempDir()
-	if err := os.WriteFile(filepath.Join(upgrade, configName), []byte(`{"server":"https://oj.example/d/demo"}`), 0600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"print", "hcb-print"} {
+		if _, err := os.Lstat(filepath.Join(dir, name+suffix)); !os.IsNotExist(err) {
+			t.Fatal("installed retired alias", name)
+		}
 	}
-	systemPrint := filepath.Join(upgrade, "print"+suffix)
-	if err := os.WriteFile(systemPrint, []byte("unrelated system print"), 0600); err != nil {
-		t.Fatal(err)
+}
+
+func TestPrintfileUpgrade(t *testing.T) {
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
 	}
-	if err := install("https://oj.example/d/demo", upgrade, io.Discard); err == nil {
-		t.Fatal("replaced another print in existing Agent directory")
-	}
-	if present, err := os.ReadFile(systemPrint); err != nil || string(present) != "unrelated system print" {
-		t.Fatal("modified unrelated print", err)
+	for _, systemPrint := range []bool{false, true} {
+		dir := t.TempDir()
+		t.Setenv("PATH", dir)
+		write := func(name, data string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(configName, `{"server":"https://oj.example/d/demo","printCommands":true}`)
+		for _, name := range []string{"hcb-agent", "submit", "print", "hcb-print"} {
+			write(name+suffix, "old agent")
+		}
+		if systemPrint {
+			write("print"+suffix, "unrelated")
+		}
+		// A legacy printCommands flag never authorizes replacing a third-party printfile.
+		write("printfile"+suffix, "local tool")
+		if err := install("https://oj.example/d/demo", dir, io.Discard); err == nil {
+			t.Fatal("overwrote an unrelated printfile")
+		}
+		if err := os.Remove(filepath.Join(dir, "printfile"+suffix)); err != nil {
+			t.Fatal(err)
+		}
+		if err := install("https://oj.example/d/demo", dir, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if !roomCommandCheck(filepath.Join(dir, "hcb-agent"+suffix), io.Discard) {
+			t.Fatal("upgraded commands failed doctor")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "hcb-print"+suffix)); !os.IsNotExist(err) {
+			t.Fatal("old hcb-print still installed")
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "print"+suffix))
+		if systemPrint && string(data) != "unrelated" || !systemPrint && !os.IsNotExist(err) {
+			t.Fatal("incorrect legacy print handling", string(data), err)
+		}
 	}
 }

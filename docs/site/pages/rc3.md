@@ -24,7 +24,7 @@ bash install-relay.sh --image ghcr.io/albert-li-sz/hcb-relay:v0.9.0-rc.8
 | 在 CC 交题 | 点「核对回执」 | 在 Hydro 按队伍、题号和时间核对原提交。显示评测中就等结果 |
 | 用网页或 Agent 交题 | 在 Hydro 查本队的提交记录。使用独立 Agent 时也可用 `submit status` 查近期记录 | 按队伍、题号与时间核对 Hydro 的原提交 |
 | 在 CC 申请打印 | 点「查收打印申请」 | 按任务号查队列和实际出纸，避免多打一份 |
-| 在网页场次用 Agent 申请打印 | 用 `print status <回执号>` 查原申请。遇同名命令可用 `hcb-print status <回执号>` | 按任务号查队列和实际出纸 |
+| 在网页场次用 Agent 申请打印 | 用 `printfile status <回执号>` 查原申请 | 按任务号查队列和实际出纸 |
 
 CC 遇到短时网络错误时，对允许重复读取的请求最多自动再查一次。查不到提交或打印申请时，保留原页面，请裁判[核对原提交](cc-incident.md#提交和题面)，或请打印员[核对原申请](rc2.md#打印没回应-如何查收打印申请)。
 

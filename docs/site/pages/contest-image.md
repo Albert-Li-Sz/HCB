@@ -30,7 +30,7 @@
 
 ## 配机与放行
 
-1. 在 Desktop 开放配机。技术员在未绑定的机器上输入桌签号，例如 `A1`，按回车。若电脑尚未批准，座位号会暂存。
+1. 在 Desktop 开放配机。技术员在未绑定机器的黑底配机页输入桌签号，例如 `A1`，按回车。若电脑尚未批准，座位号会暂存。
 2. 核对屏幕设备号与 Desktop 的主机名、来源地址，批准这台电脑。机位绑定后检查中英文队名、学校和座位。填错时在配机窗口内使用「更正座位」。
 3. 结束配机，按既定时间或手动放行。启用自动登录时，Agent 使用与该机来源地址关联的一次性票据打开比赛。选择手动登录时请使用对应队伍的账号。
 
@@ -47,9 +47,9 @@ Firefox 收藏栏有「HCB 比赛入口」。如果需要地址栏输入 `https:
 ```bash
 submit info
 submit A.cpp -l cpp
-hcb-print A.cpp
+printfile A.cpp
 ```
 
-`print` 和原来的 `printfile` 也可打印。Shell 有同名命令时用 `hcb-print`。核对 `about:policies` 中的书签和首页，并比较样机与原机的编译器、IDE 和 Firefox 包版本。
+用 `printfile status <回执号>` 查询原申请。核对 `about:policies` 中的书签和首页，并比较样机与原机的编译器、IDE 和 Firefox 包版本。
 
 普通全屏候赛可以退出。需要限制桌面切换的机房，请单独部署[受管会话](agent-lab-platforms.md)。换机时先在 Desktop 撤销原设备，再批准备用机，不能复用旧机登录信息。
